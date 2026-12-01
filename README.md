@@ -81,6 +81,10 @@ nothing. The director shows you that estimate and runs the real command only aft
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. Video tops out at 720p, so test shots at 360p
 and make the keeper at 720p. Blender work, clay renders and cuts are free.
 
+To cap the whole film, add `[budget]` with `cap_usd = 25.00` to `story-shorts.toml`. Each paid call is then refused
+before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
+says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted.
+
 ## Optional: live Blender connection
 
 The plugin works through headless Blender and needs nothing more. If you also want Claude to see and drive a Blender

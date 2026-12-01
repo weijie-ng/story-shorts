@@ -144,7 +144,7 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             elif state == "todo":
                 est.append((x["id"], s * price))
                 ids_out.append(x["id"])
-        print(spend.format_estimate(est))
+        print(spend.format_estimate(est, root, cfg))
         return ids_out
 
     style = read_style(root)
@@ -160,8 +160,9 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
         for v in voices:
             for x in todo:
                 dst = out_dir / f"{v}_{x['id']}.wav"
-                usd = tts.speak(x["text"], v, line_style(style, x), dst)
-                spend.record(root, "narrate", x["id"], usd, f"audition {v}")
+                with spend.reserve(root, cfg, _line_estimate(x, price), f"{x['id']} {v}"):
+                    usd = tts.speak(x["text"], v, line_style(style, x), dst)
+                    spend.record(root, "narrate", x["id"], usd, f"audition {v}")
                 print(f"{v}_{x['id']}: {wav_seconds(dst):.2f}s")
                 done.append(x["id"])
         return done
@@ -178,29 +179,35 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
         if wav.exists() and not old and not force:
             raise ProjectError(f"{i}: {VO_DIR}/{i}.wav exists with no takes.json entry; use --force to replace it")
         part = wav.with_name(wav.name + ".part.wav")
-        try:
-            usd = tts.speak(x["text"], voice, line_style(style, x), part)
-        except ProjectError:
-            raise
-        except Exception as e:
-            raise ProjectError(f"{i}: {e}") from None
-        dur = wav_seconds(part)
-        if dur <= 0:
-            part.unlink(missing_ok=True)
-            raise ProjectError(f"{i}: the audio is empty")
-        os.replace(part, wav)
-        warn = duration_warning(dur, x["text"], x.get("delivery"))
-        if warn:
-            print(f"WARNING {i}: {warn}", file=sys.stderr)
-        takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
-                    "dur_s": round(dur, 2), "cost_usd": usd}
-        _save_atomic(takes_path, json.dumps(takes, indent=2))
-        spend.record(root, "narrate", i, usd, f"{voice}, {dur:.2f}s")
+        with spend.reserve(root, cfg, _line_estimate(x, price), i):  # held until the spend line is written
+            try:
+                usd = tts.speak(x["text"], voice, line_style(style, x), part)
+            except ProjectError:
+                raise
+            except Exception as e:
+                raise ProjectError(f"{i}: {e}") from None
+            dur = wav_seconds(part)
+            if dur <= 0:
+                part.unlink(missing_ok=True)
+                raise ProjectError(f"{i}: the audio is empty")
+            os.replace(part, wav)
+            warn = duration_warning(dur, x["text"], x.get("delivery"))
+            if warn:
+                print(f"WARNING {i}: {warn}", file=sys.stderr)
+            takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
+                        "dur_s": round(dur, 2), "cost_usd": usd}
+            _save_atomic(takes_path, json.dumps(takes, indent=2))
+            spend.record(root, "narrate", i, usd, f"{voice}, {dur:.2f}s")
         total += usd
         recorded.append(i)
         print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
     print(f"total ~US${total:.4f}")
     return recorded
+
+
+def _line_estimate(x: dict, price: float) -> float:
+    """What the dry run estimates for one line: its words at WPS, at the TTS price per second."""
+    return len(x["text"].split()) / WPS * price
 
 
 def _ids(s: "str | None") -> "list[str] | None":

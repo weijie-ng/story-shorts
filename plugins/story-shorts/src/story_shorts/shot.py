@@ -275,7 +275,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
         if check:  # check-clip reviews every new take
             lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-        print(spend.format_estimate(lines))
+        print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return []
 
@@ -294,15 +294,16 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         raw, target = dest / RAW / f"{item}.mp4", dest / f"{item}.mp4"
         print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
               flush=True)
-        cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
-        if cost is None:
-            record_billed_failure(root, "shot", item, video)
-            print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
-            break
-        size = wrong_shape(raw, cfg.aspect)  # the raw restyle, before the trim
-        # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
-        spend.record(root, "shot", item, cost,
-                     shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect))
+        with spend.reserve(root, cfg, est / count, item):  # one take's share of the estimate
+            cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
+            if cost is None:
+                record_billed_failure(root, "shot", item, video)
+                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+                break
+            size = wrong_shape(raw, cfg.aspect)  # the raw restyle, before the trim
+            # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
+            spend.record(root, "shot", item, cost,
+                         shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
@@ -383,7 +384,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
         if check:  # check-clip reviews every new take
             lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-        print(spend.format_estimate(lines))
+        print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return []
 
@@ -406,16 +407,18 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         tid = next_free_take(root, sid)
         target = dest / f"{sid}_{tid}_{res}.mp4"
         print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-        cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
-        if cost is None:
-            record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
-            print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
-            break
-        size = wrong_shape(target, cfg.aspect)
-        # money first: the spend line is written before the take row, so a failure after the call never loses it
-        spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
-                     shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s",
-                                  size, cfg.aspect))
+        # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
+        with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
+            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
+            if cost is None:
+                record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
+                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+                break
+            size = wrong_shape(target, cfg.aspect)
+            # money first: the spend line is written before the take row, so a failure after the call never loses it
+            spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
+                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s",
+                                      size, cfg.aspect))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
@@ -446,7 +449,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     print(f"{sid}: recovering interaction {interaction_id} as {target.relative_to(root).as_posix()} "
           + (f"(trimmed to the clay's {real_s:g}s) " if real_s else "") + "(already billed: no new spend)")
     if dry_run:
-        print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])]) if check
+        print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])], root, cfg) if check
               else "nothing paid is sent")
         print("dry run: nothing sent")
         return None

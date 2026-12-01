@@ -561,19 +561,24 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
         close, cut = dense_times([f.at for f in issues], duration, limit=MAX_CLOSE_UPS)
         shots = stills_at(clip, close)
         layout = [f"CLIP close-up frame at {t:.2f}s" for t, _ in shots]
-        out = reviewer.review([data for _, data in shots], confirm_prompt(sid, issues, layout), CONFIRM_SCHEMA)
-        billed = True
-        results = out.get("results")
-        if not isinstance(results, list):
-            raise ValueError("results is not a list")
-    except Exception as e:  # the first review stands
-        billed = billed or (isinstance(e, ReviewFailed) and e.billed)
-        reason = str(e)[:200] or type(e).__name__
-        if billed:
+        # a refusal by the budget cap lands in the except below too: the first review stands, nothing is paid
+        with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} confirmation"):
+            try:
+                out = reviewer.review([data for _, data in shots], confirm_prompt(sid, issues, layout), CONFIRM_SCHEMA)
+                billed = True
+                results = out.get("results")
+                if not isinstance(results, list):
+                    raise ValueError("results is not a list")
+            except Exception as e:
+                billed = billed or (isinstance(e, ReviewFailed) and e.billed)
+                if billed:  # money first, inside the reservation
+                    spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "confirmation call")
+                raise
             spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "confirmation call")
+    except Exception as e:  # the first review stands
+        reason = str(e)[:200] or type(e).__name__
         return {"status": "failed", "reason": reason, "billed": billed,
                 "note": f"confirmation of high issues failed: {reason}; the first review stands"}
-    spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "confirmation call")
     answers = {r.get("index"): r for r in results if isinstance(r, dict) and isinstance(r.get("confirmed"), bool)}
     done, withdrawn = [], 0
     for n, i in enumerate(picked, 1):
@@ -650,25 +655,27 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "")
-        billed = False
-        try:
-            review = reviewer.review(images, prompt, SCHEMA)
-            billed = True
-            issues = review.get("issues", [])
-            if not isinstance(issues, list):
-                raise ValueError("issues is not a list")
-            parsed = [Flag(str(i.get("category", "other")), str(i.get("severity", "low")), str(i.get("what", "")),
-                           i.get("t") if isinstance(i.get("t"), (int, float)) else None) for i in issues]
-        except Exception as e:  # network, quota, or a reply that is not what was asked for
-            billed = billed or (isinstance(e, ReviewFailed) and e.billed)
-            reason = str(e)[:200] or type(e).__name__
-            extra["review"] = {"verdict": "error", "summary": f"review failed: {reason}", "issues": [], "billed": billed}
-            extra["notes"].append(f"review failed: {reason}")
-        else:
-            review["model"] = cfg.models["review"]
+        billed = review_ok = False
+        with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
+            try:
+                review = reviewer.review(images, prompt, SCHEMA)
+                billed = True
+                issues = review.get("issues", [])
+                if not isinstance(issues, list):
+                    raise ValueError("issues is not a list")
+                parsed = [Flag(str(i.get("category", "other")), str(i.get("severity", "low")), str(i.get("what", "")),
+                               i.get("t") if isinstance(i.get("t"), (int, float)) else None) for i in issues]
+            except Exception as e:  # network, quota, or a reply that is not what was asked for
+                billed = billed or (isinstance(e, ReviewFailed) and e.billed)
+                reason = str(e)[:200] or type(e).__name__
+                extra["review"] = {"verdict": "error", "summary": f"review failed: {reason}", "issues": [], "billed": billed}
+                extra["notes"].append(f"review failed: {reason}")
+            else:
+                review["model"] = cfg.models["review"]
+                review_ok = True
             if billed:  # money first: the spend line goes in before the take row is touched
                 spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "review call")
-                billed = False
+        if review_ok:
             extra["review"] = review
             confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["duration_s"])
             if confirmation:
@@ -681,8 +688,6 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             extra["adjusted_verdict"], extra["verdict_change_reason"] = verdict, why
             extra["summary"] = f"{verdict} {review.get('score', '?')}/10 - {review.get('summary', '')}"
             qc_note = f"{verdict} {review.get('score', '?')}/10, {len(flags)} issues ({high} high)"
-        if billed:
-            spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "review call")
     md = write_report(root, KIND, f"{sid}_{take}", flags, extra)
     prev_text = f"{extra['previous']}, {extra['previous_kind']}" if extra["previous"] else "none"
     print(f"{clip.name}  (previous: {prev_text})")
@@ -703,7 +708,8 @@ def _check_all(root, items, local_only, reviewer, dry_run=False) -> list:
         print_dry_run("check-clip", [f"{sid}_{take}  ({Path(clip).name})" for clip, sid, take in items],
                       0 if local_only else len(items), cfg.prices["review_call"],
                       ["a take whose review reports a high issue on object permanence, set continuity or logic and "
-                       "physics costs one more review call (the same price) to confirm it on close-up stills"])
+                       "physics costs one more review call (the same price) to confirm it on close-up stills"],
+                      root=root, cfg=cfg)
         return []
     media.require_ffmpeg()
     spec = _spec(root)

@@ -61,6 +61,7 @@ class Config:
     gflow: dict = field(default_factory=dict)
     letterbox: str | None = None
     blender: dict = field(default_factory=dict)
+    cap_usd: float | None = None  # [budget] cap_usd: no cap when unset
 
 
 def find_root(start: Path | None = None) -> Path:
@@ -87,7 +88,7 @@ def load_config(root: Path) -> Config:
         raise ProjectError(f"{CONFIG_NAME} not found in {root}") from None
     except tomllib.TOMLDecodeError as e:
         raise ProjectError(f"{CONFIG_NAME} is not valid TOML: {e}") from None
-    for table in ("models", "prices", "gflow", "blender"):
+    for table in ("models", "prices", "gflow", "blender", "budget"):
         if not isinstance(data.get(table, {}), dict):
             raise ProjectError(f"{CONFIG_NAME}: [{table}] must be a table")
     backend = data.get("backend", "api")
@@ -99,6 +100,10 @@ def load_config(root: Path) -> Config:
     letterbox = data.get("letterbox")
     if letterbox is not None and (letterbox != "2.39" or aspect != "16:9"):
         raise ProjectError(f"{CONFIG_NAME}: letterbox = {letterbox!r} is not valid; the only value is \"2.39\", and only with aspect = \"16:9\"")
+    cap = data.get("budget", {}).get("cap_usd")
+    if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or not cap > 0):
+        raise ProjectError(f"{CONFIG_NAME}: [budget] cap_usd = {cap!r} is not valid; use a number above zero, "
+                           "or remove the line for no cap")
     title = data.get("title", "Untitled")
     models = {**DEFAULT_MODELS, **data.get("models", {})}
     image_size = models.pop("image_size", None) or "2K"
@@ -114,6 +119,7 @@ def load_config(root: Path) -> Config:
         gflow={**DEFAULT_GFLOW, **data.get("gflow", {})},
         letterbox=letterbox,
         blender={**DEFAULT_BLENDER, **data.get("blender", {})},
+        cap_usd=float(cap) if cap is not None else None,
     )
 
 

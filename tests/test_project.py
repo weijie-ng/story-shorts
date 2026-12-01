@@ -96,3 +96,25 @@ def test_letterbox_needs_16_9(project):
     _write(project, 'title = "T"\naspect = "16:9"\nletterbox = "1.85"\n')
     with pytest.raises(ProjectError, match="letterbox"):
         load_config(project)
+
+
+def test_budget_default_is_no_cap(project):
+    assert load_config(project).cap_usd is None
+
+
+def test_budget_cap_parsed(project):
+    _write(project, 'title = "T"\n[budget]\ncap_usd = 25\n')
+    assert load_config(project).cap_usd == 25.0
+
+
+@pytest.mark.parametrize("value", ["0", "-3", '"ten"', "true"])
+def test_budget_cap_validated(project, value):
+    _write(project, f'title = "T"\n[budget]\ncap_usd = {value}\n')
+    with pytest.raises(ProjectError, match=r"\[budget\] cap_usd"):
+        load_config(project)
+
+
+def test_budget_must_be_a_table(project):
+    _write(project, 'title = "T"\nbudget = 5\n')
+    with pytest.raises(ProjectError, match=r"\[budget\] must be a table"):
+        load_config(project)

@@ -339,50 +339,52 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             active = backend
         else:
             active = backends["/" in job_model]  # built by the preflight
-        data, usd, note = None, 0.0, ""
-        aspect = job.get("aspect", cfg.aspect)  # a job without one has the film's shape
-        for attempt in range(1, ATTEMPTS + 1):
+        # one reservation per job: it covers the retries, and stays until the spend line is written
+        with spend.reserve(root, cfg, cfg.prices["image"], job["id"]):
+            data, usd, note = None, 0.0, ""
+            aspect = job.get("aspect", cfg.aspect)  # a job without one has the film's shape
+            for attempt in range(1, ATTEMPTS + 1):
+                try:
+                    data, usd = active.generate(job_model, inputs, prompt, aspect, job.get("size", size))
+                    break
+                except Exception as e:  # network / quota / safety errors
+                    note = f"{type(e).__name__}: {str(e)[:300]}"
+                print(f"retry  {job['id']} attempt {attempt}: {note}")
+                if attempt < ATTEMPTS:  # no wait after the last attempt
+                    time.sleep(5 * attempt)
+            if data is None:
+                finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
+                continue
+            delta = None
             try:
-                data, usd = active.generate(job_model, inputs, prompt, aspect, job.get("size", size))
-                break
-            except Exception as e:  # network / quota / safety errors
-                note = f"{type(e).__name__}: {str(e)[:300]}"
-            print(f"retry  {job['id']} attempt {attempt}: {note}")
-            if attempt < ATTEMPTS:  # no wait after the last attempt
-                time.sleep(5 * attempt)
-        if data is None:
-            finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
-            continue
-        delta = None
-        try:
-            img = Image.open(io.BytesIO(data))
-            dims = f"{img.width}x{img.height}"
-            if edit and inputs and not job.get("allow_unchanged"):
-                delta = _edit_difference(inputs[0], img)
-            if delta is not None and delta < UNCHANGED_BELOW:
-                err = None
-            else:
-                err = save_atomic(img, out)
-        except Exception as e:
-            dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
-        if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has
-            spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved")
-            note = (f"the edit came back unchanged (largest difference {delta:.1f}, below {UNCHANGED_BELOW:g}) and "
-                    'was not saved; say in the prompt what must change, or set "allow_unchanged": true on the job')
-            finish(job, "fail", note, usd=usd, line=f"FAIL   {job['id']}: {note}")
-            continue
-        if err:  # the call was made and billed: the spend log says so even though no image was saved
-            spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, image not saved: {err[:200]}")
-            finish(job, "fail", err, usd=usd, line=f"FAIL   {job['id']}: {err}")
-            continue
-        spend.record(root, command, job["id"], usd, detail=job_model)
+                img = Image.open(io.BytesIO(data))
+                dims = f"{img.width}x{img.height}"
+                if edit and inputs and not job.get("allow_unchanged"):
+                    delta = _edit_difference(inputs[0], img)
+                if delta is not None and delta < UNCHANGED_BELOW:
+                    err = None
+                else:
+                    err = save_atomic(img, out)
+            except Exception as e:
+                dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
+            if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has
+                spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved")
+                note = (f"the edit came back unchanged (largest difference {delta:.1f}, below {UNCHANGED_BELOW:g}) and "
+                        'was not saved; say in the prompt what must change, or set "allow_unchanged": true on the job')
+                finish(job, "fail", note, usd=usd, line=f"FAIL   {job['id']}: {note}")
+                continue
+            if err:  # the call was made and billed: the spend log says so even though no image was saved
+                spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, image not saved: {err[:200]}")
+                finish(job, "fail", err, usd=usd, line=f"FAIL   {job['id']}: {err}")
+                continue
+            spend.record(root, command, job["id"], usd, detail=job_model)
         price = f", US${usd:.3f}" if usd else ""
         finish(job, "saved", usd=usd, line=f"saved  {job['out']} ({job_model}, {dims}{price})")
         if on_saved is not None:
             on_saved(job)
 
     if dry_run:
-        print(spend.format_estimate(estimate))
+        print(spend.format_estimate(estimate, root, cfg))
     return results
 
 

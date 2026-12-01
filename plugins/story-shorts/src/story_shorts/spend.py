@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,6 +55,8 @@ def _file_lock(path: Path):
         os.close(fd)
 
 LOG = Path(".story-shorts") / "spend.jsonl"
+RESERVATIONS = Path(".story-shorts") / "reservations.json"
+RESERVATION_TTL_S = 3600  # the longest paid call times out at 30 minutes; a killed process must not block the film
 
 
 def record(root: Path, command: str, item: str, usd: float, detail: str = "") -> None:
@@ -93,6 +96,88 @@ def total(root: Path) -> float:
     return s
 
 
+def _read_reservations(root: Path) -> list[dict]:
+    """The reservations still live: a file that is missing or unreadable holds none, a stale entry is ignored."""
+    try:
+        data = json.loads((Path(root) / RESERVATIONS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    now = time.time()
+    return [e for e in data if isinstance(e, dict) and isinstance(e.get("usd"), (int, float))
+            and isinstance(e.get("ts"), (int, float)) and now - e["ts"] < RESERVATION_TTL_S]
+
+
+def _write_reservations(root: Path, entries: list[dict]) -> None:
+    path = Path(root) / RESERVATIONS
+    if not entries:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(entries), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _outlook(root: Path, cfg: Config, usd: float) -> tuple[float, float, bool]:
+    """(spent, reserved by running commands, whether `usd` more fits under the cap). Call it under the lock."""
+    spent = total(root)
+    reserved = sum(e["usd"] for e in _read_reservations(root))
+    return spent, reserved, cfg.cap_usd is None or spent + reserved + usd <= cfg.cap_usd + 1e-9
+
+
+@contextlib.contextmanager
+def reserve(root: Path, cfg: Config, usd: float, label: str = ""):
+    """Hold `usd` against `[budget] cap_usd` while one paid call runs; use it around the call and its spend line.
+
+    With no cap (or nothing to pay) it does nothing at all: no file, no log line. Otherwise, under the spend
+    lock, it raises a ProjectError, before anything is paid, when the log's total plus what running commands have
+    reserved plus `usd` is over the cap; else it writes the reservation. The reservation is dropped when the block
+    ends however it ends, so write the real spend line inside the block (money first), never after it. For a
+    moment the spend line and the live reservation both count the call: a concurrent command may be refused a
+    little early near the cap, never late."""
+    if cfg.cap_usd is None or usd <= 0:
+        yield
+        return
+    root = Path(root)
+    (root / LOG).parent.mkdir(parents=True, exist_ok=True)
+    rid = uuid.uuid4().hex
+    with _LOCK, _file_lock(root / LOCK_FILE):
+        spent, reserved, fits = _outlook(root, cfg, usd)
+        if not fits:
+            _write_reservations(root, _read_reservations(root))  # drops stale entries
+            raise ProjectError(
+                f"the budget cap is US${cfg.cap_usd:.2f} and this call would pass it: US${spent:.2f} spent, "
+                f"US${reserved:.2f} reserved by commands that are running, this call is estimated at US${usd:.2f}. "
+                "Nothing was paid. Raise [budget] cap_usd in story-shorts.toml to go on.")
+        try:
+            _write_reservations(root, [*_read_reservations(root),
+                                       {"id": rid, "ts": time.time(), "usd": usd, "label": label}])
+        except OSError as e:
+            raise ProjectError(f"could not write .story-shorts/reservations.json ({e}); nothing was paid. "
+                               "Close whatever has it open and run the command again.") from None
+    try:
+        yield
+    finally:
+        try:
+            with _LOCK, _file_lock(root / LOCK_FILE):
+                _write_reservations(root, [e for e in _read_reservations(root) if e.get("id") != rid])
+        except (OSError, ProjectError):
+            pass  # a reservation that cannot be dropped expires on its own
+
+
+def cap_note(root: Path, cfg: Config, usd: float) -> str | None:
+    """A dry run's one line about the cap (None when there is none): spent, the cap, and whether `usd` fits."""
+    if cfg.cap_usd is None:
+        return None
+    (Path(root) / LOG).parent.mkdir(parents=True, exist_ok=True)
+    with _LOCK, _file_lock(Path(root) / LOCK_FILE):
+        spent, _, fits = _outlook(root, cfg, usd)
+    verdict = "this run fits" if fits else "this run would pass the cap"
+    return f"Budget cap US${cfg.cap_usd:.2f}: US${spent:.2f} spent, {verdict}"
+
+
 def _check_res(res: str) -> None:
     if res not in ("360p", "720p"):
         raise ProjectError(f"Unsupported resolution {res!r}. Omni's top resolution is 720p; use 360p or 720p.")
@@ -114,8 +199,12 @@ def estimate_images(cfg: Config, n: int) -> float:
     return n * cfg.prices["image"]
 
 
-def format_estimate(lines: list[tuple[str, float]]) -> str:
+def format_estimate(lines: list[tuple[str, float]], root: Path | None = None, cfg: Config | None = None) -> str:
+    """The dry run's estimate; with `root` and `cfg` and a cap set, one more line about the cap."""
     out = ["Estimate (not a quote):"]
     out += [f"  {label}: US${usd:.2f}" for label, usd in lines]
     out.append(f"Total US${sum(usd for _, usd in lines):.2f}")
+    note = cap_note(root, cfg, sum(usd for _, usd in lines)) if root is not None and cfg is not None else None
+    if note:
+        out.append(note)
     return "\n".join(out)

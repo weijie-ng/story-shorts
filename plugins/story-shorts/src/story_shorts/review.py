@@ -170,13 +170,13 @@ def needs_review(report: Path, local_only: bool) -> bool:
     return review.get("verdict") == "error" and review.get("billed") is False
 
 
-def print_dry_run(command: str, items: list, calls: int, price: float, notes=()) -> None:
+def print_dry_run(command: str, items: list, calls: int, price: float, notes=(), root=None, cfg=None) -> None:
     """A check command's dry run: what a real run would review, then the estimate (and any `notes` about what could
-    cost more). Nothing is sent."""
+    cost more); with `root` and `cfg`, a line about the budget cap. Nothing is sent."""
     for item in items:
         print(f"check  {item}")
     if calls:
-        print(spend.format_estimate([(f"{command}: {calls} review call(s)", calls * price)]))
+        print(spend.format_estimate([(f"{command}: {calls} review call(s)", calls * price)], root, cfg))
         for n in notes:
             print(n)
     else:

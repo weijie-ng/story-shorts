@@ -113,7 +113,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
-        print(spend.format_estimate([(f"{sid} {take} edit {res} {seconds:.1f}s", est)]))
+        print(spend.format_estimate([(f"{sid} {take} edit {res} {seconds:.1f}s", est)], root, cfg))
         print("dry run: nothing sent")
         return ""
 
@@ -121,14 +121,15 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     tid = next_free_take(root, sid)
     target = root / "05_generations" / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-    cost = video.edit(src, text, res, target, ref_paths)
     item = f"{sid}_{tid}_{res}"
-    if cost is None:
-        record_billed_failure(root, "edit", item, video)
-        raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
-    size = wrong_shape(target, cfg.aspect)
-    spend.record(root, "edit", item, cost,  # money before the row
-                 shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect))
+    with spend.reserve(root, cfg, est, item):
+        cost = video.edit(src, text, res, target, ref_paths)
+        if cost is None:
+            record_billed_failure(root, "edit", item, video)
+            raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
+        size = wrong_shape(target, cfg.aspect)
+        spend.record(root, "edit", item, cost,  # money before the row
+                     shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect))
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
         raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "

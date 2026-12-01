@@ -233,6 +233,7 @@ Started with story-shorts 0.2.0.
 2. Show the user the planned items and the total, for one location at a time (the narration goes in one estimate for the whole film).
 3. Run the same command without `--dry-run` only after the user says yes to that estimate. More takes, a remake, a retake or another round of auditions need a new estimate and a new yes. If a crew agent reports it needs more than the approved amount, stop and ask the user.
 4. After the run, report what was spent. Every paid call is logged in `.story-shorts/spend.jsonl`.
+5. A cap in `story-shorts.toml` (`[budget] cap_usd`) is a backstop the tool enforces: a paid call that would pass it is refused before anything is paid, and the dry run says whether it fits. It does not replace the gate. Stop at the amount the user approved, which is usually lower. Offer a cap when the user names a limit, and raise it only when the user says so.
 
 Free, with no gate: `story-shorts clay`, `story-shorts check-standin`, `story-shorts timing`, `story-shorts cut`, `story-shorts export`, `story-shorts blender run`, `story-shorts prompts`, `story-shorts status`, and `story-shorts check-cuts` without `--listen`. All Blender work is local.
 
