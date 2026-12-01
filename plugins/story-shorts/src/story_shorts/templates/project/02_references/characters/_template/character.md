@@ -19,10 +19,15 @@ All of them use a plain light-grey background, flat even lighting, no ground or 
 
 If you have source art, attach it as a `ref` on the portrait job and say "Redesign this character in the rendering style below. Keep its shapes, proportions and colours."
 
+## User notes
+Each note the user gives about this character's look, dated and quoted exactly as they wrote it. Never edit, shorten or re-word one. Copy a note in before any rule below is changed.
+
+- <YYYY-MM-DD: "the user's exact words">
+
 ## Locked description
 The generator reads this quoted (`>`) paragraph into every prompt that uses the character, so keep the `>`. Update it if the hero image differs from what you wrote.
 
-> <name, age, height in cm, build, skin tone, face, eyes, hair length/style/colour, accessories, outfit top to shoes>
+> <name, age, height in cm (from the Size column of the brief; never your choice), build, skin tone, face, eyes, hair length/style/colour, accessories, outfit top to shoes>
 
 ## Proportions
 Measure the approved `fullbody.png` and write the numbers here, each as a ratio with the pixels it came from. Reviews compare every frame and clip with the reference and these numbers, not with words. Measure again if the image changes.
@@ -35,10 +40,20 @@ Measure the approved `fullbody.png` and write the numbers here, each as a ratio 
 - **Eye line, up from the soles, to full height:** <ratio>
 - **Ear or hat tips to full height:** <ratio, or none>
 
+One block per state sheet (a costume piece off, a prop state): repeat the bullets above under a bold label such as **Hat off, from `hat-off-sheet.png`:**, each measured on the sheet where the part is visible (a hat hides the base of what is under it). Keep every block under this heading, as bullets and bold lines, never as a heading of its own.
+
 ## Moving
 Limits around the reference, not targets. Say what must not change in terms of the ratios above; never write a target ("a small body"), because a model aims at it and overshoots.
 
 - <e.g. head stays at least as tall as the torso in every pose; legs stay as short as on the sheet>
+- Each moving part gets a limit as a number in terms of the ratios: <e.g. a lowered arm keeps its length; the hand stays above the knee>. "Not longer" is never the only limit.
+- Each rule changed to answer a user note says which note it answers: <e.g. (answers the note of YYYY-MM-DD)>.
+- **How far the head turns from the body:** <degrees, e.g. at most 45; the reviewer uses about 45 when this is empty>
+
+## Cannot
+Fill this in when you write the locked description. What this body cannot do, and what it does instead. The director, camera and reviewer check every action in the film against it.
+
+- <e.g. has no mouth: never bites, carries or speaks with one; carries with its hands>
 
 ## Voice
 Fill in what applies. A character who never says words (wordless shorts, or a narrator tells their story) still needs their sounds described at the end.

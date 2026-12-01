@@ -45,7 +45,7 @@ Each step is generated *from* the approved image of the step before it.
 
 ## Proportions are measured, and the picture is the bar
 
-A character's `character.md` records its measured proportions as numbers (head to body height, head to torso width, ear to head, leg length), taken from the approved full-body image. Limits on how the character moves (`## Moving`) are written as bounds around those numbers, never as targets: "the head stays as tall as the torso" holds a design, while "a small body" gets overshot. Every frame job and every take attaches the character's sheet and closest pose, the Blender stand-in is checked against the sheet, and every review compares the picture side by side with the reference and measures the ratios. A rule written in words is never what a character passes on.
+A character's `character.md` records its measured proportions as numbers (head to body height, head to torso width, ear to head, leg length), taken from the approved full-body image, with one block more for each alternate-state sheet. Each moving part has a limit as a number in terms of those ratios, and the user's own words about the character's look are kept word for word in its `## User notes`. Limits on how the character moves (`## Moving`) are written as bounds around those numbers, never as targets: "the head stays as tall as the torso" holds a design, while "a small body" gets overshot. Every frame job and every take attaches the character's sheet and closest pose, the Blender stand-in is checked against the sheet, and every review compares the picture side by side with the reference and measures the ratios. A rule written in words is never what a character passes on.
 
 ## Scale: what we learned
 

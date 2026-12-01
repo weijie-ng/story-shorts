@@ -177,3 +177,99 @@ def test_omni_guide_states_its_basis():
     text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
     assert "Field results (December 2026" in text
     assert "not yet measured" in text and "Files API" in text
+
+
+def section(text: str, heading: str) -> str:
+    """The text under one `## heading`, up to the next `## `."""
+    m = re.search(rf"^#{{2,3}} {re.escape(heading)}.*?\n(.*?)(?=^#{{2,3}} |\Z)", text, re.S | re.M)
+    assert m, f"no section {heading!r}"
+    return m.group(1)
+
+
+def test_reviewer_checks_pose_and_possible_action():
+    """A head that disagrees with its body, or an action the design cannot do, is a must-fix in the frame
+    checklist, the clay checks and the takes review."""
+    text = skill_md("reviewer")
+    for heading in ("Clay (stage 9)", "Takes (stage 11)", "The frame checklist (`frames` shots, no command)"):
+        part = section(text, heading)
+        assert "**Pose:**" in part, heading
+        assert "**Possible:**" in part, heading
+        assert "## Cannot" in part and "## Moving" in part, heading
+        assert "must-fix" in part, heading
+    assert "about 45 degrees" in text and "you say you used the default" in text
+
+
+def test_reviewer_measures_sizes_and_never_contradicts_its_numbers():
+    part = section(skill_md("reviewer"), "The frame checklist (`frames` shots, no command)")
+    assert "measured pixels" in part.lower() and "expected ratio" in part.lower()
+    assert "helper Python" in part
+    assert "ore than about 10 %" in part and "never contradict" in part
+
+
+def test_reviewer_safe_zones_are_a_should_fix():
+    text = skill_md("reviewer")
+    for heading in ("Clay (stage 9)", "The frame checklist (`frames` shots, no command)"):
+        part = section(text, heading)
+        assert "estimates" in part and "should-fix" in part, heading
+        assert "story-structure.md" in part, heading
+        assert "never grounds for a must-fix" in part, heading
+
+
+def test_camera_checks_cannot_and_attaches_the_line_up():
+    text = skill_md("camera")
+    assert text.count("## Cannot") >= 3  # stages 5, 9 and 10
+    stage9 = section(text, "Stage 9: start and end frames (`frames` shots only, paid)")
+    assert "height_cm" in stage9 and "size chart only" in stage9 and "last reference" in stage9
+
+
+def test_director_rechecks_the_script_against_cannot():
+    text = skill_md("director")
+    assert "## Cannot" in section(text, "6 References")
+    assert "body" in section(text, "3 Script") and "body" in section(text, "5 Shot list, routes and transitions")
+
+
+def test_art_designer_writes_cannot_and_head_turn():
+    text = skill_md("art-designer")
+    assert "`## Cannot`" in text and "head turns" in text
+
+
+def test_director_asks_sizes_at_stage_1_and_gets_three_yeses_at_stage_6():
+    text = skill_md("director")
+    stage1 = section(text, "1 Brief and the film's shape")
+    assert "Size" in stage1 and "miniature" in stage1 and "ask" in stage1
+    stage6 = section(text, "6 References")
+    assert "scale line-up" in stage6 and "pose sheet" in stage6
+    assert "## Moving" in stage6 and "## Cannot" in stage6 and "alternate-state" in stage6
+    assert "## User notes" in text and "word for word" in text
+    row6 = next(line for line in text.splitlines() if line.startswith("| 6 | References"))
+    assert "line-up" in row6 and "pose" in row6 and "fullbody" in row6
+    assert "fullbody" in stage6 and "only image" in stage6
+
+
+def test_director_stage_8_needs_the_end_of_range_render():
+    stage8 = section(skill_md("director"), "8 Stand-ins")
+    assert "end of its range" in stage8 and "## Moving" in stage8
+
+
+def test_layout_says_what_check_standin_does_not_check():
+    text = skill_md("layout")
+    assert "standing pose only" in text and "end of its range" in text
+
+
+def test_art_designer_takes_sizes_from_the_brief_and_keeps_user_notes():
+    text = skill_md("art-designer")
+    order = section(text, "Order")
+    assert "never choose" in order and "brief" in order and "Size" in order
+    assert "key prop" in order and "blank" in order and "stops" in order
+    assert "## User notes" in order and "answers" in order
+    assert "scale line-up" in order and "pose sheet" in order
+    # the line-up needs fullbody.png, so fullbody is the one image made before it
+    assert "only image" in order and "fullbody" in order
+
+
+def test_reviewer_measures_pose_and_state_sheets_and_compares_notes():
+    text = skill_md("reviewer")
+    part = section(text, "References (stage 6)")
+    assert "## Proportions" in part and "## Moving" in part and "table" in part
+    assert "## User notes" in part and "outside a limit" in part
+    assert "end of its range" in section(text, "Stand-ins (stage 8)")

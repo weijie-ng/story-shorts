@@ -32,7 +32,7 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
 | 3 | Script | director | one row per shot, with its words | user | no |
 | 4 | Narration | director (lines), editor (records and times them) | `narration.json`, `06_edit/vo/`, `timing.json` | user, line by line | yes (TTS, cents) |
 | 5 | Shot list | director + camera | lengths from the timings, a route per shot, the transition into the next shot, the camera plan | user | no |
-| 6 | References | art designer | heroes, then sheets, prop states, the scale line-up | user approves heroes before the rest | yes |
+| 6 | References | art designer | heroes, `fullbody`, the scale line-up, then the other sheets and prop states | three yeses, in order: the heroes; the scale line-up (sizes); the pose sheets and state sheets with `## Moving` and `## Cannot` | yes |
 | 7 | Locations | art designer (look), layout (set blockout) | key image, light, floor plan; the Blender set | user | yes (images) |
 | 8 | Stand-ins | layout | one per character and key prop | `story-shorts check-standin`, reviewer, then user | no |
 | 9 | Blocking and clay | layout (clay), camera (frames) | approved clay per `blender` shot; approved start (and end) frames per `frames` shot | reviewer, then user; `story-shorts approve` | frames only |
@@ -64,6 +64,7 @@ Fill `01_story/brief.md` with the user, one section at a time. Offer two or thre
   - `aspect = "16:9"`: widescreen. Only with 16:9, `letterbox = "2.39"` adds a cinema frame.
   - With the letterbox, Omni still makes the full 16:9 frame. Every shot is composed inside the 2.39 band, clay contact sheets draw its guide lines, and `story-shorts export` adds the bars. Nothing that matters goes outside the band.
   - `story-shorts:composition` covers framing in each shape. Changing the shape after stage 6 means remaking every image, clay and take, so say that before the user approves.
+- **Sizes:** ask for the size of every main character and key prop, in cm or against something real ("as tall as a six-year-old"), and record it in the Size column of the brief's Characters table. A style word such as "miniature" or "toy" does not settle a size: ask. The art designer takes sizes from this column and never chooses one; every image made at stage 6 is built on them.
 - **Narration:** settle the approach with the table below.
 - Turn the target length into a shot count and a rough budget now, using the prices under "Cost gate".
 
@@ -86,6 +87,7 @@ Hand to `story-shorts:art-designer`. It writes `02_references/style/style.md` (L
 Write `01_story/script.md` from storycraft's beat sheet: one row per shot, each with a type: `VO`, `DLG`, `THOUGHT`, `SOUND`, `TEXT` or `NONE`. Keep tone and pace outside the quotes.
 - Budget about 2 spoken words per second at storybook pace, up to 3 for storytime (`story-shorts narrate --dry-run` estimates at 2).
 - A line must fit one clip of at most 15 s with a short tail. A longer line means two shots, now.
+- Check each action against what the brief says about the character's body (no mouth, no hands, how many limbs): a row must not ask for what the body cannot do.
 - Run storycraft's setup and payoff audit before you ask for the yes. A fix here is a retyped row.
 
 ### 4 Narration
@@ -122,13 +124,19 @@ Write `01_story/shot-list.md`, one row per shot, with these columns: Shot, Dur, 
 
   A `frames` shot needs no stand-in or clay; it gets start (and end) frames in stage 9. The gflow backend can't restyle clay, so a film on `backend = "gflow"` runs `frames` shots only.
 - **Transitions:** plan every join with `story-shorts:transitions`. A hard cut is the default. Any other transition names its reason, where it is built and who builds it (the camera plan, layout inside the clip, the editor in the cut). Decide them now: layout blocks the shots to them. A dissolve or dip of D seconds needs D clear of narration on each side of the join: the camera lengthens the outgoing shot, or you move the incoming line (`offset_s`, then `story-shorts timing`).
+- **Feasibility:** check each Action cell against what the brief says about the character's body, as in stage 3. The design is locked only at stage 6, so stage 6 checks again.
 - **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films) and the brief's shape. It writes `04_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `04_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Then check that the list and `shots.json` agree on ids, order, lengths, routes and locations.
 - Show the user the list and the camera plan, with the film's length and estimates for stages 6, 7, 9 and 11. Their yes to both ends the stage.
 
 ### 6 References
 Hand to `story-shorts:art-designer`, through the cost gate (`story-shorts refs`).
-- Hero images first: the style frame, the character portraits and the prop heroes. The user approves the heroes before any sheet is made.
-- Then the sheets, the prop state images and the scale line-up. The line-up is built by a script, never generated. Each character's `character.md` gets measured ratios under `## Proportions`: the stand-in check and every hand-off about the character's look use them.
+Three yeses, in this order. Each comes before the next thing is made, so a wrong size or pose rule is caught before money is spent on it. Record each as you record approvals: the row's notes and a dated line under `## Decisions`.
+1. **The heroes:** the style frame, the character portraits and the prop heroes. The user approves them before any sheet is made.
+2. **The scale line-up.** It is built by a script from the brief's sizes, never generated, and it is free. Show it and ask directly: "Are these sizes right?" The line-up needs each character's `fullbody.png`, so `fullbody` (made from the approved hero) is the only image made before it. Nothing else is made (other sheets, stand-ins, location views) before the yes.
+3. **The pose sheets, the acting poses and every alternate-state sheet** (a costume piece off, a prop state). Show each character's sheets together with that character's `## Moving` limits and `## Cannot`, and ask whether the poses and limits are right. The camera, layout and everyone else build from them only after the yes.
+
+Each character's `character.md` gets measured ratios under `## Proportions`, one block per state sheet: the stand-in check and every hand-off about the character's look use them. The reviewer measures the pose sheet and every state sheet against `## Proportions` and `## Moving` before you ask for the third yes.
+- **Re-check the script against `## Cannot`.** Once the art designer has written each character's `## Cannot`, re-read `01_story/script.md` and the shot list against it before you ask for the yes on the references. Change any row the body cannot do, and have the camera correct the plan and `shots.json` rows it breaks.
 - A user's own 3D model of a character goes in `02_references/characters/<name>/3d/`; layout uses it instead of a stand-in.
 
 **Route pilot, before the full build of stages 7 to 9.** Every `blender` shot depends on one thing nobody has measured on this film: that Omni keeps the clay's framing, set and motion. Test it on one shot before the other sets, stand-ins and clay are built. A film with no `blender` shot has no pilot.
@@ -147,8 +155,9 @@ One location at a time.
 
 ### 8 Stand-ins
 Hand to `story-shorts:layout`: one stand-in per character and key prop that appears in a `blender` shot, in `03_blender/standins/`.
-- Layout runs `story-shorts check-standin <name>` (free). It compares the stand-in's silhouette, front and side, with the character's sheet and writes `qc/standins/<name>.json`. A view passes at `[blender] standin_iou` in `story-shorts.toml` (0.85 unless changed). A user model in the character's `3d/` folder is checked the same way and used instead.
+- Layout runs `story-shorts check-standin <name>` (free). It compares the stand-in's standing pose only, front and side, with the character's sheet and writes `qc/standins/<name>.json`. A view passes at `[blender] standin_iou` in `story-shorts.toml` (0.85 unless changed). A user model in the character's `3d/` folder is checked the same way and used instead.
 - Props have no check command; layout compares a front render with the prop's hero image.
+- For each moving part (an ear, an arm, the head), layout renders the stand-in at the end of its range, and the reviewer measures that render against `## Moving`. A stand-in passes stage 8 only with the check and these renders both.
 - Then `story-shorts:reviewer` checks the overlays, the eye line and the tips against the sheet, and then the user approves. A failed check is a rebuild, not a cost.
 
 ### 9 Blocking and clay
@@ -252,7 +261,7 @@ Hand each stage to its agent by these names. In the hand-off, give:
 - the stage and the location;
 - the approved inputs as file paths;
 - exactly what to make or check;
-- for a character's look, **the reference image and its measured ratios** (`## Proportions` in its `character.md`), never your paraphrase or the user's note re-worded. Treat the user's limits ("not slimmer than...", "not taller than...") as bounds around the reference, not as targets: the reference is the bar, and the limit says how far from it is still the same character. When the user gives a new note about a character's look, pass their words as given, together with the reference, and measure the note against the reference before it goes into a description;
+- for a character's look, **the reference image and its measured ratios** (`## Proportions` in its `character.md`), never your paraphrase or the user's note re-worded. Treat the user's limits ("not slimmer than...", "not taller than...") as bounds around the reference, not as targets: the reference is the bar, and the limit says how far from it is still the same character. When the user gives a new note about a character's look, pass their exact words, word for word, together with the reference, and say they go into the character's `## User notes` before any rule is changed; measure the note against the reference before it goes into a description. Image prompts, hand-offs and review requests quote the note itself, never a paraphrase;
 - the estimate the user approved, with "stop and report if it would cost more" (layout runs nothing paid, so its hand-off says "local work only");
 - what to report back.
 

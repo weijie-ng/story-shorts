@@ -130,3 +130,23 @@ def test_story_shorts_toml_picks_the_image_model_and_size(tmp_path, example, rel
     rec = _Recorder()
     run_jobs(root, rel, backend=rec)
     assert rec.calls == [("my-model", "1K")]
+
+
+def test_character_template_has_cannot_and_head_turn(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    text = (root / "02_references/characters/_template/character.md").read_text(encoding="utf-8")
+    assert "## Cannot" in text
+    assert "head turns" in text.split("## Moving")[1].split("## ")[0]
+
+
+def test_brief_and_character_templates_hold_sizes_and_user_notes(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    brief = (root / "01_story/brief.md").read_text(encoding="utf-8")
+    assert "| Name | Role | Size (cm, or against something real) |" in brief
+    text = (root / "02_references/characters/_template/character.md").read_text(encoding="utf-8")
+    assert "## User notes" in text
+    assert "one block per state sheet" in text.lower()
+    # a state block must not be a heading of its own: standin.proportions stops at the next heading
+    assert "## Proportions" in text and text.count("## Proportions") == 1

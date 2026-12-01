@@ -28,6 +28,7 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 
 | Item | Stage | Run | Read |
 |---|---|---|---|
+| Pose sheet and state sheets | 6 | no command: measure the figures (the section below) | your verdict, before the director asks the user |
 | Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; renders and overlays in `qc/standins/<name>/` |
 | Clay | 9 | no command: the contact sheet against the camera plan | `03_blender/shots/<shot>/clay/` |
 | Start or end frame | 9, `frames` route | no command: the frame checklist | your verdict |
@@ -35,6 +36,20 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 | Rough cut | 12 | `story-shorts check-cuts 06_edit/roughcut_v3.mp4`, with `--listen` for the soundtrack | `qc/cuts/roughcut_v3/report.md`, a frame pair per cut, contact sheets |
 
 Run the commands from the film folder: `check-cuts` reads the cut path from where you stand.
+
+## References (stage 6)
+
+The user is asked to approve the pose sheet, the acting poses and every alternate-state sheet, so measure them first, from the files, before they are shown.
+
+- **Measure every figure** on the pose sheet and on each state sheet with helper Python, as the frame checklist does, against the blocks in the character's `## Proportions` (the block for that state) and the limits in `## Moving`. Put the numbers in a table:
+
+  | Sheet, figure | Part | Measured pixels | Measured ratio | Limit or expected ratio | Difference |
+  |---|---|---|---|---|---|
+  | pose sheet, lowered arm | arm to body height | 310 / 900 | 0.34 | 0.35 | 3 % |
+
+  The verdict follows from the numbers. A measured value outside a limit is a fail, whatever the prose says, and a verdict never contradicts its own table.
+- **Notes:** compare each rule that was changed to answer a user note with the note it answers in `## User notes`, and report any rule that says more than, or something other than, the note. Quote the note and the rule side by side.
+- **Cannot:** check that no pose on a sheet shows what `## Cannot` rules out.
 
 ## Stand-ins (stage 8)
 
@@ -44,6 +59,7 @@ Run the commands from the film folder: `check-cuts` reads the cut path from wher
 - **Overlays:** red is sheet only (form missing), blue is render only (form to take away). Name where each patch sits (an ear tip, the hips, the feet). A passing score with a patch at a tip or the eye line is still a finding.
 - **What the score cannot see.** The silhouette has no eyes, and the overlay is aligned on full height and centre, so the eye line, the eye size and the tips can be wrong in a pass: a past stand-in passed every ratio with its eyes and a hat brim in the wrong place, and the restyle locks onto them. Put layout's front render of the stand-in with its eyes (ask the director for one if the hand-off has none) beside `fullbody.png` at the same height, and measure in both, as fractions of full height: the eye line, the eye spacing, the ear or hat tips, the widest point, plus the `## Proportions` ratios.
 - **Enclosed gaps:** the check fills every enclosed hole in both silhouettes, so a gap the sheet shows inside the outline (arms akimbo, a ring or loop, the space under a raised arm meeting the body) is not scored. Look for each in the overlay and in the stand-in's front render.
+- **Moving parts.** The check scores the standing pose only. For each moving part, layout renders the stand-in at the end of its range; measure that render against the character's `## Moving` and put the numbers in a table, as in stage 6. A stand-in passes only with both the score and these renders; a missing render is unconfirmed.
 - A side view that was not checked is unconfirmed, not passed.
 - **Props** have no command: compare layout's front render with the prop's `hero.png` (width to height, and each part big enough to read in clay).
 
@@ -56,7 +72,10 @@ Layout checks its own clay; you check it again from the files, not from layout's
 Check:
 - **Camera:** the size, angle, lens feel and move the plan names, with the move starting and ending on the plan's frames. One camera all through.
 - **Beats:** at each key in the plan's table, the tile shows the beat. A beat that serves a line lands on, or a frame or two before, frame 1 + round(`start_s` x 24).
-- **Composition**, on the key tiles, with the composition skill's [diagnosis.md](../composition/references/diagnosis.md) ("Reviewing a frame"): in a grey thumbnail the eye lands on the focal subject first; positions match the plan's; key shapes stay out of the 9:16 UI zones or inside the 2.39 guides ([film-shapes.md](../composition/references/film-shapes.md)) and about 4 % in from every edge; the subject is large in frame.
+- **Composition**, on the key tiles, with the composition skill's [diagnosis.md](../composition/references/diagnosis.md) ("Reviewing a frame"): in a grey thumbnail the eye lands on the focal subject first; positions match the plan's; key shapes stay inside the 2.39 guides ([film-shapes.md](../composition/references/film-shapes.md)) and about 4 % in from every edge; the subject is large in frame.
+- **Safe zones:** the 9:16 UI zones are third-party estimates ([story-structure.md](../director/references/story-structure.md)), so a shape near or just inside one is a should-fix. It is a must-fix only when a key shape (a face, the hand or prop the beat is about, on-screen text) is clearly inside a zone. A position read by eye as a percentage is never grounds for a must-fix.
+- **Pose:** head and body agree. A head turns no further from its body than the character's `## Moving` allows; where it has no such limit, about 45 degrees is the default, and you say you used the default. Feet and body face the same way. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
+- **Possible:** every action in the shot is possible for the locked design. Read the character's `## Cannot` and its locked description: a character with no mouth cannot carry something in its teeth, one with no hands cannot hold a cup. A shot that breaks them is a must-fix.
 - **Greys:** touching elements at least 12 apart on the lit tiles (ask layout for a value study when two look close); eyes and mouth read on every character; no fur or fuzz, nothing pure white that shouldn't be; each element in the same grey as in the scene's other shots. A grey or element that no longer matches the location's `## Clay materials` paragraph is a finding for the art designer, who words it.
 - **Characters:** the stand-in's proportions hold in every pose, checked beside the sheet as above.
 - **Light** where the location's light state puts it; light changes blocked as shapes, bigger and stronger than they should look; **props** attached as in every other shot; a chaser never nearer the camera than its subject.
@@ -91,6 +110,10 @@ Read the report's `previous` and `previous_kind` before you trust the cross-shot
 - The plain stills are half a second apart, so the model is told to report a pop, a vanish or a teleport only where close-up stills show it, or where a thing is missing from two or more plain stills in a row. A high issue with a time in object permanence, set continuity or logic and physics is sent for one more review call on close-up stills. A withdrawn issue stays in the report, marked `withdrawn after a check on close-up stills`, with severity `low`, and no longer counts as high; `confirmation` in the report lists each answer. If that call fails, the notes say so and the first review stands.
 - The take's row ends `QC: <verdict> <score>/10, N issues (M high)`. N and M count every flag, local ones too. The model's own verdict is in the report's `review`; `adjusted_verdict` is what the row shows: `keep` becomes `fix` while any high flag remains, and `verdict_change_reason` says why. When one run checks several takes of a shot, its last line ranks them: verdict first, then fewer high flags, then score.
 - To check a take again after you change the shot, run `story-shorts check-clip S04 --take T02` without `--all`: it overwrites the report and costs another review call. `--all` skips a take that already has a report.
+
+In the stills, also check the two design facts, each a must-fix:
+- **Pose:** head and body agree: the head turns no further from its body than the character's `## Moving` allows (about 45 degrees by default, and you say you used the default); feet and body face the same way.
+- **Possible:** every action in the take is possible for the locked design, by the character's `## Cannot` and its locked description.
 
 ### A `blender` take against its clay
 
@@ -168,7 +191,16 @@ Compare each frame with the image it was made from, the locked descriptions (`02
 - **The same set** as the start frame, or the reference it was edited from; every fixed set piece of the establishing view still there.
 - **Feet on the ground** in an end frame: standing, sitting or a foot landing, never mid-air.
 - **Identity:** the character beside its reference with the ratios measured (above), the locked description and every `## Never changes` item.
-- **Sizes** match the anchors and the line-up; in a wide frame, the character is large enough not to be enlarged by Omni mid-shot.
+- **Pose:** head and body agree: the head turns no further from its body than the character's `## Moving` allows (about 45 degrees by default, and you say you used the default); feet and body face the same way. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
+- **Possible:** every action in the frame is possible for the locked design. Read the character's `## Cannot` and its locked description: no mouth, nothing carried in the teeth; no hands, nothing held in them. A clash is a must-fix.
+- **Sizes are measured, not judged by eye.** For each sized thing in the frame (each character, and a key prop), measure its pixel height with helper Python on the image, work out the ratio between the things, and compare it with the ratio of the `height_cm` values in `refs.json` (the scale line-up's numbers). Put the numbers in a small table in the report:
+
+  | Thing | Measured pixels | Measured ratio | Expected ratio | Difference |
+  |---|---|---|---|---|
+  | prop to character | 410 / 1230 | 0.33 | 0.35 | 6 % |
+
+  More than about 10 % off is a fail, and the verdict follows from the numbers: a verdict must never contradict its own table. In a wide frame, the character is also large enough not to be enlarged by Omni mid-shot.
+- **Safe zones:** the 9:16 UI zones are estimates ([story-structure.md](../director/references/story-structure.md)), so a shape near or just inside one is a should-fix. It is a must-fix only when a key shape (a face, the hand or prop the beat is about, on-screen text) is clearly inside a zone. A position read by eye as a percentage is never grounds for a must-fix.
 - **Props** in the state the story needs, from their state image.
 - **Shape and marks:** the film's shape (9:16 or 16:9), and no text, signature or watermark.
 - **A time-lapse end frame:** identical to its start frame except for the light. **A wardrobe change:** the same framing as its base frame, not zoomed out.
