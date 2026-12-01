@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -185,27 +186,51 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             except Exception as e:  # the backend's ProjectError too: name the line
                 raise ProjectError(f"{i}: {e}") from None
             spend.record(root, "narrate", i, usd, voice)  # money first: the call is billed whatever happens next
+            moved = False  # once the recording is at `wav`, the .part.wav is gone
             try:
                 dur = wav_seconds(part)
                 if dur <= 0:
                     part.unlink(missing_ok=True)
                     raise ProjectError(f"{i}: the audio is empty")
                 os.replace(part, wav)
+                moved = True
                 warn = duration_warning(dur, x["text"], x.get("delivery"))
                 if warn:
                     print(f"WARNING {i}: {warn}", file=sys.stderr)
                 takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
                             "dur_s": round(dur, 2), "cost_usd": usd}
-                _save_atomic(takes_path, json.dumps(takes, indent=2))
+                _save_takes(takes_path, takes, i)
             except ProjectError:
                 raise
             except OSError as e:
+                if moved:
+                    raise ProjectError(_takes_unsaved(i, e, takes[i])) from None
                 raise ProjectError(f"{i}: could not save the take ({e}); the recording is left at {part}") from None
         total += usd
         recorded.append(i)
         print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
     print(f"total ~US${total:.4f}")
     return recorded
+
+
+def _save_takes(path: Path, takes: dict, i: str, tries: int = 4, wait: float = 0.3) -> None:
+    """Save takes.json, trying again a few times over about a second: a lock on Windows is usually brief."""
+    for n in range(tries):
+        try:
+            _save_atomic(path, json.dumps(takes, indent=2))
+            return
+        except OSError:
+            if n == tries - 1:
+                raise
+            time.sleep(wait)
+
+
+def _takes_unsaved(i: str, err: OSError, entry: dict) -> str:
+    """The failure when the recording is in place but takes.json could not be written. Not `--force`: that would
+    record, and pay for, the line again."""
+    return (f"{i}: the recording is paid for and saved at {VO_DIR}/{i}.wav, but {VO_DIR}/takes.json was not updated "
+            f"({err}). Add this entry to {VO_DIR}/takes.json by hand: {json.dumps({i: entry})}. Do not use "
+            "--force: it records, and pays for, the line again")
 
 
 def _line_estimate(x: dict, price: float) -> float:

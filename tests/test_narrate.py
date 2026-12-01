@@ -150,3 +150,61 @@ def test_billed_line_keeps_its_spend_line_when_the_file_move_fails(narr, monkeyp
         run_narrate(narr, tts=tts, only=["N01"])
     assert len(tts.calls) == 1
     assert [(s["command"], s["item"]) for s in spend_lines(narr)] == [("narrate", "N01")]
+
+
+def test_a_failing_speak_keeps_the_line_id_in_the_error(narr):
+    """The backend's own ProjectError (as GeminiTts raises) is named by its line."""
+    class Failing:
+        def speak(self, text, voice, style, out):
+            raise ProjectError("the TTS reply held no audio")
+
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=Failing(), only=["N01"])
+    assert str(e.value).startswith("N01: ") and "no audio" in str(e.value)
+    assert spend_lines(narr) == []
+
+
+def test_takes_json_that_cannot_be_saved_says_the_recording_is_in_place(narr, monkeypatch):
+    """The move has happened: the error names the .wav, holds the entry to add by hand and warns off --force."""
+    import os
+    real = os.replace
+    attempts = []
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("takes.json"):
+            attempts.append(1)
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    tts = FakeTts()
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=tts, only=["N01"])
+    msg = str(e.value)
+    assert len(attempts) > 1  # tried again before giving up
+    assert "07_edit/vo/N01.wav" in msg and ".part.wav" not in msg
+    assert "being used by another process" in msg and "--force" in msg and "not" in msg.split("--force")[0][-20:]
+    entry = json.loads(msg[msg.index('{"N01"'):msg.rindex("}") + 1])["N01"]
+    assert entry["voice"] and entry["dur_s"] == 1.0 and entry["cost_usd"] == 0.001
+    vo = narr / "07_edit" / "vo"
+    assert (vo / "N01.wav").exists() and not (vo / "N01.wav.part.wav").exists()
+    assert not (vo / "takes.json").exists()
+    assert [(s["command"], s["item"]) for s in spend_lines(narr)] == [("narrate", "N01")]
+
+
+def test_takes_json_save_succeeds_on_a_later_try(narr, monkeypatch):
+    import os
+    real = os.replace
+    fails = [2]
+
+    def brief_lock(src, dst, *a, **k):
+        if str(dst).endswith("takes.json") and fails[0]:
+            fails[0] -= 1
+            raise PermissionError("locked")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", brief_lock)
+    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    assert run_narrate(narr, tts=FakeTts(), only=["N01"]) == ["N01"]
+    assert "N01" in takes(narr)

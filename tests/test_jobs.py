@@ -598,23 +598,36 @@ def test_only_help_text_says_exact_and_comma(capsys):
 
 # --- a dry run does not promise what the real run will not deliver (issue #8, item 5) ---
 
-def test_dry_run_counts_a_producer_listed_after_its_consumer(project):
+LATE = "needs out/a.png, which job a makes later in this file: move b after a"
+
+
+def test_dry_run_fails_a_job_whose_producer_is_listed_after_it(project, capsys):
     jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a")])
     r = run_jobs(project, jobs, dry_run=True)
-    assert [x.status for x in r] == ["planned", "planned"]
+    assert [x.status for x in r] == ["fail", "planned"]
+    assert r[0].note == LATE
+    out = capsys.readouterr().out
+    assert f"FAIL   b: {LATE}" in out and "plan   out/b.png" not in out
+    assert "  a: US$" in out and "  b: US$" not in out  # only a is estimated
 
 
-def test_real_run_keeps_in_order_behaviour(project):
+def test_real_run_fails_that_job_with_the_same_message(project):
     jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a")])
     r = run_jobs(project, jobs, backend=FakeImages())
     assert [x.status for x in r] == ["fail", "saved"]
+    assert r[0].note == LATE
+
+
+def test_a_producer_listed_earlier_still_counts_as_planned(project):
+    jobs = write_jobs(project, [img_job("a"), img_job("b", refs=["out/a.png"])])
+    assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["planned", "planned"]
 
 
 def test_dry_run_dependant_of_a_refused_producer_waits(project, capsys):
     make_character(project)
-    r = run_frames(project, [frame_job("b", "An empty hill.", refs=["04_frames/a.png"]),
-                             frame_job("a", "Pip waves.")], dry_run=True)
-    assert [x.status for x in r] == ["wait", "fail"]
+    r = run_frames(project, [frame_job("a", "Pip waves."),
+                             frame_job("b", "An empty hill.", refs=["04_frames/a.png"])], dry_run=True)
+    assert [x.status for x in r] == ["fail", "wait"]
     out = capsys.readouterr().out
     assert "fails" in out and "plan   04_frames/b.png" not in out
 
@@ -626,10 +639,15 @@ def test_dry_run_dependant_of_a_producer_with_no_prompt_waits(project):
 
 def test_dry_run_waiting_follows_a_chain_of_producers(project):
     make_character(project)
-    r = run_frames(project, [frame_job("c", "A hill.", refs=["04_frames/b.png"]),
+    r = run_frames(project, [frame_job("a", "Pip waves."),
                              frame_job("b", "A hill.", refs=["04_frames/a.png"]),
-                             frame_job("a", "Pip waves.")], dry_run=True)
-    assert [x.status for x in r] == ["wait", "wait", "fail"]
+                             frame_job("c", "A hill.", refs=["04_frames/b.png"])], dry_run=True)
+    assert [x.status for x in r] == ["fail", "wait", "wait"]
+
+
+def test_dry_run_a_dependant_of_a_late_job_waits(project):
+    jobs = write_jobs(project, [img_job("c", refs=["out/b.png"]), img_job("b", refs=["out/a.png"]), img_job("a")])
+    assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["fail", "fail", "planned"]
 
 
 def test_dry_run_missing_input_nobody_makes_is_still_missing(project):
@@ -639,8 +657,8 @@ def test_dry_run_missing_input_nobody_makes_is_still_missing(project):
 
 
 def test_dry_run_producer_with_missing_input_makes_its_dependant_wait(project):
-    jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a", refs=["nowhere.png"])])
-    assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["wait", "fail"]
+    jobs = write_jobs(project, [img_job("a", refs=["nowhere.png"]), img_job("b", refs=["out/a.png"])])
+    assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["fail", "wait"]
 
 
 # --- --force moves the image it replaces to _old/ (#4) ---
@@ -727,7 +745,8 @@ def test_an_unchanged_edit_archives_nothing(project):
     make_png(project, "04_frames/a.png")
     (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True), force=True)
     assert r.status == "fail"
-    assert (project / "04_frames/a.png").exists() and _old_files(project, "04_frames") == []
+    assert (project / "04_frames/a.png").exists()
+    assert _old_files(project, "04_frames") == ["a.unchanged.png"]  # the paid result, not the old output
 
 
 def test_local_jobs_are_rebuilt_in_place_and_never_archived(project):
@@ -748,3 +767,47 @@ def test_old_is_not_a_characters_image_or_a_character(project):
     make_png(project, "02_references/characters/_old/x.png")
     assert [p.name for p in images_in(folder)] == ["portrait.png"]
     assert [p.name for p in character_dirs(project)] == ["pip"]
+
+
+# --- round 2: the switch is never silent, and an unchanged result is kept aside ---
+
+NOTE = "note: a: the character reference check is switched off for this job (no_character_refs)"
+
+
+def test_no_character_refs_prints_a_note_in_a_real_run(project, capsys):
+    make_character(project)
+    run_frames(project, [frame_job("a", "Pip is a tiny silhouette.", no_character_refs=True)])
+    assert NOTE in capsys.readouterr().out
+
+
+def test_no_character_refs_prints_a_note_in_a_dry_run(project, capsys):
+    make_character(project)
+    run_frames(project, [frame_job("a", "Pip is a tiny silhouette.", no_character_refs=True)], dry_run=True)
+    assert NOTE in capsys.readouterr().out
+
+
+def test_no_note_without_the_switch_or_on_a_command_that_does_not_check(project, capsys):
+    make_character(project)
+    run_frames(project, [frame_job("a", "Pip is a tiny silhouette.", refs=["02_references/characters/pip_robot/pose-sheet.png"])])
+    jobs = write_jobs(project, [img_job("b", no_character_refs=True)])
+    run_jobs(project, jobs, backend=FakeImages())  # refs command: no check, so nothing was switched off
+    assert "no_character_refs" not in capsys.readouterr().out
+
+
+def test_unchanged_edit_is_kept_aside_and_named(project, capsys):
+    base = make_frame(project)
+    (r,) = run_frames(project, [frame_job("a", EDIT, refs=[base])], backend=FakeImages(echo_first=True))
+    aside = project / "04_frames/_old/a.unchanged.png"
+    assert r.status == "fail" and aside.is_file()
+    assert "04_frames/_old/a.unchanged.png" in r.note and r.note.index("allow_unchanged") < r.note.index("_old")
+    assert not (project / "04_frames/a.png").exists()
+    assert [s["item"] for s in spend_lines(project)] == ["a"]
+    assert "04_frames/_old/a.unchanged.png" in capsys.readouterr().out
+
+
+def test_unchanged_edit_aside_does_not_touch_the_existing_output(project):
+    base = make_frame(project)
+    make_png(project, "04_frames/a.png", color=(1, 2, 3))
+    before = (project / "04_frames/a.png").read_bytes()
+    run_frames(project, [frame_job("a", EDIT, refs=[base])], backend=FakeImages(echo_first=True), force=True)
+    assert (project / "04_frames/a.png").read_bytes() == before

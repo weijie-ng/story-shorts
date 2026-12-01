@@ -344,3 +344,23 @@ def test_reviewer_takes_section_says_what_the_dissolve_hold_sheet_and_ranking_ch
     assert "`model_sheets`" in takes and "the prompt's list of sheets" not in takes
     assert "`older take not yet kept`" in takes and "has no readable take or end frame" in takes
     assert "reports for more than one take in `qc/clips/`" in takes and "no take is reviewed again" in takes
+
+
+def _bullet(text: str, start: str) -> str:
+    """The one bullet of `text` that opens with `start`."""
+    (hit,) = [ln for ln in text.splitlines() if ln.startswith(start)]
+    return hit
+
+
+def test_camera_edit_job_bullet_tells_the_agent_what_the_check_does_not_do():
+    edit = _bullet(skill_md("camera"), "- **An edit job**")
+    assert "does not look inside an edit" in edit and "must attach that character's sheet" in edit
+    assert "_old/<name>.unchanged.png" in edit and "instead of paying again" in edit
+    onmodel = _bullet(skill_md("camera"), "- **On-model, with references")
+    assert "`note:` line" in onmodel and "no_character_refs" in onmodel
+
+
+def test_camera_dry_run_paragraph_says_a_late_producer_fails():
+    para = _bullet(skill_md("camera"), "`--only` takes one job id")
+    assert "listed before it makes its input" in para and "makes later in this file: move" in para
+    assert "planned when another job in the file" not in para

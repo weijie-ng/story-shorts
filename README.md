@@ -123,7 +123,7 @@ and make the keeper at 720p. Blender work, clay renders and cuts are free.
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
-says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted.
+says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; a reply that was paid for but could not be read or saved (no image in it, audio that could not be written) is not in the spend log.
 
 ## Optional: live Blender connection
 

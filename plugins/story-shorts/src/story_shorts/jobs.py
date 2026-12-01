@@ -23,7 +23,8 @@ LOCAL_KEYS = ("compose", "lineup", "floorplan", "crop")
 ATTEMPTS = 3
 # An edit whose result differs from its input by less than this (largest mean grey difference of any cell of an
 # 8 by 8 grid, on 0 to 255) changed nothing. First setting: the issue measured a whole-image mean difference of
-# about 4 for an unchanged result and about 45 for a real change; adjust it when real edits are caught.
+# about 4 for an unchanged result and about 45 for a real change; adjust it when real edits are caught. The
+# measure is the largest cell of a grid, not the whole-image mean the issue quotes, so its numbers differ.
 UNCHANGED_BELOW = 8.0
 UNCHANGED_SIZE = 64
 UNCHANGED_GRID = 8
@@ -201,6 +202,17 @@ def _save_replacing(img, out: Path, save):
     return err
 
 
+def _save_aside(img, out: Path, save) -> "Path | None":
+    """Keep a result refused as unchanged at _old/<name>.unchanged<suffix> beside `out` (a later one overwrites it),
+    so the user can look at what was paid for. Returns the path, or None when it could not be written."""
+    aside = out.parent / "_old" / f"{out.stem}.unchanged{out.suffix}"
+    try:
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        return None if save(img, aside) else aside
+    except Exception:
+        return None
+
+
 def _put_back(moved, out: Path) -> None:
     if moved is not None and not out.exists():
         moved.replace(out)
@@ -252,33 +264,45 @@ def _refusal(root: Path, job: dict, variables: dict, character_refs: bool) -> st
     return None
 
 
+def _late_producers(root: Path, job: dict, jobs: list[dict], at: int) -> dict:
+    """The inputs of `jobs[at]` that do not exist and are made by a job listed after it: {path: producer id}. A run
+    goes in order, so such a job cannot succeed: the producer has not run when it needs the input."""
+    later = {}
+    for j in jobs[at + 1:]:
+        later.setdefault(root / j["out"], j["id"])
+    earlier = {root / j["out"] for j in jobs[:at + 1]}
+    return {p: later[root / p] for p in _sources(job)
+            if not (root / p).exists() and root / p in later and root / p not in earlier}
+
+
+def _late_note(job: dict, late: dict) -> str:
+    return "; ".join(f"needs {p}, which job {by} makes later in this file: move {job['id']} after {by}"
+                     for p, by in late.items())
+
+
 def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool, character_refs: bool) -> tuple:
-    """(viable, failing) for a dry run, whatever the order of the jobs. `viable` are the outputs a real run would
-    make: the job is not refused and each of its inputs exists or is itself viable. `failing` maps the output of
-    every other job that would make none to why, so a dependant can say it waits for a job that fails. A real run
-    goes in order and does not use this."""
+    """(viable, failing) for a dry run, in the order of the jobs, as a real run goes. `viable` are the outputs a
+    real run would make: the job is not refused and each of its inputs exists or is made by a job listed earlier
+    that is itself viable. `failing` maps the output of every other job that would make none to why, so a
+    dependant can say it waits for a job that fails."""
     def skipped(job):  # the image is already there and is not rebuilt
         return not any(k in job for k in LOCAL_KEYS) and (root / job["out"]).exists() and not force
 
-    failing = {}
-    for job in jobs:
-        why = None if skipped(job) else _refusal(root, job, variables, character_refs)
-        if why:
-            failing[root / job["out"]] = why
     viable: set[Path] = set()
-    grew = True
-    while grew:  # a producer can be listed after its consumer, so settle by passes
-        grew = False
-        for job in jobs:
-            out = root / job["out"]
-            if out in viable or out in failing or skipped(job):
-                continue
-            if all((root / p).exists() or root / p in viable for p in _sources(job)):
-                viable.add(out)
-                grew = True
-    for job in jobs:
+    failing = {}
+    for at, job in enumerate(jobs):
         out = root / job["out"]
-        if out not in viable and out not in failing and not skipped(job):
+        if skipped(job):
+            continue
+        why = _refusal(root, job, variables, character_refs)
+        late = _late_producers(root, job, jobs, at)
+        if why:
+            failing[out] = why
+        elif late:
+            failing[out] = _late_note(job, late)
+        elif all((root / p).exists() or root / p in viable for p in _sources(job)):
+            viable.add(out)
+        else:
             failing[out] = "its own inputs are missing"
     return viable, failing
 
@@ -324,11 +348,19 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
     viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs) if dry_run else (set(), {})
     made_by = {root / j["out"]: j["id"] for j in jobs}
 
-    for job in jobs:
+    for at, job in enumerate(jobs):
         out = root / job["out"]
         local = any(k in job for k in LOCAL_KEYS)
         inputs = [root / p for p in _sources(job)]
         missing = [p for p in _sources(job) if not (root / p).exists() and root / p not in viable]
+        late = _late_producers(root, job, jobs, at)
+        if late:  # made by a job listed after this one: the dry run and the real run both fail it
+            note = _late_note(job, late)
+            rest = [p for p in missing if p not in late]
+            if rest:
+                note += f"; missing {', '.join(rest)}"
+            finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
+            continue
         if missing and all(root / p in failing for p in missing):  # a dry run: made by a job that fails
             note = "; ".join(f"waits for {made_by[root / p]} ({p}), which fails: {failing[root / p]}" for p in missing)
             finish(job, "wait", note, line=f"wait   {job['id']}: {note}")
@@ -351,6 +383,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if refusal:
             finish(job, "fail", refusal, line=f"FAIL   {job['id']}: {refusal}")
             continue
+        if character_refs and not local and job.get("no_character_refs"):  # the switch is never silent
+            print(f"note: {job['id']}: the character reference check is switched off for this job "
+                  "(no_character_refs)")
         if dry_run:
             finish(job, "planned", line=f"plan   {job['out']} ({'local' if local else job_model})")
             if not local:
@@ -404,8 +439,12 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
             if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has
                 spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved")
+                aside = _save_aside(img, out, save_atomic)
                 note = (f"the edit came back unchanged (largest difference {delta:.1f}, below {UNCHANGED_BELOW:g}) and "
                         'was not saved; say in the prompt what must change, or set "allow_unchanged": true on the job')
+                if aside:
+                    note += (f". The paid result is kept at {aside.relative_to(root).as_posix()}: if the edit is in "
+                             "fact right, copy it over the output instead of paying again")
                 finish(job, "fail", note, usd=usd, line=f"FAIL   {job['id']}: {note}")
                 continue
             if err:  # the call was made and billed: the spend log says so even though no image was saved
