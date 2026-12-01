@@ -64,11 +64,24 @@ class Config:
     cap_usd: float | None = None  # [budget] cap_usd: no cap when unset
 
 
-def find_root(start: Path | None = None) -> Path:
+def check_layout(root: Path) -> None:
+    """Refuse a film that still has the folder names of story-shorts 0.2: one message that names the fix."""
+    from story_shorts import migrate  # lazy: it is the one module that knows the old names
+
+    pairs = migrate.old_layout(root)
+    if pairs:
+        raise ProjectError(migrate.old_layout_message(pairs))
+
+
+def find_root(start: Path | None = None, *, layout: bool = True) -> Path:
+    """The film folder that holds `start`. A film on the old folder names is refused, unless `layout` is False
+    (`migrate`, `status` and `doctor`, which say so in their own way)."""
     start = Path(start) if start is not None else Path.cwd()
     start = start.resolve()
     for d in (start, *start.parents):
         if (d / CONFIG_NAME).is_file():
+            if layout:
+                check_layout(d)
             return d
     raise ProjectError(
         f"no {CONFIG_NAME} found in {start} or any parent folder; "

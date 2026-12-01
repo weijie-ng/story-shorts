@@ -4,14 +4,14 @@ Two passes per take: free local measurements (length, 9:16 or 16:9, audio, froze
 not hold one, motion, sudden jumps, dissolves, how closely the first frame matches the previous shot), then a
 Gemini review of stills taken every half second, with close-ups around any jump or dissolve (about US$0.01 per
 clip; a high issue that sparse stills get wrong is checked once more on close-ups). Reports go to qc/clips/<shot>_<take>.json and .md,
-and the verdict is added to the take's row in 04_prompts/<shot>.md."""
+and the verdict is added to the take's row in 05_prompts/<shot>.md."""
 import json
 import re
 import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import clay, media, spend
+from story_shorts import clay, folders, media, spend
 from story_shorts.characters import shot_model_sheets
 from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
@@ -72,15 +72,15 @@ def layout_timing_flags(drift: dict) -> list:
 
 
 def _spec(root: Path) -> dict:
-    f = Path(root) / "04_prompts" / "shots.json"
+    f = Path(root) / folders.PROMPTS / "shots.json"
     if not f.is_file():
         return {"shots": []}
     try:
         spec = json.loads(f.read_text(encoding="utf-8"))
     except ValueError as e:
-        raise ProjectError(f"04_prompts/shots.json is not valid JSON: {e}") from None
+        raise ProjectError(f"{folders.PROMPTS}/shots.json is not valid JSON: {e}") from None
     if not isinstance(spec, dict) or not isinstance(spec.get("shots"), list):
-        raise ProjectError('04_prompts/shots.json: expected an object with a "shots" list')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: expected an object with a "shots" list')
     return spec
 
 
@@ -455,9 +455,9 @@ QC_PHRASE = re.compile(r"\s*QC: \w+ [\d.?]+/10, \d+ issues \(\d+ high\)")
 
 
 def note_take(root: Path, sid: str, take: str, text: str) -> None:
-    f = Path(root) / "04_prompts" / f"{sid}.md"
+    f = Path(root) / folders.PROMPTS / f"{sid}.md"
     if not f.is_file():
-        raise ProjectError(f"no prompt file for {sid}: expected 04_prompts/{sid}.md")
+        raise ProjectError(f"no prompt file for {sid}: expected {folders.PROMPTS}/{sid}.md")
     lines = f.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines):
         if re.match(rf"\|\s*{take}\s*\|", line):
@@ -723,7 +723,7 @@ def _check_all(root, items, local_only, reviewer, dry_run=False) -> list:
 def check_clip(root, sid, *, take=None, local_only=False, reviewer=None, dry_run=False) -> list:
     """Check the takes of shot `sid` (one take, or all); returns the .md report paths ([] for a dry run)."""
     root = Path(root)
-    clips = sorted((root / "05_generations").glob(f"{sid}_{take or 'T*'}_*.mp4"))
+    clips = sorted((root / folders.GENERATIONS).glob(f"{sid}_{take or 'T*'}_*.mp4"))
     if not clips:
         raise ProjectError(f"no clips to check for {sid}" + (f" {take}" if take else ""))
     return _check_all(root, [(c, sid, c.stem.split("_")[1]) for c in clips], local_only, reviewer, dry_run)
@@ -738,7 +738,7 @@ def check_all_pending(root, *, local_only=False, reviewer=None, dry_run=False) -
     """Every take that has no report yet, shots in shots.json order."""
     root = Path(root)
     found = {}
-    for p in (root / "05_generations").glob("S*_T*_*.mp4"):
+    for p in (root / folders.GENERATIONS).glob("S*_T*_*.mp4"):
         parts = p.stem.split("_")
         if (len(parts) >= 3 and re.fullmatch(SHOT_ID, parts[0])
                 and _pending(root, f"{parts[0]}_{parts[1]}", local_only)):

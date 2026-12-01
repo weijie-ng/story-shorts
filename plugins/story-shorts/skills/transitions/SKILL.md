@@ -104,7 +104,7 @@ A choice made in the camera plan changes what the layout agent blocks, so decide
 - Decides at a true mismatch: accept, re-plan the join, or pay for a retake.
 
 **Camera agent**
-- Writes the transition under the shot in the camera plan (`04_prompts/camera-plan.md`), or in `notes` in `shots.json`, never in the `camera` field (that field goes to Omni). In plain words, as `S04 -> S05: match cut on the lantern circle, both clips blocked from one shared layout` or `hard cut`. Writes `hard cut` explicitly, so the editor knows it was a choice.
+- Writes the transition under the shot in the camera plan (`05_prompts/camera-plan.md`), or in `notes` in `shots.json`, never in the `camera` field (that field goes to Omni). In plain words, as `S04 -> S05: match cut on the lantern circle, both clips blocked from one shared layout` or `hard cut`. Writes `hard cut` explicitly, so the editor knows it was a choice.
 - Plans the last second of shot A and the first second of shot B together: framing, screen direction, subject position, size, light, motion direction and speed.
 - Adds a hold at each end of a clip so the editor has handles (a clip that ends on a move gives no room to trim).
 - For a clip-pair match, plans the end frame of A and the start frame of B as a pair, and writes the matched element's screen position, size and motion into both. Omni enlarges input frames a little (2.2 to 2.8 %), so a chained start frame opens slightly closer than the end frame it came from. Plan for a near match, not a pixel match.

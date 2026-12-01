@@ -27,7 +27,7 @@ def narr(film):
 
 
 def takes(root):
-    return json.loads((root / "06_edit" / "vo" / "takes.json").read_text(encoding="utf-8"))
+    return json.loads((root / "07_edit" / "vo" / "takes.json").read_text(encoding="utf-8"))
 
 
 def set_text(root, i, text):
@@ -45,7 +45,7 @@ def test_defaults():
 def test_records_each_line(narr):
     tts = FakeTts()
     assert run_narrate(narr, tts=tts) == ["N01", "N02"]
-    vo = narr / "06_edit" / "vo"
+    vo = narr / "07_edit" / "vo"
     with wave.open(str(vo / "N01.wav")) as w:
         assert (w.getnchannels(), w.getframerate()) == (1, 48000)
     t = takes(narr)
@@ -85,7 +85,7 @@ def test_dry_run_spends_nothing(narr, capsys):
     out = capsys.readouterr().out
     assert "Estimate (not a quote)" in out and "N01" in out
     assert tts.calls == [] and spend_lines(narr) == []
-    assert not (narr / "06_edit" / "vo").exists()
+    assert not (narr / "07_edit" / "vo").exists()
 
 
 def test_audition_leaves_takes_alone(narr):
@@ -93,7 +93,7 @@ def test_audition_leaves_takes_alone(narr):
     before = takes(narr)
     tts = FakeTts()
     run_narrate(narr, audition=["N01"], voices=["Kore", "Achird"], tts=tts)
-    vo = narr / "06_edit" / "vo"
+    vo = narr / "07_edit" / "vo"
     assert (vo / "audition" / "Kore_N01.wav").exists() and (vo / "audition" / "Achird_N01.wav").exists()
     assert takes(narr) == before and len(tts.calls) == 2
 

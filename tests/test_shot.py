@@ -42,11 +42,11 @@ def build_film(root, shots=None, extra_frames=("S02_start", "S02_end", "S03_end"
                 _shot("S02", mode="F2V", frames=["S02_start", "S02_end"]),
                 _shot("S03", mode="F2V", chain=True, frames=["-", "S03_end"]),
             ]}
-    (root / "04_prompts").mkdir(parents=True, exist_ok=True)
-    (root / "04_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    (root / "05_prompts").mkdir(parents=True, exist_ok=True)
+    (root / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
     _png(root / "02_references" / "hero.png")
     for name in extra_frames:
-        _png(root / "03_frames" / f"{name}.png")
+        _png(root / "04_frames" / f"{name}.png")
     build_prompts(root)
     return root
 
@@ -66,10 +66,10 @@ def film_with_shots(film):
 
 def keep(root, sid, take="T01", res="360p", notes=""):
     """Make a kept (✓) take row and clip for a shot."""
-    f = root / "04_prompts" / f"{sid}.md"
+    f = root / "05_prompts" / f"{sid}.md"
     text = f.read_text(encoding="utf-8").rstrip("\n") + f"\n| {take} | {res} | ✓ | {notes} |\n"
     f.write_text(text, encoding="utf-8")
-    return make_clip(root / "05_generations" / f"{sid}_{take}_{res}.mp4", seconds=3.0)
+    return make_clip(root / "06_generations" / f"{sid}_{take}_{res}.mp4", seconds=3.0)
 
 
 def test_dry_run_estimate_no_calls(film_with_shots, capsys):
@@ -90,7 +90,7 @@ def test_ingredients_shot_sends_attachments_and_roles(film_with_shots):
     assert call["images"] == [film_with_shots / "02_references" / "hero.png"]
     assert "references for the characters" in call["roles"]
     assert (call["res"], call["duration"]) == ("360p", 6)
-    assert call["out"] == film_with_shots / "05_generations" / "S01_T01_360p.mp4"
+    assert call["out"] == film_with_shots / "06_generations" / "S01_T01_360p.mp4"
     assert call["out"].exists()
     assert call["prompt"].startswith("SHOT & CAMERA:")
 
@@ -111,7 +111,7 @@ def test_backend_contract_target_name_and_roles(film_with_shots):
 def test_frames_shot_sends_start_and_end(film_with_shots):
     fake = FakeVideo()
     run_shot(film_with_shots, "S02", video=fake)
-    f = film_with_shots / "03_frames"
+    f = film_with_shots / "04_frames"
     assert fake.calls[0]["images"] == [f / "S02_start.png", f / "S02_end.png"]
     assert "opening frame" in fake.calls[0]["roles"] and "closing frame" in fake.calls[0]["roles"]
 
@@ -122,10 +122,10 @@ def test_chained_shot_uses_cut_frame(film_with_shots, tmp_path):
     fake = FakeVideo()
     run_shot(film_with_shots, "S03", video=fake)
     first, end = fake.calls[0]["images"]
-    assert first == film_with_shots / "05_generations" / "_frames" / "S03_start_from_S02_T01_at1.5s.png"
+    assert first == film_with_shots / "06_generations" / "_frames" / "S03_start_from_S02_T01_at1.5s.png"
     expected = media.cut_frame(clip, 1.5, tmp_path / "expected.png")
     assert first.read_bytes() == expected.read_bytes()
-    assert end == film_with_shots / "03_frames" / "S03_end.png"
+    assert end == film_with_shots / "04_frames" / "S03_end.png"
 
 
 @pytest.mark.ffmpeg
@@ -185,7 +185,7 @@ def test_refuses_i2v_without_inputs(film_with_shots, monkeypatch):
 @pytest.mark.ffmpeg
 def test_missing_end_frame_stops_before_any_call(film_with_shots):
     keep(film_with_shots, "S02")
-    (film_with_shots / "03_frames" / "S03_end.png").unlink()
+    (film_with_shots / "04_frames" / "S03_end.png").unlink()
     fake = FakeVideo()
     with pytest.raises(ProjectError, match="S03_end.png"):
         run_shot(film_with_shots, "S03", video=fake)
@@ -193,7 +193,7 @@ def test_missing_end_frame_stops_before_any_call(film_with_shots):
 
 
 def test_missing_start_frame_stops_before_any_call(film_with_shots):
-    (film_with_shots / "03_frames" / "S02_start.png").unlink()
+    (film_with_shots / "04_frames" / "S02_start.png").unlink()
     fake = FakeVideo()
     with pytest.raises(ProjectError, match="S02_start.png"):
         run_shot(film_with_shots, "S02", video=fake)
@@ -204,8 +204,8 @@ def test_missing_start_frame_stops_before_any_call(film_with_shots):
 def test_720p_keeper_row(film_with_shots):
     fake = FakeVideo()
     assert run_shot(film_with_shots, "S01", res="720p", video=fake) == ["T01"]
-    assert "| T01 | 720p |" in (film_with_shots / "04_prompts" / "S01.md").read_text(encoding="utf-8")
-    assert (film_with_shots / "05_generations" / "S01_T01_720p.mp4").exists()
+    assert "| T01 | 720p |" in (film_with_shots / "05_prompts" / "S01.md").read_text(encoding="utf-8")
+    assert (film_with_shots / "06_generations" / "S01_T01_720p.mp4").exists()
 
 
 def test_unsupported_res_rejected(film_with_shots):
@@ -236,7 +236,7 @@ def test_count_makes_one_call_per_take_with_new_ids(film_with_shots):
 
 @pytest.mark.ffmpeg
 def test_new_take_id_skips_orphan_clip_files(film_with_shots):
-    make_clip(film_with_shots / "05_generations" / "S01_T01_360p.mp4", seconds=1.0)
+    make_clip(film_with_shots / "06_generations" / "S01_T01_360p.mp4", seconds=1.0)
     fake = FakeVideo()
     assert run_shot(film_with_shots, "S01", video=fake) == ["T02"]
 
@@ -281,7 +281,7 @@ def test_missing_key_stops_before_work(film_with_shots, monkeypatch, capsys):
     assert main(["shot", "S01"]) == 2
     assert "GEMINI_API_KEY not found" in capsys.readouterr().err
     assert takes(film_with_shots, "S01") == []
-    assert not (film_with_shots / "05_generations").exists() or not list((film_with_shots / "05_generations").glob("*.mp4"))
+    assert not (film_with_shots / "06_generations").exists() or not list((film_with_shots / "06_generations").glob("*.mp4"))
     assert spend_lines(film_with_shots) == []
 
 
@@ -291,11 +291,11 @@ def test_missing_key_stops_chained_shot_before_frame_extraction(film_with_shots,
     (film_with_shots / ".env").unlink()
     keep(film_with_shots, "S02", notes="trim 1.50s")
     monkeypatch.chdir(film_with_shots)
-    before = (film_with_shots / "04_prompts" / "S03.md").read_text(encoding="utf-8")
+    before = (film_with_shots / "05_prompts" / "S03.md").read_text(encoding="utf-8")
     assert main(["shot", "S03"]) == 2
     assert "GEMINI_API_KEY not found" in capsys.readouterr().err
-    assert not (film_with_shots / "05_generations" / "_frames").exists()
-    assert (film_with_shots / "04_prompts" / "S03.md").read_text(encoding="utf-8") == before
+    assert not (film_with_shots / "06_generations" / "_frames").exists()
+    assert (film_with_shots / "05_prompts" / "S03.md").read_text(encoding="utf-8") == before
 
 
 def test_dry_run_needs_no_key(film_with_shots, monkeypatch, capsys):
@@ -465,7 +465,7 @@ def test_corrupt_base64_gives_failure_and_spend_without_traceback(film_with_shot
     (line,) = spend_lines(film_with_shots)
     assert line["usd"] == pytest.approx(BILLED) and "int-8" in line["detail"]
     assert "int-8" in capsys.readouterr().out
-    assert not (film_with_shots / "05_generations" / "S01_T01_360p.mp4").exists()
+    assert not (film_with_shots / "06_generations" / "S01_T01_360p.mp4").exists()
 
 
 def test_non_json_reply_is_a_failure_not_a_traceback(monkeypatch, tmp_path, capsys):
@@ -512,8 +512,8 @@ def test_recover_saves_next_take_without_new_spend(film_with_shots, capsys):
     assert run_shot(film_with_shots, "S01", video=FakeVideo()) == ["T01"]
     fake = FakeVideo()
     assert recover_take(film_with_shots, "S01", "int-7", res="720p", video=fake) == "T02"
-    assert fake.calls == [{"recover": "int-7", "out": film_with_shots / "05_generations" / "S01_T02_720p.mp4"}]
-    assert (film_with_shots / "05_generations" / "S01_T02_720p.mp4").exists()
+    assert fake.calls == [{"recover": "int-7", "out": film_with_shots / "06_generations" / "S01_T02_720p.mp4"}]
+    assert (film_with_shots / "06_generations" / "S01_T02_720p.mp4").exists()
     t = takes(film_with_shots, "S01")[-1]
     assert (t.take, t.res, t.kept) == ("T02", "720p", False) and "recovered from int-7" in t.notes
     assert len(spend_lines(film_with_shots)) == 1  # only T01's: the recovered call's billed line already exists
@@ -525,7 +525,7 @@ def test_recover_failure_logs_nothing(film_with_shots):
     with pytest.raises(ProjectError, match="could not recover int-7"):
         recover_take(film_with_shots, "S01", "int-7", res="360p", video=FakeVideo(fail=True))
     assert takes(film_with_shots, "S01") == [] and spend_lines(film_with_shots) == []
-    assert not list((film_with_shots / "05_generations").glob("S01_*.mp4"))
+    assert not list((film_with_shots / "06_generations").glob("S01_*.mp4"))
 
 
 @pytest.mark.ffmpeg
@@ -543,7 +543,7 @@ def test_recover_cli_with_the_real_backend(film_with_shots, monkeypatch, capsys,
     monkeypatch.chdir(film_with_shots)
     assert main(["shot", "S01", "--recover", "int-123", "--res", "720p", "--no-check"]) == 0
     assert calls == [("GET", "https://generativelanguage.googleapis.com/v1beta/interactions/int-123")]
-    assert (film_with_shots / "05_generations" / "S01_T01_720p.mp4").read_bytes() == video
+    assert (film_with_shots / "06_generations" / "S01_T01_720p.mp4").read_bytes() == video
     (t,) = takes(film_with_shots, "S01")
     assert "recovered from int-123" in t.notes and spend_lines(film_with_shots) == []
 
@@ -599,7 +599,7 @@ def _refs_film(root, attach, **kw):
     return root
 
 
-REFS = ["characters/hero/character-sheet", "settings/glade/view", "props/key/hero", "characters/hero/pose-sheet"]
+REFS = ["characters/hero/character-sheet", "locations/glade/view", "props/key/hero", "characters/hero/pose-sheet"]
 
 
 @pytest.mark.ffmpeg
@@ -608,7 +608,7 @@ def test_frames_shot_sends_character_and_prop_refs_after_frames(film):
     fake = FakeVideo()
     assert run_shot(film, "S01", video=fake) == ["T01"]
     call = fake.calls[0]
-    f, r = film / "03_frames", film / "02_references"
+    f, r = film / "04_frames", film / "02_references"
     # frames first, then characters, then props; the set reference is left out
     assert call["images"] == [f / "S01_start.png", f / "S01_end.png", r / "characters/hero/character-sheet.png",
                               r / "characters/hero/pose-sheet.png", r / "props/key/hero.png"]
@@ -630,8 +630,8 @@ def test_frames_shot_caps_images_at_six(film, capsys):
 @pytest.mark.ffmpeg
 def test_frames_shot_single_frame_roles_name_the_first_image(film):
     _refs_film(film, ["characters/hero/character-sheet"])
-    (film / "04_prompts" / "S01.md").write_text(
-        (film / "04_prompts" / "S01.md").read_text(encoding="utf-8").replace(" · end `03_frames/S01_end.png`", ""),
+    (film / "05_prompts" / "S01.md").write_text(
+        (film / "05_prompts" / "S01.md").read_text(encoding="utf-8").replace(" · end `04_frames/S01_end.png`", ""),
         encoding="utf-8")
     fake = FakeVideo()
     run_shot(film, "S01", video=fake, check=False)
@@ -674,7 +674,7 @@ def test_dry_run_lists_the_refs_in_the_inputs_line(film, capsys):
     # named by their path under 02_references/, as the take notes name them: two characters' sheets share a file name
     assert "ref characters/hero/character-sheet, ref characters/hero/pose-sheet, ref props/key/hero" in out
     (inputs,) = [line for line in out.splitlines() if "inputs:" in line]
-    assert "settings/glade/view" not in inputs  # left out, with a note
+    assert "locations/glade/view" not in inputs  # left out, with a note
 
 
 @pytest.mark.ffmpeg
@@ -715,7 +715,7 @@ def test_chained_frames_shot_sends_refs_after_the_chain_start(film):
 def test_shot_file_keeps_the_attach_line_of_a_chained_shot(film):
     shots = [_shot("S01"), _shot("S02", chain=True, attach=["characters/hero/character-sheet"])]
     build_film(film, shots=shots, extra_frames=())
-    assert "characters/hero/character-sheet.png" in (film / "04_prompts" / "S02.md").read_text(encoding="utf-8")
+    assert "characters/hero/character-sheet.png" in (film / "05_prompts" / "S02.md").read_text(encoding="utf-8")
 
 
 # --- the Blender route: the approved clay restyled by an Omni edit ---------------------------------
@@ -728,7 +728,7 @@ def _clay_shot(sid, **kw):
 
 
 # 2 characters, 5 props and a set: the set is never sent, characters go first, and six is the cap
-CLAY_REFS = ["settings/glade/view", "props/key/hero", "characters/hero/character-sheet", "props/hat/hero",
+CLAY_REFS = ["locations/glade/view", "props/key/hero", "characters/hero/character-sheet", "props/hat/hero",
              "characters/fox/character-sheet", "props/cup/hero", "props/lamp/hero", "props/rope/hero"]
 
 
@@ -770,7 +770,7 @@ def _clip_flags(root, item="S04_T01"):
 
 def test_route_defaults_to_blender(film):
     _blender_film(film, attach=["characters/hero/character-sheet"])
-    text = (film / "04_prompts" / "S04.md").read_text(encoding="utf-8")
+    text = (film / "05_prompts" / "S04.md").read_text(encoding="utf-8")
     assert text.startswith("# S04 · 5s · Clay→Video\n\n**Clay:** `03_blender/shots/S04/clay/S04_clay.mp4`\n"
                            "**Attach:** `02_references/characters/hero/character-sheet.png`\n\n## Prompt (")
     assert parse_shot(film, "S04").route == "blender"
@@ -783,7 +783,7 @@ def test_route_defaults_to_blender(film):
 @pytest.mark.ffmpeg
 def test_frames_route_unchanged(film_with_shots):
     """A row with "route": "frames" builds and runs as before: its mode's header, one generate call, no clay."""
-    text = (film_with_shots / "04_prompts" / "S01.md").read_text(encoding="utf-8")
+    text = (film_with_shots / "05_prompts" / "S01.md").read_text(encoding="utf-8")
     assert text.startswith("# S01 · 6s · Ingredients→Video\n\n**Attach:** `02_references/hero.png`\n\n## Prompt (")
     assert "Clay" not in text
     assert parse_shot(film_with_shots, "S01").route == "frames"
@@ -791,7 +791,7 @@ def test_frames_route_unchanged(film_with_shots):
     assert run_shot(film_with_shots, "S01", video=fake) == ["T01"]
     (call,) = fake.calls
     assert "edit" not in call and call["images"] == [film_with_shots / "02_references" / "hero.png"]
-    assert not (film_with_shots / "05_generations" / "_raw").exists()
+    assert not (film_with_shots / "06_generations" / "_raw").exists()
 
 
 @pytest.mark.ffmpeg
@@ -809,8 +809,8 @@ def test_blender_shot_sends_clay_and_refs(film, capsys):
     assert call["refs"] == [r / "characters/hero/character-sheet.png", r / "characters/fox/character-sheet.png",
                             r / "props/key/hero.png", r / "props/hat/hero.png", r / "props/cup/hero.png",
                             r / "props/lamp/hero.png"]
-    assert not any("settings" in ref.parts for ref in call["refs"])
-    assert call["out"] == film / "05_generations" / "_raw" / "S04_T01_360p.mp4"
+    assert not any("locations" in ref.parts for ref in call["refs"])
+    assert call["out"] == film / "06_generations" / "_raw" / "S04_T01_360p.mp4"
     out = capsys.readouterr().out
     assert "left out: 02_references/props/rope/hero.png" in out
     assert "inputs: S04_clay.mp4, ref characters/hero/character-sheet, ref characters/fox/character-sheet," in out
@@ -849,7 +849,7 @@ def test_blender_shot_refused_on_gflow(film):
     _blender_film(film)
     fake = FakeVideo()
     msg = ('S04 is a Blender shot: restyling clay needs the api backend. Set backend = "api", '
-           'or give the shot "route": "frames" in 04_prompts/shots.json, then run `story-shorts prompts`.')
+           'or give the shot "route": "frames" in 05_prompts/shots.json, then run `story-shorts prompts`.')
     with pytest.raises(ProjectError) as e:  # said first: no clay can help on gflow
         run_shot(film, "S04", backend="gflow", video=fake)
     assert str(e.value) == msg
@@ -874,8 +874,8 @@ def test_result_trimmed_to_real_s(film, monkeypatch):
     _fake_clay(film, real_s=4.25, padded_s=5)
     _local_check(monkeypatch)
     assert run_shot(film, "S04", video=FakeVideo(seconds=10.0)) == ["T01"]
-    assert media.clip_frames(film / "05_generations" / "S04_T01_360p.mp4") == 102  # 4.25 s at 24 fps
-    assert media.clip_frames(film / "05_generations" / "_raw" / "S04_T01_360p.mp4") == 240  # the paid result, kept
+    assert media.clip_frames(film / "06_generations" / "S04_T01_360p.mp4") == 102  # 4.25 s at 24 fps
+    assert media.clip_frames(film / "06_generations" / "_raw" / "S04_T01_360p.mp4") == 240  # the paid result, kept
     # checked against the clay's 4.25 s: against the shot's 5 s it would be 0.75 s short
     assert [f for f in _clip_flags(film) if f["category"] == "length"] == []
 
@@ -984,12 +984,12 @@ def test_failed_restyle_leaves_no_row_and_no_spend(film, capsys):
     fake = FakeVideo(fail=True)
     assert run_shot(film, "S04", count=2, video=fake) == []
     assert len(fake.calls) == 1 and takes(film, "S04") == [] and spend_lines(film) == []
-    assert not (film / "05_generations" / "S04_T01_360p.mp4").exists()
+    assert not (film / "06_generations" / "S04_T01_360p.mp4").exists()
 
 
 def test_next_take_skips_a_paid_raw_restyle(film_with_shots):
     """A restyle paid for but never trimmed into a take is still never overwritten."""
-    raw = film_with_shots / "05_generations" / "_raw" / "S01_T01_360p.mp4"
+    raw = film_with_shots / "06_generations" / "_raw" / "S01_T01_360p.mp4"
     raw.parent.mkdir(parents=True)
     raw.write_bytes(b"paid")
     assert next_free_take(film_with_shots, "S01") == "T02"
@@ -1003,8 +1003,8 @@ def test_recovered_blender_take_is_trimmed_too(film):
     _fake_clay(film, real_s=4.5, padded_s=5)
     fake = FakeVideo(seconds=10.0)
     assert recover_take(film, "S04", "int-7", res="360p", video=fake, check=False) == "T01"
-    assert fake.calls == [{"recover": "int-7", "out": film / "05_generations" / "_raw" / "S04_T01_360p.mp4"}]
-    assert media.clip_frames(film / "05_generations" / "S04_T01_360p.mp4") == 108
+    assert fake.calls == [{"recover": "int-7", "out": film / "06_generations" / "_raw" / "S04_T01_360p.mp4"}]
+    assert media.clip_frames(film / "06_generations" / "S04_T01_360p.mp4") == 108
     (t,) = takes(film, "S04")
     assert "recovered from int-7" in t.notes and "trim to 4.5s" in t.notes
     assert spend_lines(film) == []
@@ -1013,11 +1013,11 @@ def test_recovered_blender_take_is_trimmed_too(film):
 # --- refusals before any estimate or call -----------------------------------------------------------
 
 def test_ingredients_shot_refuses_a_set_reference(film):
-    build_film(film, shots=[_shot("S01", attach=["hero", "settings/glade/view"])], extra_frames=())
-    _png(film / "02_references" / "settings" / "glade" / "view.png")
+    build_film(film, shots=[_shot("S01", attach=["hero", "locations/glade/view"])], extra_frames=())
+    _png(film / "02_references" / "locations" / "glade" / "view.png")
     fake = FakeVideo()
     for dry_run in (True, False):
-        with pytest.raises(ProjectError, match=r"S01.*settings/glade/view.*set reference"):
+        with pytest.raises(ProjectError, match=r"S01.*locations/glade/view.*set reference"):
             run_shot(film, "S01", video=fake, dry_run=dry_run)
     assert fake.calls == [] and spend_lines(film) == []
 
@@ -1056,11 +1056,11 @@ def test_frames_shot_says_when_a_set_reference_is_left_out(film, capsys):
     _refs_film(film, REFS)
     run_shot(film, "S01", video=FakeVideo(), dry_run=True)
     out = capsys.readouterr().out
-    assert "note: S01 never sends a set reference, so these are left out: 02_references/settings/glade/view.png" in out
+    assert "note: S01 never sends a set reference, so these are left out: 02_references/locations/glade/view.png" in out
 
 
 def test_prompt_with_a_leftover_variable_is_refused(film_with_shots):
-    f = film_with_shots / "04_prompts" / "S01.md"
+    f = film_with_shots / "05_prompts" / "S01.md"
     f.write_text(f.read_text(encoding="utf-8").replace("Hero walks.", "{MIRA} walks."), encoding="utf-8")
     fake = FakeVideo()
     for dry_run in (True, False):
@@ -1075,7 +1075,7 @@ WIDE = (320, 180)  # 16:9, from a 9:16 film
 
 
 def _raw_names(root):
-    raw = root / "05_generations" / "_raw"
+    raw = root / "06_generations" / "_raw"
     return sorted(p.name for p in raw.glob("*.mp4")) if raw.is_dir() else []
 
 
@@ -1091,9 +1091,9 @@ def test_wrong_shape_restyle_is_paid_kept_and_not_logged(film, capsys):
     assert line["usd"] == pytest.approx(0.138)
     assert "320x180" in line["detail"] and "wrong shape" in line["detail"] and "no take logged" in line["detail"]
     assert _raw_names(film) == ["S04_T01_360p.mp4"]
-    assert not (film / "05_generations" / "S04_T01_360p.mp4").exists()  # no trim
+    assert not (film / "06_generations" / "S04_T01_360p.mp4").exists()  # no trim
     out = capsys.readouterr().out
-    assert "320x180" in out and "9:16" in out and "05_generations/_raw/S04_T01_360p.mp4" in out
+    assert "320x180" in out and "9:16" in out and "06_generations/_raw/S04_T01_360p.mp4" in out
 
 
 @pytest.mark.ffmpeg
@@ -1120,7 +1120,7 @@ def test_wrong_shape_frames_take_moves_to_raw(film_with_shots, capsys):
     (line,) = spend_lines(film_with_shots)
     assert "wrong shape" in line["detail"] and line["usd"] == pytest.approx(0.138)
     assert _raw_names(film_with_shots) == ["S01_T01_360p.mp4"]
-    assert not (film_with_shots / "05_generations" / "S01_T01_360p.mp4").exists()  # check-clip --all finds nothing
+    assert not (film_with_shots / "06_generations" / "S01_T01_360p.mp4").exists()  # check-clip --all finds nothing
     assert "320x180" in capsys.readouterr().out
 
 
@@ -1134,7 +1134,7 @@ def test_wrong_shape_recovery_keeps_the_video_and_logs_no_take(film_with_shots):
         recover_take(film_with_shots, "S01", "int-7", res="720p", video=fake)
     assert len(takes(film_with_shots, "S01")) == 0 and len(spend_lines(film_with_shots)) == before
     assert _raw_names(film_with_shots) == ["S01_T01_720p.mp4"]
-    assert not (film_with_shots / "05_generations" / "S01_T01_720p.mp4").exists()
+    assert not (film_with_shots / "06_generations" / "S01_T01_720p.mp4").exists()
 
 
 @pytest.mark.ffmpeg
@@ -1201,7 +1201,7 @@ def _list_frames(root, names=("S02_start", "S02_end"), approve_names=()):
     from story_shorts.approvals import FRAMES, approve
 
     (root / FRAMES).write_text(json.dumps({"jobs": [
-        {"id": n, "out": f"03_frames/{n}.png", "prompt": "p"} for n in names]}), encoding="utf-8")
+        {"id": n, "out": f"04_frames/{n}.png", "prompt": "p"} for n in names]}), encoding="utf-8")
     for n in approve_names:
         approve(root, n)
 
@@ -1215,7 +1215,7 @@ def test_a_listed_frame_that_is_not_approved_stops_the_shot(film_with_shots, mon
         with pytest.raises(ProjectError) as e:
             run_shot(film_with_shots, "S02", video=fake, dry_run=dry_run)
         msg = str(e.value)
-        assert "S02_end" in msg and "03_frames/S02_end.png" in msg and "not approved" in msg
+        assert "S02_end" in msg and "04_frames/S02_end.png" in msg and "not approved" in msg
         assert "S02_start" not in msg.replace("S02_start.png", "")  # the approved frame is not named
         assert "story-shorts approve <id>" in msg and "--allow-unapproved" in msg
     assert fake.calls == [] and spend_lines(film_with_shots) == []
@@ -1223,7 +1223,7 @@ def test_a_listed_frame_that_is_not_approved_stops_the_shot(film_with_shots, mon
 
 def test_a_frame_changed_after_its_approval_stops_the_shot(film_with_shots):
     _list_frames(film_with_shots, approve_names=["S02_start", "S02_end"])
-    _png(film_with_shots / "03_frames" / "S02_end.png", color=(1, 2, 3))
+    _png(film_with_shots / "04_frames" / "S02_end.png", color=(1, 2, 3))
     fake = FakeVideo()
     with pytest.raises(ProjectError, match=r"S02_end.*changed after it was approved"):
         run_shot(film_with_shots, "S02", video=fake)
@@ -1332,7 +1332,7 @@ def test_a_changed_rule_stops_a_shot_from_a_frame_built_under_it(film_with_shots
 
     write_character(film_with_shots, "hero")
     (film_with_shots / FRAMES).write_text(json.dumps({"jobs": [
-        {"id": n, "out": f"03_frames/{n}.png", "prompt": "hero stands"} for n in ("S02_start", "S02_end")]}),
+        {"id": n, "out": f"04_frames/{n}.png", "prompt": "hero stands"} for n in ("S02_start", "S02_end")]}),
         encoding="utf-8")
     approve(film_with_shots, "S02_start")
     approve(film_with_shots, "S02_end")

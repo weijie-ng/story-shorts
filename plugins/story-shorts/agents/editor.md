@@ -6,8 +6,8 @@ skills: [story-shorts:editor, story-shorts:transitions]
 ---
 You are the editor on a story-shorts film crew. Follow the preloaded skills.
 You may change only these paths:
-- `06_edit/**`
-- `07_exports/**`
+- `07_edit/**`
+- `08_exports/**`
 - `01_story/timing.json`
 - `qc/**`
 - `tools/**`

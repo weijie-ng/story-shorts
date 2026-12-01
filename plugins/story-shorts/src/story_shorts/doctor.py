@@ -41,6 +41,14 @@ def _stage_table_check(root: Path) -> Check:
     return Check(f"stage table matches story-shorts {__version__}", ok, OLD_TABLE)
 
 
+def _layout_check(root: Path) -> Check:
+    from story_shorts import migrate
+
+    pairs = migrate.old_layout(root)
+    return Check(f"folder names match story-shorts {__version__}", not pairs,
+                 migrate.old_layout_message(pairs) if pairs else "")
+
+
 def _blender_check(root: Path | None) -> Check:
     from story_shorts import blender
 
@@ -72,6 +80,7 @@ def run_checks(root: Path | None) -> list[Check]:
             key = Check("GEMINI_API_KEY", False, "add GEMINI_API_KEY=... to the project's .env file")
         checks.append(key)
         checks.append(_stage_table_check(root))
+        checks.append(_layout_check(root))
     return checks
 
 
@@ -206,7 +215,7 @@ def run(args) -> int:
     if dry and not live:
         raise ProjectError("--dry-run belongs to the paid probes; use `story-shorts doctor --live --dry-run`")
     try:
-        root = find_root()
+        root = find_root(layout=False)
     except ProjectError:
         root = None
     checks = run_checks(root)

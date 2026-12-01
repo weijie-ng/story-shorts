@@ -21,7 +21,7 @@ def kept(film):
 
 
 def _add_edits(root, edits):
-    f = root / "04_prompts" / "shots.json"
+    f = root / "05_prompts" / "shots.json"
     spec = json.loads(f.read_text(encoding="utf-8"))
     spec["shots"][0]["edits"] = edits
     f.write_text(json.dumps(spec), encoding="utf-8")
@@ -31,7 +31,7 @@ def test_logs_new_take_as_edit(kept):
     v = FakeVideo()
     tid = run_edit(kept, "S01", "T04", instruction="Make the sky pink.", video=v)
     assert tid == "T05"
-    assert (kept / "05_generations" / "S01_T05_360p.mp4").exists()
+    assert (kept / "06_generations" / "S01_T05_360p.mp4").exists()
     t = takes(kept, "S01")[-1]
     assert t.take == "T05" and t.res == "360p" and not t.kept
     assert t.notes.startswith("edit of T04, trim 1.5s: Make the sky pink. Keep everything else the same.")
@@ -101,7 +101,7 @@ def test_dry_run_no_call(kept, monkeypatch, capsys):
 def test_missing_take_or_clip(kept):
     with pytest.raises(ProjectError, match="T09"):
         run_edit(kept, "S01", "T09", instruction="x", video=FakeVideo())
-    (kept / "05_generations" / "S01_T04_360p.mp4").unlink()
+    (kept / "06_generations" / "S01_T04_360p.mp4").unlink()
     with pytest.raises(ProjectError, match="S01_T04_360p.mp4"):
         run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo())
 
@@ -109,7 +109,7 @@ def test_missing_take_or_clip(kept):
 def test_unkept_source_and_720p(film):
     build_film(film)
     keep(film, "S01", "T01", res="720p")
-    f = film / "04_prompts" / "S01.md"
+    f = film / "05_prompts" / "S01.md"
     f.write_text(f.read_text(encoding="utf-8").replace("✓", ""), encoding="utf-8")
     run_edit(film, "S01", "T01", instruction="x", video=FakeVideo())
     assert takes(film, "S01")[-1].res == "720p"
@@ -184,7 +184,7 @@ def test_non_dict_edits_rejected(kept, bad):
 
 @pytest.mark.parametrize("text", ["{not json", "[]", '{"shots": ["S01"]}'])
 def test_named_edit_with_broken_shots_json(kept, text):
-    (kept / "04_prompts" / "shots.json").write_text(text, encoding="utf-8")
+    (kept / "05_prompts" / "shots.json").write_text(text, encoding="utf-8")
     with pytest.raises(ProjectError, match="shots.json"):
         run_edit(kept, "S01", "T04", named="fix", video=FakeVideo())
 
@@ -247,9 +247,9 @@ def test_ref_name_resolves_under_references(kept):
 
 
 def test_ref_refusals(kept):
-    _png(kept / "02_references" / "settings" / "glade" / "view.png")
+    _png(kept / "02_references" / "locations" / "glade" / "view.png")
     _png(kept / "02_references" / "a.png")
-    for refs, msg in ((["nope"], "no reference image"), (["settings/glade/view"], "drift"),
+    for refs, msg in ((["nope"], "no reference image"), (["locations/glade/view"], "drift"),
                       (["a"] * 7, "at most 6")):
         v = FakeVideo()
         with pytest.raises(ProjectError, match=msg):
@@ -281,7 +281,7 @@ def test_edit_of_blender_take_keeps_planned_length(film):
     _blender_film(film)
     _fake_clay(film, real_s=4.5, padded_s=5)
     keep(film, "S04", "T01", notes="clay restyle, trim to 4.5s")
-    make_clip(film / "05_generations" / "S04_T01_360p.mp4", seconds=5.0)
+    make_clip(film / "06_generations" / "S04_T01_360p.mp4", seconds=5.0)
     tid = run_edit(film, "S04", "T01", instruction="Fix the ear.", video=FakeVideo(seconds=5.0))
     row = takes(film, "S04")[-1]
     assert row.take == tid and "trim to 4.5s" in row.notes
@@ -305,6 +305,6 @@ def test_wrong_shape_edit_is_paid_kept_in_raw_and_not_logged(kept, capsys):
     assert len(takes(kept, "S01")) == 1  # only the kept T04
     line = spend_lines(kept)[-1]
     assert line["command"] == "edit" and line["usd"] == pytest.approx(0.138) and "wrong shape" in line["detail"]
-    assert (kept / "05_generations" / "_raw" / "S01_T05_360p.mp4").exists()
-    assert not (kept / "05_generations" / "S01_T05_360p.mp4").exists()
-    assert "05_generations/_raw/S01_T05_360p.mp4" in capsys.readouterr().out
+    assert (kept / "06_generations" / "_raw" / "S01_T05_360p.mp4").exists()
+    assert not (kept / "06_generations" / "S01_T05_360p.mp4").exists()
+    assert "06_generations/_raw/S01_T05_360p.mp4" in capsys.readouterr().out

@@ -1,6 +1,6 @@
 # Location: <NAME>
 
-Copy this `_template` folder to `settings/<name>/`. See `STANDARDS.md` in the art-designer skill's `references/` folder.
+Copy this `_template` folder to `locations/<name>/`. See `STANDARDS.md` in the art-designer skill's `references/` folder.
 `refs.json` and `shots.json` read the quoted (`>`) text under these headings through variables, so keep the `>` and fill in every `<placeholder>`.
 
 ## Required: vector floor plan

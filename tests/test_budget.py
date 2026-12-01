@@ -209,8 +209,8 @@ def test_unchanged_edit_releases(project):
     from test_jobs import make_png, write_jobs
 
     set_cap(project, 5)
-    make_png(project, "03_frames/a.png", size=(90, 160))
-    jobs = write_jobs(project, [{"id": "e", "out": "03_frames/b.png", "refs": ["03_frames/a.png"],
+    make_png(project, "04_frames/a.png", size=(90, 160))
+    jobs = write_jobs(project, [{"id": "e", "out": "04_frames/b.png", "refs": ["04_frames/a.png"],
                                  "prompt": "Edit of the frame: change only the hat"}])
     run_jobs(project, jobs, backend=FakeImages(echo_first=True))
     assert reservations(project) == []

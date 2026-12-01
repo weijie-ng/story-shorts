@@ -1,6 +1,6 @@
 {
   "variables_from": "02_references/refs.json",
-  "out_dir": "04_prompts",
+  "out_dir": "05_prompts",
   "variables": {
     "STYLE": "@02_references/style/style.md#Locked style",
     "MOTION": "@02_references/style/style.md#Motion feel",

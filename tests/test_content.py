@@ -7,7 +7,7 @@ from story_shorts.init import init_project
 from story_shorts.jobs import load_spec
 
 SKILLS = PLUGIN / "skills"
-JSON_FILES = ["02_references/refs.json", "03_frames/frames.json", "04_prompts/shots.json"]
+JSON_FILES = ["02_references/refs.json", "04_frames/frames.json", "05_prompts/shots.json"]
 STYLE_MD = ("## Locked style\n> A flat paper-cut look.\n\n## Motion feel\n> Gentle.\n\n"
             "## Restyle sentence\n> Turn this grey clay into a paper-cut film.\n")
 
@@ -24,7 +24,7 @@ def test_template_json_files_load(tmp_path):
         assert spec["jobs"] == []
         assert spec["style_suffix"] == "A flat paper-cut look."
     assert not (root / "01_story/panels.json").exists()
-    shots = load_spec(root, "04_prompts/shots.json")
+    shots = load_spec(root, "05_prompts/shots.json")
     assert shots["shots"] == []
     assert shots["variables"]["RESTYLE"] == "Turn this grey clay into a paper-cut film."
     for name in ("brief", "script", "shot-list"):
@@ -32,8 +32,8 @@ def test_template_json_files_load(tmp_path):
     assert "## States" in (root / "02_references/props/_template/prop.md").read_text(encoding="utf-8")
     # the art designer's sections that shots.json and refs.json read (RESTYLE, <LOC>_CLAY)
     assert "## Restyle sentence" in (root / "02_references/style/_template/style.md").read_text(encoding="utf-8")
-    assert "## Clay materials" in (root / "02_references/settings/_template/location.md").read_text(encoding="utf-8")
-    for kind in ("characters", "props", "settings", "style", "voice"):
+    assert "## Clay materials" in (root / "02_references/locations/_template/location.md").read_text(encoding="utf-8")
+    for kind in ("characters", "props", "locations", "style", "voice"):
         assert (root / "02_references" / kind / "_template").is_dir()
 
 
@@ -52,17 +52,17 @@ def test_with_example(tmp_path):
     assert not (root / "01_story/example_beatboard.png").exists() and not (root / "01_story/panels.json").exists()
     refs = json.loads((root / "02_references/refs.json").read_text(encoding="utf-8"))
     assert any(j["id"] == "char_mira_hero" for j in refs["jobs"])
-    frames = json.loads((root / "03_frames/frames.json").read_text(encoding="utf-8"))
+    frames = json.loads((root / "04_frames/frames.json").read_text(encoding="utf-8"))
     assert [j["id"] for j in frames["jobs"]] == ["frame_S01_start", "frame_S01_end"]
-    load_spec(root, "03_frames/frames.json")
+    load_spec(root, "04_frames/frames.json")
 
 
 def test_example_ships_no_shot_list():
-    """The example ships S01's start and end frames but no 04_prompts/shots.json: a row there would default to the
+    """The example ships S01's start and end frames but no 05_prompts/shots.json: a row there would default to the
     Blender route, which needs clay the example does not ship. Adding one means giving each row "route": "frames"."""
     example = PLUGIN / "src" / "story_shorts" / "templates" / "example"
-    assert (example / "03_frames" / "frames.json").is_file()
-    assert not (example / "04_prompts" / "shots.json").exists()
+    assert (example / "04_frames" / "frames.json").is_file()
+    assert not (example / "05_prompts" / "shots.json").exists()
 
 
 def test_omni_guide_720p():
@@ -173,8 +173,8 @@ def test_film_claude_md_says_what_looks_unused_and_which_files_are_generated(tmp
     root = tmp_path / "film"
     init_project(root, title="Blank")
     text = (root / "CLAUDE.md").read_text(encoding="utf-8")
-    for must in ("prompt-template.md", "brief.md", ".story-shorts/", "07_exports/", "qc/cuts/", "_template", "_old/",
-                 "_raw/", "handoff.md", "tools/", "settings/", "sets/", "Locations", "--force", "shots.json",
+    for must in ("prompt-template.md", "brief.md", ".story-shorts/", "08_exports/", "qc/cuts/", "_template", "_old/",
+                 "_raw/", "handoff.md", "tools/", "locations/", "--force", "shots.json",
                  "Never edit them by hand"):
         assert must in text, must
     assert "{{" not in text and "Blank: folder map" in text
@@ -223,11 +223,11 @@ def test_every_crew_skill_and_agent_sends_tests_to_qc_and_scripts_to_tools(name)
 
 def test_the_qc_folder_names_are_fixed_words():
     text = "\n".join(_read(f"skills/{n}/SKILL.md") for n in ("layout", "art-designer", "camera", "editor"))
-    for kind in ("standins", "clay", "sets", "references", "frames", "clips", "cuts"):
+    for kind in ("standins", "clay", "locations", "references", "frames", "clips", "cuts"):
         assert f"`qc/{kind}/`" in text, kind
     assert "round number" in text
-    assert "06_edit/still_" not in _read("skills/editor/references/ffmpeg.md")
-    assert "05_generations/_frames" not in _read("skills/camera/SKILL.md")
+    assert "07_edit/still_" not in _read("skills/editor/references/ffmpeg.md")
+    assert "06_generations/_frames" not in _read("skills/camera/SKILL.md")
 
 
 def test_redo_an_image_with_force_in_camera_and_art_designer_skills():

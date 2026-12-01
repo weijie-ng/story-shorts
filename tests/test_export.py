@@ -30,7 +30,7 @@ def _frame(path, t=1.0):
 
 
 def _cut(root, size, n=1, narration=False):
-    out = root / "06_edit" / f"roughcut_v{n}.mp4"
+    out = root / "07_edit" / f"roughcut_v{n}.mp4"
     make_clip(out, seconds=3.0, size=size)
     if narration:
         (root / "01_story").mkdir(exist_ok=True)
@@ -46,7 +46,7 @@ def test_export_letterbox_bars(film):
     _film(film, "16:9", letterbox=True)
     _cut(film, (1280, 720), narration=True)
     out = run_export(film)
-    assert out == film / "07_exports" / "test-film_v1.mp4"
+    assert out == film / "08_exports" / "test-film_v1.mp4"
     assert clip_size(out) == (1280, 720)
     f = _frame(out).astype(int)
     assert f[:92].max() <= 20 and f[-92:].max() <= 20
@@ -60,7 +60,7 @@ def test_export_no_letterbox_in_9_16(film):
     f = _frame(out).astype(int)
     assert clip_size(out) == (360, 640)
     assert f[:20].max() > 100 and f[-20:].max() > 100
-    assert clip_frames(out) == clip_frames(film / "06_edit" / "roughcut_v1.mp4")
+    assert clip_frames(out) == clip_frames(film / "07_edit" / "roughcut_v1.mp4")
 
 
 def test_export_versions_increment(film):
@@ -76,7 +76,7 @@ def test_export_music_and_captions_cli(film, monkeypatch, capsys):
                     str(music)], check=True)
     monkeypatch.chdir(film)
     assert main(["export", "--music", str(music)]) == 0
-    out = film / "07_exports" / "test-film_v1.mp4"
+    out = film / "08_exports" / "test-film_v1.mp4"
     assert out.is_file()
     assert "test-film_v1.mp4" in capsys.readouterr().out
     # looped to the cut's length: audio present for the whole film
@@ -85,7 +85,7 @@ def test_export_music_and_captions_cli(film, monkeypatch, capsys):
     assert d > 2.8
     from test_cut import _tone_db
 
-    cut = film / "06_edit" / "roughcut_v1.mp4"
+    cut = film / "07_edit" / "roughcut_v1.mp4"
     # the 220 Hz bed is in the export's sound (before the line at 0.5 s and its ramp), and not in the cut's
     assert _tone_db(out, 220, 0.05, 0.3) > _tone_db(cut, 220, 0.05, 0.3) + 20
     assert _tone_db(out, 220, 2.8, 2.95) > _tone_db(cut, 220, 2.8, 2.95) + 20  # still there at the end: looped
@@ -110,11 +110,11 @@ def test_failed_export_leaves_no_partial_file(film, monkeypatch):
     """ffmpeg writes to a temporary name; a failure part way leaves nothing at the export's name."""
     from story_shorts import export
 
-    cut = make_clip(film / "06_edit" / "roughcut_v1.mp4")
+    cut = make_clip(film / "07_edit" / "roughcut_v1.mp4")
     real = subprocess.run
 
     def broken(cmd, **kw):
-        if "07_exports" not in str(cmd[-1]):  # the probes of the cut run as usual
+        if "08_exports" not in str(cmd[-1]):  # the probes of the cut run as usual
             return real(cmd, **kw)
         Path(cmd[-1]).write_bytes(b"half a film")
         return subprocess.CompletedProcess(cmd, 1, b"", b"disk full")
@@ -122,4 +122,4 @@ def test_failed_export_leaves_no_partial_file(film, monkeypatch):
     monkeypatch.setattr(export.subprocess, "run", broken)
     with pytest.raises(ProjectError, match="disk full"):
         export.run_export(film, cut=cut)
-    assert list((film / "07_exports").glob("*")) == []
+    assert list((film / "08_exports").glob("*")) == []

@@ -18,8 +18,8 @@ REPLY = {"verdict": "fix", "score": 6, "summary": "one slip",
 
 
 def _take(root, sid="S01", take="T01", **kw):
-    clip = make_clip(root / "05_generations" / f"{sid}_{take}_360p.mp4", **kw)
-    f = root / "04_prompts" / f"{sid}.md"
+    clip = make_clip(root / "06_generations" / f"{sid}_{take}_360p.mp4", **kw)
+    f = root / "05_prompts" / f"{sid}.md"
     f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + f"\n| {take} | 360p |  | api |\n", encoding="utf-8")
     return clip
 
@@ -47,7 +47,7 @@ def test_gemini_review_report(film_with_shots):
     assert paths == [film_with_shots / "qc" / "clips" / "S01_T01.md"]
     assert "HIGH" in paths[0].read_text(encoding="utf-8")
     assert (film_with_shots / "qc" / "clips" / "S01_T01.json").exists()
-    row = [ln for ln in (film_with_shots / "04_prompts" / "S01.md").read_text(encoding="utf-8").splitlines()
+    row = [ln for ln in (film_with_shots / "05_prompts" / "S01.md").read_text(encoding="utf-8").splitlines()
            if ln.startswith("| T01")][0]
     assert "QC: fix 6/10, 2 issues (1 high)" in row
     assert [s["usd"] for s in spend_lines(film_with_shots)] == [0.01]
@@ -108,7 +108,7 @@ def test_cli_bad_args(film_with_shots, monkeypatch):
 
 
 def _row(root, take, sid="S01"):
-    return [ln for ln in (root / "04_prompts" / f"{sid}.md").read_text(encoding="utf-8").splitlines()
+    return [ln for ln in (root / "05_prompts" / f"{sid}.md").read_text(encoding="utf-8").splitlines()
             if ln.startswith(f"| {take} ")][0]
 
 
@@ -117,7 +117,7 @@ def test_recheck_keeps_user_trim_and_one_qc_phrase(film_with_shots):
 
     _take(film_with_shots, seconds=6.0)
     check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
-    f = film_with_shots / "04_prompts" / "S01.md"
+    f = film_with_shots / "05_prompts" / "S01.md"
     f.write_text(f.read_text(encoding="utf-8").replace("QC: fix 6/10, 2 issues (1 high)",
                                                        "QC: fix 6/10, 2 issues (1 high) trim 2.0s head 1s"),
                  encoding="utf-8")
@@ -172,8 +172,8 @@ def test_note_take_missing_file(tmp_path):
 
 
 def test_prompt_states_the_takes_own_resolution(film_with_shots):
-    make_clip(film_with_shots / "05_generations" / "S01_T01_720p.mp4", seconds=2.0, size=(720, 1280))
-    f = film_with_shots / "04_prompts" / "S01.md"
+    make_clip(film_with_shots / "06_generations" / "S01_T01_720p.mp4", seconds=2.0, size=(720, 1280))
+    f = film_with_shots / "05_prompts" / "S01.md"
     f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 720p |  | api |\n", encoding="utf-8")
     rev = FakeReviewer(REPLY)
     check_clip(film_with_shots, "S01", reviewer=rev)
@@ -237,7 +237,7 @@ def test_all_retries_unbilled_failed_review_but_not_billed(film_with_shots):
 
 
 def _edit_spec(root, sid, **fields):
-    f = root / "04_prompts" / "shots.json"
+    f = root / "05_prompts" / "shots.json"
     spec = json.loads(f.read_text(encoding="utf-8"))
     next(s for s in spec["shots"] if s["id"] == sid).update(fields)
     f.write_text(json.dumps(spec), encoding="utf-8")
@@ -314,10 +314,10 @@ def test_blender_take_is_compared_with_its_clay(film):
     _blender_film(root, attach=[])
     p = _fake_clay(root, real_s=4.0, padded_s=4, clip=False)
     _encode(p.mp4, _scene(1))
-    f = root / "04_prompts" / "S04.md"
+    f = root / "05_prompts" / "S04.md"
     for take, scene in (("T01", 1), ("T02", 7)):
         f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + f"\n| {take} | 360p |  | api |\n", encoding="utf-8")
-        _encode(root / "05_generations" / f"S04_{take}_360p.mp4", _scene(scene))
+        _encode(root / "06_generations" / f"S04_{take}_360p.mp4", _scene(scene))
     check_clip(root, "S04", local_only=True)
     assert [x for x in _flags(root, "S04_T01") if x["category"] in ("layout", "timing")] == []
     layout = [x for x in _flags(root, "S04_T02") if x["category"] == "layout"]
@@ -367,9 +367,9 @@ def test_kept_take_beats_a_newer_unkept_one(film_with_shots):
 def test_newest_take_is_cut_at_its_own_trim(film_with_shots, monkeypatch):
     from story_shorts import check_clip as cc
 
-    f = film_with_shots / "04_prompts" / "S01.md"
+    f = film_with_shots / "05_prompts" / "S01.md"
     f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 360p |  | trim 1.5s |\n", encoding="utf-8")
-    make_clip(film_with_shots / "05_generations" / "S01_T01_360p.mp4", seconds=3.0)
+    make_clip(film_with_shots / "06_generations" / "S01_T01_360p.mp4", seconds=3.0)
     _take(film_with_shots, "S02", seconds=2.0)
     cut_at = []
     real = cc.media.cut_frame
@@ -379,7 +379,7 @@ def test_newest_take_is_cut_at_its_own_trim(film_with_shots, monkeypatch):
 
 
 def test_previous_shot_falls_back_to_its_designed_end_frame(film_with_shots):
-    """S03 is chained from S02, which has a designed end frame (03_frames/S02_end.png) but no take."""
+    """S03 is chained from S02, which has a designed end frame (04_frames/S02_end.png) but no take."""
     _take(film_with_shots, "S03", seconds=2.0)
     rev = FakeReviewer(REPLY)
     check_clip(film_with_shots, "S03", reviewer=rev)
@@ -507,7 +507,7 @@ def test_the_style_lock_does_not_drag_in_the_cast(film_with_shots):
     _character(film_with_shots, "aa_cat")
     _character(film_with_shots, "zz_dog")
     _edit_spec(film_with_shots, "S01", action="The zz_dog sits.")
-    f = film_with_shots / "04_prompts" / "S01.md"  # the expanded prompt names both, as a pasted lock would
+    f = film_with_shots / "05_prompts" / "S01.md"  # the expanded prompt names both, as a pasted lock would
     f.write_text(f.read_text(encoding="utf-8").replace("STYLE: STY", "STYLE: aa_cat and zz_dog"), encoding="utf-8")
     _take(film_with_shots, seconds=2.0)
     rev = FakeReviewer(REPLY)
@@ -706,9 +706,9 @@ def test_a_blender_take_holding_where_the_clay_holds_gets_no_frozen_flag(film, m
     _blender_film(root, attach=[])
     p = _fake_clay(root, real_s=4.0, padded_s=4, clip=False)
     make_clip(p.mp4, seconds=3.0, freeze_tail=1.0, audio=False)
-    f = root / "04_prompts" / "S04.md"
+    f = root / "05_prompts" / "S04.md"
     f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
-    make_clip(root / "05_generations" / "S04_T01_360p.mp4", seconds=3.0, freeze_tail=1.0)
+    make_clip(root / "06_generations" / "S04_T01_360p.mp4", seconds=3.0, freeze_tail=1.0)
     monkeypatch.setattr(cc, "clay_drift", lambda *a, **k: {"edge_corr": [1.0], "mean_edge_corr": 1.0, "offset_s": 0.0})
     cc.check_clip(root, "S04", local_only=True)
     assert [x for x in _flags(root, "S04_T01") if x["category"] == "frozen"] == []

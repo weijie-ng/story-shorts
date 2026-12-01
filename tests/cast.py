@@ -43,11 +43,11 @@ def edit_rule(root, name, old, new) -> Path:
 
 
 def write_cast(root, rows: dict) -> None:
-    """`rows` = {shot id: [character folder names]}: the folders, and 04_prompts/shots.json listing them."""
+    """`rows` = {shot id: [character folder names]}: the folders, and 05_prompts/shots.json listing them."""
     for names in rows.values():
         for name in names:
             if not (Path(root) / "02_references" / "characters" / name).is_dir():
                 write_character(root, name)
-    (Path(root) / "04_prompts").mkdir(parents=True, exist_ok=True)
-    (Path(root) / "04_prompts" / "shots.json").write_text(
+    (Path(root) / "05_prompts").mkdir(parents=True, exist_ok=True)
+    (Path(root) / "05_prompts" / "shots.json").write_text(
         json.dumps({"shots": [{"id": sid, "characters": names} for sid, names in rows.items()]}), encoding="utf-8")

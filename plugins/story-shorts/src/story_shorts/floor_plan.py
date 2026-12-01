@@ -5,7 +5,7 @@ build() returns two drawings of the same plan:
   image the same plan as a raster with no text at all, for use as an AI image
         reference (text in a reference image can leak into generated images)
 
-Spec (see 02_references/settings/_template/floor-plan.json):
+Spec (see 02_references/locations/_template/floor-plan.json):
   room      {"width", "depth", "wall"}  interior size; x runs right, y runs down,
             origin = inside top-left corner; the top wall is the far wall
   openings  [{"wall": top|bottom|left|right, "at", "width", "kind": window|door, "label", "key"}]

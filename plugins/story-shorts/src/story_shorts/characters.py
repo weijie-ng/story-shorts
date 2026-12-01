@@ -6,9 +6,10 @@ import json
 import re
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.variables import read_md_section
 
-CHARACTERS = "02_references/characters"
+CHARACTERS = folders.CHARACTERS
 IMAGES = (".png", ".jpg", ".jpeg", ".webp")
 POSE_SHEET = "pose-sheet.png"  # the poses the character uses in motion; the design's truth for movement
 FALLBACK_SHEET = "character-sheet.png"
@@ -90,7 +91,7 @@ def model_sheets(root: Path, text: str, limit: int = 3) -> list:
 def _variable_definitions(root: Path, spec: dict) -> dict:
     """The raw (unresolved) variables of shots.json: the `variables_from` file's, then the file's own."""
     out = {}
-    ref = spec.get("variables_from", "02_references/refs.json")
+    ref = spec.get("variables_from", f"{folders.REFERENCES}/refs.json")
     try:
         base = json.loads((Path(root) / ref).read_text(encoding="utf-8"))
         out.update(base.get("variables", {}))
@@ -149,7 +150,7 @@ def shot_characters(root: Path, spec: dict, sid: str, prompt: str = "") -> list:
             if d.is_dir() and images_in(d):
                 out.append(d)
             else:
-                print(f"  note: {sid} lists character {name!r}, but 02_references/characters/{name}/ has no images: skipped")
+                print(f"  note: {sid} lists character {name!r}, but {folders.CHARACTERS}/{name}/ has no images: skipped")
         return out
     if listed is not None:
         print(f'  note: {sid}: "characters" must be a list of character folder names: ignored')

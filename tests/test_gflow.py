@@ -81,7 +81,7 @@ def test_waf_refusal_stops(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(ProjectError, match=r"Flow refused the call \(WAF\). Wait several hours"):
-        backend.generate("a prompt", [img], gf.ROLES_R2V, "360p", 6, tmp_path / "05_generations" / "S01_T01_360p.mp4")
+        backend.generate("a prompt", [img], gf.ROLES_R2V, "360p", 6, tmp_path / "06_generations" / "S01_T01_360p.mp4")
 
 
 def test_success_copies_clip_and_costs_zero(tmp_path, monkeypatch):
@@ -98,7 +98,7 @@ def test_success_copies_clip_and_costs_zero(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, stdout="saved /output/test-film/S01/clip.mp4\n", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    target = tmp_path / "05_generations" / "S01_T01_360p.mp4"
+    target = tmp_path / "06_generations" / "S01_T01_360p.mp4"
     assert backend.generate("a prompt", [img], gf.ROLES_R2V, "360p", 6, target) == 0.0
     assert target.read_bytes() == b"video"
     assert len(calls) == 1
@@ -121,8 +121,8 @@ def test_failure_returns_none_and_edit_refused(tmp_path, monkeypatch):
 def _frames_backend(tmp_path, monkeypatch):
     """A backend with a recorded project id and two frames, for the reuse tests."""
     a, b = png(tmp_path / "f" / "a.png"), png(tmp_path / "f" / "b.png")
-    (tmp_path / "05_generations").mkdir(exist_ok=True)
-    (tmp_path / "05_generations" / "flow-project.txt").write_text("proj-1", encoding="utf-8")
+    (tmp_path / "06_generations").mkdir(exist_ok=True)
+    (tmp_path / "06_generations" / "flow-project.txt").write_text("proj-1", encoding="utf-8")
     monkeypatch.setattr(gf.time, "sleep", lambda s: None)
     return GflowBackend(make_cfg(tmp_path / "o"), tmp_path), [a]
 

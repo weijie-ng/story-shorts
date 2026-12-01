@@ -25,7 +25,7 @@ Templates for the build and check scripts. Copy one into `03_blender/` beside th
 
 ## Set blockout: `build_set.py`
 
-Run: `story-shorts blender run 03_blender/sets/build_set.py -- attic`
+Run: `story-shorts blender run 03_blender/locations/build_set.py -- attic`
 
 ```python
 import json
@@ -39,8 +39,8 @@ from mathutils import Matrix
 
 LOC = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-PLAN = os.path.join(ROOT, "02_references", "settings", LOC, "floor-plan.json")
-OUT = os.path.join(ROOT, "03_blender", "sets", f"{LOC}.blend")
+PLAN = os.path.join(ROOT, "02_references", "locations", LOC, "floor-plan.json")
+OUT = os.path.join(ROOT, "03_blender", "locations", f"{LOC}.blend")
 WALL_H = 2.4                     # metres; heights come from location.md, the plan has none
 HEIGHTS = {"table": 0.75}        # item key -> height in metres
 OPENING = {"window": (0.9, 2.0), "door": (-0.1, 2.0)}  # bottom and top of the hole, metres
@@ -106,7 +106,7 @@ print(f"set {LOC}: {len(coll.objects)} objects in {OUT}")
 ## Set gate: `review_set.py`
 
 Renders every camera in the set at the film's shape (studio-lit Workbench, the clay's look) and runs the delivery gate.
-Run: `story-shorts blender run 03_blender/sets/review_set.py 03_blender/sets/attic.blend -- attic`
+Run: `story-shorts blender run 03_blender/locations/review_set.py 03_blender/locations/attic.blend -- attic`
 
 ```python
 import os
@@ -119,7 +119,7 @@ from story_shorts.project import load_config
 
 LOC = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-OUT = os.path.join(ROOT, "03_blender", "sets", "review")
+OUT = os.path.join(ROOT, "03_blender", "locations", "review")
 os.makedirs(OUT, exist_ok=True)
 
 sc = bpy.context.scene
@@ -135,7 +135,7 @@ gate = bx_audit.deliverable(parts, profile="render", ground=0.0)
 print("gate:", "pass" if gate["pass"] else "FAIL", gate["errors"][:10], gate["warnings"][:5])
 ```
 
-Open each render beside the matching view in `02_references/settings/<location>/`. The gate's "no material" warnings don't matter: the clay colours objects itself.
+Open each render beside the matching view in `02_references/locations/<location>/`. The gate's "no material" warnings don't matter: the clay colours objects itself.
 
 ## Stand-in: `build_standin.py`
 
@@ -299,7 +299,7 @@ CAST = ["hero", "chaser"]  # stand-in names
 HERO_AT, CHASER_AT = (3.0, -3.9, 0.0), (3.3, -2.4, 0.0)  # from the camera plan; the chaser 1.5 m behind, +X side
 RADIUS = 0.9  # camera distance from the hero; the chaser must stay outside this arc
 
-shot = next(s for s in json.load(open(os.path.join(ROOT, "04_prompts", "shots.json"), encoding="utf-8"))["shots"]
+shot = next(s for s in json.load(open(os.path.join(ROOT, "05_prompts", "shots.json"), encoding="utf-8"))["shots"]
             if s["id"] == SHOT)
 timing = json.load(open(os.path.join(ROOT, "01_story", "timing.json"), encoding="utf-8"))
 lines = timing["shots"].get(SHOT, {}).get("lines", [])
@@ -311,7 +311,7 @@ sc = bpy.context.scene
 sc.render.fps, sc.render.fps_base = FPS, 1.0
 sc.frame_start, sc.frame_end = 1, dur * FPS  # whole seconds: the clay needs no padding
 
-ss.append_collection(os.path.join(B, "sets", f"{shot['scene']}.blend"), f"SET_{shot['scene']}")
+ss.append_collection(os.path.join(B, "locations", f"{shot['scene']}.blend"), f"SET_{shot['scene']}")
 for name in CAST:
     ss.append_collection(os.path.join(B, "standins", f"{name}.blend"), name)
 for o in list(sc.objects):  # the set's plan cameras are references, not this shot's camera

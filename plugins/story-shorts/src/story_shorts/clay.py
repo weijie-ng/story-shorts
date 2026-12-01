@@ -17,12 +17,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from story_shorts import blender, clay_values
+from story_shorts import blender, clay_values, folders
 from story_shorts.approvals import _input_hash, _read_json, _sha256, _write_json, character_keys, record_inputs, review_reasons
 from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
-SHOTS = "03_blender/shots"
+SHOTS = folders.BLENDER_SHOTS
 CLAY_RES = "720p"  # the top resolution; a 360p test take is made from the same clay
 SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_clay.py"
 GUIDE = (255, 64, 64)  # 2.39 guide lines on the contact sheet
@@ -128,8 +128,8 @@ def clay_inputs(root, sid: str) -> dict:
         prompt = parse_shot(root, sid).prompt
     except ProjectError:  # no prompt file: the shot's row in shots.json still lists its characters
         prompt = ""
-    folders = characters.shot_characters(root, _spec(root), sid, prompt)
-    keys = character_keys(root, folders, standins=True) + [_rel(root, clay_paths(root, sid).blend)]
+    dirs = characters.shot_characters(root, _spec(root), sid, prompt)
+    keys = character_keys(root, dirs, standins=True) + [_rel(root, clay_paths(root, sid).blend)]
     return record_inputs(root, keys)
 
 
@@ -247,7 +247,7 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
 
 def register(sub) -> None:
     p = sub.add_parser("clay", help="Render a shot's value-coded clay pass from its Blender blocking (free, headless).")
-    p.add_argument("shot", help="the shot id, e.g. S04 (renders 03_blender/shots/S04/S04.blend)")
+    p.add_argument("shot", help=f"the shot id, e.g. S04 (renders {folders.BLENDER_SHOTS}/S04/S04.blend)")
     p.add_argument("--ones", action="store_true", help="render every frame, for fast action (default: on twos)")
 
 

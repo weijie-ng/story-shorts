@@ -6,10 +6,11 @@ import json
 import math
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.narrate import VO_DIR, _load_narration, line_hash
 from story_shorts.project import ProjectError, find_root
 
-TIMING_FILE = "01_story/timing.json"
+TIMING_FILE = f"{folders.STORY}/timing.json"
 
 
 def shot_timings(narration: dict, takes: dict, *, tail_s: float = 0.5, min_s: int = 3, max_s: int = 15) -> dict:
@@ -51,7 +52,7 @@ def run_timing(root, *, max_s: int = 15) -> Path:
 
 
 def register(sub) -> None:
-    sub.add_parser("timing", help="Write 01_story/timing.json: the shortest each shot can be, from the recorded narration.")
+    sub.add_parser("timing", help=f"Write {folders.STORY}/timing.json: the shortest each shot can be, from the recorded narration.")
 
 
 def run(args) -> int:

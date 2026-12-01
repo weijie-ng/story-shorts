@@ -1,6 +1,6 @@
-"""`story-shorts prompts`: build the Flow prompt for every shot, 04_prompts/S01.md, S02.md, ...
+"""`story-shorts prompts`: build the Flow prompt for every shot, 05_prompts/S01.md, S02.md, ...
 
-Each shot in shots.json fills the fields of 04_prompts/prompt-template.md. "{NAME}" is replaced
+Each shot in shots.json fills the fields of 05_prompts/prompt-template.md. "{NAME}" is replaced
 from the variables file (default 02_references/refs.json) plus shots.json's own "variables", and
 "@file.md#Heading" reads the quoted (> ...) lines under that heading. Anything under a file's
 "## Takes" heading (the take log) is kept when the file is rebuilt.
@@ -12,15 +12,15 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay
+from story_shorts import clay, folders
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import CLAY_MODE, SHOT_ID, TAKES_HEADER
 from story_shorts.variables import expand
 
-SHOTS_FILE = "04_prompts/shots.json"
-DEFAULT_VARIABLES_FROM = "02_references/refs.json"
+SHOTS_FILE = f"{folders.PROMPTS}/shots.json"
+DEFAULT_VARIABLES_FROM = f"{folders.REFERENCES}/refs.json"
 FIELDS = [
     ("camera", "SHOT & CAMERA"),
     ("style", "STYLE"),
@@ -40,7 +40,7 @@ MODES = {
 }
 ROUTES = ("blender", "frames")
 DEFAULT_ROUTE = "blender"
-SHOT_LIST = "01_story/shot-list.md"
+SHOT_LIST = f"{folders.STORY}/shot-list.md"
 RULE_SECTIONS = ("Locked description", "Moving", "Cannot")  # a character's rules, which prompts pull in by variable
 PASTE_MIN = 40  # a verbatim run this long, from one of those sections, was pasted rather than pulled in
 
@@ -182,21 +182,21 @@ def _section_units(md: str, heading: str) -> list[str]:
 def _pasted_rule_warnings(root: Path, spec: dict) -> list[str]:
     """A shot whose own text (unexpanded) holds a run of PASTE_MIN characters or more of a character's locked
     description, Moving or Cannot section. Pasted copies are missed when the rule changes; a variable is not."""
-    folders = {}
+    rules = {}
     for d in character_dirs(root):
         try:
             md = (d / "character.md").read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        folders[d.name] = {sec: _section_units(md, sec) for sec in RULE_SECTIONS}
-    if not folders:
+        rules[d.name] = {sec: _section_units(md, sec) for sec in RULE_SECTIONS}
+    if not rules:
         return []
     defaults = spec.get("defaults", {})
     out = []
     for raw in spec["shots"]:
         shot = {**defaults, **raw}
         fields = {k: re.sub(r"\s+", " ", v) for k, v in shot.items() if k not in NOT_TEXT_KEYS and isinstance(v, str)}
-        for name, sections in folders.items():
+        for name, sections in rules.items():
             for sec, units in sections.items():
                 hit = next(((k, u[i:i + PASTE_MIN]) for k, text in fields.items() for u in units
                             for i in range(len(u) - PASTE_MIN + 1) if u[i:i + PASTE_MIN] in text), None)
@@ -212,7 +212,7 @@ def _variable_advice(spec: dict, run: str, folder: str, section: str) -> str:
     if var:
         return f"write {{{var}}} instead, so a correction reaches every shot"
     name = f"{folder}_{section.split()[0]}".upper()
-    return (f'define a variable ("{name}": "@02_references/characters/{folder}/character.md#{section}", '
+    return (f'define a variable ("{name}": "@{folders.CHARACTERS}/{folder}/character.md#{section}", '
             f"the rule as a quoted > paragraph) in refs.json and write {{{name}}} instead")
 
 
@@ -223,7 +223,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     defaults = spec.get("defaults", {})
     for line in _shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec):
         print(line)
-    out_dir = root / spec.get("out_dir", "04_prompts")
+    out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)
     order = [x["id"] for x in spec["shots"]]
     built, problems, pending = [], 0, []
@@ -236,8 +236,8 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         blender = shot.get("route", DEFAULT_ROUTE) == "blender"
         chain = bool(shot.get("chain"))  # never on a Blender shot: _check saw to it
         clay_mp4 = clay.clay_paths(root, sid).mp4.relative_to(root).as_posix() if blender else None
-        files = [f"02_references/{p}.png" for p in shot.get("attach", [])]
-        files += [f"03_frames/{p}.png" for p in shot.get("frames", [])[1 if chain else 0:]]
+        files = [f"{folders.REFERENCES}/{p}.png" for p in shot.get("attach", [])]
+        files += [f"{folders.FRAMES}/{p}.png" for p in shot.get("frames", [])[1 if chain else 0:]]
         files += [clay_mp4] if blender else []
         for f in files:
             if not (root / f).exists():
@@ -262,14 +262,14 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             head.append(f"**Clay:** `{clay_mp4}`")
         elif chain:
             prev = order[index - 1]  # never the first shot: _check saw to it
-            end = f" · end `03_frames/{shot['frames'][1]}.png`" if shot.get("frames") else ""
+            end = f" · end `{folders.FRAMES}/{shot['frames'][1]}.png`" if shot.get("frames") else ""
             head.append(f"**Frames:** start = the last frame of the kept {prev} take (chained){end}")
         elif shot.get("frames"):
             start, *end = shot["frames"]  # a start frame alone lets Omni animate freely to the end
-            head.append(f"**Frames:** start `03_frames/{start}.png`"
-                        + (f" · end `03_frames/{end[0]}.png`" if end else ""))
+            head.append(f"**Frames:** start `{folders.FRAMES}/{start}.png`"
+                        + (f" · end `{folders.FRAMES}/{end[0]}.png`" if end else ""))
         if shot.get("attach"):  # sent with the clay, or after the frames of a Frames shot, on the Gemini API
-            head.append("**Attach:** " + " · ".join(f"`02_references/{p}.png`" for p in shot["attach"]))
+            head.append("**Attach:** " + " · ".join(f"`{folders.REFERENCES}/{p}.png`" for p in shot["attach"]))
         if shot.get("state"):
             head.append(f"**Continuity:** {shot['state']}")
         if shot.get("notes"):
@@ -298,7 +298,7 @@ def build_prompts(root, shots_path: Path | None = None, only: str | None = None)
 
 
 def register(sub) -> None:
-    p = sub.add_parser("prompts", help=f"Build 04_prompts/Sxx.md from {SHOTS_FILE}.")
+    p = sub.add_parser("prompts", help=f"Build {folders.PROMPTS}/Sxx.md from {SHOTS_FILE}.")
     p.add_argument("--only", help="only build shots whose id contains this text")
 
 

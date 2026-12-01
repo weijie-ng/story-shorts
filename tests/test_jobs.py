@@ -101,7 +101,7 @@ def test_refs_cli_exit_code_on_failure(project, monkeypatch):
 
 
 def test_frames_cli_runs_frames_json(project, monkeypatch):
-    write_jobs(project, [img_job("f")], rel="03_frames/frames.json")
+    write_jobs(project, [img_job("f")], rel="04_frames/frames.json")
     monkeypatch.chdir(project)
     monkeypatch.setattr("story_shorts.jobs.image_backend_for", lambda model, root: FakeImages())
     assert main(["frames"]) == 0
@@ -284,7 +284,7 @@ class _AspectRecorder:
         return buf.getvalue(), 0.13
 
 
-@pytest.mark.parametrize("rel", ["02_references/refs.json", "03_frames/frames.json"])
+@pytest.mark.parametrize("rel", ["02_references/refs.json", "04_frames/frames.json"])
 def test_job_without_aspect_follows_the_films_aspect(project, rel):
     cfg = project / "story-shorts.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8") + 'aspect = "16:9"\n', encoding="utf-8")
@@ -326,11 +326,11 @@ def make_character(root, folder="pip_robot", name="Pip"):
 
 
 def frame_job(jid, prompt, **extra):
-    return {"id": jid, "out": f"03_frames/{jid}.png", "prompt": prompt, **extra}
+    return {"id": jid, "out": f"04_frames/{jid}.png", "prompt": prompt, **extra}
 
 
 def run_frames(project, jobs, **kw):
-    path = write_jobs(project, jobs, rel="03_frames/frames.json")
+    path = write_jobs(project, jobs, rel="04_frames/frames.json")
     return run_jobs(project, path, backend=kw.pop("backend", FakeImages()), character_refs=True, **kw)
 
 
@@ -339,7 +339,7 @@ def test_frame_job_naming_a_character_without_its_refs_is_refused(project, capsy
     fake = FakeImages()
     r = run_frames(project, [frame_job("a", "Pip stands on a hill.")], backend=fake)
     assert [x.status for x in r] == ["fail"] and fake.calls == []
-    assert spend_lines(project) == [] and not (project / "03_frames/a.png").exists()
+    assert spend_lines(project) == [] and not (project / "04_frames/a.png").exists()
     out = capsys.readouterr().out
     assert "pip_robot" in out and "no_character_refs" in out
 
@@ -383,7 +383,7 @@ def test_a_job_that_makes_the_characters_own_reference_is_not_checked(project):
 
 def test_frames_command_refuses_through_the_cli(project, monkeypatch):
     make_character(project)
-    write_jobs(project, [frame_job("a", "Pip waves.")], rel="03_frames/frames.json")
+    write_jobs(project, [frame_job("a", "Pip waves.")], rel="04_frames/frames.json")
     monkeypatch.chdir(project)
     monkeypatch.setattr("story_shorts.jobs.image_backend_for", lambda model, root: FakeImages())
     assert main(["frames"]) == 1
@@ -395,7 +395,7 @@ def test_frames_command_refuses_through_the_cli(project, monkeypatch):
 EDIT = "Edit of the first attached image: change only the light. Keep everything else the same."
 
 
-def make_frame(project, rel="03_frames/base.png", color=(200, 120, 60)):
+def make_frame(project, rel="04_frames/base.png", color=(200, 120, 60)):
     make_png(project, rel, size=(90, 160), color=color)
     return rel
 
@@ -475,7 +475,7 @@ def test_unchanged_edit_fails_unsaved_and_is_billed(project, capsys):
     job = frame_job("a", EDIT, refs=[base])
     (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True))
     assert r.status == "fail" and r.usd == pytest.approx(0.13)
-    assert not (project / "03_frames/a.png").exists()
+    assert not (project / "04_frames/a.png").exists()
     (line,) = spend_lines(project)
     assert line["usd"] == pytest.approx(0.13) and "unchanged" in line["detail"] and "billed" in line["detail"]
     out = capsys.readouterr().out
@@ -486,7 +486,7 @@ def test_unchanged_edit_can_be_allowed(project):
     base = make_frame(project)
     job = frame_job("a", EDIT, refs=[base], allow_unchanged=True)
     (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True))
-    assert r.status == "saved" and (project / "03_frames/a.png").exists()
+    assert r.status == "saved" and (project / "04_frames/a.png").exists()
 
 
 def test_a_real_edit_is_saved(project):
@@ -523,7 +523,7 @@ def test_a_job_that_is_not_an_edit_is_not_compared(project):
 
 def _styled(project, job):
     fake = FakeImages()
-    path = write_jobs(project, [job], rel="03_frames/frames.json", style_suffix="STYLE-WORDS")
+    path = write_jobs(project, [job], rel="04_frames/frames.json", style_suffix="STYLE-WORDS")
     run_jobs(project, path, backend=fake, character_refs=True)
     return fake.calls[0].prompt
 
@@ -612,11 +612,11 @@ def test_real_run_keeps_in_order_behaviour(project):
 
 def test_dry_run_dependant_of_a_refused_producer_waits(project, capsys):
     make_character(project)
-    r = run_frames(project, [frame_job("b", "An empty hill.", refs=["03_frames/a.png"]),
+    r = run_frames(project, [frame_job("b", "An empty hill.", refs=["04_frames/a.png"]),
                              frame_job("a", "Pip waves.")], dry_run=True)
     assert [x.status for x in r] == ["wait", "fail"]
     out = capsys.readouterr().out
-    assert "fails" in out and "plan   03_frames/b.png" not in out
+    assert "fails" in out and "plan   04_frames/b.png" not in out
 
 
 def test_dry_run_dependant_of_a_producer_with_no_prompt_waits(project):
@@ -626,8 +626,8 @@ def test_dry_run_dependant_of_a_producer_with_no_prompt_waits(project):
 
 def test_dry_run_waiting_follows_a_chain_of_producers(project):
     make_character(project)
-    r = run_frames(project, [frame_job("c", "A hill.", refs=["03_frames/b.png"]),
-                             frame_job("b", "A hill.", refs=["03_frames/a.png"]),
+    r = run_frames(project, [frame_job("c", "A hill.", refs=["04_frames/b.png"]),
+                             frame_job("b", "A hill.", refs=["04_frames/a.png"]),
                              frame_job("a", "Pip waves.")], dry_run=True)
     assert [x.status for x in r] == ["wait", "wait", "fail"]
 
@@ -724,10 +724,10 @@ def test_a_save_that_returns_an_error_puts_the_old_image_back(project, monkeypat
 def test_an_unchanged_edit_archives_nothing(project):
     base = make_frame(project)
     job = frame_job("a", EDIT, refs=[base])
-    make_png(project, "03_frames/a.png")
+    make_png(project, "04_frames/a.png")
     (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True), force=True)
     assert r.status == "fail"
-    assert (project / "03_frames/a.png").exists() and _old_files(project, "03_frames") == []
+    assert (project / "04_frames/a.png").exists() and _old_files(project, "04_frames") == []
 
 
 def test_local_jobs_are_rebuilt_in_place_and_never_archived(project):

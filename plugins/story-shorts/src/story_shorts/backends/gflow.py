@@ -21,12 +21,13 @@ import subprocess
 import time
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.backends import ROLES_R2V
 from story_shorts.project import ProjectError
 
 UPLOAD_LIMIT = 19 * 2**20  # Flow's image upload limit is 20 MB; stay a little under
 DEFAULT_MODEL = "omni_1_2_flash"  # gflow's name for the model, not the Gemini API's
-PROJECT_FILE = Path("05_generations") / "flow-project.txt"  # the Flow project id, once there is one
+PROJECT_FILE = Path(folders.GENERATIONS) / "flow-project.txt"  # the Flow project id, once there is one
 STAMP = Path(".story-shorts") / "gflow-last-call"
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 

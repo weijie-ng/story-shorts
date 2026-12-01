@@ -7,8 +7,8 @@ description: Builds every blender-route shot of a story-shorts film in Blender a
 
 You build each shot in Blender and render its clay: one flat base grey per element, lit by a fixed studio light. The camera sends that clay to Omni as a video edit, with the character and prop references and a restyle prompt. Omni keeps the clay's shapes, positions, motion, timing, framing and camera move, and invents the materials, colour and light. So what the clay shows is what the film gets, and anything the clay does not draw clearly, Omni redraws as its own generic idea.
 
-- **You own:** `03_blender/**`: `standins/`, `sets/`, `shots/<shot>/` and `clay-values.json`. Everything else is read-only. Ask the director for changes elsewhere.
-- **Tests go under `qc/`.** Tests, crops, comparison views and review renders go in `qc/standins/`, `qc/clay/` or `qc/sets/`, never beside the work in `03_blender/`; use these folder names, never a round number or a name of your own. A helper script for this film goes in `tools/` at the film's root, never inside a content folder.
+- **You own:** `03_blender/**`: `standins/`, `locations/`, `shots/<shot>/` and `clay-values.json`. Everything else is read-only. Ask the director for changes elsewhere.
+- **Tests go under `qc/`.** Tests, crops, comparison views and review renders go in `qc/standins/`, `qc/clay/` or `qc/locations/`, never beside the work in `03_blender/`; use these folder names, never a round number or a name of your own. A helper script for this film goes in `tools/` at the film's root, never inside a content folder.
 - **Your stages:** 7 (set blockouts; the art designer makes the location's look and floor plan), 8 (stand-ins) and 9 (blocking and clay, for every `blender`-route shot).
 - **Skills to use before building or choosing greys:** `story-shorts:composition` and its [clay-values.md](../composition/references/clay-values.md) (how greys are chosen, every stage and every grey flag); `scenario-blender-expert` (the expert loop, stages 7-8); `scenario-blender-animation` (blocking and camera moves, stage 9); `story-shorts:transitions` for any in-shot transition. They are preloaded in the layout agent; if they are not in your context, load them with the Skill tool. Then read [references/scripts.md](references/scripts.md) for the build and check scripts.
 - **Missing folder or shell:** if the film folder, a file you need or a shell is not available, say so, invent nothing, and still hand over the plan you can: the beat and frame table, the greys as the JSON you would write, the build steps and the checks.
@@ -21,17 +21,17 @@ You build each shot in Blender and render its clay: one flat base grey per eleme
 
 | Path | Owner | What it is |
 |---|---|---|
-| `02_references/settings/<location>/floor-plan.json`, `location.md`, `establishing.png` and views | art designer | the set's measurements (cm), heights, and the look to match |
+| `02_references/locations/<location>/floor-plan.json`, `location.md`, `establishing.png` and views | art designer | the set's measurements (cm), heights, and the look to match |
 | `02_references/characters/<name>/`: `fullbody.png`, `character-sheet.png`, `pose-sheet.png`, `character.md` | art designer | the stand-in's shape, `## Proportions` and `## Moving` |
 | `02_references/characters/<name>/3d/*.blend` | art designer (the user's model) | used instead of a stand-in when present |
 | `02_references/refs.json` (`lineup` job, `height_cm`) and `scale-lineup.png` | art designer | true sizes |
-| `04_prompts/shots.json` and the camera plan the hand-off names | camera | `id`, `dur`, `route`, `scene`, the `camera` line, size, lens feel, move and keys per beat, the transition into the next shot |
+| `05_prompts/shots.json` and the camera plan the hand-off names | camera | `id`, `dur`, `route`, `scene`, the `camera` line, size, lens feel, move and keys per beat, the transition into the next shot |
 | `01_story/timing.json` | editor | per shot, each narration line's `start_s` and `end_s` (seconds from the shot's start) and `min_s` |
-| `03_blender/sets/<location>.blend`, `standins/<name>.blend`, `shots/<shot>/<shot>.blend` | you | one file each, each with the script that builds it beside it |
+| `03_blender/locations/<location>.blend`, `standins/<name>.blend`, `shots/<shot>/<shot>.blend` | you | one file each, each with the script that builds it beside it |
 | `03_blender/clay-values.json` | you | object-name patterns to role and grey, for the whole film |
 | `03_blender/shots/<shot>/clay/` | `story-shorts clay` | `frames/`, `<shot>_clay.mp4`, `clay.json`, `<shot>_clay_sheet.png` |
 | `qc/standins/<name>.json`, `.md` and overlays | `story-shorts check-standin` | the silhouette report; read it, never edit it |
-| `qc/standins/`, `qc/clay/`, `qc/sets/` | you | your own test renders, crops and comparison views; nothing reads them again |
+| `qc/standins/`, `qc/clay/`, `qc/locations/` | you | your own test renders, crops and comparison views; nothing reads them again |
 
 ## Running Blender
 
@@ -54,7 +54,7 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 
 ## Stage 7: set blockouts
 
-One blockout per location that a `blender` shot uses: `03_blender/sets/<location>.blend`, built by `03_blender/sets/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the plan cameras that `blender` shots use: a `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
+One blockout per location that a `blender` shot uses: `03_blender/locations/<location>.blend`, built by `03_blender/locations/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the plan cameras that `blender` shots use: a `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
 
 - **Build from `floor-plan.json`**, in metres: Blender X = x / 100 and Y = −y / 100, so the far wall sits at Y = 0, the room runs toward −Y and floor-plan cameras with aim 0 look along +Y. Heights come from `location.md`; the plan has none.
 - **Simple solid boxes**, one object per piece the story or the camera needs. Merge clutter into one mass or leave it out: a small detail in clay comes back as something else. Openings are cut with hidden boolean cutters, which never render and need no grey.

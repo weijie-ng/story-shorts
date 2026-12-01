@@ -1,6 +1,6 @@
 """Approvals: record that the user said yes to a frame, with the sha256 of its image.
 
-`approve` marks a frame in 03_frames/frames.json approved. A frame counts as approved only while its
+`approve` marks a frame in 04_frames/frames.json approved. A frame counts as approved only while its
 image is still the one that was approved (`is_approved`). `<shot>:clay` approves a shot's clay instead
 (clay.approve_clay records the sha256 of its mp4).
 
@@ -16,9 +16,10 @@ import re
 import time
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.project import ProjectError
 
-FRAMES = "03_frames/frames.json"
+FRAMES = f"{folders.FRAMES}/frames.json"
 # the character.md sections a clay or a frame is built from, each hashed on its own so a report can name it
 SECTIONS = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
 ABSENT = "absent"  # recorded for a section or file that does not exist
@@ -107,11 +108,11 @@ def record_inputs(root: Path, keys) -> dict:
     return {k: _input_hash(root, k) for k in keys}
 
 
-def character_keys(root: Path, folders, *, standins: bool = False) -> list[str]:
+def character_keys(root: Path, dirs, *, standins: bool = False) -> list[str]:
     """The inputs that come from characters: each rule section of `<folder>/character.md` and, with `standins`,
     the stand-in (or the user's own model) of each."""
     keys = []
-    for d in folders:
+    for d in dirs:
         md = _rel(root, Path(d) / "character.md")
         keys += [f"{md}#{s}" for s in SECTIONS]
         if standins:
@@ -183,7 +184,7 @@ def _frame_jobs(root: Path) -> list[dict]:
 
 def frame_problems(root: Path, paths) -> list[tuple]:
     """What is wrong with the frame images a shot would send, as (job id, path, problem) in the order of `paths`.
-    Only an image that is the `out` of a job in 03_frames/frames.json is judged, as "not approved" or "changed
+    Only an image that is the `out` of a job in 04_frames/frames.json is judged, as "not approved" or "changed
     after it was approved" (is_approved): nothing records where any other image came from."""
     root = Path(root)
     by_out = {(root / j["out"]).resolve(): j for j in _frame_jobs(root)}

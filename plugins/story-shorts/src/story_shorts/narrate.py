@@ -1,7 +1,7 @@
 """`story-shorts narrate`: the narration to one mono 48 kHz WAV per line, from Gemini TTS.
 
 Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S01", "offset_s": 0.3, "text": "..."}]}
-Output 06_edit/vo/<id>.wav and 06_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
+Output 07_edit/vo/<id>.wav and 07_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
 The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
 text changed. Auditions go to vo/audition/<voice>_<id>.wav and never touch takes.json."""
@@ -13,17 +13,17 @@ import sys
 import wave
 from pathlib import Path
 
-from story_shorts import spend
+from story_shorts import folders, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 VOICES = ("Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba "
           "Despina Erinome Algenib Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird "
           "Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat").split()
 DEFAULT_VOICE = "Sulafat"  # described as "warm"
-NARRATION_FILE = "01_story/narration.json"
-STYLE_FILE = "02_references/voice/narrator.md"
+NARRATION_FILE = f"{folders.STORY}/narration.json"
+STYLE_FILE = f"{folders.VOICE}/narrator.md"
 STYLE_HEADING = "Locked voice"
-VO_DIR = "06_edit/vo"
+VO_DIR = f"{folders.EDIT}/vo"
 WPS = 2.0  # storybook pace, for estimates
 
 
@@ -215,7 +215,7 @@ def _ids(s: "str | None") -> "list[str] | None":
 
 
 def register(sub) -> None:
-    p = sub.add_parser("narrate", help="Record the narration lines with Gemini TTS into 06_edit/vo/.")
+    p = sub.add_parser("narrate", help=f"Record the narration lines with Gemini TTS into {folders.EDIT}/vo/.")
     p.add_argument("--only", help="comma-separated line ids")
     p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV")
     p.add_argument("--dry-run", action="store_true", help="list lines, words and the estimated cost; no API call")

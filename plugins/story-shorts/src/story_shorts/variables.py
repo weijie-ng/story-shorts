@@ -2,6 +2,7 @@
 import re
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.project import ProjectError
 
 
@@ -12,7 +13,7 @@ def read_md_section(root: Path, ref: str) -> str:
         lines = (Path(root) / path).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         if path.replace("\\", "/").endswith("style/style.md"):
-            fix = ("copy 02_references/style/_template/style.md to 02_references/style/style.md "
+            fix = (f"copy {folders.STYLE}/_template/style.md to {folders.STYLE}/style.md "
                    "and fill in its Locked style section")
         else:
             fix = f"create {path} with a '## {heading}' section"

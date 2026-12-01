@@ -2,13 +2,13 @@
   "variables": {
     "MIRA": "@02_references/characters/example_mira/character.md#Locked description",
     "COMPASS": "@02_references/props/example_compass/prop.md#Locked description",
-    "ATTIC": "@02_references/settings/example_attic/location.md#Locked description",
-    "ATTIC_LAYOUT": "@02_references/settings/example_attic/location.md#Layout",
-    "ATTIC_SIZES": "@02_references/settings/example_attic/location.md#Sizes",
-    "ATTIC_CLAY": "@02_references/settings/example_attic/location.md#Clay materials",
-    "ATTIC_DUSK": "@02_references/settings/example_attic/location.md#Dusk",
-    "ATTIC_NIGHT": "@02_references/settings/example_attic/location.md#Night",
-    "ATTIC_TO_GLOW": "@02_references/settings/example_attic/location.md#To glow"
+    "ATTIC": "@02_references/locations/example_attic/location.md#Locked description",
+    "ATTIC_LAYOUT": "@02_references/locations/example_attic/location.md#Layout",
+    "ATTIC_SIZES": "@02_references/locations/example_attic/location.md#Sizes",
+    "ATTIC_CLAY": "@02_references/locations/example_attic/location.md#Clay materials",
+    "ATTIC_DUSK": "@02_references/locations/example_attic/location.md#Dusk",
+    "ATTIC_NIGHT": "@02_references/locations/example_attic/location.md#Night",
+    "ATTIC_TO_GLOW": "@02_references/locations/example_attic/location.md#To glow"
   },
   "style_suffix": "@02_references/style/example_style.md#Locked style",
   "jobs": [
@@ -60,7 +60,7 @@
     },
     {
       "id": "setting_attic",
-      "out": "02_references/settings/example_attic/establishing.png",
+      "out": "02_references/locations/example_attic/establishing.png",
       "aspect": "9:16",
       "prompt": "Environment reference, no people. {ATTIC} {ATTIC_LAYOUT} {ATTIC_SIZES} Dusk: warm orange evening light through the round window with visible dust motes, the bulb switched off. The camera stands at the near wall beside the floor hatch (hatch out of frame), at eye level, looking toward the round window. Vertical composition with clear floor space in the foreground."
     },
@@ -84,7 +84,7 @@
       "out": "02_references/props/example_trunk/hero.png",
       "aspect": "16:9",
       "refs": [
-        "02_references/settings/example_attic/establishing.png"
+        "02_references/locations/example_attic/establishing.png"
       ],
       "prompt": "Prop reference, isolated object, no people. The steamer trunk from the attached attic image, exactly the same design: dark brown leather with brass corners, latches and straps, nearly twice as wide as it is tall. Closed, straight-on front view at the trunk's mid-height, whole trunk visible with margin around it. Plain seamless light-grey background, soft even lighting, only a faint contact shadow."
     },
@@ -93,7 +93,7 @@
       "out": "02_references/props/example_float/hero.png",
       "aspect": "1:1",
       "refs": [
-        "02_references/settings/example_attic/establishing.png"
+        "02_references/locations/example_attic/establishing.png"
       ],
       "prompt": "Prop reference, isolated object, no people. One glass fishing float in a rope net, exactly the same design as the floats in the attached attic image: teal-green glass ball wrapped in a brown knotted rope net. Straight-on side view, whole float visible with margin around it. Plain seamless light-grey background, soft even lighting, only a faint contact shadow."
     },
@@ -127,25 +127,25 @@
     },
     {
       "id": "setting_attic_plan",
-      "out": "02_references/settings/example_attic/floor-plan.png",
-      "floorplan": "02_references/settings/example_attic/floor-plan.json"
+      "out": "02_references/locations/example_attic/floor-plan.png",
+      "floorplan": "02_references/locations/example_attic/floor-plan.json"
     },
     {
       "id": "setting_attic_reverse",
-      "out": "02_references/settings/example_attic/reverse-angle.png",
+      "out": "02_references/locations/example_attic/reverse-angle.png",
       "aspect": "9:16",
       "refs": [
-        "02_references/settings/example_attic/establishing.png",
-        "02_references/settings/example_attic/floor-plan.png"
+        "02_references/locations/example_attic/establishing.png",
+        "02_references/locations/example_attic/floor-plan.png"
       ],
       "prompt": "Reverse-angle view of the attic, matching the attached establishing image and floor plan exactly: same architecture, materials, objects, sizes and warm dusk light. {ATTIC} {ATTIC_LAYOUT} {ATTIC_SIZES} The camera stands at the far gable wall, just beside the steamer trunk, with the round window behind the camera, so the round window is not visible; its warm light falls into the room from behind the camera and casts long shadows toward the near wall. The camera looks toward the near gable wall: the square floor hatch with the ladder top sits in the floor in front of that plain wooden wall. Because the camera faces the opposite way, the bed with the teal blanket is now on the left side of the frame and the tall shelves with maps and glass floats are on the right side of the frame. No people. Eye-level camera, vertical 9:16 composition. No text."
     },
     {
       "id": "setting_attic_scale",
-      "out": "02_references/settings/example_attic/scale-view.png",
+      "out": "02_references/locations/example_attic/scale-view.png",
       "aspect": "9:16",
       "refs": [
-        "02_references/settings/example_attic/establishing.png",
+        "02_references/locations/example_attic/establishing.png",
         "02_references/scale-lineup.png",
         "02_references/characters/example_mira/fullbody.png",
         "02_references/characters/example_mira/portrait.png"
@@ -154,20 +154,20 @@
     },
     {
       "id": "setting_attic_sheet",
-      "out": "02_references/settings/example_attic/location-sheet.png",
+      "out": "02_references/locations/example_attic/location-sheet.png",
       "compose": [
-        "02_references/settings/example_attic/floor-plan.png",
-        "02_references/settings/example_attic/establishing.png",
-        "02_references/settings/example_attic/reverse-angle.png",
-        "02_references/settings/example_attic/scale-view.png"
+        "02_references/locations/example_attic/floor-plan.png",
+        "02_references/locations/example_attic/establishing.png",
+        "02_references/locations/example_attic/reverse-angle.png",
+        "02_references/locations/example_attic/scale-view.png"
       ]
     },
     {
       "id": "setting_attic_colorkeys",
-      "out": "02_references/settings/example_attic/color-keys.png",
+      "out": "02_references/locations/example_attic/color-keys.png",
       "aspect": "16:9",
       "refs": [
-        "02_references/settings/example_attic/establishing.png"
+        "02_references/locations/example_attic/establishing.png"
       ],
       "prompt": "Color key sheet for the attic in the attached image. Three vertical panels side by side with thin white gutters, each showing the identical camera angle and composition of the attic; only the lighting changes: (1) warm orange dusk light through the round window, (2) night, dim, cool moonlight blue through the round window, (3) night, the room lit by a strong cyan glow rising from the open steamer trunk on the floor. No people. No text, no labels."
     },

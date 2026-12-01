@@ -27,7 +27,7 @@ Each step is generated *from* the approved image of the step before it.
 | | 3D model (optional) | The user's own model, used instead of a Blender stand-in | `3d/<name>.blend` | – |
 | **Prop** | Hero image | Isolated on plain grey (also feeds the line-up) | `props/<name>/hero.png` | 1:1 / 16:9 |
 | | Prop design sheet | Orthographic front/side/back/top, ¾ hero, details, in a hand for scale | `prop-sheet.png` | 16:9 |
-| **Location** | Establishing / key art | Master camera view, no people: the look layout matches in Blender | `settings/<name>/establishing.png` | the film's |
+| **Location** | Establishing / key art | Master camera view, no people: the look layout matches in Blender | `locations/<name>/establishing.png` | the film's |
 | | Floor plan (**required**) | Exact plan in cm: walls, openings, furniture, a camera wedge for every view. Drawn by the script from data, never by the image model | `floor-plan.json` → `floor-plan.svg` (annotated, for people) + `floor-plan.png` (no text, for image jobs) | any |
 | | Light states (text) | One quoted paragraph per lighting state (source, colour, where the light and shadow fall) and per light change inside a shot, pasted into LIGHTING | `location.md`, under `## Lighting states used` | – |
 | | Clay materials (text) | What each grey in the set's clay is, by its grey and place, pasted into LOCATION; written once the set's greys exist | `location.md`, `## Clay materials` | – |
@@ -40,7 +40,7 @@ Each step is generated *from* the approved image of the step before it.
 | | Restyle sentence (text) | The tested opening of every clay restyle prompt, with the style family's short name | `style/style.md`, `## Restyle sentence` | – |
 | | Style frame | The film's look, no characters | `style/style-frame.png` | the film's |
 | | Style guide / art bible | Palette, materials, lighting | `style/style-guide.png` | 16:9 |
-| | Start / end frames | First and last image of a `frames` shot (the camera's) | `03_frames/S01_start.png` | the film's |
+| | Start / end frames | First and last image of a `frames` shot (the camera's) | `04_frames/S01_start.png` | the film's |
 
 "The film's" is its `aspect` in `story-shorts.toml`: `9:16` or `16:9`. A letterboxed 16:9 film keeps everything that matters inside the 2.39 band.
 
@@ -83,13 +83,13 @@ A frame or take that shows the prop names its state and attaches that state imag
 
 ## What reaches Omni (per shot)
 
-The camera chooses each shot's references (`attach` in `04_prompts/shots.json`); these are the images it chooses from.
+The camera chooses each shot's references (`attach` in `05_prompts/shots.json`); these are the images it chooses from.
 
 | Shot | Omni gets |
 |---|---|
 | `blender` route | the approved clay, plus up to 6 references: each character's `character-sheet.png` and closest pose from `pose-sheet.png` (and `expressions.png` when the face carries the beat); each prop's state image, else its `hero.png` |
 | `frames` route | the start (and end) frame or the chained frame, plus the same kinds of reference, all within 6 images |
 
-- **Never a `settings/` image.** The clay or the start frame already fixes the set; a set reference makes Omni drift or dissolve toward its view. The location's look reaches Omni in words: its clay materials and light wording, pasted into the prompt unchanged.
+- **Never a `locations/` image.** The clay or the start frame already fixes the set; a set reference makes Omni drift or dissolve toward its view. The location's look reaches Omni in words: its clay materials and light wording, pasted into the prompt unchanged.
 - **Never `floor-plan.png`.** Keep it for planning and for generating views: its flat drawing style leaks into video.
 - With the clay, a shot's frames or a take to edit, each reference is shrunk to 1536 px on its long side, so a sheet's figures must still read at that size.

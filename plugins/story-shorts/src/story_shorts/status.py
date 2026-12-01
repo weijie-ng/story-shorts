@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay
+from story_shorts import __version__, approvals, clay, migrate
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -135,7 +135,7 @@ def register(sub) -> None:
 
 
 def run(args) -> int:
-    root = find_root()
+    root = find_root(layout=False)
     path = root / "production.md"
     if not path.is_file():
         raise ProjectError("production.md not found")
@@ -144,4 +144,7 @@ def run(args) -> int:
     review = clay.review_clay(root) + approvals.frame_review(root)
     for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):
         print(line)
+    pairs = migrate.old_layout(root)
+    if pairs:
+        print(migrate.old_layout_message(pairs))
     return 0

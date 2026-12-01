@@ -22,11 +22,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from story_shorts import blender, characters
+from story_shorts import blender, characters, folders
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.review import Flag, write_report
 
-STANDINS = "03_blender/standins"
+STANDINS = folders.STANDINS
 SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_standin.py"
 RENDER_SIZE = 800
 TURNAROUND_VIEWS = 4  # front, three-quarter, side, back
@@ -238,7 +238,7 @@ def check_standin(root, name: str, *, runner=None) -> Path:
 def register(sub) -> None:
     p = sub.add_parser("check-standin",
                        help="Compare a character's Blender stand-in silhouette with its sheet (free, headless).")
-    p.add_argument("name", help="the character folder name under 02_references/characters/")
+    p.add_argument("name", help=f"the character folder name under {folders.CHARACTERS}/")
 
 
 def run(args) -> int:

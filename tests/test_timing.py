@@ -43,7 +43,7 @@ def test_short_shot_floor_is_3():
 def test_over_15_warns(film, capsys):
     x = line("N01", "S04", 0.3, "hello")
     (film / "01_story" / "narration.json").write_text(json.dumps({"lines": [x]}), encoding="utf-8")
-    vo = film / "06_edit" / "vo"
+    vo = film / "07_edit" / "vo"
     vo.mkdir(parents=True)
     (vo / "takes.json").write_text(json.dumps({"N01": take(x, 15.9)}), encoding="utf-8")
     path = run_timing(film)

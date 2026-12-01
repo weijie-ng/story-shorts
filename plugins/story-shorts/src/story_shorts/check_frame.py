@@ -10,11 +10,12 @@ import json
 import re
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.review import Flag, write_report
 
-FRAMES = "03_frames/frames.json"
-REFS = "02_references/refs.json"
+FRAMES = f"{folders.FRAMES}/frames.json"
+REFS = f"{folders.REFERENCES}/refs.json"
 OUT = "qc/frames"
 SCALE_TOLERANCE = 10.0  # percent: a measured height ratio further than this from the height_cm ratio is flagged
 MOSTLY_INSIDE = 0.5  # a box with at least this share of its area inside a zone is a medium flag, not a low one
@@ -107,7 +108,7 @@ def _frame_jobs(root: Path) -> list[dict]:
 
 
 def resolve_frame(root: Path, frame: str) -> tuple[str, Path]:
-    """(name, image path) for a job id of 03_frames/frames.json or an image path inside the film."""
+    """(name, image path) for a job id of 04_frames/frames.json or an image path inside the film."""
     jobs = _frame_jobs(root)
     for job in jobs:
         if job["id"] == frame:
@@ -293,7 +294,7 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
 
 def register(sub) -> None:
     p = sub.add_parser("check-frame", help="Measure a frame's shape, box sizes and safe-zone overlap (free).")
-    p.add_argument("frame", help="a job id in 03_frames/frames.json, or an image path inside the film")
+    p.add_argument("frame", help=f"a job id in {folders.FRAMES}/frames.json, or an image path inside the film")
     p.add_argument("--grid", action="store_true",
                    help="also write qc/frames/<name>_grid.png: the frame with a labelled line every 10%%")
     p.add_argument("--box", action="append", default=[], metavar="NAME=LEFT,TOP,RIGHT,BOTTOM",

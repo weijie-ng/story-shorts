@@ -1,6 +1,6 @@
 # Google Flow · Omni
 
-What Omni can do, what a restyle of clay keeps and loses, and what to plan around. `story-shorts prompts` builds each shot's prompt from `04_prompts/shots.json`; how to write the fields is in the camera skill, stage 10.
+What Omni can do, what a restyle of clay keeps and loses, and what to plan around. `story-shorts prompts` builds each shot's prompt from `05_prompts/shots.json`; how to write the fields is in the camera skill, stage 10.
 
 ## Contents
 
@@ -39,7 +39,7 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow 
 
 ## Restyling clay (the blender route)
 
-`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded with the Files API and sent as an edit task with only the type and the resolution in the response format (its shape and length come from the clay), the shot's `attach` references (characters first, never a `settings/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `05_generations/_raw/`. A result that is not the film's shape is paid for and kept in `_raw/`, and no take is logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
+`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded with the Files API and sent as an edit task with only the type and the resolution in the response format (its shape and length come from the clay), the shot's `attach` references (characters first, never a `locations/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `06_generations/_raw/`. A result that is not the film's shape is paid for and kept in `_raw/`, and no take is logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
 
 **What carried, in testing:** this rests on a few early test clips, sent with the older inline edit call that the API has since stopped accepting. No record was kept of how many shots. Read it as a first impression, not a measurement; see the field results below.
 
@@ -85,10 +85,10 @@ Omni makes every clip on its own: it never sees the clip before it. References k
 
 ## Edits: a fix on a kept take
 
-`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail. The take is uploaded and sent as an edit task, as a clay restyle is, so the result has the take's shape and length; a result that is not the film's shape is paid for, kept in `05_generations/_raw/` and not logged.
+`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail. The take is uploaded and sent as an edit task, as a clay restyle is, so the result has the take's shape and length; a result that is not the film's shape is paid for, kept in `06_generations/_raw/` and not logged.
 
-- **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `settings/` reference is refused, because a set image makes Omni drift toward its view.
-- **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `05_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.
+- **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `locations/` reference is refused, because a set image makes Omni drift toward its view.
+- **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `06_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.
 - **Check the result like any take.** It can still change small things, such as a glow turning warmer.
 - **Words only at a readable size.** A label only a few pixels high, as in a wide shot, gets enlarged or written somewhere else, even when the instruction says to keep its size. Use edits on details that are big in frame.
 - An edit costs about 1.5 times a generation per second at the result's resolution (`edit_360p_per_s`, `edit_720p_per_s`).
@@ -119,7 +119,7 @@ Omni adds text only when the prompt asks for it ([Roo](https://roo.beehiiv.com/p
 2. Test at 360p. It costs a third of 720p, so iterate on prompts there.
 3. Make the keeper at 720p: run the winning prompt again with `--res 720p`. Omni has nothing above 720p, so there is no upscale step.
 4. Fix a detail with an edit, not a reroll: one change per edit, with the references.
-5. Keep each shot's final prompt and its take log in `04_prompts/S01.md` and so on.
+5. Keep each shot's final prompt and its take log in `05_prompts/S01.md` and so on.
 
 ## The gflow backend
 

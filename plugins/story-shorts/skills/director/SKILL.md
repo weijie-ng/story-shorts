@@ -1,6 +1,6 @@
 ---
 name: director
-description: Runs a story-shorts film as its director in the main conversation, from the brief to the export. Covers the 14 stages (0 to 13) with their approval and cost gates, production.md, the story files and narration lines the director writes, the film's shape (9:16 or 16:9, with an optional 2.39 letterbox), each shot's route (Blender clay restyled by Omni by default, start frames as the exception), and hand-offs to the crew agents (art designer, camera, layout, editor, reviewer). Use at the start of every session in a folder with story-shorts.toml, and whenever the user wants to start, continue, review or change their short film, approve a stage, a frame or a shot's clay, estimate or spend money on images, narration or video, or move a film made with story-shorts 0.1 to the new stage table.
+description: Runs a story-shorts film as its director in the main conversation, from the brief to the export. Covers the 14 stages (0 to 13) with their approval and cost gates, production.md, the story files and narration lines the director writes, the film's shape (9:16 or 16:9, with an optional 2.39 letterbox), each shot's route (Blender clay restyled by Omni by default, start frames as the exception), and hand-offs to the crew agents (art designer, camera, layout, editor, reviewer). Use at the start of every session in a folder with story-shorts.toml, and whenever the user wants to start, continue, review or change their short film, approve a stage, a frame or a shot's clay, estimate or spend money on images, narration or video, move a film made with story-shorts 0.1 to the new stage table, or move a film made with 0.2 to the new folder names.
 ---
 
 # The director
@@ -18,6 +18,7 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
    - "Needs review (...)" lists approved clay and frames whose character rule (or stand-in, `.blend` or reference image) changed after the approval, one line per change. See stage 9.
    - "Unapproved frames: ..." names frames that have an image but no approval, and "Changed frames: ..." names frames whose image was replaced after approval. `story-shorts shot` refuses a take from either. See stage 9.
    - "production.md has the stage table of an older story-shorts..." means a film begun with story-shorts 0.1. Go to "Older films" before anything else.
+   - "this film uses the folder names of story-shorts 0.2..." means the folders have the old names, and every command but `story-shorts status`, `story-shorts doctor` and `story-shorts migrate` refuses to run. Go to "Older films" before anything else.
    - "This film started with story-shorts A; installed is B." Tell the user before anything else, and say what it means: the tools changed since the film began. Ask whether to go on, and log the answer under `## Decisions` in `production.md`. Mention it once per session, not on every step.
 2. A command that fails prints `error:` and names the fix. For machine problems (ffmpeg, Blender, Python packages, the API key) run `story-shorts doctor`.
 3. Read `production.md`: the table and `## Decisions`. Continue at the first row that is not `approved`. Read that stage's files before you say anything about them. Don't redo an approved stage unless the user asks.
@@ -31,7 +32,7 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
 | 1 | Brief | director | the story, the film's shape, the narration approach | user | no |
 | 2 | Look and voice lock | art designer | the locked style, the restyle sentence and the narrator's voice | user | no |
 | 3 | Script | director | one row per shot, with its words | user | no |
-| 4 | Narration | director (lines), editor (records and times them) | `narration.json`, `06_edit/vo/`, `timing.json` | user, line by line | yes (TTS, cents) |
+| 4 | Narration | director (lines), editor (records and times them) | `narration.json`, `07_edit/vo/`, `timing.json` | user, line by line | yes (TTS, cents) |
 | 5 | Shot list | director + camera | lengths from the timings, a route per shot, the transition into the next shot, the camera plan | user | no |
 | 6 | References | art designer | heroes, `fullbody`, the scale line-up, then the other sheets and prop states | three yeses, in order: the heroes; the scale line-up (sizes); the pose sheets and state sheets with `## Moving` and `## Cannot` | yes |
 | 7 | Locations | art designer (look), layout (set blockout) | key image, light, floor plan; the Blender set | user | yes (images) |
@@ -40,7 +41,7 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
 | 10 | Prompts | camera | restyle prompts, and frames prompts | user | no |
 | 11 | Takes | camera | a 720p keeper and its trim per shot | `story-shorts check-clip` on every take, reviewer, then the user picks keeper and trim | yes |
 | 12 | Rough cut | editor | the cut, with narration and the planned transitions | `story-shorts check-cuts`, reviewer, then user | partly (`check-cuts --listen`) |
-| 13 | Assemble and export | editor | captions, music, letterbox; the file in `07_exports/` | user | no |
+| 13 | Assemble and export | editor | captions, music, letterbox; the file in `08_exports/` | user | no |
 
 Image and video stages run one location at a time; the narration is recorded for the whole film at once. Stages 2 and 3 are text only, so a change there is cheap; from stage 6 on, every change costs images, clay or takes, so settle the story first.
 
@@ -106,7 +107,7 @@ Only for a narrated film. A film with no narrator skips it once the user has agr
    - `offset_s` is where the line starts, in seconds from the start of its shot. Leave room for the hook before the first word, and for the action a line sets up.
    - `voice` is a Gemini TTS voice name; empty uses the default. The optional `delivery` steers one line's tone and is never read aloud.
    - Usually one line per shot, so each clip can be redone alone.
-2. **Hand to `story-shorts:editor`.** It estimates the recording with `story-shorts narrate --dry-run` and the auditions with `story-shorts narrate --audition N01,N05 --voices Sulafat,Achird,Kore --dry-run` (a minute of narration costs under two cents). After the user's yes, it runs the auditions into `06_edit/vo/audition/`. The user picks the voice by ear; put it in `voice`. Then the editor records every line with `story-shorts narrate` into `06_edit/vo/<id>.wav`.
+2. **Hand to `story-shorts:editor`.** It estimates the recording with `story-shorts narrate --dry-run` and the auditions with `story-shorts narrate --audition N01,N05 --voices Sulafat,Achird,Kore --dry-run` (a minute of narration costs under two cents). After the user's yes, it runs the auditions into `07_edit/vo/audition/`. The user picks the voice by ear; put it in `voice`. Then the editor records every line with `story-shorts narrate` into `07_edit/vo/<id>.wav`.
 3. **The user approves line by line.** Play each line and ask about each: yes, or what to change. For a change, edit the line's `text` or `delivery` and have the editor run `story-shorts narrate` again: it re-records only lines whose words or delivery changed, so approved lines stay as they are. `story-shorts narrate --only N03 --force` re-records an unchanged line. Changing the voice (`voice`, or the locked voice) needs `story-shorts narrate --force`: lines are skipped when their words and delivery are unchanged, so a voice change alone re-records nothing. Every re-record is paid (Gemini TTS), so it goes through the cost gate: a dry run, its estimate and the user's yes. Listen hardest to lines `narrate` warns about: a length that doesn't fit the words means a clipped or skipped phrase.
 4. **Timings.** When every line is approved, the editor runs `story-shorts timing`. It writes `01_story/timing.json`: per shot, each line's start and end, and `min_s`, the shortest the shot can be (the last line's end plus a short tail, rounded up to whole seconds, never under 3). Show the user each shot's `min_s`.
 5. **A shot over 15 s** gets a warning: split it. Give the second part a new id (`S03a`), move its lines there (`shot` and `offset_s`) and have the editor run `story-shorts timing` again. Moving a line re-records nothing.
@@ -117,7 +118,7 @@ Lock the narration before stage 5: lengths, blocking and clay all hang on its ti
 Write `01_story/shot-list.md`, one row per shot, with these columns: Shot, Dur, Route, Location, Action, Voice (line ids or type), Camera (size, angle and move in plain words), Transition (into the next shot), Sound.
 
 - **Lengths** are whole seconds. A narrated shot runs at least its `min_s` from `timing.json`, longer when action follows the line. A wordless shot takes its length from storycraft's pacing budget. Clips run 3–15 s, or 3–10 s for a `frames` shot with both a start and an end frame.
-- **Shot ids** are `S01`, `S02` and so on. A shot inserted later takes a letter suffix (`S03a`, `S03b`). The order always comes from `04_prompts/shots.json`, never from sorting ids.
+- **Shot ids** are `S01`, `S02` and so on. A shot inserted later takes a letter suffix (`S03a`, `S03b`). The order always comes from `05_prompts/shots.json`, never from sorting ids.
 - **A route for every shot:**
 
   | Route | Use it for | Why |
@@ -128,7 +129,7 @@ Write `01_story/shot-list.md`, one row per shot, with these columns: Shot, Dur, 
   A `frames` shot needs no stand-in or clay; it gets start (and end) frames in stage 9. The gflow backend can't restyle clay, so a film on `backend = "gflow"` runs `frames` shots only.
 - **Transitions:** plan every join with `story-shorts:transitions`. A hard cut is the default. Any other transition names its reason, where it is built and who builds it (the camera plan, layout inside the clip, the editor in the cut). Decide them now: layout blocks the shots to them. A dissolve or dip of D seconds needs D clear of narration on each side of the join: the camera lengthens the outgoing shot, or you move the incoming line (`offset_s`, then `story-shorts timing`).
 - **Feasibility:** check each Action cell against what the brief says about the character's body, as in stage 3. The design is locked only at stage 6, so stage 6 checks again.
-- **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films) and the brief's shape. It writes `04_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `04_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Once `shots.json` exists it is the source: change a shot there, then bring the list into step. `story-shorts prompts` warns for each id, the order, length, route or location (`scene`) where the two differ; fix every warning.
+- **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films) and the brief's shape. It writes `05_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `05_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Once `shots.json` exists it is the source: change a shot there, then bring the list into step. `story-shorts prompts` warns for each id, the order, length, route or location (`scene`) where the two differ; fix every warning.
 - Show the user the list and the camera plan, with the film's length and estimates for stages 6, 7, 9 and 11. Their yes to both ends the stage.
 
 ### 6 References
@@ -153,7 +154,7 @@ Each character's `character.md` gets measured ratios under `## Proportions`, one
 ### 7 Locations
 One location at a time.
 - `story-shorts:art-designer` makes the look: the establishing key image, the light and colour keys, the floor plan and the views. These are paid images, through the cost gate.
-- Then `story-shorts:layout` builds the set blockout, `03_blender/sets/<location>.blend`, from the floor plan, and renders the plan's cameras beside the views. This is free. Build a blockout only for a location that a `blender` shot uses, and build and render only the plan cameras that `blender` shots use. A `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
+- Then `story-shorts:layout` builds the set blockout, `03_blender/locations/<location>.blend`, from the floor plan, and renders the plan's cameras beside the views. This is free. Build a blockout only for a location that a `blender` shot uses, and build and render only the plan cameras that `blender` shots use. A `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
 - The user approves the look and the blockout.
 
 ### 8 Stand-ins
@@ -168,23 +169,23 @@ One location at a time, one row per location in `production.md`.
 - **`blender` shots:** hand to `story-shorts:layout`. It blocks each shot from the camera plan and `timing.json` (narrated films), renders the clay with `story-shorts clay <shot>` (free; on twos, `--ones` for fast action) into `03_blender/shots/<shot>/clay/`, and checks the contact sheet itself. Then `story-shorts:reviewer` checks the clay against the camera plan and the composition. Show the user `<shot>_clay.mp4` and its contact sheet with the layout's report (move, beats, light changes, greys). After their yes, run `story-shorts approve <shot>:clay`. It records the clay's hash; `story-shorts shot` restyles only approved clay.
 - **Stale clay:** clay rendered again with different pixels after its approval is stale, and `story-shorts status` lists it. Have the reviewer check the new clay, ask the user, and approve it again. If a keeper was already made from the old clay, ask whether the change needs a new take. Changing a role's grey in `03_blender/clay-values.json` means rendering every shot that uses it again, and each needs a new approval.
 - **Needs review:** an approval records the `character.md` rules (`Locked description`, `Proportions`, `Moving`, `Cannot`, `User notes`) its clay or frame was built from, and the stand-in, `.blend` or reference images. When one changes, the item is not stale (its file is the approved one) but `story-shorts status` lists it under "Needs review" with the section, and `story-shorts shot` refuses it. Have the reviewer check each listed item against the changed rule, ask the user, then approve it again, which records the new inputs. `--allow-unapproved` goes on with a warning. An approval made by an older story-shorts has no record and is never flagged.
-- **`frames` shots:** hand to `story-shorts:camera` for the start (and end) frames: `story-shorts frames --only S03 --dry-run`, the cost gate, then the run. Each frame goes to the reviewer, then to the user. After the user's yes, run `story-shorts approve <frame id>`, with the job id from `03_frames/frames.json` (for example `story-shorts approve frame_S03_end`). A frame made again after its approval is "Changed" in `story-shorts status`: have it checked and approve it again. `story-shorts frames --only` takes one job id or a comma-separated list; an id that matches no job is an error.
+- **`frames` shots:** hand to `story-shorts:camera` for the start (and end) frames: `story-shorts frames --only S03 --dry-run`, the cost gate, then the run. Each frame goes to the reviewer, then to the user. After the user's yes, run `story-shorts approve <frame id>`, with the job id from `04_frames/frames.json` (for example `story-shorts approve frame_S03_end`). A frame made again after its approval is "Changed" in `story-shorts status`: have it checked and approve it again. `story-shorts frames --only` takes one job id or a comma-separated list; an id that matches no job is an error.
 - If layout reports that a shot is mostly a walk, it belongs on the `frames` route: agree it with the user, have the camera change the route in `shots.json`, and log the decision.
 
 ### 10 Prompts
 First, `story-shorts:art-designer` writes each set's `## Clay materials` in its `location.md` once layout has given the set its greys in `03_blender/clay-values.json` (and again whenever a set's greys change): the words for what each grey is.
 
-Hand to `story-shorts:camera`. For `blender` shots it writes restyle prompts from the layout's report and the art designer's paragraphs, pasted unchanged (the restyle sentence, the set's clay materials, the light wording, each character's locked description): the move and the beats named with their times, one line per character saying it looks exactly like its reference, and how each prop is attached. `frames` shots get frame prompts. `story-shorts prompts` builds `04_prompts/Sxx.md` from `shots.json` (free). Show the user the prompts for the key shots and any shot with dialogue, and get their yes.
+Hand to `story-shorts:camera`. For `blender` shots it writes restyle prompts from the layout's report and the art designer's paragraphs, pasted unchanged (the restyle sentence, the set's clay materials, the light wording, each character's locked description): the move and the beats named with their times, one line per character saying it looks exactly like its reference, and how each prop is attached. `frames` shots get frame prompts. `story-shorts prompts` builds `05_prompts/Sxx.md` from `shots.json` (free). Show the user the prompts for the key shots and any shot with dialogue, and get their yes.
 
 ### 11 Takes
 Hand to `story-shorts:camera`, one location at a time, after the cost gate for that location's 360p tests and 720p keepers.
 - **Test at 360p, keep at 720p:** `story-shorts shot S03 --dry-run`, then `story-shorts shot S03` (360p is the default and costs a third of 720p) until a take shows the prompt works. Then the keeper: `story-shorts shot S03 --res 720p`. 720p is Omni's top resolution. There is no upscale and no second "finals" pass.
 - **Chaining:** a `frames` shot that chains starts from the 720p keeper's trimmed last frame, never from a 360p test, so a trim is final before the next shot is made. A `blender` shot never chains: its clay fixes where it starts.
-- **A `blender` take** uploads the approved clay and sends it as an edit task with the shot's character and prop references (up to 6, never a set) and the restyle prompt. The result takes its shape and length from the clay, and is cut back to the clay's real length. A take that comes back in the wrong shape is paid for but refused: it is kept in `05_generations/_raw/`, no take is logged and the command stops. `story-shorts shot` refuses, before any call:
+- **A `blender` take** uploads the approved clay and sends it as an edit task with the shot's character and prop references (up to 6, never a set) and the restyle prompt. The result takes its shape and length from the clay, and is cut back to the clay's real length. A take that comes back in the wrong shape is paid for but refused: it is kept in `06_generations/_raw/`, no take is logged and the command stops. `story-shorts shot` refuses, before any call:
   - a shot whose clay is missing, unapproved, stale or needing review (a rule it was built from changed);
   - clay outside 3–15 s (layout changes the length in Blender);
   - the gflow backend. The ways out are `"route": "frames"` for that shot, or `backend = "api"`.
-- **A `frames` take** sends its start and end frames. `story-shorts shot` refuses, before any call, a frame that `03_frames/frames.json` lists and that is not approved, changed after its approval or built from inputs that changed. The way out is to check the frame and, after the user's yes, run `story-shorts approve <frame id>`. `--allow-unapproved` only warns: use it for a film whose frames were made before this check, and tell the user.
+- **A `frames` take** sends its start and end frames. `story-shorts shot` refuses, before any call, a frame that `04_frames/frames.json` lists and that is not approved, changed after its approval or built from inputs that changed. The way out is to check the frame and, after the user's yes, run `story-shorts approve <frame id>`. `--allow-unapproved` only warns: use it for a film whose frames were made before this check, and tell the user.
 - **Every take is checked:** `story-shorts check-clip` runs after each one (about US$0.01). For a `blender` take it also compares the take with its clay, for free, and flags layout drift (the take left the clay's shapes or framing) and timing shifts (beats early or late). The reviewer confirms the flags. Drift is fixed in the prompt, or in the clay (back to layout, then a new approval).
 - **When to leave the route:** if two restyles of one shot both get a layout flag (medium or high) from the clip check, or a first round of restyles fails for every shot, the camera stops and reports. Offer the user the `frames` route for those shots before any more retakes or budget:
   - the camera sets `"route": "frames"` on the shot in `shots.json` and runs `story-shorts prompts`; stage 9 then makes and approves the shot's start (and end) frames, and the shot's clay render can guide the composition of the start frame;
@@ -194,17 +195,17 @@ Hand to `story-shorts:camera`, one location at a time, after the cost gate for t
 ### 12 Rough cut
 Hand to `story-shorts:editor`. `story-shorts cut` (free) cuts the 720p keepers at their trims in `shots.json` order, smooth by default (`--plain` only to compare). It lays each narration line over its shot at its `offset_s` and lowers the shot's own sound under it (8 dB, with 0.15 s ramps; narration at −4 dB). A shot whose own sound should go, or sit lower all through, gets `"audio": {"mute": true}` or `"audio": {"duck": 6}` (dB) in `shots.json`: the editor asks you, and you pass it to the camera, who owns that file. The editor also builds the planned transitions that belong in the cut.
 
-Then `story-shorts:reviewer` runs `story-shorts check-cuts 06_edit/roughcut_vN.mp4` (free; `--listen` adds a paid listen to the soundtrack). Show the user the cut and the confirmed problems. The cut is the film at final quality, not a draft to redo. Retakes go back to the camera, with a new cost gate.
+Then `story-shorts:reviewer` runs `story-shorts check-cuts 07_edit/roughcut_vN.mp4` (free; `--listen` adds a paid listen to the soundtrack). Show the user the cut and the confirmed problems. The cut is the film at final quality, not a draft to redo. Retakes go back to the camera, with a new cost gate.
 
 ### 13 Assemble and export
-Hand to `story-shorts:editor`: `story-shorts export` (free) burns in captions from the narration lines (`--no-captions` leaves them out), adds a music bed with `--music FILE` (looped at −18 dB and lowered under the narration), applies the letterbox when the film has one, and writes `07_exports/<slug>_vN.mp4`. Music and sound effects come from the user; ask them to confirm they may use each track. The user watches the export start to end; their yes ends the film.
+Hand to `story-shorts:editor`: `story-shorts export` (free) burns in captions from the narration lines (`--no-captions` leaves them out), adds a music bed with `--music FILE` (looped at −18 dB and lowered under the narration), applies the letterbox when the film has one, and writes `08_exports/<slug>_vN.mp4`. Music and sound effects come from the user; ask them to confirm they may use each track. The user watches the export start to end; their yes ends the film.
 
 ## production.md
 
 `story-shorts status` reads it, so keep its format exact:
 
 ```
-Started with story-shorts 0.2.0.
+Started with story-shorts 0.3.0.
 
 | # | Stage | Location | Status | Date | Notes |
 |---|---|---|---|---|---|
@@ -257,12 +258,12 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 |---|---|---|
 | director (you, the main conversation) | `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, `production.md`; `story-shorts.toml`, `CLAUDE.md` | 0, 1, 3, 4 (lines), 5 (list); every approval |
 | `story-shorts:art-designer` | `02_references/**`; `qc/**` for its tests and `tools/**` for its scripts | 2, 6, 7 (look), and each set's clay materials before 10 |
-| `story-shorts:camera` | `04_prompts/**` (including `shots.json` and the camera plan), `03_frames/**`, `05_generations/**`; `qc/**` for its tests and `tools/**` for its scripts | 5 (`shots.json`, camera plan), 9 (frames), 10, 11 |
+| `story-shorts:camera` | `05_prompts/**` (including `shots.json` and the camera plan), `04_frames/**`, `06_generations/**`; `qc/**` for its tests and `tools/**` for its scripts | 5 (`shots.json`, camera plan), 9 (frames), 10, 11 |
 | `story-shorts:layout` | `03_blender/**`; `qc/**` for its tests and `tools/**` for its scripts | 7 (set blockouts), 8, 9 (blocking and clay) |
-| `story-shorts:editor` | `06_edit/**` (the narration recordings included), `07_exports/**`, `01_story/timing.json`; `qc/**` for its tests and `tools/**` for its scripts | 4 (recording, timings), 12, 13 |
+| `story-shorts:editor` | `07_edit/**` (the narration recordings included), `08_exports/**`, `01_story/timing.json`; `qc/**` for its tests and `tools/**` for its scripts | 4 (recording, timings), 12, 13 |
 | `story-shorts:reviewer` | `qc/**` only; it writes its reports there | checks in 8, 9, 11, 12 |
 
-Every agent's tests, crops, comparison views and review renders go under `qc/<kind>/` with a fixed word for the kind (`standins`, `clips`, `cuts`, `frames`, `sets`, `references`, `clay`), never beside the work in a content folder. A replaced image goes to `_old/` by itself when its job runs with `--force`; nobody keeps old versions under names of their own. A helper script an agent writes for the film goes in `tools/` at the film's root, never inside a content folder.
+Every agent's tests, crops, comparison views and review renders go under `qc/<kind>/` with a fixed word for the kind (`standins`, `clips`, `cuts`, `frames`, `locations`, `references`, `clay`), never beside the work in a content folder. A replaced image goes to `_old/` by itself when its job runs with `--force`; nobody keeps old versions under names of their own. A helper script an agent writes for the film goes in `tools/` at the film's root, never inside a content folder.
 
 Hand each stage to its agent by these names. In the hand-off, give:
 - the stage and the location;
@@ -276,8 +277,8 @@ For example:
 
 ```
 Stage 9, location attic, for story-shorts:layout.
-Inputs: 04_prompts/shots.json and 04_prompts/camera-plan.md (S02-S05, blender route), 01_story/timing.json (narrated films),
-  03_blender/sets/attic.blend, 03_blender/standins/<name>.blend
+Inputs: 05_prompts/shots.json and 05_prompts/camera-plan.md (S02-S05, blender route), 01_story/timing.json (narrated films),
+  03_blender/locations/attic.blend, 03_blender/standins/<name>.blend
 Character look: 02_references/characters/<name>/character-sheet.png, with the ratios copied as written
   from ## Proportions in its character.md
 Make: blocking and clay for S02-S05; self-check each contact sheet against the camera plan.
@@ -290,7 +291,7 @@ A crew agent reports back with what it made or checked, the paths, the money spe
 
 - Each agent changes only its own files. If an agent needs a change in someone else's file, it asks you, and you pass the request to the owner. For example, the editor's `edit.reframe` or `audio` settings go into the camera's `shots.json`.
 - Every check goes through `story-shorts:reviewer`, so the judgement is independent of the agent that made the work.
-- Run two agents at once only when they write different files. Layout can block the next location while the camera makes takes of the last approved one. Split stage 11 between two camera hand-offs only by location. Afterwards, check `04_prompts/shots.json`, the ✓ rows and `.story-shorts/spend.jsonl` for anything overwritten or missed.
+- Run two agents at once only when they write different files. Layout can block the next location while the camera makes takes of the last approved one. Split stage 11 between two camera hand-offs only by location. Afterwards, check `05_prompts/shots.json`, the ✓ rows and `.story-shorts/spend.jsonl` for anything overwritten or missed.
 
 ## Working without the crew agents
 
@@ -309,11 +310,13 @@ A crew agent reports back with what it made or checked, the paths, the money spe
 - Each role changes only its own files.
 - Test at 360p, make the keeper at 720p and chain from the 720p keeper. Never plan an upscale or a re-render pass.
 - The API key stays in `.env`.
-- Shot order comes from `04_prompts/shots.json`.
+- Shot order comes from `05_prompts/shots.json`.
 
 ## Older films
 
 A film started with story-shorts 0.1 has a 13-row table: 0 Setup, 1 Brief, 2 Look and voice lock, 3 Script, 4 Shot list, 5 References, 6 Locations and floor plans, 7 Storyboard panels, 8 Start and end frames, 9 Prompts, 10 Takes, 11 Rough cut, 12 Assemble and export. `story-shorts status` and `story-shorts doctor` say the table is from an older story-shorts and point here. Every 0.1 shot was planned for start frames or ingredients, so the film's existing shots move to the new table on the `frames` route. Change nothing until the user says yes.
+
+A 0.1 film also has the folder names of story-shorts 0.2, and every command except `status`, `doctor` and `migrate` refuses it. Do the steps of "A film started with story-shorts 0.2" below first (or after step 3), then carry on here. These steps use the new folder names, so run `story-shorts migrate` before step 4.
 
 1. **Show the user the move:** which old stages were approved, and the new table they become, row by row:
 
@@ -329,14 +332,24 @@ A film started with story-shorts 0.1 has a 13-row table: 0 Setup, 1 Brief, 2 Loo
    | 8 Start and end frames | 9 Blocking and clay | each location row, with "frames route" added to the notes |
    | 9 Prompts to 12 Assemble and export | 10 Prompts to 13 Assemble and export | each row, renumbered |
 
-   Keep every approval: an approved row stays `approved` with its date. Frame approvals live in `03_frames/frames.json` and carry over untouched.
+   Keep every approval: an approved row stays `approved` with its date. Frame approvals live in `04_frames/frames.json` and carry over untouched.
 2. **The two new rows.** Ask the user, then fill them:
    - **4 Narration:** if the film keeps its 0.1 sound (voices made inside the clips, a track made elsewhere, or none), mark it skipped (see `production.md`), with a note saying which, such as "skipped: voices made in the clips". If the user wants a recorded narration, set it `todo`: stage 4 then runs as written, with lines written to fit the lengths of the kept takes, and `story-shorts timing` shows any shot that would need to be longer. Narration can also be added later by reopening this row. A take whose own sound carries a spoken voice-over then needs `"audio": {"mute": true}` (which drops its ambience too), or the two voices overlap.
    - **8 Stand-ins:** with every shot on the `frames` route there are none to make: mark it "skipped: every shot on the frames route". If any shot will go on the `blender` route (step 4), set it `todo`.
 3. **Rewrite `production.md`** after their yes: the new rows in the new order, the "Started with story-shorts" line untouched, and the old `## Decisions` kept as they are, plus one dated line, for example "2026-11-30: moved to the story-shorts 0.2 stage table; storyboard panels dropped; every shot stays on the frames route". The panel files on disk can stay; nothing reads them now.
-4. **Put every shot on the `frames` route.** A shot with no `route` counts as a `blender` shot, so `story-shorts prompts` would refuse its start frames or chain. Hand to `story-shorts:camera` to add `"route": "frames"` once, to the existing `defaults` object in `04_prompts/shots.json` (not per shot); the camera then runs `story-shorts prompts`, because `story-shorts shot` reads the prompt files, not `shots.json`. The rebuild keeps each file's `## Takes` log, so kept takes and trims stay.
+4. **Put every shot on the `frames` route.** A shot with no `route` counts as a `blender` shot, so `story-shorts prompts` would refuse its start frames or chain. Hand to `story-shorts:camera` to add `"route": "frames"` once, to the existing `defaults` object in `05_prompts/shots.json` (not per shot); the camera then runs `story-shorts prompts`, because `story-shorts shot` reads the prompt files, not `shots.json`. The rebuild keeps each file's `## Takes` log, so kept takes and trims stay.
    - A film with no shots in `shots.json` yet skips this step: its shots get the `blender` route like any new film's, and row 8 stays `todo`.
    - A shot with no approved frames and no takes yet, or a new shot, may go on the `blender` route instead if the user wants, with its own `"route": "blender"`. It then needs a set blockout, stand-ins and clay: say so in the notes of its location's rows 7 and 9, and set row 8 to `todo`.
 5. **Leave the shape alone.** A 0.1 `story-shorts.toml` has no `aspect`, which reads as 9:16, the shape the film was made in.
 6. **Old copies.** `story-shorts init` 0.1 wrote copies of its skills and agents into the film folder (such as `.claude/skills/story-shorts*/` and `.claude/agents/shorts-*.md`), a managed block in `AGENTS.md` and `.story-shorts/manifest.json`. They describe the old stages, and the plugin replaces them. Offer to remove them; remove only what the user agrees to, and never `.story-shorts/spend.jsonl` or the user's own notes.
 7. Run `story-shorts status` again: the older-table line is gone, and the next stage is the first row that is not `approved`.
+
+### A film started with story-shorts 0.2
+
+Version 0.3 gave every numbered folder its own number and one name to the Locations stage: `03_frames` is now `04_frames`, `04_prompts` is `05_prompts`, `05_generations` is `06_generations`, `06_edit` is `07_edit`, `07_exports` is `08_exports`, `02_references/settings` is `02_references/locations` and `03_blender/sets` is `03_blender/locations`. `story-shorts shot` also checks more now: it refuses a take from frames that are not approved or changed after approval, and from a clay that needs review (see stage 9). The film's own approvals and files stay as they are. One exception: a path to an old folder inside an approved `character.md` section is rewritten too, which changes that section's hash, so the clay shows as needing review once: hand it to the reviewer again.
+
+1. `story-shorts status` and `story-shorts doctor` say the film uses the folder names of story-shorts 0.2; every other command refuses until the film is moved. Change nothing until the user says yes.
+2. Run `story-shorts migrate --dry-run` (free, changes nothing) and show the user the folders it would rename and the files it would rewrite.
+3. After their yes, run `story-shorts migrate`. It renames the folders, then rewrites the old folder names inside the film's JSON, Markdown, text and Python files, so approvals stay valid. It never touches `.env`, `.story-shorts/` (the spend log), `raw/`, binary files or a folder that starts with a dot. If it stops because a folder is open in another program, close the program and run it again: it carries on. If it says both the old and the new folder exist, nothing was changed; ask the user which to keep.
+4. Tell the user what the command printed about `.blend` files: a `.blend` stores paths inside itself, so one that loads an image or another `.blend` from a renamed folder needs its paths found again in Blender (File > External Data > Find Missing Files). Files the plugin made itself are not affected.
+5. Run `story-shorts status`. The folder line is gone. The line "This film started with story-shorts 0.2.0; installed is 0.3.0." stays, because `migrate` does not rewrite the "Started with" line: it is true, so tell the user once and log their answer under `## Decisions` as usual.

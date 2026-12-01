@@ -9,7 +9,7 @@ def test_init_writes_project_only(tmp_path):
     init_project(tmp_path / "film", title="The Lantern")
     f = tmp_path / "film"
     for p in ["story-shorts.toml", "production.md", "CLAUDE.md", ".env.example", ".gitignore",
-              "03_blender/standins", "03_blender/sets", "03_blender/shots", "02_references/settings", "05_generations",
+              "03_blender/standins", "03_blender/locations", "03_blender/shots", "02_references/locations", "06_generations",
               "qc/standins", "qc/clips", "qc/cuts"]:
         assert (f / p).exists(), p
     for p in [".claude", ".agents", ".opencode", ".codex", "AGENTS.md", ".story-shorts/manifest.json"]:
@@ -96,7 +96,7 @@ def test_init_dot_adds_the_template_and_keeps_every_file(tmp_path, monkeypatch, 
     (f / "CLAUDE.md").write_text("my own notes\n", encoding="utf-8")
     assert main(["init", ".", "--title", "Mine"]) == 0
     out = capsys.readouterr().out
-    assert (f / "story-shorts.toml").exists() and (f / "04_prompts/shots.json").exists()
+    assert (f / "story-shorts.toml").exists() and (f / "05_prompts/shots.json").exists()
     assert (f / "raw" / "art.png").read_bytes() == b"\x89PNG\x00\xff"
     assert (f / ".env").read_bytes() == b"GEMINI_API_KEY=abc\r\n"
     assert (f / "notes.txt").read_text(encoding="utf-8") == "mine"
@@ -117,7 +117,7 @@ def test_init_dot_refuses_a_folder_that_is_already_a_project(tmp_path, monkeypat
     assert main(["init", "."]) == 2
     assert "already a story-shorts project" in capsys.readouterr().err
     assert (f / "story-shorts.toml").read_text(encoding="utf-8") == 'title = "Old"\n'
-    assert not (f / "04_prompts").exists()
+    assert not (f / "05_prompts").exists()
 
 
 def test_init_dot_on_an_empty_folder_works_like_init(tmp_path, monkeypatch, capsys):

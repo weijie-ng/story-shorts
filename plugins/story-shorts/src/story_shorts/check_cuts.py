@@ -1,7 +1,7 @@
 """Check every cut of an edit: the picture and the sound either side of each cut.
 
-  story-shorts check-cuts 06_edit/roughcut_v7.mp4            local measurements only, free
-  story-shorts check-cuts 06_edit/roughcut_v7.mp4 --listen   plus a reviewer listening to the soundtrack (~US$0.01)
+  story-shorts check-cuts 07_edit/roughcut_v7.mp4            local measurements only, free
+  story-shorts check-cuts 07_edit/roughcut_v7.mp4 --listen   plus a reviewer listening to the soundtrack (~US$0.01)
 
 The cut must have been built with `story-shorts cut`: its edit list (<name>.edl.json, next to the
 cut) gives the exact frame of every cut.
@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from story_shorts import media, spend
+from story_shorts import folders, media, spend
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import Flag, GeminiReviewer, ReviewFailed, imread, imwrite, print_dry_run, write_report
@@ -56,7 +56,7 @@ def _run(cmd: list) -> bytes:
 
 def story_summary(root) -> str:
     """The text of 01_story/brief.md before its first `## ` heading, as one paragraph of at most 600 characters."""
-    f = Path(root) / "01_story" / "brief.md"
+    f = Path(root) / folders.STORY / "brief.md"
     if not f.is_file():
         return ""
     head = re.split(r"(?m)^## ", f.read_text(encoding="utf-8-sig"), maxsplit=1)[0]
@@ -316,7 +316,7 @@ def check_cuts(root, cut: Path, *, listen: bool = False, reviewer=None, dry_run:
 
 def register(sub) -> None:
     p = sub.add_parser("check-cuts", help="Check the picture and sound either side of every cut of a rough cut.")
-    p.add_argument("cut", help="the cut to check, e.g. 06_edit/roughcut_v7.mp4")
+    p.add_argument("cut", help=f"the cut to check, e.g. {folders.EDIT}/roughcut_v7.mp4")
     p.add_argument("--listen", action="store_true",
                    help="also have the reviewer listen to the soundtrack (paid, about US$0.01)")
     p.add_argument("--dry-run", action="store_true", help="say what it would check and the estimate; send nothing")

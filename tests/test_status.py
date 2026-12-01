@@ -158,8 +158,8 @@ def test_status_reports_frames_through_the_cli(film, monkeypatch, capsys):
 
     from story_shorts.approvals import FRAMES
 
-    Image.new("RGB", (9, 16)).save(film / "03_frames" / "a.png")
-    (film / FRAMES).write_text(json.dumps({"jobs": [{"id": "a", "out": "03_frames/a.png", "prompt": "p"}]}),
+    Image.new("RGB", (9, 16)).save(film / "04_frames" / "a.png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [{"id": "a", "out": "04_frames/a.png", "prompt": "p"}]}),
                                encoding="utf-8")
     monkeypatch.chdir(film)
     assert main(["status"]) == 0
@@ -196,9 +196,9 @@ def test_status_names_clay_and_frames_that_need_review(film, monkeypatch, capsys
         p.mp4.write_bytes(b"clay")
         p.json.write_text(json.dumps({"shot": sid, "sha256": hashlib.sha256(b"clay").hexdigest()}), encoding="utf-8")
         approve(film, f"{sid}:clay")
-    (film / "03_frames" / "S04_start.png").write_bytes(b"png")
+    (film / "04_frames" / "S04_start.png").write_bytes(b"png")
     (film / FRAMES).write_text(json.dumps({"jobs": [
-        {"id": "S04_start", "out": "03_frames/S04_start.png", "prompt": "mira at the door"}]}), encoding="utf-8")
+        {"id": "S04_start", "out": "04_frames/S04_start.png", "prompt": "mira at the door"}]}), encoding="utf-8")
     approve(film, "S04_start")
     monkeypatch.chdir(film)
     assert main(["status"]) == 0

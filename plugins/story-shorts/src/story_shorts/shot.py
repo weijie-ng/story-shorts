@@ -1,27 +1,27 @@
-"""`story-shorts shot`: generate takes of one shot (04_prompts/<id>.md) on the configured video backend.
+"""`story-shorts shot`: generate takes of one shot (05_prompts/<id>.md) on the configured video backend.
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
 approved clay to an Omni edit with its character and prop references; each result is trimmed back to the clay's
-real length, and the untrimmed result, as paid for, stays in 05_generations/_raw/."""
+real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/."""
 import dataclasses
 import json
 import re
 import shutil
 from pathlib import Path
 
-from story_shorts import approvals, check_clip, clay, media, spend
+from story_shorts import approvals, check_clip, clay, folders, media, spend
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import SHOT_ID, append_take, kept_take, next_take_id, parse_shot
 
-RAW = "_raw"  # 05_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
+RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 CLIP_MIN_S, CLIP_MAX_S = 3, 15  # the lengths Omni makes; a clay is sent at its padded whole seconds
 CLIP_MAX_TWO_FRAMES_S = 10  # ... and at most this long with both a start and an end frame
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
 
 
 def _is_set_ref(name: str) -> bool:
-    return "/settings/" in "/" + name.replace("\\", "/")
+    return f"/{folders.LOCATIONS_DIR}/" in "/" + name.replace("\\", "/")
 
 
 def _rel(root: Path, path: Path) -> str:
@@ -42,7 +42,7 @@ def _plan(root: Path, shot):
         clip, take = kept_take(root, shot.chain_from)
         if clip is None:
             raise ProjectError(f"{sid} is chained from {shot.chain_from}, but no {shot.chain_from} take is marked "
-                               f"kept (✓) in 04_prompts/{shot.chain_from}.md")
+                               f"kept (✓) in {folders.PROMPTS}/{shot.chain_from}.md")
         chain = (clip, take)
         files = [shot.chain_end] if shot.chain_end else []
     elif shot.mode == "i2v":
@@ -52,16 +52,16 @@ def _plan(root: Path, shot):
         sets = [n for n in files if _is_set_ref(n)]
         if sets:
             raise ProjectError(f"{sid}: {', '.join(sets)} is a set reference, which makes Omni drift or dissolve "
-                               "toward its view; take it out of the shot's \"attach\" in 04_prompts/shots.json, "
+                               f"toward its view; take it out of the shot's \"attach\" in {folders.PROMPTS}/shots.json, "
                                "then run `story-shorts prompts`")
         if len(files) > MAX_IMAGES:
             raise ProjectError(f"{sid}: {len(files)} reference images on its **Attach:** line, but Omni takes at most "
-                               f"{MAX_IMAGES}; cut the shot's \"attach\" in 04_prompts/shots.json, then run "
+                               f"{MAX_IMAGES}; cut the shot's \"attach\" in {folders.PROMPTS}/shots.json, then run "
                                "`story-shorts prompts`")
     if shot.mode == "i2v" and not chain and not files:
         raise ProjectError(f"{sid}: no input frames; refusing a call that would ignore the chain")
     if shot.mode == "r2v" and not files:
-        raise ProjectError(f"{sid}: no reference images to send; check the **Attach:** line in 04_prompts/{sid}.md")
+        raise ProjectError(f"{sid}: no reference images to send; check the **Attach:** line in {folders.PROMPTS}/{sid}.md")
     paths = [Path(root) / f for f in files]
     for p, name in zip(paths, files):
         if not p.is_file():
@@ -126,7 +126,7 @@ def _frame_refs(root: Path, shot, n_frames: int) -> tuple:
 
 
 def _chain_start(root: Path, sid: str, prev: str, clip: Path, take) -> Path:
-    frames = Path(root) / "05_generations" / "_frames"
+    frames = Path(root) / folders.GENERATIONS / "_frames"
     frames.mkdir(parents=True, exist_ok=True)
     stem = f"{sid}_start_from_{prev}_{take.take}"
     if take.trim is not None:
@@ -138,7 +138,7 @@ def next_free_take(root: Path, sid: str) -> str:
     """The next take id, past every row in the table and every clip file on disk, untrimmed restyles in _raw/
     included (a paid clip is never overwritten)."""
     n = int(next_take_id(root, sid)[1:])
-    gen = Path(root) / "05_generations"
+    gen = Path(root) / folders.GENERATIONS
     for p in [*gen.glob(f"{sid}_T*_*.mp4"), *(gen / RAW).glob(f"{sid}_T*_*.mp4")]:
         m = re.match(rf"{re.escape(sid)}_T(\d+)_", p.name)
         if m:
@@ -195,7 +195,7 @@ def shape_detail(base: str, size: "str | None", aspect: str) -> str:
 def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str) -> Path:
     """Move a wrong-shape video to _raw/ (so check-clip --all finds no clip without a row), say so, and return
     where it is. `label` is what the message starts with, e.g. "S04 T01"."""
-    keep = Path(root) / "05_generations" / RAW / Path(clip).name
+    keep = Path(root) / folders.GENERATIONS / RAW / Path(clip).name
     if Path(clip).resolve() != keep.resolve():
         keep.parent.mkdir(parents=True, exist_ok=True)
         Path(clip).replace(keep)
@@ -240,14 +240,14 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
     sid = shot.id
     if cfg.backend == "gflow":  # Flow can't take a source video, whatever the state of the clay
         raise ProjectError(f'{sid} is a Blender shot: restyling clay needs the api backend. Set backend = "api", '
-                           'or give the shot "route": "frames" in 04_prompts/shots.json, then run `story-shorts prompts`.')
+                           f'or give the shot "route": "frames" in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`.')
     p = clay.clay_paths(root, sid)
     state = clay.clay_state(root, sid)
     if state == "missing":
         raise ProjectError(f"{sid} is a Blender shot with no clay yet: block it in {_rel(root, p.blend)}, render it "
                            f"with `story-shorts clay {sid}`, check the contact sheet and, after the user's yes, run "
                            f"`story-shorts approve {sid}:clay` (or give the shot \"route\": \"frames\" in "
-                           "04_prompts/shots.json, then run `story-shorts prompts`)")
+                           f"{folders.PROMPTS}/shots.json, then run `story-shorts prompts`)")
     if state == "unapproved":
         raise ProjectError(f"{sid}'s clay is not approved: check {_rel(root, p.sheet)} against the camera plan and, "
                            f"after the user's yes, run `story-shorts approve {sid}:clay`")
@@ -260,7 +260,7 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
 
 def _ref_name(root: Path, path: Path) -> str:
     """A reference as a take's notes name it: its path under 02_references/, without .png."""
-    return _rel(root, path).removeprefix("02_references/").removesuffix(".png")
+    return _rel(root, path).removeprefix(f"{folders.REFERENCES}/").removesuffix(".png")
 
 
 def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
@@ -282,11 +282,11 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     if refs and not ref_paths:
         print(f"warning: {sid} sends no reference images, so Omni restyles the clay from the words alone and will "
               "drift off-model; add its characters' and props' references to its \"attach\" list in "
-              "04_prompts/shots.json (or pass --no-refs to silence this)")
+              f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
     if dropped:
         print(f"note: {sid} sends at most {MAX_IMAGES} reference images, so these are left out: " + ", ".join(dropped))
     if shot.duration != padded_s:
-        print(f"note: 04_prompts/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
+        print(f"note: {folders.PROMPTS}/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
               "the take follows the clay")
     names = [p.mp4.name] + [f"ref {_ref_name(root, r)}" for r in ref_paths]
     print(f"{sid}: clay restyle, {real_s:g}s (sent as {padded_s}s), {res}, {count} take(s), "
@@ -304,7 +304,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
     video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
-    dest = root / "05_generations"
+    dest = root / folders.GENERATIONS
     (dest / RAW).mkdir(parents=True, exist_ok=True)
     ref_note = ", ".join(_ref_name(root, r) for r in ref_paths) or "none"
     made = []
@@ -364,7 +364,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
     left = sorted(set(VARIABLE.findall(shot.prompt)))
     if left:
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
-                           "variable to 02_references/refs.json (the art designer's), then run `story-shorts prompts`")
+                           f"variable to {folders.REFERENCES}/refs.json (the art designer's), then run `story-shorts prompts`")
     if shot.route == "blender":
         _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
@@ -378,7 +378,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
     if not CLIP_MIN_S <= shot.duration <= top:
         two = "with a start and an end frame " if top < CLIP_MAX_S else ""
         raise ProjectError(f"{sid} is {shot.duration}s, but a clip {two}runs {CLIP_MIN_S}-{top} s: change its \"dur\" "
-                           "in 04_prompts/shots.json, then run `story-shorts prompts`")
+                           f"in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
     ref_paths, dropped = [], []
     if shot.mode == "r2v":
         roles = ROLES_R2V
@@ -392,7 +392,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         if cfg.backend != "gflow" and refs and not ref_paths and not dropped:
             print(f"warning: {sid} sends no reference images, so Omni sees only the frame(s) and the words and "
                   "will exaggerate them; add its characters' and props' references to its \"attach\" list in "
-                  "04_prompts/shots.json (or pass --no-refs to silence this)")
+                  f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
         if dropped:
             print(f"note: {sid} sends at most {MAX_IMAGES} images, so these references are left out: "
                   + ", ".join(dropped))
@@ -421,7 +421,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         start_note = f", start from {shot.chain_from} {take.take}" + (f" at {take.trim:g}s" if take.trim is not None else "")
 
     images += ref_paths
-    dest = Path(root) / "05_generations"
+    dest = Path(root) / folders.GENERATIONS
     dest.mkdir(parents=True, exist_ok=True)
     made = []
     for i in range(count):
@@ -462,10 +462,10 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     root = Path(root)
     cfg = load_config(root)
     spend.estimate_video(cfg, 0, res)  # rejects an unsupported res
-    shot = parse_shot(root, sid)  # the take's row goes in 04_prompts/<sid>.md
+    shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
     real_s = _clay_lengths(root, sid)[0] if shot.route == "blender" else None
     tid = next_free_take(root, sid)
-    target = root / "05_generations" / f"{sid}_{tid}_{res}.mp4"
+    target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     out = target.parent / RAW / target.name if real_s else target
     print(f"{sid}: recovering interaction {interaction_id} as {target.relative_to(root).as_posix()} "
           + (f"(trimmed to the clay's {real_s:g}s) " if real_s else "") + "(already billed: no new spend)")

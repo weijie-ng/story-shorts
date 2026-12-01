@@ -15,11 +15,11 @@ LINEUP = {"jobs": [{"id": "scale_lineup", "out": "02_references/scale-lineup.png
 
 
 def _frame(root, size=(1080, 1920), job="S01_start"):
-    out = root / "03_frames" / f"{job}.png"
+    out = root / "04_frames" / f"{job}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", size, (120, 120, 120)).save(out)
-    (root / "03_frames" / "frames.json").write_text(
-        json.dumps({"jobs": [{"id": job, "out": f"03_frames/{job}.png", "prompt": "x"}]}), encoding="utf-8")
+    (root / "04_frames" / "frames.json").write_text(
+        json.dumps({"jobs": [{"id": job, "out": f"04_frames/{job}.png", "prompt": "x"}]}), encoding="utf-8")
     return out
 
 
@@ -184,14 +184,14 @@ def test_report_files_hold_the_numbers(film):
 
 def test_a_job_id_resolves_through_frames_json_and_an_unknown_id_lists_the_known(film):
     _frame(film)
-    assert cf.resolve_frame(film, "S01_start")[1] == film / "03_frames" / "S01_start.png"
+    assert cf.resolve_frame(film, "S01_start")[1] == film / "04_frames" / "S01_start.png"
     with pytest.raises(ProjectError, match="known frame ids: S01_start"):
         cf.check_frame(film, "S09_end")
 
 
 def test_an_image_path_inside_the_film_works_and_one_outside_is_refused(film, tmp_path):
     _frame(film)
-    cf.check_frame(film, str(film / "03_frames" / "S01_start.png"))
+    cf.check_frame(film, str(film / "04_frames" / "S01_start.png"))
     assert (film / "qc" / "frames" / "S01_start.json").is_file()
     outside = tmp_path / "elsewhere.png"
     Image.new("RGB", (10, 10)).save(outside)

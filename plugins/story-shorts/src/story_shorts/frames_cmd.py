@@ -1,7 +1,8 @@
-"""`story-shorts frames`: generate the start and end frames listed in 03_frames/frames.json."""
+"""`story-shorts frames`: generate the start and end frames listed in 04_frames/frames.json."""
+from story_shorts import folders
 from story_shorts.jobs import add_job_flags, run_command
 
-JOBS_FILE = "03_frames/frames.json"
+JOBS_FILE = f"{folders.FRAMES}/frames.json"
 
 
 def register(sub) -> None:
