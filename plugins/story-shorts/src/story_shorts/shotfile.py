@@ -103,6 +103,18 @@ def kept_take(root: Path, sid: str):
     return None, None
 
 
+def newest_take(root: Path, sid: str):
+    """The highest-numbered take whose clip exists, kept or not, as (clip path, Take); (None, None) otherwise.
+
+    Not `kept_take`: that one is strict (the cut and chaining depend on a ticked row). This is for checks that
+    want any picture of the shot, such as the previous-shot comparison while takes are still being tested."""
+    for t in sorted(takes(root, sid), key=lambda t: int(t.take[1:]), reverse=True):
+        clip = Path(root) / "05_generations" / f"{sid}_{t.take}_{t.res}.mp4"
+        if clip.exists():
+            return clip, t
+    return None, None
+
+
 def next_take_id(root: Path, sid: str) -> str:
     nums = [int(t.take[1:]) for t in takes(root, sid)]
     return f"T{max(nums, default=0) + 1:02d}"

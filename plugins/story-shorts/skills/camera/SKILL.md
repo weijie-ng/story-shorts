@@ -55,6 +55,8 @@ One row per shot, in film order. That order is the film's order everywhere: the 
 | `scene` | the location, on every shot: chained cuts are eased only inside one scene, and the checks compare continuity within it |
 | `camera`, `style`, `lighting`, `location`, `action`, `voice`, `sound`, `text` | the eight prompt fields, each set on the shot or in `defaults`. `story-shorts prompts` needs all eight, so draft them from the shot list now; stage 10 rewrites them |
 | `state` | the continuity line the clip check reads |
+| `characters` | optional: the character folder names in the shot (`["mira"]`), in the order the clip check should show their model sheets. Without it the check uses the characters the shot's own fields name, by folder name, by the name in `character.md`, or through a `{VARIABLE}` that points into the character's folder; the pasted `style` is not read. A name with no folder or no images is skipped with a note |
+| `sheets` | optional: `{"mira": "pose-sheet-bare.png"}`, the file in that character's folder to show the clip check when the shot's state differs from the pose sheet (a costume piece off, say). Without it: `pose-sheet.png`, else `character-sheet.png`. A file that is not there is a note and the default |
 | `notes` | printed as a **Check:** line in the prompt file |
 | `edits` | named edit instructions (see Edits) |
 | `audio` | the editor's request, passed by the director: `{"mute": true}` drops the shot's own sound; `{"duck": 6}` lowers it all through, in dB from 0 to 60 |
@@ -210,13 +212,13 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
    - a chained `frames` shot lists "last frame of kept S04 take"; an F2V shot lists its frames, then its references; an ING shot lists its attachments.
 2. **Test at 360p:** `story-shorts shot S04` (360p is the default and costs a third of 720p). Each take is one call. `--count 2` makes two takes of a key shot to choose from.
    - A `blender` take is cut back to the clay's real length (`real_s` in its `clay.json`): Omni is sent whole seconds and has returned double-length clips. The untrimmed result, as paid for, stays in `05_generations/_raw/S04_T01_360p.mp4`; the take is `05_generations/S04_T01_360p.mp4`, and its row in `04_prompts/S04.md` notes the references sent and "trim to 5s", the clay's length (not a cut point).
-   - `story-shorts check-clip` runs after each take and writes `qc/clips/S04_T01.md`. On a `blender` take it also compares the take with its clay, for free: a `layout` flag when the take left the clay's shapes or framing (high when the restyle redrew the shot), a `timing` flag when its motion runs more than 0.3 s early or late, and a high `length` flag when the restyle came back shorter than the clay.
-3. **Review:** hand each take and its report to the reviewer. Act only on flags the reviewer confirmed; the review model has given false positives. A "frozen" flag where the plan holds a still frame is expected.
+   - `story-shorts check-clip` runs after each take and writes `qc/clips/S04_T01.md`. On a `blender` take it also compares the take with its clay, for free: a `layout` flag when the take left the clay's shapes or framing (high when the take may have left the clay's layout: compare it with the clay), a `timing` flag when its motion runs more than 0.3 s early or late, and a high `length` flag when the restyle came back shorter than the clay.
+3. **Review:** hand each take and its report to the reviewer. Act only on flags the reviewer confirmed; the review model has given false positives. A "frozen" flag now means an unplanned hold; pauses the camera plan asks for are not flagged.
 4. **Fix and retest at 360p** until a take shows the prompt works. Change `shots.json`, run `story-shorts prompts --only S04`, and make a new take:
 
    | Confirmed problem | Fix |
    |---|---|
-   | `layout` high: the restyle redrew the shot | check the opening sentence is there word for word and the move is named; if the clay itself is hard to read, layout re-renders it (through the director, then a new approval) |
+   | `layout` high: the take may have left the clay's layout; compare it with the clay first | check the opening sentence is there word for word and the move is named; if the clay itself is hard to read, layout re-renders it (through the director, then a new approval) |
    | the camera move came back static or different | name the move with its start and end times |
    | `timing`: beats early or late | name each beat with its time; a rack focus skews the measurement, so judge its beats on stills |
    | a character off-model | the sheet and closest pose in `attach`, its "looks exactly like" line, the expressions sheet for a face beat |

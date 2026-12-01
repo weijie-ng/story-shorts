@@ -1,6 +1,8 @@
 from PIL import Image
 
-from story_shorts.characters import is_named, model_sheets, named_characters
+import json
+
+from story_shorts.characters import is_named, model_sheets, named_characters, shot_characters, shot_model_sheets
 
 CHAR_MD = """# Character: Pip (example)
 
@@ -48,3 +50,83 @@ def test_model_sheets_skip_unnamed_characters_and_respect_the_limit(project):
         make_character(project, n, md=None)
     assert [p.parent.name for p in model_sheets(project, "aa bb cc dd")] == ["aa", "bb", "cc"]
     assert [p.parent.name for p in model_sheets(project, "bb")] == ["bb"]
+
+
+def _spec(*shots, **extra):
+    return {"defaults": {"style": "STY"}, "shots": list(shots), **extra}
+
+
+def _names(paths):
+    return [p.name for p in paths]
+
+
+def test_an_explicit_characters_list_is_used_as_given_in_that_order(project, capsys):
+    for n in ("aa", "bb", "cc"):
+        make_character(project, n, md=None)
+    make_character(project, "empty", files=(), md=None)
+    spec = _spec({"id": "S01", "action": "aa walks", "characters": ["cc", "empty", "ghost", "aa"]})
+    assert _names(shot_characters(project, spec, "S01")) == ["cc", "aa"]
+    out = capsys.readouterr().out
+    assert "'empty'" in out and "'ghost'" in out  # skipped with a note, not silently
+
+
+def test_characters_come_from_the_shots_own_text_in_order_of_first_mention(project):
+    for n in ("aa", "bb", "cc"):
+        make_character(project, n, md=None)
+    spec = _spec({"id": "S01", "camera": "close on cc", "action": "bb joins cc", "state": "aa is gone"})
+    assert _names(shot_characters(project, spec, "S01")) == ["cc", "bb", "aa"]
+
+
+def test_the_style_lock_and_other_shots_do_not_name_anyone(project):
+    for n in ("aa", "bb"):
+        make_character(project, n, md=None)
+    spec = _spec({"id": "S01", "action": "bb waits"}, {"id": "S02", "action": "aa waits"})
+    spec["defaults"]["style"] = "aa and bb, in soft paint"  # the pasted style lock names the whole cast
+    assert _names(shot_characters(project, spec, "S01")) == ["bb"]
+    assert _names(shot_characters(project, spec, "S02")) == ["aa"]
+
+
+def test_a_variable_that_points_into_a_character_folder_names_it(project):
+    for n in ("aa", "bb"):
+        make_character(project, n, md=None)
+    (project / "02_references").mkdir(exist_ok=True)
+    (project / "02_references" / "refs.json").write_text(json.dumps(
+        {"variables": {"BB": "@02_references/characters/bb/character.md#Locked description",
+                       "LOOK": "@02_references/style/style.md#Locked style"}}), encoding="utf-8")
+    spec = _spec({"id": "S01", "action": "{LOOK} {BB} waits"},
+                 {"id": "S02", "action": "{AA} waits"}, variables={"AA": "@02_references/characters/aa/character.md#Locked description"})
+    assert _names(shot_characters(project, spec, "S01")) == ["bb"]  # the style variable names nobody
+    assert _names(shot_characters(project, spec, "S02")) == ["aa"]  # a variable of the file itself
+
+
+def test_a_shot_with_no_row_falls_back_to_its_expanded_prompt(project):
+    make_character(project, "aa", md=None)
+    make_character(project, "bb", md=None)
+    assert _names(shot_characters(project, _spec(), "S09", "bb stands")) == ["bb"]
+
+
+def test_the_sheet_follows_the_shot_then_the_pose_sheet_then_the_character_sheet(project, capsys):
+    d = make_character(project, "aa", files=("character-sheet.png", "pose-sheet.png", "pose-sheet-bare.png"), md=None)
+    make_character(project, "bb", md=None)
+    spec = _spec({"id": "S01", "action": "aa and bb", "sheets": {"aa": "pose-sheet-bare.png", "bb": "missing.png"}},
+                 {"id": "S02", "action": "aa and bb"})
+    s1 = shot_model_sheets(project, spec, "S01")
+    assert [(p.parent.name, p.name) for p in s1] == [("aa", "pose-sheet-bare.png"), ("bb", "character-sheet.png")]
+    assert "'missing.png'" in capsys.readouterr().out  # a named file that is not there: a note and the fallback
+    assert shot_model_sheets(project, spec, "S02")[0] == d / "pose-sheet.png"
+
+
+def test_a_sheet_name_cannot_point_out_of_the_character_folder(project):
+    d = make_character(project, "aa", md=None)
+    (project / "outside.png").write_bytes(b"x")
+    spec = _spec({"id": "S01", "action": "aa", "sheets": {"aa": "../../../outside.png"}})
+    assert shot_model_sheets(project, spec, "S01") == [d / "character-sheet.png"]
+
+
+def test_the_cap_never_drops_a_sheet_silently(project, capsys):
+    for n in ("c1", "c2", "c3", "c4", "c5", "c6"):
+        make_character(project, n, md=None)
+    spec = _spec({"id": "S01", "action": "c6 c5 c4 c3 c2 c1"})
+    sheets = shot_model_sheets(project, spec, "S01", limit=4)
+    assert [p.parent.name for p in sheets] == ["c6", "c5", "c4", "c3"]  # in mention order, not alphabetical
+    assert "left out: c2, c1" in capsys.readouterr().out

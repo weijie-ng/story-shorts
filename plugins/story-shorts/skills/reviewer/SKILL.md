@@ -73,11 +73,22 @@ Report each flaw in the diagnosis file's report shape. Its fix is a block or gre
 
 `check-clip` measures for free:
 - the length; on a `blender` take, a high `length` flag when it is more than 0.1 s short of the clay's `real_s` (the restyle came back short);
-- the shape and sudden jumps (both high); audio, a frozen head or tail, and motion (medium);
-- how closely the first frame matches the previous shot's cut frame: about 0.9 or more is a clean chained cut;
-- on a `blender` take, drift from its clay: `layout` high when the edge match is under 0.20 (the restyle redrew the shot), medium under 0.30 (drifted); `timing` (medium) when its motion runs more than 0.3 s early or late against the clay.
+- the shape, sudden jumps and dissolves (all high); audio, a frozen head or tail, and motion (medium);
+  - `frozen` is not raised for a hold the plan expects: a frames take that starts from a start frame or a chain, or ends on a designed end frame, and a `blender` take where the clay itself is still. A `frozen` flag is a real hold nobody planned;
+  - `jump` is a step above 12 grey levels that is at least four times the steps around it (about 0.4 s either side), so it flags a cut in a busy clip and not fast motion on alternate frames;
+  - `dissolve` ("possible dissolve or double exposure") is a stretch of 0.3 s or more where two different pictures cross-fade, so no single step is big. A plain pan or a fade of one picture is not flagged;
+- how closely the first frame matches the previous shot's last picture: about 0.9 or more is a clean chained cut;
+- on a `blender` take, drift from its clay: `layout` high when the edge match is under 0.20 (the take may have left the clay's layout), medium under 0.30 (drifted). Good and bad restyles overlap on this number, so it is a reason to compare the take with the clay, not a verdict; `timing` (medium) when its motion runs more than 0.3 s early or late against the clay.
 
-Then the review: stills every 0.5 s, shown with each named character's model sheet and the shot's attached references, for object permanence, identity, scale, set continuity, logic and physics, anatomy, the prompt and the film's `continuity_rules`. It gives `keep`, `fix` or `reject`, a score, and issues with times. **The review model never sees the clay;** comparing a take with its clay is yours.
+Then the review: stills every 0.5 s (plus five close-up stills, two frames apart, around each `jump` or `dissolve` time, at most 12), shown with each named character's model sheet and the shot's attached references, for object permanence, identity, scale, set continuity, logic and physics, anatomy, the prompt and the film's `continuity_rules`. It gives `keep`, `fix` or `reject`, a score, and issues with times. **The review model never sees the clay;** comparing a take with its clay is yours.
+
+Read the report's `previous` and `previous_kind` before you trust the cross-shot check:
+- `previous` is the picture the take was compared with. `previous_kind` says what it is: `kept take`, `newest take not yet kept` or `designed end frame`. The last two are provisional, so a difference from them is a lead to check, not a verdict.
+- When the previous shot has no take or end frame, the report's notes say `previous-shot check skipped`, and nothing was compared. Look at the cut yourself.
+- The model sheets in the review are the shot's `characters` (or the characters its own text names), each with the sheet its `sheets` entry picks, else `pose-sheet.png`, else `character-sheet.png`. A character missing from the prompt's list of sheets was not checked against its design.
+- The plain stills are half a second apart, so the model is told to report a pop, a vanish or a teleport only where close-up stills show it, or where a thing is missing from two or more plain stills in a row. A high issue with a time in object permanence, set continuity or logic and physics is sent for one more review call on close-up stills. A withdrawn issue stays in the report, marked `withdrawn after a check on close-up stills`, with severity `low`, and no longer counts as high; `confirmation` in the report lists each answer. If that call fails, the notes say so and the first review stands.
+- The take's row ends `QC: <verdict> <score>/10, N issues (M high)`. N and M count every flag, local ones too. The model's own verdict is in the report's `review`; `adjusted_verdict` is what the row shows: `keep` becomes `fix` while any high flag remains, and `verdict_change_reason` says why. When one run checks several takes of a shot, its last line ranks them: verdict first, then fewer high flags, then score.
+- To check a take again after you change the shot, run `story-shorts check-clip S04 --take T02` without `--all`: it overwrites the report and costs another review call. `--all` skips a take that already has a report.
 
 ### A `blender` take against its clay
 

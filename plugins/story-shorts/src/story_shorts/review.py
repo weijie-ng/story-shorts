@@ -122,6 +122,36 @@ def stills(clip, step: float = 0.5) -> list:
     return out
 
 
+def dense_times(times, duration: float, *, count: int = 5, gap_frames: int = 2, fps: int = media.FPS,
+                limit: int = 12, exclude=()) -> tuple:
+    """(times, cut): `count` closely spaced moments (`gap_frames` apart) centred on each of `times`, clamped into the
+    clip, without repeats or any moment within 0.01 s of `exclude` (the plain grid's own stills), in time order.
+    At most `limit` are kept, the centres of every time first so that no time loses all its close-ups; `cut`
+    is how many were left out."""
+    last = max(duration - 0.05, 0.0)
+    half = count // 2
+    ranks = [0] + [k for n in range(1, half + 1) for k in (-n, n)]
+    chosen, seen = [], set()
+    for k in ranks:
+        for t in times:
+            at = round(min(max(t + k * gap_frames / fps, 0.0), last), 2)
+            if at in seen or any(abs(at - e) < 0.01 for e in exclude):
+                continue
+            seen.add(at)
+            chosen.append(at)
+    return sorted(chosen[:limit]), max(len(chosen) - limit, 0)
+
+
+def stills_at(clip, times) -> list:
+    """(time, JPEG bytes) at each of `times`: the close-ups around a flagged moment (`stills` is the plain grid)."""
+    media.require_ffmpeg()
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for t in times:
+            out.append((t, jpeg(media.frame_at(clip, Path(tmp) / "f.png", t), 640)))
+    return out
+
+
 def needs_review(report: Path, local_only: bool) -> bool:
     """Whether `--all` should (re)check the item whose JSON report is `report`: it has no report, or (when a review
     is wanted) its report has no review, or its review failed before the call was billed (a network error or a
@@ -140,12 +170,15 @@ def needs_review(report: Path, local_only: bool) -> bool:
     return review.get("verdict") == "error" and review.get("billed") is False
 
 
-def print_dry_run(command: str, items: list, calls: int, price: float) -> None:
-    """A check command's dry run: what a real run would review, then the estimate. Nothing is sent."""
+def print_dry_run(command: str, items: list, calls: int, price: float, notes=()) -> None:
+    """A check command's dry run: what a real run would review, then the estimate (and any `notes` about what could
+    cost more). Nothing is sent."""
     for item in items:
         print(f"check  {item}")
     if calls:
         print(spend.format_estimate([(f"{command}: {calls} review call(s)", calls * price)]))
+        for n in notes:
+            print(n)
     else:
         print("nothing paid is sent: local measurements only")
     print("dry run: nothing sent")

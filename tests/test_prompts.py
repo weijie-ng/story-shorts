@@ -223,3 +223,12 @@ def test_route_in_defaults(project):
     _shots(project, [_clay_shot("S01", mode="F2V")], defaults=defaults)
     build_prompts(project)
     assert (project / "04_prompts" / "S01.md").read_text(encoding="utf-8").startswith("# S01 · 5s · Frames→Video\n")
+
+
+def test_characters_and_sheets_are_valid_shot_keys(project):
+    """check-clip reads these two keys; the prompts command must accept them and leave them out of the prompt."""
+    _refs(project)
+    _shots(project, [_shot("S01", characters=["hero"], sheets={"hero": "pose-sheet-bare.png"})])
+    assert [p.name for p in build_prompts(project)] == ["S01.md"]
+    text = (project / "04_prompts" / "S01.md").read_text(encoding="utf-8")
+    assert "pose-sheet-bare" not in text and "characters" not in text.split("## Prompt")[0]

@@ -1,7 +1,7 @@
 import pytest
 
 from story_shorts.project import ProjectError
-from story_shorts.shotfile import Take, append_take, head_of, kept_take, next_take_id, parse_shot, takes
+from story_shorts.shotfile import Take, append_take, head_of, kept_take, newest_take, next_take_id, parse_shot, takes
 
 TAKES = "## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
 
@@ -110,3 +110,17 @@ def test_trim_and_head_notes_ignore_case(project):
     _shot(project, "S04", "**Frames:** start `a.png`", rows)
     t1, t2 = takes(project, "S04")
     assert (t1.trim, t1.head) == (3.2, 0.5) and t2.trim == 2.0
+
+
+def test_newest_take_is_the_highest_number_with_a_clip_kept_or_not(project):
+    rows = TAKES + "| T01 | 360p | ✓ | a |\n| T02 | 720p | | b |\n| T10 | 360p | | c |\n"
+    _shot(project, "S03", "**Frames:** start `a.png`", rows)
+    assert newest_take(project, "S03") == (None, None)
+    gen = project / "05_generations"
+    gen.mkdir()
+    (gen / "S03_T01_360p.mp4").write_bytes(b"x")
+    (gen / "S03_T02_720p.mp4").write_bytes(b"x")
+    clip, take = newest_take(project, "S03")  # T10 has no clip; T02 beats the kept T01
+    assert clip == gen / "S03_T02_720p.mp4" and take.take == "T02"
+    assert kept_take(project, "S03")[1].take == "T01"  # kept_take stays strict
+    assert newest_take(project, "S99") == (None, None)
