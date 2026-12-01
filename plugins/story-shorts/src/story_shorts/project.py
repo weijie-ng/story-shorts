@@ -28,7 +28,7 @@ DEFAULT_MODELS = {
     "image": "gemini-nano-banana-2.1",
     "video": "gemini-omni-1.2-flash",
     "review": "gemini-4-hydrogen",
-    "tts": "gemini-2.5-flash-preview-tts",
+    "tts": "gemini-3.8-flash-tts",
 }
 DEFAULT_PRICES = {
     "video_360p_per_s": 0.023,
