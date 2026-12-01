@@ -27,7 +27,7 @@ def narr(film):
 
 
 def takes(root):
-    return json.loads((root / "06_edit" / "vo" / "takes.json").read_text(encoding="utf-8"))
+    return json.loads((root / "07_edit" / "vo" / "takes.json").read_text(encoding="utf-8"))
 
 
 def set_text(root, i, text):
@@ -45,7 +45,7 @@ def test_defaults():
 def test_records_each_line(narr):
     tts = FakeTts()
     assert run_narrate(narr, tts=tts) == ["N01", "N02"]
-    vo = narr / "06_edit" / "vo"
+    vo = narr / "07_edit" / "vo"
     with wave.open(str(vo / "N01.wav")) as w:
         assert (w.getnchannels(), w.getframerate()) == (1, 48000)
     t = takes(narr)
@@ -85,7 +85,7 @@ def test_dry_run_spends_nothing(narr, capsys):
     out = capsys.readouterr().out
     assert "Estimate (not a quote)" in out and "N01" in out
     assert tts.calls == [] and spend_lines(narr) == []
-    assert not (narr / "06_edit" / "vo").exists()
+    assert not (narr / "07_edit" / "vo").exists()
 
 
 def test_audition_leaves_takes_alone(narr):
@@ -93,7 +93,7 @@ def test_audition_leaves_takes_alone(narr):
     before = takes(narr)
     tts = FakeTts()
     run_narrate(narr, audition=["N01"], voices=["Kore", "Achird"], tts=tts)
-    vo = narr / "06_edit" / "vo"
+    vo = narr / "07_edit" / "vo"
     assert (vo / "audition" / "Kore_N01.wav").exists() and (vo / "audition" / "Achird_N01.wav").exists()
     assert takes(narr) == before and len(tts.calls) == 2
 
@@ -132,3 +132,133 @@ def test_cli_missing_narration(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["narrate", "--dry-run"]) == 2
     assert "narration.json" in capsys.readouterr().err
+
+
+def test_billed_line_keeps_its_spend_line_when_the_file_move_fails(narr, monkeypatch):
+    """The spend line is written as soon as speak returns, before the file moves that can fail."""
+    import os
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("N01.wav"):
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    tts = FakeTts()
+    with pytest.raises(ProjectError, match=r"N01.*\.part\.wav"):
+        run_narrate(narr, tts=tts, only=["N01"])
+    assert len(tts.calls) == 1
+    assert [(s["command"], s["item"]) for s in spend_lines(narr)] == [("narrate", "N01")]
+
+
+def test_a_failing_speak_keeps_the_line_id_in_the_error(narr):
+    """The backend's own ProjectError (as GeminiTts raises) is named by its line."""
+    class Failing:
+        def speak(self, text, voice, style, out):
+            raise ProjectError("the TTS reply held no audio")
+
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=Failing(), only=["N01"])
+    assert str(e.value).startswith("N01: ") and "no audio" in str(e.value)
+    assert spend_lines(narr) == []
+
+
+def test_takes_json_that_cannot_be_saved_says_the_recording_is_in_place(narr, monkeypatch):
+    """The move has happened: the error names the .wav, holds the entry to add by hand and warns off --force."""
+    import os
+    real = os.replace
+    attempts = []
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("takes.json"):
+            attempts.append(1)
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    tts = FakeTts()
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=tts, only=["N01"])
+    msg = str(e.value)
+    assert len(attempts) > 1  # tried again before giving up
+    assert "07_edit/vo/N01.wav" in msg and ".part.wav" not in msg
+    assert "being used by another process" in msg and "--force" in msg and "not" in msg.split("--force")[0][-20:]
+    entry = json.loads(msg[msg.index('{"N01"'):msg.rindex("}") + 1])["N01"]
+    assert entry["voice"] and entry["dur_s"] == 1.0 and entry["cost_usd"] == 0.001
+    vo = narr / "07_edit" / "vo"
+    assert (vo / "N01.wav").exists() and not (vo / "N01.wav.part.wav").exists()
+    assert not (vo / "takes.json").exists()
+    assert [(s["command"], s["item"]) for s in spend_lines(narr)] == [("narrate", "N01")]
+
+
+def _locked_takes(monkeypatch):
+    import os
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("takes.json"):
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+
+
+def test_a_forced_line_whose_save_fails_says_to_replace_the_old_entry(narr, monkeypatch):
+    """The old entry stays in takes.json and would read as up to date: the message says to replace it."""
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    _locked_takes(monkeypatch)
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
+    assert "add this entry" in str(e.value).lower()
+    assert "replace the entry the line already has" in str(e.value)
+    assert ("Do not run the line again, with or without --force, until the entry is in 07_edit/vo/takes.json: "
+            "a run before that records it, and pays for it, again") in str(e.value)
+
+
+def _no_entry_stop(narr):
+    vo = narr / "07_edit" / "vo"
+    vo.mkdir(parents=True, exist_ok=True)
+    (vo / "N01.wav").write_bytes(b"x")
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=FakeTts(), only=["N01"])
+    return str(e.value)
+
+
+def test_a_wav_with_no_takes_entry_names_both_cases_and_that_force_pays_again(narr):
+    msg = _no_entry_stop(narr)
+    assert msg.startswith("N01: 07_edit/vo/N01.wav exists with no takes.json entry")
+    assert "paid for" in msg and "save failed" in msg and "by hand" in msg  # case 1: narrate made it
+    assert "made elsewhere" in msg  # case 2
+    after_force = msg[msg.index("--force"):]
+    assert "pays" in after_force or "costs money" in after_force
+    assert msg.index("by hand") < msg.index("--force")  # the first advice is not --force
+
+
+def test_editor_skill_bullet_matches_the_narrate_stop():
+    """The editor skill's bullet about the stop says the same two cases as the code."""
+    from conftest import PLUGIN
+    text = (PLUGIN / "skills" / "editor" / "SKILL.md").read_text(encoding="utf-8")
+    bullet = next(l for l in text.splitlines() if "exists with no takes.json entry" in l)
+    assert "paid for" in bullet and "save failed" in bullet and "by hand" in bullet
+    assert "made elsewhere" in bullet and "--force" in bullet and "pays again" in bullet
+    assert bullet.index("by hand") < bullet.index("--force")
+
+
+def test_takes_json_save_succeeds_on_a_later_try(narr, monkeypatch):
+    import os
+    real = os.replace
+    fails = [2]
+
+    def brief_lock(src, dst, *a, **k):
+        if str(dst).endswith("takes.json") and fails[0]:
+            fails[0] -= 1
+            raise PermissionError("locked")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", brief_lock)
+    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    assert run_narrate(narr, tts=FakeTts(), only=["N01"]) == ["N01"]
+    assert "N01" in takes(narr)

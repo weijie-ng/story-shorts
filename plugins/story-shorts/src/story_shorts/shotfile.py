@@ -1,8 +1,9 @@
-"""Shot prompt files (04_prompts/<id>.md): the prompt, the frames and the Takes table."""
+"""Shot prompt files (05_prompts/<id>.md): the prompt, the frames and the Takes table."""
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.project import ProjectError
 
 SHOT_ID = r"S\d+[a-z0-9]*"
@@ -40,13 +41,13 @@ class Take:
 
 
 def shot_path(root: Path, sid: str) -> Path:
-    return Path(root) / "04_prompts" / f"{sid}.md"
+    return Path(root) / folders.PROMPTS / f"{sid}.md"
 
 
 def _require(root: Path, sid: str) -> Path:
     f = shot_path(root, sid)
     if not f.exists():
-        raise ProjectError(f"no prompt file for {sid}: expected 04_prompts/{sid}.md")
+        raise ProjectError(f"no prompt file for {sid}: expected {folders.PROMPTS}/{sid}.md")
     return f
 
 
@@ -56,7 +57,7 @@ def parse_shot(root: Path, sid: str) -> ShotFile:
     head = re.search(r"^# \S+ · (\d+)s · (.+)$", text, re.M)
     prompt = re.search(r"## Prompt[^\n]*\n\n```\n(.*?)\n```", text, re.S)
     if not head or not prompt:
-        raise ProjectError(f"04_prompts/{sid}.md: expected a '# {sid} · Ns · …' header and a '## Prompt' code block")
+        raise ProjectError(f"{folders.PROMPTS}/{sid}.md: expected a '# {sid} · Ns · …' header and a '## Prompt' code block")
     frames = re.search(r"\*\*Frames:\*\* start `([^`]+)`(?: · end `([^`]+)`)?", text)
     chained = re.search(
         rf"\*\*Frames:\*\* start = the last frame of the kept ({SHOT_ID}) take \(chained\)(?: · end `([^`]+)`)?", text
@@ -97,10 +98,26 @@ def kept_take(root: Path, sid: str):
     """The first kept (✓) take whose clip exists, as (clip path, Take); (None, None) otherwise."""
     for t in takes(root, sid):
         if t.kept:
-            clip = Path(root) / "05_generations" / f"{sid}_{t.take}_{t.res}.mp4"
+            clip = Path(root) / folders.GENERATIONS / f"{sid}_{t.take}_{t.res}.mp4"
             if clip.exists():
                 return clip, t
     return None, None
+
+
+def takes_on_disk(root: Path, sid: str):
+    """Each take of shot `sid` whose clip exists, kept or not, newest (highest number) first, as (clip path, Take).
+
+    Not `kept_take`: that one is strict (the cut and chaining depend on a ticked row). This is for checks that want
+    any picture of the shot, such as the previous-shot comparison while takes are still being tested."""
+    for t in sorted(takes(root, sid), key=lambda t: int(t.take[1:]), reverse=True):
+        clip = Path(root) / folders.GENERATIONS / f"{sid}_{t.take}_{t.res}.mp4"
+        if clip.exists():
+            yield clip, t
+
+
+def newest_take(root: Path, sid: str):
+    """The highest-numbered take whose clip exists, kept or not, as (clip path, Take); (None, None) otherwise."""
+    return next(takes_on_disk(root, sid), (None, None))
 
 
 def next_take_id(root: Path, sid: str) -> str:

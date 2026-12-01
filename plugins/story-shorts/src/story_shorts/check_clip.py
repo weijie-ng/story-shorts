@@ -1,21 +1,23 @@
 """`story-shorts check-clip`: continuity check of generated takes, before one is kept.
 
-Two passes per take: free local measurements (length, 9:16 or 16:9, audio, frozen head or tail, motion, sudden
-jumps, how closely the first frame matches the previous shot's kept cut frame), then a Gemini review of
-stills taken every half second (about US$0.01 per clip). Reports go to qc/clips/<shot>_<take>.json and .md,
-and the verdict is added to the take's row in 04_prompts/<shot>.md."""
+Two passes per take: free local measurements (length, 9:16 or 16:9, audio, frozen head or tail where the plan does
+not hold one, motion, sudden jumps, dissolves, how closely the first frame matches the previous shot), then a
+Gemini review of stills taken every half second, with close-ups around any jump or dissolve (about US$0.01 per
+clip; a high issue that sparse stills get wrong is checked once more on close-ups). Reports go to qc/clips/<shot>_<take>.json and .md,
+and the verdict is added to the take's row in 05_prompts/<shot>.md."""
 import json
 import re
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
-from story_shorts import clay, media, spend
-from story_shorts.characters import model_sheets
+from story_shorts import clay, folders, media, spend
+from story_shorts.characters import shot_model_sheets
 from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
-from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, imread, jpeg, needs_review, print_dry_run, stills,
-                                 write_report)
-from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes
+from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, jpeg, needs_review,
+                                 print_dry_run, stills, stills_at, write_report)
+from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "logic_physics",
@@ -40,13 +42,13 @@ SCHEMA = {
     "required": ["verdict", "score", "summary", "issues"],
 }
 
-# Calibrated on a real clay and its Omni restyles (edge_corr is the mean over samples every 0.5 s; at 360p):
-#   a good restyle of a 5 s rack-focus test: mean 0.42, min -0.02 (the focus blur wipes the edges for a moment, so
-#     only the mean is judged), offset 0.21 s (the blur also skews the motion curve);
-#   a good restyle, the first usable one of a 4.5 s shot: mean 0.58, min 0.47, offset 0.0 s;
-#   the same clay against a restyle of a different shot: mean 0.06, min -0.01 (offset meaningless).
-# A mean below EDGE_CORR_HIGH is a different layout; below EDGE_CORR_MEDIUM it has drifted. The offset limit sits
-# above the rack-focus test's 0.21 s.
+# Edge match (the mean over samples every 0.5 s, at 360p) was set from three samples of a real clay and its Omni
+# restyles: a good restyle of a rack-focus test scored 0.42 (the blur wipes the edges for a moment), the first
+# usable restyle of a 4.5 s shot 0.58, and the same clay against a restyle of a different shot 0.06. Field results
+# overlap: a restyle that was kept in the film scored 0.34 and one that redrew the whole shot scored 0.39, so no
+# threshold separates them. There is no labelled set of takes to calibrate on, so the numbers stay as they were,
+# and the flag is a reason to compare the take with the clay, not a verdict. The offset limit sits above the
+# rack-focus test's 0.21 s.
 EDGE_CORR_MEDIUM = 0.30
 EDGE_CORR_HIGH = 0.20
 OFFSET_FLAG_S = 0.30
@@ -59,9 +61,10 @@ def layout_timing_flags(drift: dict) -> list:
         pass
     elif mean < EDGE_CORR_HIGH:
         flags.append(Flag("layout", "high", f"layout differs from the clay (edge match {mean:.2f}): "
-                          "the restyle redrew the shot"))
+                          "compare the take with the clay"))
     elif mean < EDGE_CORR_MEDIUM:
-        flags.append(Flag("layout", "medium", f"layout drifted from the clay (edge match {mean:.2f})"))
+        flags.append(Flag("layout", "medium", f"layout drifted from the clay (edge match {mean:.2f}): "
+                          "compare the take with the clay"))
     if abs(drift["offset_s"]) > OFFSET_FLAG_S:
         flags.append(Flag("timing", "medium", f"motion is {drift['offset_s']:+.2f}s off the clay's timing "
                           "(positive: later)"))
@@ -69,15 +72,15 @@ def layout_timing_flags(drift: dict) -> list:
 
 
 def _spec(root: Path) -> dict:
-    f = Path(root) / "04_prompts" / "shots.json"
+    f = Path(root) / folders.PROMPTS / "shots.json"
     if not f.is_file():
         return {"shots": []}
     try:
         spec = json.loads(f.read_text(encoding="utf-8"))
     except ValueError as e:
-        raise ProjectError(f"04_prompts/shots.json is not valid JSON: {e}") from None
+        raise ProjectError(f"{folders.PROMPTS}/shots.json is not valid JSON: {e}") from None
     if not isinstance(spec, dict) or not isinstance(spec.get("shots"), list):
-        raise ProjectError('04_prompts/shots.json: expected an object with a "shots" list')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: expected an object with a "shots" list')
     return spec
 
 
@@ -91,8 +94,69 @@ def _previous_id(sid: str, spec: dict, shot) -> "str | None":
     return None
 
 
-def _state(spec: dict, sid: str) -> str:
-    return next((s.get("state", "") for s in spec["shots"] if isinstance(s, dict) and s.get("id") == sid), "")
+PREV_KEPT = "kept take"
+PREV_NEWEST = "newest take not yet kept"
+PREV_OLDER = "older take not yet kept"  # a newer take was on disk but could not be read
+PREV_END = "designed end frame"
+
+
+class Previous(NamedTuple):
+    """The picture the previous shot is compared with: an image file, the file it came from, its kind (PREV_*)
+    and, for a take, its take id."""
+    image: Path
+    name: str
+    kind: str
+    take: str = ""
+
+
+def _last_frame_of(clip: Path, take, qc: Path) -> Path:
+    qc.mkdir(parents=True, exist_ok=True)
+    out = qc / f"{clip.stem}_last.png"
+    return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
+
+
+def _one_line(text, limit: int = 100) -> str:
+    """`text` on one line (ffmpeg's errors run over several), cut to `limit` characters."""
+    return " ".join(str(text).split())[:limit]
+
+
+def _take_number(take: str) -> int:
+    """The number in a take id (T04 is 4); 0 when there is none."""
+    digits = re.sub(r"\D", "", take or "")
+    return int(digits) if digits else 0
+
+
+def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = None) -> "Previous | None":
+    """The last picture of shot `prev_id`, best first: its kept take (at its trim); else its newest take that is on
+    disk (at that row's trim when it has one); else its designed end frame (a frames-route shot with an end frame
+    that exists); else None. The kept take alone is not enough: while takes are being tested none is kept yet.
+    A take whose frame cannot be read (a file `story-shorts shot` could not probe) is skipped, with a line in
+    `notes`, and the next candidate is tried. A take used because a newer one could not be read is an older take
+    (PREV_OLDER), not the newest; so is one used because the kept take, which is newer, could not be read."""
+    candidates = []
+    clip, take = kept_take(root, prev_id)
+    if clip:
+        candidates.append((clip, take, PREV_KEPT))
+    candidates += [(c, t, PREV_NEWEST) for c, t in takes_on_disk(root, prev_id) if not (clip and c == clip)]
+    newer_unreadable, failed_kept = False, 0
+    for clip, take, kind in candidates:
+        try:
+            older = kind == PREV_NEWEST and (newer_unreadable or failed_kept > _take_number(take.take))
+            return Previous(_last_frame_of(clip, take, qc), clip.name, PREV_OLDER if older else kind, take.take)
+        except ProjectError as e:
+            newer_unreadable = newer_unreadable or kind == PREV_NEWEST
+            if kind == PREV_KEPT:  # a kept take newer than the fallback makes the fallback an older one
+                failed_kept = _take_number(take.take)
+            if notes is not None:
+                notes.append(f"previous shot: {clip.name} is unreadable ({_one_line(e)}), tried the next picture")
+    try:
+        prev = parse_shot(root, prev_id)
+    except ProjectError:
+        return None
+    end = prev.chain_end if prev.chain_from else (prev.frames[1] if len(prev.frames) > 1 else None)
+    if prev.route == "frames" and end and (Path(root) / end).is_file():
+        return Previous(Path(root) / end, Path(end).name, PREV_END)
+    return None
 
 
 def planned_length(root, shot, row) -> tuple:
@@ -111,11 +175,240 @@ def planned_length(root, shot, row) -> tuple:
     return shot.duration, False
 
 
-def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=False) -> tuple:
+STILL = 0.6  # mean grey-level change per frame below this reads as frozen
+# A step is a jump when it is above JUMP_FLOOR and JUMP_RATIO times the mean step in the JUMP_WINDOW_S either side
+# of it (the step itself left out). The neighbours, not the clip's median, say what normal is here: a cut in a
+# busy clip stands out, and fast motion that moves on alternate frames (0, 14, 0, 14) does not.
+JUMP_FLOOR = 12.0
+JUMP_RATIO = 4.0
+JUMP_WINDOW_S = 0.375
+MAX_JUMP_FLAGS = 5
+# Dissolve check, advisory.
+# The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
+# It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on a
+# still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.
+# It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade slower than
+# about half a second between a darker and a brighter picture, a slower fade, a ghost that fades in and out again,
+# and a fade on a moving shot.
+# It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on a
+# moving shot, and a strong light change in one picture.
+# The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real
+# dissolve, found by the 0.5, 0.75 and 1.0 s windows and missed by the 0.3 s one alone; no window flagged any of the
+# other 61).
+# How it decides: over each window of DISSOLVE_WINDOWS_S the frames at the two ends differ by at least DISSOLVE_ENDS
+# grey levels and are different pictures (correlation under DISSOLVE_CORR), and every frame between is close to the
+# straight blend of the two (the residual under DISSOLVE_RESIDUAL of the ends' difference) in a steady ramp
+# (DISSOLVE_RAMP). On the 0.5 s and longer windows a change in which nearly every pixel moves the same
+# way (the "light" limit of DISSOLVE_TIGHT, DISSOLVE_LIGHT) is a fade or a light change of one picture, which a long
+# window sees on a moving shot as two pictures, so it is not a blend; the 0.3 s window has no such rule. A stretch
+# found by any window is a candidate; candidates that overlap or touch are one dissolve.
+# A hard cut is not a blend. There is no test of the ends' edges: over 0.3 s a half-finished fade still holds most of
+# its first picture's edges, so such a test clears every real fade slower than about 0.35 s (it was tried, and
+# removed). The longer windows take stricter limits (DISSOLVE_TIGHT) because a slow pan of a high-contrast picture is
+# close to a blend over a longer stretch: on the test pictures a pan of 1 or 2 px a frame is flagged by no window, and
+# one of 3 or 4 px a frame by the 0.3 s window alone (a known false flag, as before).
+DISSOLVE_WINDOWS_S = (0.3, 0.5, 0.75, 1.0)
+DISSOLVE_LIGHT = 0.85  # the ends' mean shift over their mean difference: above this, nearly every pixel moved the same way
+DISSOLVE_TIGHT = {0.5: {"residual": 0.15, "light": DISSOLVE_LIGHT},
+                  0.75: {"residual": 0.16, "ramp": 0.12, "light": DISSOLVE_LIGHT},
+                  1.0: {"residual": 0.16, "ramp": 0.10, "light": DISSOLVE_LIGHT}}
+DISSOLVE_ENDS = 20.0
+DISSOLVE_CORR = 0.8
+DISSOLVE_RESIDUAL = 0.2
+DISSOLVE_RAMP = 0.15  # no frame's blend weight may be further than this from a steady ramp
+DISSOLVE_MIN_STD = 8.0
+MAX_DISSOLVE_FLAGS = 3
+
+
+def find_jumps(d, fps: float, *, floor: float = JUMP_FLOOR, ratio: float = JUMP_RATIO,
+               window_s: float = JUMP_WINDOW_S) -> list:
+    """Times (s) of the sudden jumps in `d`, the mean grey-level change from each frame to the next."""
+    import numpy as np
+
+    w = max(2, round(window_s * fps))
+    out = []
+    for i, x in enumerate(d):
+        if x <= floor:
+            continue
+        around = np.concatenate([d[max(0, i - w):i], d[i + 1:i + 1 + w]])
+        if x > ratio * (float(around.mean()) if len(around) else 0.0):
+            out.append(round((i + 1) / fps, 2))
+    return out
+
+
+def jump_flags(times: list) -> list:
+    return [Flag("jump", "high", f"sudden jump at {t}s", t) for t in times[:MAX_JUMP_FLAGS]]
+
+
+# A planned hold longer than this is flagged with its length. From one film's 62 takes: the kept takes had 26 planned
+# holds, the longest 2.6 s, 4 of them longer than 1.5 s; the rejected takes had 68, the longest 4.0 s, 16 of them
+# longer than 1.5 s. So a hold over 1.5 s is found in kept and rejected takes alike: its length does not tell a good
+# take from a bad one, and the flag is a reason to look and trim, not to reject.
+HOLD_LONG_S = 1.5
+
+
+def held_seconds(d, fps: float) -> tuple:
+    """(head, tail): seconds from the first frame, and back from the last, over which the change from frame to
+    frame in `d` stays under STILL. 0.0 where the clip moves from the first (or to the last) frame.
+
+    A keyframe re-encodes a still picture and gives one change of 0.6 to 0.9 in the middle of a hold, so a single
+    change of STILL or more with two still frames on each side does not end the run; two or more in a row do. A single
+    changed frame within two frames of either end of the clip counts as motion, so a keyframe there ends the hold."""
+    import numpy as np
+
+    d = np.asarray(d)
+    still = d < STILL
+    moving = [int(k) for k in np.flatnonzero(~still)
+              if not (2 <= k < len(d) - 2 and still[k - 2:k].all() and still[k + 1:k + 3].all())]
+    if not len(moving):
+        return round(len(d) / fps, 2), round(len(d) / fps, 2)
+    return round(moving[0] / fps, 2), round((len(d) - 1 - moving[-1]) / fps, 2)
+
+
+def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tail: bool = False,
+                 video_s: "float | None" = None) -> list:
+    """Flags for a frozen first or last half second of `d`. A hold the plan expects (`hold_head`, `hold_tail`: the
+    take starts from a designed frame, or ends on one, or the clay is still there) is not a flaw, unless it runs
+    longer than HOLD_LONG_S: then a medium flag gives its length, so that a long hold can be trimmed. The times of
+    the tail flags count back from the end of the video (`video_s`; `dur`, the container's, when it is not given),
+    which an audio track can outlast."""
+    end = dur if video_s is None else video_s
+    q = max(1, round(fps / 2))  # half a second
+    head, tail = held_seconds(d, fps) if len(d) else (0.0, 0.0)
+    flags = []
+    if hold_head:
+        if head > HOLD_LONG_S:
+            flags.append(Flag("frozen", "medium", f"holds still for the first {head:.1f}s (a hold is planned there; "
+                              f"over {HOLD_LONG_S:g}s is long, check it is wanted)", 0.0))
+    elif len(d) > 2 * q and d[:q].mean() < STILL:
+        flags.append(Flag("frozen", "medium", "frozen first half second", 0.0))
+    if hold_tail:
+        if tail > HOLD_LONG_S:
+            flags.append(Flag("frozen", "medium", f"holds still for the last {tail:.1f}s (a hold is planned there; "
+                              f"over {HOLD_LONG_S:g}s is long, check it is wanted)", round(end - tail, 2)))
+    elif len(d) > 2 * q and d[-q:].mean() < STILL:
+        flags.append(Flag("frozen", "medium", "frozen last half second", round(end - 0.5, 2)))
+    return flags
+
+
+def planned_holds(shot) -> tuple:
+    """(head, tail): whether the plan expects the take to hold still at its start and at its end. A frames-route
+    take that starts from a designed start frame or from a chain may hold its head; one with a designed end frame
+    may hold its tail. A Blender take is judged against its clay (`clay_holds`); any other route plans none."""
+    if shot.route != "frames":
+        return False, False
+    if shot.chain_from:
+        return True, bool(shot.chain_end)
+    return bool(shot.frames), len(shot.frames) > 1
+
+
+def _is_blend(seg, residual: float = DISSOLVE_RESIDUAL, ramp: float = DISSOLVE_RAMP, light: "float | None" = None) -> bool:
+    """Whether the frames `seg` (first to last) are two different pictures cross-fading."""
+    import numpy as np
+
+    a, b = seg[0], seg[-1]
+    ends = float(np.abs(a - b).mean())
+    if ends < DISSOLVE_ENDS or min(float(a.std()), float(b.std())) < DISSOLVE_MIN_STD:
+        return False
+    if float(np.corrcoef(a.ravel(), b.ravel())[0, 1]) > DISSOLVE_CORR:
+        return False  # the same picture, dimmer or moved
+    if light is not None and abs(float((a - b).mean())) >= light * ends:
+        return False  # (the longer windows only) nearly every pixel got darker, or every one lighter: a fade or a light change, not a second picture
+    n = len(seg) - 1
+    resid = np.mean([np.abs(seg[i] - (a + (b - a) * i / n)).mean() for i in range(1, n)])
+    if float(resid) >= residual * ends:
+        return False
+    span = float(((b - a) ** 2).sum())  # how far along a to b each frame is: a steady ramp, not a hold then a cut
+    return all(abs(float(((seg[i] - a) * (b - a)).sum()) / span - i / n) < ramp for i in range(1, n))
+
+
+def _blend_stretches(frames, n: int, **limits) -> list:
+    """(first, last) frame numbers of each stretch of blends `n` frames long, overlapping ones joined."""
+    out, i = [], 0
+    while i + n < len(frames):
+        if not _is_blend(frames[i:i + n + 1], **limits):
+            i += 1
+            continue
+        j = i
+        while j + 1 + n < len(frames) and _is_blend(frames[j + 1:j + n + 2], **limits):
+            j += 1
+        out.append((i, j + n))
+        i = j + n + 1
+    return out
+
+
+def find_dissolves(frames, fps: float, *, windows=DISSOLVE_WINDOWS_S) -> list:
+    """Times (s, the middle of each stretch) of possible dissolves or double exposures in `frames`, small grey
+    pictures (2-D arrays): stretches, in any window of `windows` (seconds), where the two ends differ strongly and
+    every frame between is close to a blend of them. Stretches that overlap or touch, from one window or several,
+    are one dissolve. No single step is big, so the jump rule cannot see these.
+
+    The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
+    It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on
+    a still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.
+    It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade slower than
+    about half a second between a darker and a brighter picture, a slower fade, a ghost that fades in and out again,
+    and a fade on a moving shot.
+    It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on
+    a moving shot, and a strong light change in one picture.
+    The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real
+    dissolve, found by the 0.5, 0.75 and 1.0 s windows and missed by the 0.3 s one alone; no window flagged any of the
+    other 61)."""
+    found = sorted(s for w in windows
+                   for s in _blend_stretches(frames, max(3, round(w * fps)), **DISSOLVE_TIGHT.get(w, {})))
+    merged = []
+    for first, last in found:
+        if merged and first <= merged[-1][1] + 1:  # overlaps or touches the one before: one dissolve
+            merged[-1][1] = max(merged[-1][1], last)
+        else:
+            merged.append([first, last])
+    return [round((first + last) / 2 / fps, 2) for first, last in merged]
+
+
+def frame_series(clip, *, pictures: bool = False) -> tuple:
+    """(d, fps, first, pictures): `d` is the mean grey-level change from each frame to the next (at 180x320), `fps`,
+    the first frame, and (when `pictures`) every frame as a small grey 2-D array for the dissolve check."""
+    import cv2
+    import numpy as np
+
+    cap, prev, diffs, first, small = cv2.VideoCapture(str(clip)), None, [], None, []
+    fps = cap.get(cv2.CAP_PROP_FPS) or media.FPS
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        g = cv2.cvtColor(cv2.resize(f, (180, 320)), cv2.COLOR_BGR2GRAY).astype(np.int16)
+        if first is None:
+            first = f
+        if prev is not None:
+            diffs.append(float(np.abs(g - prev).mean()))
+        if pictures:
+            small.append(cv2.resize(g.astype(np.float32), (45, 80), interpolation=cv2.INTER_AREA))
+        prev = g
+    cap.release()
+    return np.array(diffs), fps, first, small
+
+
+def clay_holds(clay_mp4, planned_s: float) -> tuple:
+    """(head, tail): whether the clay itself is still in its first and last half second, measured the way the take
+    is. Where the clay holds, the take's hold is planned. Only the first `planned_s` seconds count (a clay is
+    padded past its real length)."""
+    d, fps, _, _ = frame_series(clay_mp4)
+    d = d[:max(round(planned_s * fps) - 1, 0)]
+    q = max(1, round(fps / 2))
+    if len(d) <= 2 * q:
+        return False, False
+    return bool(d[:q].mean() < STILL), bool(d[-q:].mean() < STILL)
+
+
+def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=False, hold_head=False,
+                 hold_tail=False) -> tuple:
     """Free measurements: (flags, metrics).
 
     `trimmed`: the clip was cut to exactly `planned_s` (a Blender take, cut to its clay's real length), so a video
-    more than 0.1 s short of it came back short from the model: a high flag."""
+    more than 0.1 s short of it came back short from the model: a high flag.
+    `hold_head`, `hold_tail`: the plan expects the take to hold still at its start or end (see `planned_holds`
+    and `clay_holds`), so that is not flagged as frozen."""
     import cv2
     import numpy as np
 
@@ -139,24 +432,12 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
                          errors="replace").stderr
     mean = re.search(r"mean_volume: ([-\d.]+) dB", vol)
 
-    cap, prev, diffs, first = cv2.VideoCapture(str(clip)), None, [], None
-    fps = cap.get(cv2.CAP_PROP_FPS) or media.FPS
-    while True:
-        ok, f = cap.read()
-        if not ok:
-            break
-        g = cv2.cvtColor(cv2.resize(f, (180, 320)), cv2.COLOR_BGR2GRAY).astype(np.int16)
-        if first is None:
-            first = f
-        if prev is not None:
-            diffs.append(float(np.abs(g - prev).mean()))
-        prev = g
-    cap.release()
-    d = np.array(diffs)
+    d, fps, first, small = frame_series(clip, pictures=True)
     q = max(1, round(fps / 2))  # half a second
-    still = 0.6  # mean grey-level change per frame below this reads as frozen
     median = float(np.median(d)) if len(d) else 0.0
-    jumps = [round((i + 1) / fps, 2) for i, x in enumerate(d) if x > max(12.0, 6 * median)]
+    jumps = find_jumps(d, fps)
+    dissolves = find_dissolves(small, fps)
+    held = held_seconds(d, fps) if len(d) else (0.0, 0.0)
 
     match = None
     if prev_last is not None and first is not None:
@@ -180,20 +461,21 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("audio", "medium", "no audio track"))
     elif float(mean.group(1)) < -55:
         flags.append(Flag("audio", "medium", f"audio nearly silent ({mean.group(1)} dB)"))
-    if len(d) > 2 * q and d[:q].mean() < still:
-        flags.append(Flag("frozen", "medium", "frozen first half second", 0.0))
-    if len(d) > 2 * q and d[-q:].mean() < still:
-        flags.append(Flag("frozen", "medium", "frozen last half second", round(dur - 0.5, 2)))
-    if len(d) and median < still:
+    flags += frozen_flags(d, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=video_s)
+    if len(d) and median < STILL:
         flags.append(Flag("motion", "medium", "almost no motion in the whole clip"))
-    for t in jumps[:5]:
-        flags.append(Flag("jump", "high", f"sudden jump at {t}s", t))
+    flags += jump_flags(jumps)
+    for t in dissolves[:MAX_DISSOLVE_FLAGS]:
+        flags.append(Flag("dissolve", "medium", f"possible dissolve or double exposure around {t}s: "
+                          "step through the frames around it", t))
     metrics = {
-        "duration_s": round(dur, 2), "size": f"{v['width']}x{v['height']}",
+        "duration_s": round(dur, 2), "video_s": round(video_s, 2), "size": f"{v['width']}x{v['height']}",
         "mean_volume_db": float(mean.group(1)) if mean else None,
         "motion_head": round(float(d[:q].mean()), 2) if len(d) else None,
         "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
-        "jumps_s": jumps, "first_frame_match_prev": match,
+        "held_head_s": held[0], "held_tail_s": held[1],
+        "jumps_s": jumps, "dissolves_s": dissolves, "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
+        "first_frame_match_prev": match,
     }
     return flags, metrics
 
@@ -219,20 +501,42 @@ def resolution_text(res: str, size: str) -> str:
     return ("a low-resolution " if low else "a ") + name
 
 
-def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False) -> str:
+def previous_context(prev_id, have_prev: bool, prev_kind: str, prev_take: str, same_scene: bool) -> str:
+    """The review prompt's paragraph about the previous shot, in one of three wordings (plus "no previous shot"):
+    compared with the kept take, compared with something provisional, or could not be compared."""
+    if not prev_id:
+        return "There is no previous shot to compare with."
+    if not have_prev:
+        return (f"Shot {prev_id} comes before this one, but it has no readable take or end frame yet, so this clip could not "
+                "be compared with it. Do not report a difference from the previous shot.")
+    if prev_kind == PREV_KEPT:
+        what = f"the last frame of the kept take of shot {prev_id}."
+    elif prev_kind == PREV_NEWEST:
+        what = (f"the last frame of {prev_take}, the newest take of shot {prev_id}. That take has not been picked as the "
+                "keeper, so it is provisional: report a difference from it only when it is clearly a continuity error.")
+    elif prev_kind == PREV_OLDER:
+        what = (f"the last frame of {prev_take}, an older take of shot {prev_id}: a newer take could not be read. That take "
+                "has not been picked as the keeper, so it is provisional: report a difference from it only when it is "
+                "clearly a continuity error.")
+    else:
+        what = (f"the designed end frame of shot {prev_id}, the picture its clip was asked to finish on. Shot {prev_id} "
+                "has no take yet, so this is provisional: report a difference from it only when it is clearly a "
+                "continuity error.")
+    return (f"The image labelled PREVIOUS SHOT is {what} "
+            + ("This shot continues the same scene, so the set, the lighting, the props and where everything is "
+               "must follow on from it; a change of camera angle is fine, but the place and its contents must "
+               "not change." if same_scene else
+               "This shot is in a new place, so compare only the story state carried over: what each character "
+               "is wearing and the state of the props."))
+
+
+def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
+                 prev_kind: str = PREV_KEPT, prev_take: str = "") -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
     rules = "\n".join(f"- {r}" for r in spec.get("continuity_rules", []))
-    if have_prev:
-        context = (f"The image labelled PREVIOUS SHOT is the last frame of shot {prev_id}. "
-                   + ("This shot continues the same scene, so the set, the lighting, the props and where everything is "
-                      "must follow on from it; a change of camera angle is fine, but the place and its contents must "
-                      "not change." if same_scene else
-                      "This shot is in a new place, so compare only the story state carried over: what each character "
-                      "is wearing and the state of the props."))
-    else:
-        context = "There is no previous shot to compare with."
+    context = previous_context(prev_id, have_prev, prev_kind, prev_take, same_scene)
     sheets = ("\n\nThe images labelled CHARACTER MODEL SHEETS show each character's true design: head-to-body "
               "proportions, limb length, shapes, colours and wardrobe. A character in the clip who differs from "
               "its model sheet is identity drift even when the clip matches the start frame, because the start "
@@ -243,7 +547,7 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
-Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. Compare each still with the one before it: that is where things pop in, vanish or change.
+Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a thing that moved far between two of them moved: it did not teleport. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired) show it, or where a thing is missing from two or more plain stills in a row. Otherwise compare each still with the one before it for things that change.
 
 What this shot must show (continuity line):
 {entry.get('state', '')}
@@ -258,22 +562,22 @@ Rules for the whole film:
 
 Check: object permanence (anything appearing, vanishing, duplicating or changing shape or colour without cause), identity drift (a character's look, colours, wardrobe or proportions changing), scale (sizes that contradict the rules or change during the clip), set continuity (the place changing during the clip or not following the previous shot), logic and physics (impossible actions, passing through solid things, floating, wrong direction of travel), anatomy (extra or missing ears, eyes, limbs, melting faces), prompt adherence (the asked action or camera move not happening, or something unasked happening) and the film's rules.
 
-The images labelled REFERENCES are what this shot was generated from (its start and end frames, or its ingredient images): they show the intended look, set and sizes, so anything that matches them is not a flaw, except a character that differs from its model sheet. Judge only the clip stills; never report something seen only in a reference.{sheets}
+The images labelled REFERENCES are what this shot was generated from (its start and end frames, or its ingredient images): they show the intended look, set and sizes. They are made by the same pipeline as the clip and can be wrong themselves, so a pose, proportion or action that breaks a character's model sheet or one of the film's rules is a flaw even when a reference shows it. Judge only the clip stills; never report something seen only in a reference.{sheets}
 
 This is {resolution} take watched on a phone. Ignore details too small to read at that size unless they are clearly wrong. Severity: "high" = a viewer notices it on the first watch and it breaks the story or the world (a character or object vanishes, appears or changes, the place changes, a wrong size that is obvious, a broken rule); "medium" = noticeable on a second look; "low" = a nitpick.
 
 Report only real problems you can see, each with the time in seconds. Do not report the intended art style itself as a flaw. Answer as JSON only:
 {{"verdict": "keep" | "fix" | "reject", "score": 0-10, "summary": "one sentence", "issues": [{{"t": seconds, "category": one of {CATEGORIES}, "severity": "high" | "medium" | "low", "what": "the problem"}}]}}
-"keep" means usable as is, "fix" means usable after a trim or an edit, "reject" means generate again."""
+Verdict: "keep" only when no issue is high. "fix" when a trim or an edit would remove every high issue. "reject" when a high issue runs through the clip, so no trim or edit saves it. Most usable takes have small flaws: medium and low issues alone never make a take "fix" or "reject", and "reject" is for takes that cannot be rescued."""
 
 
 QC_PHRASE = re.compile(r"\s*QC: \w+ [\d.?]+/10, \d+ issues \(\d+ high\)")
 
 
 def note_take(root: Path, sid: str, take: str, text: str) -> None:
-    f = Path(root) / "04_prompts" / f"{sid}.md"
+    f = Path(root) / folders.PROMPTS / f"{sid}.md"
     if not f.is_file():
-        raise ProjectError(f"no prompt file for {sid}: expected 04_prompts/{sid}.md")
+        raise ProjectError(f"no prompt file for {sid}: expected {folders.PROMPTS}/{sid}.md")
     lines = f.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines):
         if re.match(rf"\|\s*{take}\s*\|", line):
@@ -287,25 +591,186 @@ def note_take(root: Path, sid: str, take: str, text: str) -> None:
         fh.write("\n".join(lines) + "\n")
 
 
+def adjusted_verdict(verdict, local_high: int, review_high: int) -> tuple:
+    """(verdict, reason): the model's verdict, except that `keep` becomes `fix` while any high flag remains, local
+    or from the review. The reason is None when the verdict stands. The one place a verdict is changed."""
+    if verdict == "keep" and local_high + review_high:
+        return "fix", (f"model said keep, but {local_high + review_high} high flag(s) remain "
+                       f"({local_high} local, {review_high} from the review)")
+    return verdict, None
+
+
+def _rank_key(report: dict) -> tuple:
+    """Sort key for a shot's takes, best first: adjusted verdict, then fewer high flags, then the higher score."""
+    order = {"keep": 0, "fix": 1, "reject": 2}
+    review = report.get("review") or {}
+    highs = sum(1 for f in report.get("flags", []) if f.get("severity") == "high")
+    score = review.get("score") if isinstance(review.get("score"), (int, float)) else 0
+    return order.get(report.get("adjusted_verdict"), 3), highs, -score
+
+
+def _reports_of_shot(folder: Path, sid: str) -> list:
+    """(take, report) for every readable `<sid>_T<n>.json` in `folder`; one that cannot be read is skipped."""
+    out = []
+    for f in sorted(folder.glob(f"{sid}_T*.json")):
+        take = f.stem[len(sid) + 1:]
+        if not re.fullmatch(r"T\d+", take):
+            continue
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            out.append((take, data))
+    return out
+
+
+def print_rankings(reports: list) -> None:
+    """One closing line per shot a run checked, best take first, when the shot has reports for more than one take.
+    `reports` are the .md paths the run wrote. The other takes' reports are the ones already in the same folder
+    (`<shot>_T*.json`), so a take checked on its own is ranked among the takes checked before it: nothing is
+    reviewed again, and the numbers are read from the .json files."""
+    folder_of = {}
+    for md in reports:
+        folder_of.setdefault(Path(md).stem.split("_")[0], Path(md).parent)
+    for sid, folder in folder_of.items():
+        rows = _reports_of_shot(folder, sid)
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda r: _rank_key(r[1]))
+        parts = []
+        for take, d in rows:
+            score = (d.get("review") or {}).get("score")
+            parts.append(f"{take} ({d.get('adjusted_verdict') or 'no review'}, "
+                         f"{sum(1 for f in d.get('flags', []) if f.get('severity') == 'high')} high, "
+                         f"{score if score is not None else '?'}/10)")
+        print(f"{sid} ranking, best first: " + " > ".join(parts))
+
+
+# The review sees a still every half second, which gets some categories wrong: a thing that moved far between two
+# stills looks as if it popped in, vanished or teleported. A high issue with a time in one of these is checked once
+# more on close-up stills before it stands.
+SPARSE_WRONG = ("object_permanence", "set_continuity", "logic_physics")
+MAX_CLOSE_UPS = 12
+CONFIRM_SCHEMA = {
+    "type": "object",
+    "properties": {"results": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"index": {"type": "integer"}, "confirmed": {"type": "boolean"}, "reason": {"type": "string"}},
+        "required": ["index", "confirmed", "reason"],
+    }}},
+    "required": ["results"],
+}
+
+
+def previous_label(previous: Previous) -> str:
+    """How the legend names the PREVIOUS SHOT image."""
+    return {PREV_KEPT: "PREVIOUS SHOT, last frame of its kept take",
+            PREV_NEWEST: f"PREVIOUS SHOT, last frame of its newest take {previous.take} (not yet kept)",
+            PREV_OLDER: f"PREVIOUS SHOT, last frame of its older take {previous.take} (not yet kept; a newer take was "
+                        "unreadable)",
+            PREV_END: "PREVIOUS SHOT, its designed end frame"}[previous.kind]
+
+
+def confirm_prompt(shot_id: str, issues: list, layout: list, have_prev: bool = False) -> str:
+    legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
+    listed = "\n".join(f"{n}. at {f.at:g}s, {f.category}: {f.text}" for n, f in enumerate(issues, 1))
+    prev = (" The image labelled PREVIOUS SHOT is the last picture of the shot before this one. A problem that is a "
+            "difference from the previous shot (the place, a prop, a colour or a costume that does not follow on) "
+            "cannot be seen between neighbouring frames of this clip: judge it against that image, and answer "
+            "confirmed = true when the clip's close-ups differ from it in the way described." if have_prev else "")
+    return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
+{legend}
+
+A first review of the generated clip for shot {shot_id} used stills half a second apart and reported the problems below. Stills that far apart can make fast motion look like something popping in, vanishing or teleporting. Study the close-up stills, which are only a few frames apart, around each time:
+
+{listed}
+
+For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason.{prev} Answer as JSON only:
+{{"results": [{{"index": 1, "confirmed": true | false, "reason": "what the close-ups show"}}]}}"""
+
+
+def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, duration: float,
+                        previous: "Previous | None" = None) -> "dict | None":
+    """One more review call, on close-up stills, for the high issues in `parsed` that sparse stills get wrong.
+
+    Returns None when there is nothing to confirm; else {"status": "done" | "failed", "note", ...}.
+    A withdrawn issue stays in `parsed` (replaced in place) with its severity lowered to low and its text marked, so
+    it no longer counts as high. When the call fails the first review stands. Its cost goes in as soon as it is
+    known to be billed, before anything else is done with the answer. `previous` is sent too, so an issue that is a
+    difference from the previous shot can be judged against it."""
+    picked = [i for i, f in enumerate(parsed) if f.severity == "high" and f.at is not None
+              and f.category in SPARSE_WRONG]
+    if not picked:
+        return None
+    issues = [parsed[i] for i in picked]
+    billed = False
+    cut = 0
+    try:  # taking the close-ups can fail too (ffmpeg); the first review is already paid for and stands
+        close, cut = dense_times([f.at for f in issues], duration, limit=MAX_CLOSE_UPS)
+        shots = stills_at(clip, close)
+        images = [data for _, data in shots]
+        layout = [f"CLIP close-up frame at {t:.2f}s" for t, _ in shots]
+        if previous:
+            images.append(jpeg(previous.image))
+            layout.append(previous_label(previous))
+        # a refusal by the budget cap lands in the except below too: the first review stands, nothing is paid
+        with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} confirmation"):
+            try:
+                out = reviewer.review(images, confirm_prompt(sid, issues, layout, bool(previous)), CONFIRM_SCHEMA)
+                billed = True
+                results = out.get("results")
+                if not isinstance(results, list):
+                    raise ValueError("results is not a list")
+            except Exception as e:
+                billed = billed or (isinstance(e, ReviewFailed) and e.billed)
+                if billed:  # money first, inside the reservation
+                    spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "confirmation call")
+                raise
+            spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "confirmation call")
+    except Exception as e:  # the first review stands
+        reason = str(e)[:200] or type(e).__name__
+        return {"status": "failed", "reason": reason, "billed": billed,
+                "note": f"confirmation of high issues failed: {reason}; the first review stands"}
+    answers = {r.get("index"): r for r in results if isinstance(r, dict) and isinstance(r.get("confirmed"), bool)}
+    done, withdrawn = [], 0
+    for n, i in enumerate(picked, 1):
+        f, r = parsed[i], answers.get(n)
+        reason = str(r.get("reason", ""))[:200] if r else ""
+        done.append({"t": f.at, "category": f.category, "what": f.text, "reason": reason,
+                     "confirmed": r["confirmed"] if r else None})
+        if r and not r["confirmed"]:
+            withdrawn += 1
+            parsed[i] = Flag(f.category, "low", f"withdrawn after a check on close-up stills ({reason}): {f.text}", f.at)
+    note = f"high issues checked on close-up stills: {withdrawn} of {len(picked)} withdrawn"
+    if cut:
+        note += f" ({cut} close-up stills left out; at most {MAX_CLOSE_UPS} are sent)"
+    return {"status": "done", "issues": done, "note": note}
+
+
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     shot = parse_shot(root, sid)
     prev_id = _previous_id(sid, spec, shot)
     qc = Path(root) / "qc" / KIND
-    prev_clip = prev_take = prev_last = None
-    if prev_id:
-        prev_clip, prev_take = kept_take(root, prev_id)
-    if prev_clip:
-        qc.mkdir(parents=True, exist_ok=True)
-        out = qc / f"{prev_clip.stem}_last.png"
-        prev_last = (media.cut_frame(prev_clip, prev_take.trim, out) if prev_take.trim is not None
-                     else media.last_frame(prev_clip, out))
+    notes = []
+    previous = previous_picture(root, prev_id, qc, notes) if prev_id else None
+    prev_last = previous.image if previous else None
 
     row = next((t for t in takes(root, sid) if t.take == take), None)
     planned_s, trimmed = planned_length(root, shot, row)
-    flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed)
-    extra = {"clip": clip.name, "previous": prev_clip.name if prev_clip else None, "local": metrics, "notes": []}
-    if shot.route == "blender":
-        clay_mp4 = clay.clay_paths(root, sid).mp4
+    hold_head, hold_tail = planned_holds(shot)
+    clay_mp4 = clay.clay_paths(root, sid).mp4 if shot.route == "blender" else None
+    if clay_mp4 and clay_mp4.is_file():  # the clay is measured like the take: where it is still, a hold is planned
+        hold_head, hold_tail = clay_holds(clay_mp4, planned_s)
+    flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
+                                  hold_tail=hold_tail)
+    extra = {"clip": clip.name, "previous": previous.name if previous else None,
+             "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
+    if prev_id and not previous:
+        extra["notes"].append(f"previous-shot check skipped: {prev_id} has no readable take or end frame")
+    elif previous and previous.kind != PREV_KEPT:
+        extra["notes"].append(f"previous shot compared with its {previous.kind} ({previous.name}): provisional")
+    if clay_mp4:
         if clay_mp4.is_file():
             drift = clay_drift(clip, clay_mp4, planned_s)
             flags += layout_timing_flags(drift)
@@ -322,47 +787,66 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         frames = stills(clip)
         images = [data for _, data in frames]
         layout = [f"CLIP frame at {t:.1f}s" for t, _ in frames]
+        close, cut = dense_times([f.at for f in flags if f.category in ("jump", "dissolve") and f.at is not None],
+                                 metrics["video_s"], exclude=[t for t, _ in frames], limit=MAX_CLOSE_UPS)
+        for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
+            images.append(data)
+            layout.append(f"CLIP close-up frame at {t:.2f}s (a few frames apart, around a flagged moment)")
+        if cut:
+            extra["notes"].append(f"close-up stills: {cut} left out (at most {MAX_CLOSE_UPS} are sent)")
         if prev_last:
             images.append(jpeg(prev_last))
-            layout.append("PREVIOUS SHOT, last frame")
+            layout.append(previous_label(previous))
         for r in intended_images(root, shot):
             images.append(jpeg(r, 512))
             layout.append(f"REFERENCES this shot was generated from: {r.name}")
-        sheets = model_sheets(root, f"{shot.prompt} {_state(spec, sid)}")
+        sheets = shot_model_sheets(root, spec, sid, shot.prompt)
+        extra["model_sheets"] = [Path(r).relative_to(root).as_posix() for r in sheets]  # what the review was shown
         for r in sheets:
             images.append(jpeg(r, 768))
             layout.append(f"CHARACTER MODEL SHEETS (each character's true design): {r.parent.name}/{r.name}")
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
-                              bool(sheets))
-        billed = False
-        try:
-            review = reviewer.review(images, prompt, SCHEMA)
-            billed = True
-            issues = review.get("issues", [])
-            if not isinstance(issues, list):
-                raise ValueError("issues is not a list")
-            parsed = [Flag(str(i.get("category", "other")), str(i.get("severity", "low")), str(i.get("what", "")),
-                           i.get("t") if isinstance(i.get("t"), (int, float)) else None) for i in issues]
-        except Exception as e:  # network, quota, or a reply that is not what was asked for
-            billed = billed or (isinstance(e, ReviewFailed) and e.billed)
-            reason = str(e)[:200] or type(e).__name__
-            extra["review"] = {"verdict": "error", "summary": f"review failed: {reason}", "issues": [], "billed": billed}
-            extra["notes"].append(f"review failed: {reason}")
-        else:
-            review["model"] = cfg.models["review"]
+                              bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "")
+        billed = review_ok = False
+        with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
+            try:
+                review = reviewer.review(images, prompt, SCHEMA)
+                billed = True
+                issues = review.get("issues", [])
+                if not isinstance(issues, list):
+                    raise ValueError("issues is not a list")
+                parsed = [Flag(str(i.get("category", "other")), str(i.get("severity", "low")), str(i.get("what", "")),
+                               i.get("t") if isinstance(i.get("t"), (int, float)) else None) for i in issues]
+            except Exception as e:  # network, quota, or a reply that is not what was asked for
+                billed = billed or (isinstance(e, ReviewFailed) and e.billed)
+                reason = str(e)[:200] or type(e).__name__
+                extra["review"] = {"verdict": "error", "summary": f"review failed: {reason}", "issues": [], "billed": billed}
+                extra["notes"].append(f"review failed: {reason}")
+            else:
+                review["model"] = cfg.models["review"]
+                review_ok = True
             if billed:  # money first: the spend line goes in before the take row is touched
                 spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "review call")
-                billed = False
+        if review_ok:
             extra["review"] = review
+            confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["video_s"],
+                                                previous if prev_last else None)
+            if confirmation:
+                extra["confirmation"] = confirmation
+                extra["notes"].append(confirmation["note"])
+            local_high = sum(1 for f in flags if f.severity == "high")
             flags += parsed
-            extra["summary"] = f"{review.get('verdict')} {review.get('score', '?')}/10 - {review.get('summary', '')}"
-            high = sum(1 for f in parsed if f.severity == "high")
-            qc_note = f"{review.get('verdict')} {review.get('score', '?')}/10, {len(parsed)} issues ({high} high)"
-        if billed:
-            spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "review call")
+            high = sum(1 for f in flags if f.severity == "high")
+            verdict, why = adjusted_verdict(review.get("verdict"), local_high, high - local_high)
+            extra["adjusted_verdict"], extra["verdict_change_reason"] = verdict, why
+            extra["summary"] = f"{verdict} {review.get('score', '?')}/10 - {review.get('summary', '')}"
+            qc_note = f"{verdict} {review.get('score', '?')}/10, {len(flags)} issues ({high} high)"
     md = write_report(root, KIND, f"{sid}_{take}", flags, extra)
-    print(f"{clip.name}  (previous: {extra['previous'] or 'none'})")
+    prev_text = f"{extra['previous']}, {extra['previous_kind']}" if extra["previous"] else "none"
+    print(f"{clip.name}  (previous: {prev_text})")
+    if extra.get("summary"):
+        print(f"  {extra['summary']}")
     for f in flags:
         print(f"  [{f.severity}] {f.category}: {f.text}")
     for n in extra["notes"]:
@@ -376,19 +860,24 @@ def _check_all(root, items, local_only, reviewer, dry_run=False) -> list:
     cfg = load_config(root)
     if dry_run:
         print_dry_run("check-clip", [f"{sid}_{take}  ({Path(clip).name})" for clip, sid, take in items],
-                      0 if local_only else len(items), cfg.prices["review_call"])
+                      0 if local_only else len(items), cfg.prices["review_call"],
+                      ["a take whose review reports a high issue on object permanence, set continuity or logic and "
+                       "physics costs one more review call (the same price) to confirm it on close-up stills"],
+                      root=root, cfg=cfg)
         return []
     media.require_ffmpeg()
     spec = _spec(root)
     if not local_only and reviewer is None:
         reviewer = GeminiReviewer(load_key(root), cfg.models["review"])  # a missing key stops before any work
-    return [_check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) for clip, sid, take in items]
+    reports = [_check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) for clip, sid, take in items]
+    print_rankings(reports)
+    return reports
 
 
 def check_clip(root, sid, *, take=None, local_only=False, reviewer=None, dry_run=False) -> list:
     """Check the takes of shot `sid` (one take, or all); returns the .md report paths ([] for a dry run)."""
     root = Path(root)
-    clips = sorted((root / "05_generations").glob(f"{sid}_{take or 'T*'}_*.mp4"))
+    clips = sorted((root / folders.GENERATIONS).glob(f"{sid}_{take or 'T*'}_*.mp4"))
     if not clips:
         raise ProjectError(f"no clips to check for {sid}" + (f" {take}" if take else ""))
     return _check_all(root, [(c, sid, c.stem.split("_")[1]) for c in clips], local_only, reviewer, dry_run)
@@ -403,7 +892,7 @@ def check_all_pending(root, *, local_only=False, reviewer=None, dry_run=False) -
     """Every take that has no report yet, shots in shots.json order."""
     root = Path(root)
     found = {}
-    for p in (root / "05_generations").glob("S*_T*_*.mp4"):
+    for p in (root / folders.GENERATIONS).glob("S*_T*_*.mp4"):
         parts = p.stem.split("_")
         if (len(parts) >= 3 and re.fullmatch(SHOT_ID, parts[0])
                 and _pending(root, f"{parts[0]}_{parts[1]}", local_only)):

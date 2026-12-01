@@ -21,3 +21,34 @@ def make_clip(path, seconds=2.0, size=(180, 320), freeze_tail=0.0, audio=True) -
     if r.returncode != 0:
         raise RuntimeError(r.stderr[-500:])
     return path
+
+
+def _encode(cmd, path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(cmd + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(path)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-500:])
+    return path
+
+
+def make_dissolve_clip(path, seconds=3.0, fade_at=1.0, fade_s=0.5, size=(180, 320)) -> Path:
+    """A synthetic mp4 of two different pictures (colour bars, then a test pattern) that cross-fade over `fade_s`
+    seconds starting at `fade_at`: no single big frame step, a double exposure in the middle."""
+    w, h = size
+    a, b = fade_at + fade_s, seconds - fade_at
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"smptebars=size={w}x{h}:rate=24:duration={a}",
+           "-f", "lavfi", "-i", f"testsrc=size={w}x{h}:rate=24:duration={b}",
+           "-filter_complex", f"[0][1]xfade=transition=fade:duration={fade_s}:offset={fade_at}"]
+    return _encode(cmd, path)
+
+
+def make_pan_clip(path, seconds=3.0, size=(180, 320), fade=False) -> Path:
+    """A synthetic mp4 of one picture: a slow pan across a wide test pattern, or (`fade`) the same still picture
+    losing contrast and brightness over the clip. Neither is a dissolve."""
+    w, h = size
+    if fade:
+        vf = f"testsrc=size={w}x{h}:rate=24:duration={seconds},eq=contrast='1-0.8*t/{seconds}':brightness='-0.3*t/{seconds}':eval=frame"
+    else:
+        vf = f"testsrc=size={w * 3}x{h}:rate=24:duration={seconds},crop={w}:{h}:'t*{w * 0.6 / seconds * 2}':0"
+    return _encode(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", vf], path)

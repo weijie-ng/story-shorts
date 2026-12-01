@@ -34,5 +34,5 @@
   "marks": [
     {"label": "Mira, scale view", "x": 240, "y": 102, "d": 35, "color": "#d9a62b"}
   ],
-  "check_text": "@02_references/settings/example_attic/location.md#Layout"
+  "check_text": "@02_references/locations/example_attic/location.md#Layout"
 }

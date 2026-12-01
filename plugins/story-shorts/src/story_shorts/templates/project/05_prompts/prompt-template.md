@@ -1,6 +1,6 @@
 # Prompt Template (Omni)
 
-The camera fills `04_prompts/shots.json`, one entry per shot with the eight fields below, and runs `story-shorts prompts`. It writes `04_prompts/S01.md` and so on, pastes every `{VARIABLE}` word for word, warns about missing attachments and keeps each file's `## Takes` log. Never hand-edit a prompt block: change `shots.json` and rebuild. The full recipe is in the camera skill (`story-shorts:camera`, stage 10).
+The camera fills `05_prompts/shots.json`, one entry per shot with the eight fields below, and runs `story-shorts prompts`. It writes `05_prompts/S01.md` and so on, pastes every `{VARIABLE}` word for word, warns about missing attachments and keeps each file's `## Takes` log. Never hand-edit a prompt block: change `shots.json` and rebuild. The full recipe is in the camera skill (`story-shorts:camera`, stage 10).
 
 ## `blender` shots: a restyle of the approved clay
 
@@ -35,7 +35,7 @@ ON-SCREEN TEXT: none
 
 ## Attachments (`attach`)
 
-- Character and prop references only, at most 6 images: each character's `character-sheet` and closest pose, each prop's state image (else its hero). Never a `settings/` image or the floor plan.
+- Character and prop references only, at most 6 images: each character's `character-sheet` and closest pose, each prop's state image (else its hero). Never a `locations/` image or the floor plan.
 - A `blender` shot sends them with its approved clay. A `frames` shot names its start (and end) frame in `frames` (or takes its start from `chain`), never in `attach`; the frames count toward the 6.
 
 ## VOICE line, by type in `01_story/script.md`

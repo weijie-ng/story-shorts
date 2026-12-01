@@ -81,13 +81,13 @@ def test_no_ffmpeg_or_ffprobe_call_inherits_stdin(film, monkeypatch, tmp_path):
     from story_shorts.check_cuts import check_cuts
     from story_shorts.cut import build_cut
 
-    (film / "04_prompts" / "shots.json").write_text(
+    (film / "05_prompts" / "shots.json").write_text(
         json.dumps({"shots": [{"id": "S01", "scene": "A"}, {"id": "S02", "scene": "A"}]}), encoding="utf-8")
     for sid in ("S01", "S02"):
-        (film / "04_prompts" / f"{sid}.md").write_text(
+        (film / "05_prompts" / f"{sid}.md").write_text(
             f"# {sid} · 1s · x\n\n## Prompt (1 words)\n\n```\nx\n```\n\n## Takes\n\n| Take | Res | Kept | Notes |\n"
             "|---|---|---|---|\n| T01 | 360p | ✓ | trim 0.5s |\n", encoding="utf-8")
-        make_clip(film / "05_generations" / f"{sid}_T01_360p.mp4", seconds=1.0)
+        make_clip(film / "06_generations" / f"{sid}_T01_360p.mp4", seconds=1.0)
 
     seen = []
 
@@ -98,12 +98,12 @@ def test_no_ffmpeg_or_ffprobe_call_inherits_stdin(film, monkeypatch, tmp_path):
             super().__init__(args, *a, **k)
 
     monkeypatch.setattr(subprocess, "Popen", Spy)
-    clip = film / "05_generations" / "S01_T01_360p.mp4"
+    clip = film / "06_generations" / "S01_T01_360p.mp4"
     media.clip_frames(clip), media.has_audio(clip), media.clip_size(clip)
     media.last_frame(clip, tmp_path / "last.png"), media.cut_frame(clip, 0.5, tmp_path / "cut.png")
     check_clip(film, "S02", reviewer=FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []}))
     for smooth in (True, False):
-        out = build_cut(film, film / "06_edit" / f"s{int(smooth)}.mp4", smooth=smooth)
+        out = build_cut(film, film / "07_edit" / f"s{int(smooth)}.mp4", smooth=smooth)
     check_cuts(film, out, listen=True, reviewer=FakeReviewer({"shots": [], "overall": "ok"}))
     assert len(seen) > 20
     assert [c for c in seen if c[1] is None] == []
@@ -114,3 +114,13 @@ def test_frame_size():
     assert media.frame_size("9:16", "720p") == (720, 1280)
     assert media.frame_size("16:9", "360p") == (640, 360)
     assert media.frame_size("16:9", "720p") == (1280, 720)
+
+
+@pytest.mark.ffmpeg
+def test_matches_aspect(tmp_path):
+    from helpers import make_clip
+
+    tall = make_clip(tmp_path / "t.mp4", size=(180, 320))
+    wide = make_clip(tmp_path / "w.mp4", size=(320, 180))
+    assert media.matches_aspect(tall, "9:16") and not media.matches_aspect(wide, "9:16")
+    assert media.matches_aspect(wide, "16:9") and not media.matches_aspect(tall, "16:9")

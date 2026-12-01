@@ -9,6 +9,7 @@ from story_shorts.project import ProjectError, force_utf8
 # command name -> module path; each module exposes register(sub) and run(args)
 SUBCOMMANDS: dict[str, str] = {
     "init": "story_shorts.init",
+    "migrate": "story_shorts.migrate",
     "doctor": "story_shorts.doctor",
     "status": "story_shorts.status",
     "refs": "story_shorts.refs_cmd",
@@ -26,6 +27,7 @@ SUBCOMMANDS: dict[str, str] = {
     "blender": "story_shorts.blender",
     "clay": "story_shorts.clay",
     "check-standin": "story_shorts.standin",
+    "check-frame": "story_shorts.check_frame",
 }
 
 

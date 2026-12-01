@@ -1,6 +1,6 @@
 # Layout scripts
 
-Templates for the build and check scripts. Copy one into `03_blender/` beside the file it builds, change the tables at its top, and run it with `story-shorts blender run` from the film folder. The set, stand-in, shot, check and flat-still scripts have been run headless end to end, with `story-shorts check-standin` and `story-shorts clay`.
+Templates for the build and check scripts. Copy one into `03_blender/` beside the file it builds (a build script) or into `tools/` at the film's root (a check or test script, which writes only to `qc/`), change the tables at its top, and run it with `story-shorts blender run` from the film folder. The set, stand-in, shot, check and flat-still scripts have been run headless end to end, with `story-shorts check-standin` and `story-shorts clay`.
 
 ## Contents
 - Conventions every script follows
@@ -25,12 +25,13 @@ Templates for the build and check scripts. Copy one into `03_blender/` beside th
 
 ## Set blockout: `build_set.py`
 
-Run: `story-shorts blender run 03_blender/sets/build_set.py -- attic`
+Run: `story-shorts blender run 03_blender/locations/build_set.py -- attic`
 
 ```python
 import json
 import math
 import os
+import re
 import sys
 
 import bmesh
@@ -39,12 +40,13 @@ from mathutils import Matrix
 
 LOC = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-PLAN = os.path.join(ROOT, "02_references", "settings", LOC, "floor-plan.json")
-OUT = os.path.join(ROOT, "03_blender", "sets", f"{LOC}.blend")
+PLAN = os.path.join(ROOT, "02_references", "locations", LOC, "floor-plan.json")
+OUT = os.path.join(ROOT, "03_blender", "locations", f"{LOC}.blend")
 WALL_H = 2.4                     # metres; heights come from location.md, the plan has none
 HEIGHTS = {"table": 0.75}        # item key -> height in metres
 OPENING = {"window": (0.9, 2.0), "door": (-0.1, 2.0)}  # bottom and top of the hole, metres
 EYE = 1.2                        # reference camera height; the shot's camera plan sets the real one
+VIEW_CAMERA = re.compile(r"C\d")  # view cameras are labelled C1, C2 ...; every other label is a shot id
 
 plan = json.load(open(PLAN, encoding="utf-8"))
 for o in list(bpy.data.objects):  # the factory scene's cube, camera and light
@@ -89,6 +91,8 @@ for it in plan.get("items", []):
         box(f"set_{LOC}_{it['key']}", it["x"], it["y"], it["x"] + it["w"], it["y"] + it["d"],
             0.0, HEIGHTS.get(it["key"], 0.5))
 for c in plan.get("cameras", []):  # the plan's views, to check the blockout against the reference images
+    if not VIEW_CAMERA.match(c["label"]):
+        continue  # labelled with a shot id: a frames shot's start frame, a composition note, not built
     data = bpy.data.cameras.new(c["label"])
     data.sensor_fit = "HORIZONTAL"
     data.angle_x = math.radians(c.get("fov", 55))
@@ -106,7 +110,7 @@ print(f"set {LOC}: {len(coll.objects)} objects in {OUT}")
 ## Set gate: `review_set.py`
 
 Renders every camera in the set at the film's shape (studio-lit Workbench, the clay's look) and runs the delivery gate.
-Run: `story-shorts blender run 03_blender/sets/review_set.py 03_blender/sets/attic.blend -- attic`
+Run: `story-shorts blender run tools/review_set.py 03_blender/locations/attic.blend -- attic`
 
 ```python
 import os
@@ -119,7 +123,7 @@ from story_shorts.project import load_config
 
 LOC = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-OUT = os.path.join(ROOT, "03_blender", "sets", "review")
+OUT = os.path.join(ROOT, "qc", "locations")  # review renders are tests: never beside the .blend
 os.makedirs(OUT, exist_ok=True)
 
 sc = bpy.context.scene
@@ -135,7 +139,7 @@ gate = bx_audit.deliverable(parts, profile="render", ground=0.0)
 print("gate:", "pass" if gate["pass"] else "FAIL", gate["errors"][:10], gate["warnings"][:5])
 ```
 
-Open each render beside the matching view in `02_references/settings/<location>/`. The gate's "no material" warnings don't matter: the clay colours objects itself.
+Open each render beside the matching view in `02_references/locations/<location>/`. The gate's "no material" warnings don't matter: the clay colours objects itself.
 
 ## Stand-in: `build_standin.py`
 
@@ -214,12 +218,12 @@ bpy.ops.wm.save_as_mainfile(filepath=OUT)
 print(f"stand-in {NAME}: {len(PARTS)} parts, {HEIGHT} m tall, in {OUT}")
 ```
 
-Pose a part by rotating its object: its origin is the pivot. To read the figure's pixels, mask the sheet's figure against its plain background (the check does the same) and take the rows and columns of each landmark. The table spans 0 to FIG_PX, soles to ear tips, so the figure is HEIGHT tall with its feet on Z = 0.
+Pose a part by rotating its object: its origin is the pivot. To read the figure's pixels (with `story-shorts-python`, not plain `python`), mask the sheet's figure against its plain background (the check does the same) and take the rows and columns of each landmark. The table spans 0 to FIG_PX, soles to ear tips, so the figure is HEIGHT tall with its feet on Z = 0.
 
 ## A front still for the eye line: `front_still.py`
 
-After `check-standin` passes, render the figure front-on with its eyes and mouth dark, for the eye line and the tips. Orthographic and framed on the bounds of what renders, like the check; the .blend is not saved. A prop works the same way (`<prop>_front.png`).
-Run: `story-shorts blender run 03_blender/standins/front_still.py 03_blender/standins/hero.blend -- hero`
+After `check-standin` passes, render the figure front-on with its eyes and mouth dark, for the eye line and the tips. Orthographic and framed on the bounds of what renders, like the check; the .blend is not saved. A prop works the same way (`qc/standins/<prop>_front.png`).
+Run: `story-shorts blender run tools/front_still.py 03_blender/standins/hero.blend -- hero`
 
 ```python
 import os
@@ -230,7 +234,8 @@ from mathutils import Vector
 
 NAME = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-OUT = os.path.join(ROOT, "03_blender", "standins", f"{NAME}_front.png")
+OUT = os.path.join(ROOT, "qc", "standins", f"{NAME}_front.png")  # a test render: never beside the .blend
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
 DARK = ("eye", "mouth")  # parts whose name holds one of these render DARK_GREY, the rest BODY_GREY
 BODY_GREY, DARK_GREY = 0.6, 0.08
 
@@ -299,7 +304,7 @@ CAST = ["hero", "chaser"]  # stand-in names
 HERO_AT, CHASER_AT = (3.0, -3.9, 0.0), (3.3, -2.4, 0.0)  # from the camera plan; the chaser 1.5 m behind, +X side
 RADIUS = 0.9  # camera distance from the hero; the chaser must stay outside this arc
 
-shot = next(s for s in json.load(open(os.path.join(ROOT, "04_prompts", "shots.json"), encoding="utf-8"))["shots"]
+shot = next(s for s in json.load(open(os.path.join(ROOT, "05_prompts", "shots.json"), encoding="utf-8"))["shots"]
             if s["id"] == SHOT)
 timing = json.load(open(os.path.join(ROOT, "01_story", "timing.json"), encoding="utf-8"))
 lines = timing["shots"].get(SHOT, {}).get("lines", [])
@@ -311,7 +316,7 @@ sc = bpy.context.scene
 sc.render.fps, sc.render.fps_base = FPS, 1.0
 sc.frame_start, sc.frame_end = 1, dur * FPS  # whole seconds: the clay needs no padding
 
-ss.append_collection(os.path.join(B, "sets", f"{shot['scene']}.blend"), f"SET_{shot['scene']}")
+ss.append_collection(os.path.join(B, "locations", f"{shot['scene']}.blend"), f"SET_{shot['scene']}")
 for name in CAST:
     ss.append_collection(os.path.join(B, "standins", f"{name}.blend"), name)
 for o in list(sc.objects):  # the set's plan cameras are references, not this shot's camera
@@ -367,7 +372,7 @@ Character animation goes in the same script: key the parts and the root with `ke
 
 ## Blocking checks: `check_shot.py`
 
-Run: `story-shorts blender run 03_blender/shots/check_shot.py 03_blender/shots/S04/S04.blend -- hero chaser`. The first name is the subject; the second, if given, is a chaser that must stay at or behind the subject's depth.
+Run: `story-shorts blender run tools/check_shot.py 03_blender/shots/S04/S04.blend -- hero chaser`. The first name is the subject; the second, if given, is a chaser that must stay at or behind the subject's depth.
 
 ```python
 import sys
@@ -421,7 +426,7 @@ A swing round the subject changes the depth order as it turns. In testing, a swi
 ## A flat clay still: `flat_still.py`
 
 Renders one frame unlit, so the pixels are the exact base greys, and writes `bx_light.value_study` (desaturated, value groups, squint) for it and for the same frame of the lit clay, when `story-shorts clay` has rendered it. Compare the two: the lit one is what Omni gets. The film's values file and the .blend are not changed.
-Run: `story-shorts blender run 03_blender/shots/flat_still.py 03_blender/shots/S04/S04.blend -- 63`
+Run: `story-shorts blender run tools/flat_still.py 03_blender/shots/S04/S04.blend -- 63`
 
 ```python
 import os
@@ -442,13 +447,15 @@ sc.frame_set(sc.frame_start)  # map the objects as the clay command does
 missing = ss.apply_clay(sc, spec)
 if missing:
     sys.exit(f"no grey for: {', '.join(missing)}")
-out = os.path.join(os.path.dirname(bpy.data.filepath), "clay", f"flat_{frame:04d}.png")
+shot = os.path.basename(os.path.dirname(bpy.data.filepath))  # S04
+lit_dir = os.path.join(os.path.dirname(bpy.data.filepath), "clay", "frames")  # the clay command's own output, only read
+out = os.path.join(root, "qc", "clay", shot, f"flat_{frame:04d}.png")  # a test render: never beside the .blend
 os.makedirs(os.path.dirname(out), exist_ok=True)
 sc.frame_set(frame)
 sc.render.filepath = out
 bpy.ops.render.render(write_still=True)
 bx_light.value_study(out, out.replace(".png", "_values.png"))
-lit = os.path.join(os.path.dirname(out), "frames", f"clay_{frame - sc.frame_start + 1:04d}.png")
+lit = os.path.join(lit_dir, f"clay_{frame - sc.frame_start + 1:04d}.png")
 if os.path.isfile(lit):
     bx_light.value_study(lit, os.path.join(os.path.dirname(out), f"lit_{frame:04d}_values.png"))
 print(f"flat still and value studies: {out}")

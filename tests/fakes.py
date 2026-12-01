@@ -1,6 +1,7 @@
 """Test doubles for the image backends."""
 import io
 from collections import namedtuple
+from pathlib import Path
 
 ImageCall = namedtuple("ImageCall", "model refs prompt")
 
@@ -14,8 +15,9 @@ class FakeImages:
     ImageCall(model, refs, prompt) named tuple, failed ones included.
     """
 
-    def __init__(self, fail_on=()):
+    def __init__(self, fail_on=(), echo_first=False):
         self.fail_on = set(fail_on)
+        self.echo_first = echo_first  # return the first input file unchanged, as a model that ignores an edit does
         self.calls = []
 
     def generate(self, model, refs, prompt, aspect, size):
@@ -25,6 +27,8 @@ class FakeImages:
         for marker in self.fail_on:
             if marker in prompt:
                 raise RuntimeError(f"fake failure for {marker}")
+        if self.echo_first and refs:
+            return Path(refs[0]).read_bytes(), 0.13
         buf = io.BytesIO()
         Image.new("RGB", (90, 160), (200, 120, 60)).save(buf, "PNG")
         return buf.getvalue(), 0.13
@@ -34,13 +38,17 @@ class FakeVideo:
     """A VideoBackend that writes a synthetic clip of `seconds` (2 s by default) per call and costs 0.138, whatever
     length was asked for (Omni has returned double length).
 
-    Every call is recorded in `calls` as a dict, failed ones included. `last_id` mimics OmniAPI's interaction id."""
+    Every call is recorded in `calls` as a dict, failed ones included. `last_id` mimics OmniAPI's interaction id and
+    `last_shape` its request shape. `size` is the (width, height) of every clip it writes: 9:16 by default, so a
+    test that wants a wrong-shape take passes another."""
 
-    def __init__(self, fail=False, seconds=2.0):
+    def __init__(self, fail=False, seconds=2.0, size=(180, 320)):
         self.fail = fail
         self.seconds = seconds
+        self.size = size
         self.calls = []
         self.last_id = None
+        self.last_shape = ""
         self.billed = None
 
     def generate(self, prompt, images, roles, res, duration, out):
@@ -49,11 +57,12 @@ class FakeVideo:
         self.calls.append({"prompt": prompt, "images": list(images), "roles": roles, "res": res,
                            "duration": duration, "out": out})
         self.last_id = None
+        self.last_shape = "generate, frames or references"
         if self.fail:
             print("fake failure")
             return None
         self.last_id = f"fake-{len(self.calls)}"
-        make_clip(out, seconds=self.seconds)
+        make_clip(out, seconds=self.seconds, size=self.size)
         return 0.138
 
     def recover(self, interaction_id, out):
@@ -64,17 +73,17 @@ class FakeVideo:
         if self.fail:
             print("fake failure")
             return False
-        make_clip(out, seconds=self.seconds)
+        make_clip(out, seconds=self.seconds, size=self.size)
         return True
 
-    def edit(self, clip, instruction, res, out, refs=(), duration_s=None, task=None):
+    def edit(self, clip, instruction, res, out, refs=()):
         from helpers import make_clip
 
-        self.calls.append({"edit": instruction, "clip": clip, "res": res, "out": out,
-                           "refs": list(refs), "duration_s": duration_s, "task": task})
+        self.calls.append({"edit": instruction, "clip": clip, "res": res, "out": out, "refs": list(refs)})
+        self.last_shape = "edit task, uploaded clip"
         if self.fail:
             return None
-        make_clip(out, seconds=self.seconds)
+        make_clip(out, seconds=self.seconds, size=self.size)
         return 0.138
 
 

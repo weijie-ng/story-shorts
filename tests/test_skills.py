@@ -152,3 +152,440 @@ def test_no_upscale_past_720p():
     # SKILL.md files; award-winning-shorts.md describes another film's Veo pipeline, not Omni
     for name in NAMES:
         assert "1080p" not in skill_md(name) and "upscale to" not in skill_md(name), name
+
+
+def test_director_has_route_pilot_and_route_change_rule():
+    text = skill_md("director")
+    assert "Route pilot" in text and "hardest `blender` shot" in text
+    assert "A film with no `blender` shot has no pilot" in text
+    assert "When to leave the route" in text and '"route": "frames"' in text
+    assert "(medium or high)" in text
+    assert "Leave the route when it does not hold" in skill_md("camera")
+    assert "route pilot" in skill_md("camera")
+    assert "only the view cameras (C1, C2, ...)" in skill_md("art-designer")
+    assert len(STAGES) == 14  # the pilot is a sub-step: the stage table keeps its rows
+
+
+def test_layout_blockouts_only_where_a_blender_shot_uses_them():
+    text = skill_md("layout")
+    assert "One blockout per location that a `blender` shot uses" in text
+    assert "One blockout per location:" not in text
+    assert "only the view cameras (C1, C2, ...)" in text
+
+
+def test_omni_guide_states_its_basis():
+    text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "Field results (December 2026" in text
+    assert "not yet measured" in text and "Files API" in text
+
+
+def section(text: str, heading: str) -> str:
+    """The text under one `## heading`, up to the next `## `."""
+    m = re.search(rf"^#{{2,3}} {re.escape(heading)}.*?\n(.*?)(?=^#{{2,3}} |\Z)", text, re.S | re.M)
+    assert m, f"no section {heading!r}"
+    return m.group(1)
+
+
+def test_reviewer_checks_pose_and_possible_action():
+    """A head that disagrees with its body, or an action the design cannot do, is a must-fix in the frame
+    checklist, the clay checks and the takes review."""
+    text = skill_md("reviewer")
+    for heading in ("Clay (stage 9)", "Takes (stage 11)", "The frame checklist (`frames` shots)"):
+        part = section(text, heading)
+        assert "**Pose:**" in part, heading
+        assert "**Possible:**" in part, heading
+        assert "## Cannot" in part and "## Moving" in part, heading
+        assert "must-fix" in part, heading
+    assert "about 45 degrees" in text and "you say you used the default" in text
+
+
+def test_reviewer_measures_sizes_and_never_contradicts_its_numbers():
+    part = section(skill_md("reviewer"), "The frame checklist (`frames` shots)")
+    assert "measured ratio" in part.lower() and "expected ratio" in part.lower()
+    assert "story-shorts check-frame" in part and "--grid" in part and "--box" in part
+    assert "numbers table" in part
+    assert "ore than 10 %" in part and "never contradict" in part
+
+
+def test_reviewer_safe_zones_are_a_should_fix():
+    text = skill_md("reviewer")
+    for heading in ("Clay (stage 9)", "The frame checklist (`frames` shots)"):
+        part = section(text, heading)
+        assert "estimates" in part and "should-fix" in part, heading
+        assert "story-structure.md" in part, heading
+        assert "never grounds for a must-fix" in part, heading
+
+
+def test_camera_checks_cannot_and_attaches_the_line_up():
+    text = skill_md("camera")
+    assert text.count("## Cannot") >= 3  # stages 5, 9 and 10
+    stage9 = section(text, "Stage 9: start and end frames (`frames` shots only, paid)")
+    assert "height_cm" in stage9 and "size chart only" in stage9 and "last reference" in stage9
+
+
+def test_director_rechecks_the_script_against_cannot():
+    text = skill_md("director")
+    assert "## Cannot" in section(text, "6 References")
+    assert "body" in section(text, "3 Script") and "body" in section(text, "5 Shot list, routes and transitions")
+
+
+def test_art_designer_writes_cannot_and_head_turn():
+    text = skill_md("art-designer")
+    assert "`## Cannot`" in text and "head turns" in text
+
+
+def test_director_asks_sizes_at_stage_1_and_gets_three_yeses_at_stage_6():
+    text = skill_md("director")
+    stage1 = section(text, "1 Brief and the film's shape")
+    assert "Size" in stage1 and "miniature" in stage1 and "ask" in stage1
+    stage6 = section(text, "6 References")
+    assert "scale line-up" in stage6 and "pose sheet" in stage6
+    assert "## Moving" in stage6 and "## Cannot" in stage6 and "alternate-state" in stage6
+    assert "## User notes" in text and "word for word" in text
+    row6 = next(line for line in text.splitlines() if line.startswith("| 6 | References"))
+    assert "line-up" in row6 and "pose" in row6 and "fullbody" in row6
+    assert "fullbody" in stage6 and "only image" in stage6
+
+
+def test_director_stage_8_needs_the_end_of_range_render():
+    stage8 = section(skill_md("director"), "8 Stand-ins")
+    assert "end of its range" in stage8 and "## Moving" in stage8
+
+
+def test_layout_says_what_check_standin_does_not_check():
+    text = skill_md("layout")
+    assert "standing pose only" in text and "end of its range" in text
+
+
+def test_art_designer_takes_sizes_from_the_brief_and_keeps_user_notes():
+    text = skill_md("art-designer")
+    order = section(text, "Order")
+    assert "never choose" in order and "brief" in order and "Size" in order
+    assert "key prop" in order and "blank" in order and "stops" in order
+    assert "## User notes" in order and "answers" in order
+    assert "scale line-up" in order and "pose sheet" in order
+    # the line-up needs fullbody.png, so fullbody is the one image made before it
+    assert "only image" in order and "fullbody" in order
+
+
+def test_reviewer_measures_pose_and_state_sheets_and_compares_notes():
+    text = skill_md("reviewer")
+    part = section(text, "References (stage 6)")
+    assert "## Proportions" in part and "## Moving" in part and "table" in part
+    assert "## User notes" in part and "outside a limit" in part
+    assert "end of its range" in section(text, "Stand-ins (stage 8)")
+
+
+def test_check_frame_is_named_by_camera_and_director():
+    stage9 = section(skill_md("camera"), "Stage 9: start and end frames (`frames` shots only, paid)")
+    assert "story-shorts check-frame" in stage9
+    assert "story-shorts check-frame" in skill_md("director")
+
+
+def _scripts_md() -> str:
+    return (SKILLS / "layout" / "references" / "scripts.md").read_text(encoding="utf-8")
+
+
+def test_set_template_builds_only_view_cameras():
+    """A frames shot's camera (labelled with its shot id) is a note, so the set template skips it."""
+    build = _scripts_md().split("## Set gate")[0]
+    assert "if not VIEW_CAMERA.match(c[\"label\"])" in build
+    layout = skill_md("layout")
+    assert "each plan camera" not in layout and "Put the plan's cameras in it" not in layout
+    assert "plan cameras that" not in layout
+    assert "view cameras (C1, C2" in layout
+    assert "plan cameras that" not in skill_md("director") and "plan cameras that" not in skill_md("art-designer")
+
+
+def test_layout_review_renders_go_under_qc():
+    """The templates write review renders where the skill says: qc/<kind>/, never 03_blender/."""
+    text = _scripts_md()
+    assert '"qc", "locations"' in text and '"qc", "standins"' in text and '"qc", "clay"' in text
+    assert '"03_blender", "locations", "review"' not in text
+    assert '"03_blender", "standins", f"{NAME}_front.png"' not in text
+    layout = skill_md("layout")
+    for old in ("03_blender/standins/<name>_<part>.png", "03_blender/standins/<name>_front.png",
+                "03_blender/standins/<prop>_front.png"):
+        assert old not in layout
+
+
+def _paragraph(text: str, start: str) -> str:
+    """The paragraph that begins with `start` (a bold lead-in), up to the next blank line."""
+    i = text.index(start)
+    j = text.find("\n\n", i)
+    return text[i:j if j != -1 else len(text)]
+
+
+def test_route_change_lists_every_step():
+    """The route-change paragraph holds each step; the reviewer's opening names its review file."""
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    steps = {
+        "route and mode": '(1) in `shots.json` set `"route": "frames"`',
+        "mode or chain": '`"mode"` (`F2V`, or `"chain": true`)',
+        "frames key": '`"frames"`',
+        "frame jobs": "(2) add the start (and end) frame jobs to `04_frames/frames.json`",
+        "no restyle opening": "no `{RESTYLE}` opening",
+        "clay variable": "{<LOC>_CLAY}",
+        "action tie-lines": "The light grey ... is ...",
+        "prompts": "(4) run `story-shorts prompts`",
+        "to the director": "report the new prompt to the director, who shows it to the user and gets the user's yes",
+        "frames made": "(5) stage 9 makes and approves the start (and end) frames",
+        "logged": "Log it under `## Decisions`",
+    }
+    for what, need in steps.items():
+        assert need in para, what
+    assert "that the reviewer confirms" in para
+    director = _paragraph(skill_md("director"), "- **When to leave the route:**")
+    assert "that the reviewer confirms" in director
+    assert "the camera's report of the new prompt, which you show to the user for the user's yes" in skill_md("director")
+    head = skill_md("reviewer").split("\n## ")[0]
+    assert "each as `qc/<kind>/<item>_review.md`" in head
+    assert "never a file called `report.md`" in head
+
+
+def test_prompts_statement_in_route_change_is_true():
+    """What the step says `prompts` and `shot` refuse matches the code: no mode and no chain is refused by
+    `prompts`; "frames" is not looked at by it."""
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    assert "refuses a `frames` shot with neither a mode nor a chain" in para
+    assert "a chained shot needs `\"frames\"` only for an end frame" in para
+    assert "refuses a `frames` shot without them" not in para
+
+
+OMNI_KEEPS = re.compile(r"Omni keeps (the|its|a)\b")
+
+
+def test_omni_keeps_ban_matches_the_sentences_it_is_meant_to_ban():
+    """The pattern once held a backspace byte where a word boundary was meant, so it matched nothing."""
+    assert chr(8) not in OMNI_KEEPS.pattern
+    for bad in ("Omni keeps the clay's framing.", "that Omni keeps its framing", "Omni keeps a camera move"):
+        assert OMNI_KEEPS.search(bad), bad
+    assert not OMNI_KEEPS.search("Omni keeps theatre lighting")
+    assert not OMNI_KEEPS.search("Omni is asked to keep the clay")
+
+
+def test_omni_fidelity_is_a_claim_not_a_fact():
+    """Every crew sentence about what Omni keeps of a clay says what it is meant to keep."""
+    camera = skill_md("camera")
+    assert "and is meant to keep the motion of a clip it is asked to restyle" in _paragraph(
+        camera, "The clay route exists because")
+    assert "Omni is meant to keep the clay, and a prompt that asks for another view" in _paragraph(
+        camera, "Never ask the restyle for a different framing")
+    assert "Omni is meant to keep the clay's shapes" in _paragraph(skill_md("reviewer"), "5. **Check upstream")
+    for name in ("camera", "reviewer", "director", "layout", "art-designer"):
+        text = skill_md(name)
+        assert not OMNI_KEEPS.search(text), name
+        assert "but keeps the motion of a clip" not in text
+
+
+def test_pilot_passes_on_confirmed_flags_only():
+    """A layout flag the reviewer dismisses does not fail the pilot; a failed pilot is the route-change trigger."""
+    director = skill_md("director")
+    pilot = director[director.index("**Route pilot"):director.index("### 7 Locations")]
+    pass_line = _paragraph(pilot, "- **A pass**")
+    assert "no layout flag that the reviewer confirms, and no reviewer reject" in pass_line
+    assert "A flag the reviewer dismisses does not fail it" in pass_line
+    assert "the reviewer agrees" not in pass_line
+    fail_line = _paragraph(pilot, "- **A fail**")
+    assert "route-change rule of stage 11 applies to that shot at once" in fail_line
+    assert "first round" in fail_line and "confirms" in fail_line
+
+
+def test_layout_scripts_and_tools_rule():
+    """A build script stays beside its .blend; a check, test or helper script goes in tools/. Layout, the director
+    and scripts.md say the same, and every run line follows it."""
+    rule = _paragraph(skill_md("layout"), "- **Tests go under `qc/`.**")
+    assert "A build script stays beside the `.blend` it builds" in rule
+    assert "Every other script (a check, a test render, a helper for this film) goes in `tools/`" in rule
+    line = _paragraph(skill_md("director"), "Every agent's tests, crops")
+    assert "the exceptions are the script that builds a `.blend`, which layout keeps beside it" in line
+    scripts = _scripts_md()
+    head = scripts.split("## Contents")[0]
+    assert "beside the file it builds (a build script)" in head and "into `tools/` at the film's root (a check or test script" in head
+    runs = re.findall(r"^Run: `story-shorts blender run (\S+)", scripts, re.M)
+    assert runs
+    for run in runs:
+        name = run.rsplit("/", 1)[-1]
+        if name.startswith("build_") or run.startswith("03_blender/shots/"):
+            assert run.startswith("03_blender/"), run
+        else:
+            assert run.startswith("tools/"), run
+
+
+def test_layout_render_paths_are_the_flat_ones():
+    """The stand-in renders layout makes sit beside the check's report, never inside the folder it empties."""
+    layout = skill_md("layout")
+    assert "qc/standins/<name>_front.png" in layout and "qc/standins/<name>_<part>.png" in layout
+    assert "qc/standins/<name>/" not in layout
+    assert '"qc", "standins", f"{NAME}_front.png"' in _scripts_md()
+
+
+def test_examples_are_plain():
+    """The sizes example and the no-hands example are the plain ones."""
+    assert '"as tall as a kitchen chair"' in skill_md("director")
+    assert "six-year-old" not in skill_md("director")
+    assert "teeth" not in skill_md("art-designer")
+    assert "no mouth" not in _paragraph(skill_md("camera"), "- **Check each action against the body.**")
+    assert "teeth" not in _paragraph(skill_md("reviewer"), "- **Possible:** every action in the shot")
+    assert "cannot hold a cup" in _paragraph(skill_md("camera"), "- **Check each action against the body.**")
+    assert "cannot hold a cup" in _paragraph(skill_md("reviewer"), "- **Possible:**")
+    assert "cannot hold a cup" in skill_md("art-designer")
+
+
+def test_layout_standins_only_for_blender_shots():
+    assert "One per character and key prop that appears in a `blender` shot" in skill_md("layout")
+
+
+def test_reviewer_takes_section_says_what_the_dissolve_hold_sheet_and_ranking_checks_do():
+    """Round 2 of check-clip: the dissolve flag is advisory and says what it misses, a long planned hold has a length,
+    the sheets sent are in the report, and the ranking reads the shot's other reports."""
+    reviewer = skill_md("reviewer")
+    takes = section(reviewer, "Takes (stage 11)")
+    dissolve = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `dissolve`"))
+    for need in ("The flag is `medium`: a reason to step through the frames, not a verdict",
+                 "It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures",
+                 "at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s",
+                 "It can miss a cross-fade between similar pictures (the same palette or the same set)",
+                 "a cross-fade slower than about half a second between a darker and a brighter picture",
+                 "a slower fade, a ghost that fades in and out again, and a fade on a moving shot",
+                 "It can be raised when there is no dissolve by a pan over a high-contrast picture",
+                 "a fade or a brightness change on a moving shot, and a strong light change in one picture",
+                 "the window lengths were checked on one film's 62 real takes",
+                 "no window flagged any of the other 61"):
+        assert need in dissolve, need
+    assert "have not been checked against real takes" not in dissolve
+    assert "are not flagged" not in dissolve and "fast-moving" not in dissolve
+    assert "the shape and sudden jumps (high); dissolves, audio" in takes
+    frozen = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `frozen`"))
+    assert "`held_head_s` and `held_tail_s`" in frozen and "1.5 s or less is not flagged" in frozen
+    assert "holds still for the last" in frozen and "long hold" not in section(reviewer, "Known false positives")
+    assert "motion_head" not in reviewer
+    assert "`model_sheets`" in takes and "the prompt's list of sheets" not in takes
+    assert "`older take not yet kept`" in takes and "has no readable take or end frame" in takes
+    assert "reports for more than one take in `qc/clips/`" in takes and "no take is reviewed again" in takes
+
+
+def _bullet(text: str, start: str) -> str:
+    """The one bullet of `text` that opens with `start`."""
+    (hit,) = [ln for ln in text.splitlines() if ln.startswith(start)]
+    return hit
+
+
+def test_camera_edit_job_bullet_tells_the_agent_what_the_check_does_not_do():
+    edit = _bullet(skill_md("camera"), "- **An edit job**")
+    assert "does not look inside an edit" in edit and "must attach that character's sheet" in edit
+    assert "_old/<name>.unchanged.png" in edit and "instead of paying again" in edit
+    onmodel = _bullet(skill_md("camera"), "- **On-model, with references")
+    assert "`note:` line" in onmodel and "no_character_refs" in onmodel
+
+
+def test_camera_dry_run_paragraph_says_a_late_producer_fails():
+    para = _bullet(skill_md("camera"), "`--only` takes one job id")
+    assert "listed before it makes its input" in para and "makes later in this file: move" in para
+    assert "planned when another job in the file" not in para
+
+
+def _bullet_block(text: str, start: str) -> str:
+    """The one bullet (to the next blank line or bullet) of `text` that opens with `start`."""
+    hits = [b for b in re.split(r"\n(?=- |\n)", text) if b.lstrip("\n").startswith(start)]
+    assert len(hits) == 1, start
+    return hits[0]
+
+
+def test_round2_look_rules_in_the_text_that_carries_them(tmp_path):
+    """The status route, the strict bars, the safe-zone rules and the example report name, each in its own bullet."""
+    from story_shorts import check_frame
+
+    reviewer, camera = skill_md("reviewer"), skill_md("camera")
+    checklist, verdict = section(reviewer, "The frame checklist"), section(reviewer, "The verdict for the director")
+    diag = (SKILLS / "composition" / "references" / "diagnosis.md").read_text(encoding="utf-8")
+    # the bars are strict and only the UI zones are estimates: two separate sentences
+    severity = diag[diag.index("Severity:"):diag.index("## Report format")]
+    sentences = re.split(r"(?<=\.)\s+", severity)
+    bars = next(s for s in sentences if "2.39 band" in s)
+    assert "**high**" in bars and "any part of a key shape is outside the 2.39 band" in bars
+    assert "estimate" not in bars.split("2.39 band")[0]
+    zones = next(s for s in sentences if "UI zones" in s)
+    assert "clearly inside a zone is **high**" in zones and "near or touching" in zones and "**low**" in zones
+    # the camera does not turn a zone flag into a remake
+    check = _bullet_block(camera, "- **The reviewer measures each frame**")
+    assert "shape and scale flags" in check and "never a reason to remake a frame on its own" in check
+    # the hook raises a finding one step but leaves a should-fix alone; feet are said once, the same way
+    assert "a should-fix stays a should-fix" in _bullet_block(verdict, "- A finding inside the hook")
+    assert "feet" not in _bullet_block(verdict, "- **A should-fix leaves the verdict at approve.**")
+    assert "a figure's feet in the bottom zone is not a finding" in _bullet_block(checklist, "- **Safe zones:**")
+    # the example report name is the one the code writes
+    assert "(`02_references_characters_mira_pose-sheet`)" in _bullet_block(checklist, "- **Sizes and positions are measured")
+    (tmp_path / "02_references" / "characters" / "mira").mkdir(parents=True)
+    sheet = tmp_path / "02_references" / "characters" / "mira" / "pose-sheet.png"
+    sheet.write_bytes(b"x")
+    assert check_frame._path_name(sheet.resolve(), tmp_path) == "02_references_characters_mira_pose-sheet"
+    # stage 6: one run per sheet, with a box for each figure
+    row = next(l for l in reviewer.splitlines() if l.startswith("| Pose sheet and state sheets"))
+    assert "one run per sheet, with a `--box` for each figure" in row
+    assert "one run per sheet, with a `--box` for each figure" in _bullet_block(section(reviewer, "References"), "- **Measure every figure**")
+    # the example of an action the body cannot do
+    assert "cannot hold a cup" in _bullet_block(camera, "- **Check the action against `## Cannot`**")
+    assert "cannot hold a cup" in _bullet_block(checklist, "- **Possible:**")
+    assert "teeth" not in _bullet_block(camera, "- **Check the action against `## Cannot`**") + _bullet_block(checklist, "- **Possible:**")
+    # the director's line on "Needs review" matches what status prints
+    needs = _bullet_block(skill_md("director"), "- **Needs review:**")
+    assert "Each line ends with what clears it" in needs and "Each line says what to do." not in needs
+
+
+
+def test_the_directors_older_films_steps_match_what_migrate_does(tmp_path):
+    from story_shorts import folders, migrate
+
+    text = skill_md("director").replace("\r\n", "\n")
+    steps = re.search(r"^### A film started with story-shorts 0\.2\n.*?(?=^#{1,3} |\Z)", text, flags=re.S | re.M).group(0)
+    step2, step3 = (re.search(rf"^{n}\. .*?(?=^\d\. )", steps, flags=re.S | re.M).group(0) for n in (2, 3))
+    for shown in ("the changed lines of Python files", "file:line: old text -> new text", "\"Check by hand\" lines"):
+        assert shown in step2, shown
+    assert "open each \"Check by hand\" line" in step3 and "`story-shorts migrate --dry-run` again" in step3
+    assert ".story-shorts/migrate-pending" in step3 and "never touches" in step3 and "spend.jsonl" in step3
+    for stop in ("could not rename", "could not rewrite", "the current folder is inside", "close the program"):
+        assert stop in step3, stop
+    assert "A second run finishes what the first began" in step3
+    (tmp_path / folders.STATE).mkdir()
+    (tmp_path / folders.STATE / migrate.PENDING).write_text("x", encoding="utf-8")
+    said = migrate.layout_problem(tmp_path)  # the message every command gives, as the code prints it
+    listed = text.split("## The stages")[0]
+    assert f'"{said}"' in listed and "step 3" in listed.split(said)[1].split("\n")[0]
+
+
+def test_reviewer_standin_row_names_where_each_file_is():
+    row = next(l for l in skill_md("reviewer").splitlines() if l.startswith("| Stand-in |"))
+    assert "the check's renders and overlays are in `qc/standins/<name>/`" in row
+    assert "layout's front still and end-of-range renders are beside that folder" in row
+    assert "`qc/standins/<name>_front.png` and `qc/standins/<name>_<part>.png`" in row
+
+
+def test_the_reviewers_helper_scripts_exception_is_named_wherever_the_rule_is_stated():
+    readme = (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    template = (PLUGIN / "src/story_shorts/templates/project/CLAUDE.md").read_text(encoding="utf-8")
+    for what, text in (("README", readme), ("template CLAUDE.md", template)):
+        row = next(l for l in text.splitlines() if l.startswith("| `tools/`"))
+        assert "any crew member except the reviewer, whose helper scripts go under `qc/`" in row, what
+    rule = _paragraph(skill_md("director"), "Every agent's tests, crops")
+    assert "the reviewer's helper scripts, which stay under `qc/` (the only place it may write)" in rule
+    assert "A helper script an agent writes for the film goes in `tools/`" in rule
+
+
+def test_route_change_step_one_gives_the_frame_pair_length_limit():
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    step1 = para[para.index("(1) in"):para.index("(2) add")]
+    assert ("a shot with both a start and an end frame runs 3 to 10 s, so give a longer shot a start frame only, "
+            "or ask the director to split it") in step1
+
+
+def test_every_crew_skill_names_the_helper_python():
+    for name in CREW:
+        bullet = _paragraph(skill_md(name), "- **Helper Python:**")
+        assert "`story-shorts-python`" in bullet and "Never plain `python`" in bullet, name
+
+
+def test_director_session_summary_lists_the_build_script_among_what_needs_review():
+    summary = skill_md("director").split("## The stages")[0]
+    line = next(l for l in summary.splitlines() if l.lstrip().startswith('- "Needs review ('))
+    assert "(or stand-in, `.blend`, build script or reference image)" in line

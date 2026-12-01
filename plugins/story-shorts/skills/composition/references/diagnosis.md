@@ -10,7 +10,7 @@
 
 ## How to use this file
 
-Use it when a clay frame or a restyled frame looks wrong, or when asked to review a frame's composition. Composition faults are fixed in the Blender block (positions, camera) and the clay greys, then re-rendered, and then the shot is restyled again. A prompt change cannot reliably fix them because Omni keeps the shapes, positions and camera it was given.
+Use it when a clay frame or a restyled frame looks wrong, or when asked to review a frame's composition. Composition faults are fixed in the Blender block (positions, camera) and the clay greys, then re-rendered, and then the shot is restyled again. A prompt change cannot reliably fix them because Omni is asked to keep the shapes, positions and camera it was given.
 
 ## Diagnosis order
 
@@ -61,7 +61,9 @@ Go in this order, most common and cheapest first:
 6. Check the level against the sequence's neighbours.
 7. List flaws, each with a severity, and a fix route.
 
-Severity: **high** when the story or the focal subject is not readable (a subject that blends into its ground is high), or a key shape is in a UI zone or bar; **medium** when the read is slow, or the intensity is off by a level; **low** when a polish detail (a tangent, a slightly noisy background).
+Severity: **high** when the story or the focal subject is not readable (a subject that blends into its ground is high), or any part of a key shape is outside the 2.39 band (the letterbox bars are cut off in the export, not estimated); **medium** when the read is slow, or the intensity is off by a level; **low** when a polish detail (a tangent, a slightly noisy background).
+
+The 9:16 UI zones are third-party estimates, unlike the bars: a key shape clearly inside a zone is **high**; one near or touching a zone is **low**.
 
 ## Report format
 

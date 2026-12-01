@@ -1,6 +1,6 @@
 # Google Flow · Omni
 
-What Omni can do, what a restyle of clay keeps and loses, and what to plan around. `story-shorts prompts` builds each shot's prompt from `04_prompts/shots.json`; how to write the fields is in the camera skill, stage 10.
+What Omni can do, what a restyle of clay keeps and loses, and what to plan around. `story-shorts prompts` builds each shot's prompt from `05_prompts/shots.json`; how to write the fields is in the camera skill, stage 10.
 
 ## Contents
 
@@ -25,7 +25,7 @@ What Omni can do, what a restyle of clay keeps and loses, and what to plan aroun
 | Modes | Text→Video · Frames→Video (a start frame, or start and end) · Ingredients→Video (reference images) · video edit (a source clip, an instruction and up to 6 reference images) · Extend (Flow, paid). There is no motion-reference input: reference videos copy appearance only, and only for new generations |
 | Reference images | up to 6 per call; `story-shorts` counts the frames toward the 6 and sends every image as an RGB JPEG (quality 92), every reference scaled to fit 1536 px (start and end frames go whole) |
 | Resolution | 360p tests · 720p keepers. 720p is Omni's top resolution; Flow's upscale for Omni also stops at 720p |
-| Aspect ratio | landscape (16:9) and portrait (9:16). The film's `aspect` sets every call |
+| Aspect ratio | landscape (16:9) and portrait (9:16). The film's `aspect` sets every generation; an edit takes the clip's shape, and a result that is not the film's shape is refused |
 | Audio | always generated, from the prompt |
 | Cost, Gemini API | a generation about US$0.023 per second at 360p and US$0.07 at 720p; an edit (a clay restyle or `story-shorts edit`) about US$0.036 at 360p and US$0.11 at 720p, the 720p figure provisional (the `[prices]` in `story-shorts.toml`). The bill comes from the API's token counts (about US$0.15–0.18 for a 5 s restyle at 360p), so check the spend after the first call |
 | Cost, Flow | about 1 credit per second at 360p; 720p about 3 times as much; 50 free credits a day |
@@ -39,9 +39,10 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow 
 
 ## Restyling clay (the blender route)
 
-`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4 as the source, the shot's `attach` references (characters first, never a `settings/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `05_generations/_raw/`. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
+`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded with the Files API and sent as an edit task with only the type and the resolution in the response format (its shape and length come from the clay), the shot's `attach` references (characters first, never a `locations/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `06_generations/_raw/`. A result that is not the film's shape is paid for and kept in `_raw/`, and no take is logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
 
-**What carried, in testing:**
+**What carried, in testing:** this rests on a few early test clips, sent with the older inline edit call that the API has since stopped accepting. No record was kept of how many shots. Read it as a first impression, not a measurement; see the field results below.
+
 - every shape, its position and size, the motion and the beat timing, and the framing;
 - the camera move, but only when the prompt named it: a swing from behind a character to front-on came back static until the move was named with its beats;
 - the characters on-model through the clip, with their sheets attached and a "looks exactly like the reference" line each; a face's expression, with the expressions sheet attached and the expression named;
@@ -62,6 +63,11 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow 
 
 References trade restyle for fidelity: on a finished render they held the old look, while on flat clay, which has no look to hold, they are what keeps the characters on-model.
 
+**Field results (December 2026, one 16-shot film):**
+- 35 restyle takes, nearly all sent without the edit task. The mean edge match with the clay was about 0.26, a medium layout flag. Sets and framing were often redrawn, and one restyle was kept in the film.
+- One take sent as an edit task, with the clay uploaded, came back the right shape with an edge match of 0.28.
+- How well a correct edit call keeps the clay is therefore not yet measured. That is why the director pilots the route on one shot before building the rest (director skill, after stage 6), and leaves it for the `frames` route when restyles keep getting layout flags.
+
 ## Frames and continuity between clips (the frames route)
 
 Omni makes every clip on its own: it never sees the clip before it. References keep characters and sets similar, but nothing carries over: camera position, the state of the set, the light, sizes and where things are can all jump at a cut, and clips that start and end on near-still frames play like a slideshow. A shot can even swap the lit, open room of the shots before it for a dark, empty one.
@@ -79,10 +85,10 @@ Omni makes every clip on its own: it never sees the clip before it. References k
 
 ## Edits: a fix on a kept take
 
-`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail.
+`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail. The take is uploaded and sent as an edit task, as a clay restyle is, so the result has the take's shape and length; a result that is not the film's shape is paid for, kept in `06_generations/_raw/` and not logged.
 
-- **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `settings/` reference is refused, because a set image makes Omni drift toward its view.
-- **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `05_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.
+- **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `locations/` reference is refused, because a set image makes Omni drift toward its view.
+- **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `06_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.
 - **Check the result like any take.** It can still change small things, such as a glow turning warmer.
 - **Words only at a readable size.** A label only a few pixels high, as in a wide shot, gets enlarged or written somewhere else, even when the instruction says to keep its size. Use edits on details that are big in frame.
 - An edit costs about 1.5 times a generation per second at the result's resolution (`edit_360p_per_s`, `edit_720p_per_s`).
@@ -113,7 +119,7 @@ Omni adds text only when the prompt asks for it ([Roo](https://roo.beehiiv.com/p
 2. Test at 360p. It costs a third of 720p, so iterate on prompts there.
 3. Make the keeper at 720p: run the winning prompt again with `--res 720p`. Omni has nothing above 720p, so there is no upscale step.
 4. Fix a detail with an edit, not a reroll: one change per edit, with the references.
-5. Keep each shot's final prompt and its take log in `04_prompts/S01.md` and so on.
+5. Keep each shot's final prompt and its take log in `05_prompts/S01.md` and so on.
 
 ## The gflow backend
 

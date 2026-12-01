@@ -34,10 +34,17 @@ Then run `/reload-plugins` or start a new session. The plugin puts `story-shorts
 
 ## Your first film
 
-The `story-shorts` command is on the PATH only inside Claude Code (the plugin adds it for Claude's Bash tool); it is
-not a command in your own terminal. Start Claude Code in the folder where you want the film to live and ask Claude to
-run `story-shorts init my-film` (add `--with-example` for a small finished example film, `--title` to set the
-title); "start a new film" works too. `init` creates the `my-film` folder inside it.
+The `story-shorts` command is on the PATH only inside Claude Code (the plugin adds it for Claude's Bash tool); it is not
+a command in your own terminal. The same goes for `story-shorts-python`, which runs helper Python in the plugin's
+environment. Start Claude Code in the folder where you want the film to live and ask Claude to run `story-shorts init
+my-film` (add `--with-example` for a small finished example film, `--title` to set the title); "start a new film" works
+too. `init` creates the `my-film` folder inside it.
+
+If the folder you are in already holds your own files and your `.env`, run `story-shorts init .` in it instead. It adds
+the template's files and folders around yours, never overwrites or changes a file that exists, and prints what it
+skipped. It refuses a folder that already has a `story-shorts.toml`, and `init <other folder>` still refuses a folder
+that is not empty. The key is read only from the film folder's own `.env`, never from a parent folder; if it is missing,
+the error names the file it looked for.
 
 If you prefer a terminal, `uv tool install ./plugins/story-shorts` from a clone of this repository
 (`git clone https://github.com/weijie-ng/story-shorts`) installs the same command for your shell (run `uv tool update-shell` once if the shell can't find it). That copy is for the commands
@@ -53,7 +60,9 @@ GEMINI_API_KEY=your-key-here
 
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
-something on the machine changes), and each session starts with `story-shorts status` (shows the stage you are at).
+something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
+US$0.11, that show a changed Omni or TTS request before a film depends on it). Each session starts with
+`story-shorts status`, which shows the stage you are at.
 
 ## The stages
 
@@ -73,13 +82,48 @@ Each shot takes one of two routes: `blender` (block the shot in 3D, render a lit
 with Omni) or `frames` (generate start and end frames, then a clip). Details are in the
 [director skill](plugins/story-shorts/skills/director/SKILL.md).
 
+## The film folder
+
+Every film folder has the same layout. This table is also the film's own `CLAUDE.md`, which Claude loads in every
+session there, so check it before making a new folder. `05_prompts/shots.json` is the source of the shot plan, and
+`05_prompts/S01.md` and the other prompt files are generated from it: never edit them by hand. From stage 4 on,
+`01_story/narration.json` is the source of the spoken words and `script.md` is the director's draft.
+
+| Path | Stage | Written by | What it holds | Read by |
+|---|---|---|---|---|
+| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
+| `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
+| `.env` | 0 | you | `GEMINI_API_KEY`, never committed | the paid commands, from this folder only |
+| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
+| `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
+| `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
+| `02_references/` | 2, 6, 7 | art designer | `style/`, `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
+| `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-standin`, camera, reviewer |
+| `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
+| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md`, and `S01.md`, `S02.md` and so on | `prompts`, `shot`, `cut`, `check-clip` |
+| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape | `check-clip`, `cut` |
+| `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
+| `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
+| `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
+| `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
+
+Some files look unused and are needed: `05_prompts/prompt-template.md` (read by `story-shorts prompts`),
+`01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
+`qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
+style or voice). A test image or review render goes under `qc/`, never beside the work. `story-shorts refs --force` and
+`frames --force` move the image they replace to `_old/` in its folder.
+
 ## What it costs
 
 Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
-`check-cuts --listen`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
+`check-cuts --listen`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. Video tops out at 720p, so test shots at 360p
 and make the keeper at 720p. Blender work, clay renders and cuts are free.
+
+To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
+before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
+says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; an image reply that held no image, or narration audio that the voice backend could not write, was paid for but is not in the spend log. An image that came back but could not be read or saved is in the log ("billed, image not saved").
 
 ## Optional: live Blender connection
 
@@ -99,6 +143,8 @@ The plugin does not ship this connection.
 - `backend = "gflow"` in `story-shorts.toml` drives Google Flow through the third-party `gflow` tool instead of the
   API. It is unofficial and not tested in CI; most people should stay on the default `api`.
 - Films made with story-shorts 0.1 can be moved to the new stage table; the director skill has the steps.
+- Films made with story-shorts 0.2 can be moved to the 0.3 folder names with `story-shorts migrate` (`--dry-run`
+  shows what it would do first); the director skill has the steps.
 
 ## Contributing
 

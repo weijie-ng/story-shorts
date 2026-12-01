@@ -17,7 +17,7 @@ def test_config_defaults(project):
     c = load_config(project)
     assert (c.title, c.slug, c.aspect, c.backend) == ("Test Film", "test-film", "9:16", "api")
     assert c.models == {"image": "gemini-nano-banana-2.1", "video": "gemini-omni-1.2-flash", "review": "gemini-4-hydrogen",
-                        "tts": "gemini-2.5-flash-preview-tts"}
+                        "tts": "gemini-3.8-flash-tts"}
     assert c.prices["video_720p_per_s"] == 0.07 and c.image_size == "2K"
     assert c.gflow == {"output_dir": "", "gap_s": 90}
 
@@ -40,7 +40,17 @@ def test_load_key_from_env_file(project, monkeypatch):
 
 def test_load_key_missing(project, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False); (project / ".env").unlink()
-    with pytest.raises(ProjectError, match="GEMINI_API_KEY not found in the environment or .env"):
+    with pytest.raises(ProjectError, match="GEMINI_API_KEY not found in the environment or in") as e:
+        load_key(project)
+    assert str(project / ".env") in str(e.value)  # the exact file it looked for
+
+
+def test_load_key_never_reads_a_parent_folders_env(project, monkeypatch):
+    """A key found in another project's folder would spend that project's money."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    (project / ".env").unlink()
+    (project.parent / ".env").write_text("GEMINI_API_KEY=parent-key\n", encoding="utf-8")
+    with pytest.raises(ProjectError, match="not found"):
         load_key(project)
 
 
@@ -95,4 +105,26 @@ def test_letterbox_needs_16_9(project):
         load_config(project)
     _write(project, 'title = "T"\naspect = "16:9"\nletterbox = "1.85"\n')
     with pytest.raises(ProjectError, match="letterbox"):
+        load_config(project)
+
+
+def test_budget_default_is_no_cap(project):
+    assert load_config(project).cap_usd is None
+
+
+def test_budget_cap_parsed(project):
+    _write(project, 'title = "T"\n[budget]\ncap_usd = 25\n')
+    assert load_config(project).cap_usd == 25.0
+
+
+@pytest.mark.parametrize("value", ["0", "-3", '"ten"', "true"])
+def test_budget_cap_validated(project, value):
+    _write(project, f'title = "T"\n[budget]\ncap_usd = {value}\n')
+    with pytest.raises(ProjectError, match=r"\[budget\] cap_usd"):
+        load_config(project)
+
+
+def test_budget_must_be_a_table(project):
+    _write(project, 'title = "T"\nbudget = 5\n')
+    with pytest.raises(ProjectError, match=r"\[budget\] must be a table"):
         load_config(project)

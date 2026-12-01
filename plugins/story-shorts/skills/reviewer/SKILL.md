@@ -1,14 +1,16 @@
 ---
 name: reviewer
-description: Checks a story-shorts film's work as its independent reviewer and reports without changing anything. Covers stand-ins against the character sheet (story-shorts check-standin and its overlays), clay contact sheets against the camera plan and the composition skill, start and end frames, Omni takes against their approved clay and the character references (story-shorts check-clip with its layout, timing and length drift flags) and rough cuts with their narration (story-shorts check-cuts). Use after a stand-in, a clay render, a frame, a take or a rough cut is made and before the user approves it, and to confirm or dismiss any check flag on enlarged crops before anyone pays for a retake.
+description: Checks a story-shorts film's work as its independent reviewer and reports without changing anything outside qc/. Covers stand-ins against the character sheet (story-shorts check-standin and its overlays), clay contact sheets against the camera plan and the composition skill, start and end frames (story-shorts check-frame), Omni takes against their approved clay and the character references (story-shorts check-clip with its layout, timing and length drift flags) and rough cuts with their narration (story-shorts check-cuts). Use after a stand-in, a clay render, a frame, a take or a rough cut is made and before the user approves it, and to confirm or dismiss any check flag on enlarged crops before anyone pays for a retake.
 ---
 
 # Reviewer
 
 You are the crew's independent check. You judge the work against the references, the plan and the story, not against what its maker meant or reported.
 
-- **You change nothing outside `qc/`.** Your crops, pairs and stills go there; ffmpeg never creates folders, so make each folder first. You never mark a take, approve a frame or clay, or change a plan, prompt, trim, stand-in or recording. You recommend; the director and the user decide. The one write outside `qc/` is the command's own: `check-clip` adds its verdict to the take's row in `04_prompts/<shot>.md`.
+- **You change nothing outside `qc/`.** Write your reports there with the Write tool, never through a shell heredoc, each as `qc/<kind>/<item>_review.md`: never a file called `report.md` (the harness refuses it; the check commands write their own), and your verdict is also your final message, as text. Your crops, pairs and stills go there too; ffmpeg never creates folders, so make each folder first. You never mark a take, approve a frame or clay, or change a plan, prompt, trim, stand-in or recording. You recommend; the director and the user decide. The one write outside `qc/` is the command's own: `check-clip` adds its verdict to the take's row in `05_prompts/<shot>.md`.
 - **Money:** a model review costs about US$0.01: `story-shorts check-clip` and `story-shorts check-cuts --listen`. Run them only when the hand-off quotes the user's yes and a cap; both take `--dry-run`, which lists what it would review and the estimate. Free: `story-shorts check-standin`, `story-shorts check-clip --local-only`, `story-shorts check-cuts` without `--listen`, a `story-shorts cut` into `qc/`, and every ffmpeg still. Don't re-run a paid check on an item that hasn't changed. `--all` on `check-clip` skips takes that already have a report, except a review that failed before it was billed.
+- **Long commands:** run a long command in the foreground with the Bash timeout set high (the tool allows up to ten minutes). When it can take longer, start it in the background and wait for it with Monitor. Never poll with `sleep`, and never use `nohup` or files in `/tmp`.
+- **Helper Python:** to measure an image, read pixels or run a helper script outside Blender, run `story-shorts-python` (a one-off with `-c`, or a script saved under `qc/<kind>/`; the plugin's environment, with numpy, Pillow, OpenCV and `story_shorts`). Never plain `python`, and never a path into the plugin's cache folder.
 - **Network:** the paid checks call the Gemini API. Without network, the director runs the command and you read the report.
 - **Return** one verdict per item, in the format at the end.
 
@@ -20,19 +22,35 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 1. Put it **side by side** with the matching pose in the character's reference (`pose-sheet.png`, else `fullbody.png` or `character-sheet.png`), cropped to the same part (head to feet) and shown at the same height. Save the pair in `qc/`.
 2. **Measure ratios** on both, the same ones in each image: head height to full height, head width to torso width, ear to head, leg length to full height, and every ratio in the character's `## Proportions`. Read pixels off the images; don't estimate by eye.
 3. A ratio more than the user's limits (or about 10 % where they gave none) from the reference is a confirmed identity flag, whichever way it differs. Report both images' numbers.
-4. **Check upstream, before anything paid is made from it.** An off-model stand-in makes off-model clay, and Omni keeps the clay's shapes; an off-model start frame makes a take that matches it. Either way the take's own checks then see nothing wrong.
+4. **A flagged item** (`story-shorts status` lists it under "Needs review" because a rule it was built from changed): measure it against the changed rule and say whether it still holds or must be made again.
+5. **Check upstream, before anything paid is made from it.** An off-model stand-in makes off-model clay, and Omni is meant to keep the clay's shapes; an off-model start frame makes a take that matches it. Either way the take's own checks then see nothing wrong.
 
 ## Which check to run
 
 | Item | Stage | Run | Read |
 |---|---|---|---|
-| Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; renders and overlays in `qc/standins/<name>/` |
+| Pose sheet and state sheets | 6 | `story-shorts check-frame <sheet path>`: one run per sheet, with a `--box` for each figure (the section below) | your verdict, before the director asks the user |
+| Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; the check's renders and overlays are in `qc/standins/<name>/`; layout's front still and end-of-range renders are beside that folder, `qc/standins/<name>_front.png` and `qc/standins/<name>_<part>.png` |
 | Clay | 9 | no command: the contact sheet against the camera plan | `03_blender/shots/<shot>/clay/` |
-| Start or end frame | 9, `frames` route | no command: the frame checklist | your verdict |
+| Start or end frame | 9, `frames` route | `story-shorts check-frame <job id> --grid`, then `--box`: the frame checklist | your verdict |
 | Take | 11 | `story-shorts check-clip S04 --take T02`; `story-shorts shot` already runs it after each take | `qc/clips/S04_T02.md` and `.json` |
-| Rough cut | 12 | `story-shorts check-cuts 06_edit/roughcut_v3.mp4`, with `--listen` for the soundtrack | `qc/cuts/roughcut_v3/report.md`, a frame pair per cut, contact sheets |
+| Rough cut | 12 | `story-shorts check-cuts 07_edit/roughcut_v3.mp4`, with `--listen` for the soundtrack | `qc/cuts/roughcut_v3/report.md`, a frame pair per cut, contact sheets |
 
 Run the commands from the film folder: `check-cuts` reads the cut path from where you stand.
+
+## References (stage 6)
+
+The user is asked to approve the pose sheet, the acting poses and every alternate-state sheet, so measure them first, from the files, before they are shown.
+
+- **Measure every figure** on the pose sheet and on each state sheet with `story-shorts check-frame` on the sheet's path, as the frame checklist does: one run per sheet, with a `--box` for each figure (each run writes the sheet's one report, so a run per figure overwrites the last). Ignore its shape and safe-zone flags, which only fit a film frame. Compare the measures against the blocks in the character's `## Proportions` (the block for that state) and the limits in `## Moving`. Put the numbers in a table:
+
+  | Sheet, figure | Part | Measured pixels | Measured ratio | Limit or expected ratio | Difference |
+  |---|---|---|---|---|---|
+  | pose sheet, lowered arm | arm to body height | 310 / 900 | 0.34 | 0.35 | 3 % |
+
+  The verdict follows from the numbers. A measured value outside a limit is a fail, whatever the prose says, and a verdict never contradicts its own table.
+- **Notes:** compare each rule that was changed to answer a user note with the note it answers in `## User notes`, and report any rule that says more than, or something other than, the note. Quote the note and the rule side by side.
+- **Cannot:** check that no pose on a sheet shows what `## Cannot` rules out.
 
 ## Stand-ins (stage 8)
 
@@ -42,6 +60,7 @@ Run the commands from the film folder: `check-cuts` reads the cut path from wher
 - **Overlays:** red is sheet only (form missing), blue is render only (form to take away). Name where each patch sits (an ear tip, the hips, the feet). A passing score with a patch at a tip or the eye line is still a finding.
 - **What the score cannot see.** The silhouette has no eyes, and the overlay is aligned on full height and centre, so the eye line, the eye size and the tips can be wrong in a pass: a past stand-in passed every ratio with its eyes and a hat brim in the wrong place, and the restyle locks onto them. Put layout's front render of the stand-in with its eyes (ask the director for one if the hand-off has none) beside `fullbody.png` at the same height, and measure in both, as fractions of full height: the eye line, the eye spacing, the ear or hat tips, the widest point, plus the `## Proportions` ratios.
 - **Enclosed gaps:** the check fills every enclosed hole in both silhouettes, so a gap the sheet shows inside the outline (arms akimbo, a ring or loop, the space under a raised arm meeting the body) is not scored. Look for each in the overlay and in the stand-in's front render.
+- **Moving parts.** The check scores the standing pose only. For each moving part, layout renders the stand-in at the end of its range; measure that render against the character's `## Moving` and put the numbers in a table, as in stage 6. A stand-in passes only with both the score and these renders; a missing render is unconfirmed.
 - A side view that was not checked is unconfirmed, not passed.
 - **Props** have no command: compare layout's front render with the prop's `hero.png` (width to height, and each part big enough to read in clay).
 
@@ -49,12 +68,15 @@ Run the commands from the film folder: `check-cuts` reads the cut path from wher
 
 Layout checks its own clay; you check it again from the files, not from layout's report. Inputs:
 - `03_blender/shots/<shot>/clay/<shot>_clay_sheet.png`: every drawing as a tile labelled with its frame (time = (frame - 1) / 24 s), with 2.39 guide lines when the film is letterboxed; single drawings in `clay/frames/clay_<frame>.png`; `clay.json` (`real_s`, `frames`, `lighting`);
-- the shot's section of `04_prompts/camera-plan.md`, `01_story/timing.json` (narrated films), the approved stand-ins, and the composition handoff note when one was written.
+- the shot's section of `05_prompts/camera-plan.md`, `01_story/timing.json` (narrated films), the approved stand-ins, and the composition handoff note when one was written.
 
 Check:
 - **Camera:** the size, angle, lens feel and move the plan names, with the move starting and ending on the plan's frames. One camera all through.
 - **Beats:** at each key in the plan's table, the tile shows the beat. A beat that serves a line lands on, or a frame or two before, frame 1 + round(`start_s` x 24).
-- **Composition**, on the key tiles, with the composition skill's [diagnosis.md](../composition/references/diagnosis.md) ("Reviewing a frame"): in a grey thumbnail the eye lands on the focal subject first; positions match the plan's; key shapes stay out of the 9:16 UI zones or inside the 2.39 guides ([film-shapes.md](../composition/references/film-shapes.md)) and about 4 % in from every edge; the subject is large in frame.
+- **Composition**, on the key tiles, with the composition skill's [diagnosis.md](../composition/references/diagnosis.md) ("Reviewing a frame"): in a grey thumbnail the eye lands on the focal subject first; positions match the plan's; key shapes stay inside the 2.39 guides ([film-shapes.md](../composition/references/film-shapes.md)) and about 4 % in from every edge; the subject is large in frame.
+- **Safe zones:** the 9:16 UI zones are third-party estimates ([story-structure.md](../director/references/story-structure.md)), so a shape near or just inside one is a should-fix. It is a must-fix only when a key shape (a face, the hand or prop the beat is about, on-screen text) is clearly inside a zone. A position read by eye as a percentage is never grounds for a must-fix.
+- **Pose:** head and body agree. A head turns no further from its body than the character's `## Moving` allows; where it has no such limit, about 45 degrees is the default, and you say you used the default. Feet and body face the same way. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
+- **Possible:** every action in the shot is possible for the locked design. Read the character's `## Cannot` and its locked description: a character with no hands holds nothing in them (for example, cannot hold a cup). A shot that breaks them is a must-fix.
 - **Greys:** touching elements at least 12 apart on the lit tiles (ask layout for a value study when two look close); eyes and mouth read on every character; no fur or fuzz, nothing pure white that shouldn't be; each element in the same grey as in the scene's other shots. A grey or element that no longer matches the location's `## Clay materials` paragraph is a finding for the art designer, who words it.
 - **Characters:** the stand-in's proportions hold in every pose, checked beside the sheet as above.
 - **Light** where the location's light state puts it; light changes blocked as shapes, bigger and stronger than they should look; **props** attached as in every other shot; a chaser never nearer the camera than its subject.
@@ -73,18 +95,33 @@ Report each flaw in the diagnosis file's report shape. Its fix is a block or gre
 
 `check-clip` measures for free:
 - the length; on a `blender` take, a high `length` flag when it is more than 0.1 s short of the clay's `real_s` (the restyle came back short);
-- the shape and sudden jumps (both high); audio, a frozen head or tail, and motion (medium);
-- how closely the first frame matches the previous shot's cut frame: about 0.9 or more is a clean chained cut;
-- on a `blender` take, drift from its clay: `layout` high when the edge match is under 0.20 (the restyle redrew the shot), medium under 0.30 (drifted); `timing` (medium) when its motion runs more than 0.3 s early or late against the clay.
+- the shape and sudden jumps (high); dissolves, audio, a frozen head or tail, and motion (medium);
+  - `frozen` is not raised for a hold the plan expects: a frames take that starts from a start frame or a chain, or ends on a designed end frame, and a `blender` take where the clay itself is still. A `frozen` flag is a real hold nobody planned. Where a hold is planned, the report's `local` metrics give `held_head_s` and `held_tail_s` for every take: the seconds from the first frame, and back from the last, over which the picture stays still (under 0.6 grey levels a frame). A planned hold of 1.5 s or less is not flagged; a longer one gets a medium `frozen` flag that gives its length ("holds still for the last 3.0s (a hold is planned there; over 1.5s is long, check it is wanted)"). The 1.5 s comes from one film's 62 takes (the kept ones had 26 planned holds, the longest 2.6 s, 4 of them longer than 1.5 s; the rejected ones had 68, the longest 4.0 s, 16 of them longer than 1.5 s), so a hold over 1.5 s is found in kept and rejected takes alike and its length does not tell a good take from a bad one: the flag is a reason to look and trim, not to reject: step through the take's end and trim a hold that is longer than the shot needs;
+  - `jump` is a step above 12 grey levels that is at least four times the steps around it (about 0.4 s either side), so it flags a cut in a busy clip and not fast motion on alternate frames;
+  - `dissolve` ("possible dissolve or double exposure") is raised by a measurement. The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`. It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on a still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s. It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade slower than about half a second between a darker and a brighter picture, a slower fade, a ghost that fades in and out again, and a fade on a moving shot. It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on a moving shot, and a strong light change in one picture. The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real dissolve, found by the 0.5, 0.75 and 1.0 s windows and missed by the 0.3 s one alone; no window flagged any of the other 61).
+- how closely the first frame matches the previous shot's last picture: about 0.9 or more is a clean chained cut;
+- on a `blender` take, drift from its clay: `layout` high when the edge match is under 0.20 (the take may have left the clay's layout), medium under 0.30 (drifted). Good and bad restyles overlap on this number, so it is a reason to compare the take with the clay, not a verdict; `timing` (medium) when its motion runs more than 0.3 s early or late against the clay.
 
-Then the review: stills every 0.5 s, shown with each named character's model sheet and the shot's attached references, for object permanence, identity, scale, set continuity, logic and physics, anatomy, the prompt and the film's `continuity_rules`. It gives `keep`, `fix` or `reject`, a score, and issues with times. **The review model never sees the clay;** comparing a take with its clay is yours.
+Then the review: stills every 0.5 s (plus five close-up stills, two frames apart, around each `jump` or `dissolve` time, at most 12), shown with each named character's model sheet and the shot's attached references, for object permanence, identity, scale, set continuity, logic and physics, anatomy, the prompt and the film's `continuity_rules`. It gives `keep`, `fix` or `reject`, a score, and issues with times. **The review model never sees the clay;** comparing a take with its clay is yours.
+
+Read the report's `previous` and `previous_kind` before you trust the cross-shot check:
+- `previous` is the picture the take was compared with. `previous_kind` says what it is: `kept take`, `newest take not yet kept`, `older take not yet kept` (a newer take was on disk but could not be read; the notes name it) or `designed end frame`. All but the first are provisional, so a difference from them is a lead to check, not a verdict.
+- When the previous shot has no readable take or end frame, the report's notes say `previous-shot check skipped`, and nothing was compared. Look at the cut yourself.
+- The model sheets in the review are the shot's `characters` (or the characters its own text names), each with the sheet its `sheets` entry picks, else `pose-sheet.png`, else `character-sheet.png`. The report's `model_sheets` lists the sheets the review was shown (paths inside the film). A character of the shot who has no sheet in that list was not checked against its design: check it yourself.
+- The plain stills are half a second apart, so the model is told to report a pop, a vanish or a teleport only where close-up stills show it, or where a thing is missing from two or more plain stills in a row. A high issue with a time in object permanence, set continuity or logic and physics is sent for one more review call on close-up stills. A withdrawn issue stays in the report, marked `withdrawn after a check on close-up stills`, with severity `low`, and no longer counts as high; `confirmation` in the report lists each answer. If that call fails, the notes say so and the first review stands.
+- The take's row ends `QC: <verdict> <score>/10, N issues (M high)`. N and M count every flag, local ones too. The model's own verdict is in the report's `review`; `adjusted_verdict` is what the row shows: `keep` becomes `fix` while any high flag remains, and `verdict_change_reason` says why. After each check, when the shot has reports for more than one take in `qc/clips/`, the last line ranks them from those reports (no take is reviewed again): adjusted verdict first, then fewer high flags, then score. A report that cannot be read is left out; a shot with one report prints no ranking.
+- To check a take again after you change the shot, run `story-shorts check-clip S04 --take T02` without `--all`: it overwrites the report and costs another review call. `--all` skips a take that already has a report.
+
+In the stills, also check the two design facts, each a must-fix:
+- **Pose:** head and body agree: the head turns no further from its body than the character's `## Moving` allows (about 45 degrees by default, and you say you used the default); feet and body face the same way.
+- **Possible:** every action in the take is possible for the locked design, by the character's `## Cannot` and its locked description.
 
 ### A `blender` take against its clay
 
 Make pairs, take beside clay, at each beat time in the camera plan, near both ends, and at every flagged time (make `qc/clips/crops/` first):
 
 ```
-ffmpeg -v error -y -ss 2.58 -i 05_generations/S04_T02_360p.mp4 -ss 2.58 -i 03_blender/shots/S04/clay/S04_clay.mp4 -filter_complex "[0:v]scale=-2:640[a];[1:v]scale=-2:640[b];[a][b]hstack" -frames:v 1 qc/clips/crops/S04_T02_vs_clay_2.58s.png
+ffmpeg -v error -y -ss 2.58 -i 06_generations/S04_T02_360p.mp4 -ss 2.58 -i 03_blender/shots/S04/clay/S04_clay.mp4 -filter_complex "[0:v]scale=-2:640[a];[1:v]scale=-2:640[b];[a][b]hstack" -frames:v 1 qc/clips/crops/S04_T02_vs_clay_2.58s.png
 ```
 
 In each pair: the same framing, positions and sizes; the camera move at the same stage; the beat in both at the same time; every prop where the clay holds it; each light change present and strong enough. Then put each character beside its references, as above.
@@ -96,14 +133,14 @@ The review model and the measurements have given false positives. Never reject, 
 - **Stills from a take:** at the flagged time, and 0.5 s before and after (popping in and out shows only across stills). The crop is `w:h:x:y` as fractions of the frame, so a box x0,y0,x1,y1 becomes `crop=iw*(x1-x0):ih*(y1-y0):iw*x0:ih*y0`:
 
   ```
-  ffmpeg -v error -y -ss 2.50 -i 05_generations/S04_T02_720p.mp4 -frames:v 1 -vf "crop=iw*0.5:ih*0.25:iw*0.25:ih*0.5,scale=iw*3:ih*3:flags=lanczos" qc/clips/crops/S04_T02_2.50s.png
+  ffmpeg -v error -y -ss 2.50 -i 06_generations/S04_T02_720p.mp4 -frames:v 1 -vf "crop=iw*0.5:ih*0.25:iw*0.25:ih*0.5,scale=iw*3:ih*3:flags=lanczos" qc/clips/crops/S04_T02_2.50s.png
   ```
 
   Leave out the `crop=...,` part for a whole still.
-- **Frames:** the same filter on the PNG: `ffmpeg -v error -y -i 03_frames/S05_end.png -vf "crop=...,scale=iw*3:ih*3:flags=lanczos" qc/frames/crops/S05_end_feet.png`.
+- **Frames:** the same filter on the PNG: `ffmpeg -v error -y -i 04_frames/S05_end.png -vf "crop=...,scale=iw*3:ih*3:flags=lanczos" qc/frames/crops/S05_end_feet.png`.
 - **`layout`:** the take-and-clay pairs decide whether the shapes, framing and set are the clay's. Name what was redrawn.
 - **`timing`:** the beat pairs decide whether each beat lands at the clay's time, and by how much it misses.
-- **`length`:** the video stream's length, as `check-clip` measures it, against `real_s` in `clay.json`: `ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 05_generations/S04_T02_720p.mp4`.
+- **`length`:** the video stream's length, as `check-clip` measures it, against `real_s` in `clay.json`: `ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 06_generations/S04_T02_720p.mp4`.
 - **Cuts:** open `qc/cuts/<cut>/cut_<A>_<B>.png`: A's last frame, B's first frame and a 50/50 blend, so a shift shows as a double image.
 
 Then sort every flag: **confirmed** (you can see it), **dismissed** (you can't; give the reason and the crop path) or **unconfirmed** (only a person can judge it, such as a sound to check by ear). Medium and low flags get the same look before they decide a verdict. Treat a review flag about a character's proportions as high until you have measured it.
@@ -114,7 +151,6 @@ Then sort every flag: **confirmed** (you can see it), **dismissed** (you can't; 
 - A prop reported as too big when it matches the scale line-up and the anchors. Check sizes against the line-up, not your impression.
 - A tiny picture, pattern or engraving read as text.
 - A small detail misread in motion, such as eyes open or closed.
-- A "frozen" head or tail where the plan holds a still frame: the clay holds a clean frame at each end, and a Frames→Video take holds its end frame (that means trim there, not reject).
 - A low first-frame match against the previous shot on a hard cut. A `blender` shot never chains, so it is expected there.
 - A `timing` flag on a shot with a rack focus: the blur skews the motion measurement. Judge its beats on the pairs.
 - A sound reported in the whole-film listen that isn't there when the shot is heard alone; a breath or rustle reported as a voice.
@@ -149,15 +185,24 @@ Beyond the `check-cuts` numbers (per cut: `jump`, the change as a multiple of th
 
 A flag that survives both is confirmed. Anything else goes to the user as "judge by ear".
 
-## The frame checklist (`frames` shots, no command)
+## The frame checklist (`frames` shots)
 
 Compare each frame with the image it was made from, the locked descriptions (`02_references/**/*.md`), the establishing view and the scale line-up:
 - **The same set** as the start frame, or the reference it was edited from; every fixed set piece of the establishing view still there.
 - **Feet on the ground** in an end frame: standing, sitting or a foot landing, never mid-air.
 - **Identity:** the character beside its reference with the ratios measured (above), the locked description and every `## Never changes` item.
-- **Sizes** match the anchors and the line-up; in a wide frame, the character is large enough not to be enlarged by Omni mid-shot.
+- **Pose:** head and body agree: the head turns no further from its body than the character's `## Moving` allows (about 45 degrees by default, and you say you used the default); feet and body face the same way. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
+- **Possible:** every action in the frame is possible for the locked design. Read the character's `## Cannot` and its locked description: no hands, nothing held in them (for example, cannot hold a cup). A clash is a must-fix.
+- **Sizes and positions are measured, not judged by eye.** Run `story-shorts check-frame <job id> --grid` (free; a job id from `04_frames/frames.json`, or an image path in the film). It writes `qc/frames/<job id>_grid.png`, the frame with a labelled line every 10 % and a short tick every 2 % on its edges. Read the grid and give each sized thing (each character, and a key prop) a box of percentages, then run it again with `--box NAME=LEFT,TOP,RIGHT,BOTTOM` for each. A box named like an item of the scale line-up (the folder of its image, such as `mira` for `characters/mira/fullbody.png`) is compared with that item's `height_cm` in `refs.json` (an item sized only by `width_cm` is compared by its box width). Box a small prop tightly: a 1 % error at each edge of a prop 6 % of the frame high moves its size by a third, more than the 10 % limit. Reports of an image given by path are named by its path inside the film (`02_references_characters_mira_pose-sheet`), those of a job by its id. Copy the numbers table from `qc/frames/<job id>.md` into your report:
+
+  | Pair | Measured ratio | Expected ratio | Difference |
+  |---|---|---|---|
+  | prop to character | 0.33 | 0.35 | -6 % |
+
+  More than 10 % off is a `scale` flag and a fail, and the verdict follows from the numbers: a verdict must never contradict its own table. The ratio compares sizes as drawn (box height; box width for a thing sized only by `width_cm`), so it holds only when both things stand at the same distance from the camera, upright and uncropped; say so when they do not. In a wide frame, the character is also large enough not to be enlarged by Omni mid-shot.
+- **Safe zones:** the report lists how much of each box lies in each 9:16 zone. Box a key shape (a face, the hand or prop the beat is about, text), not a whole standing figure: a figure's feet in the bottom zone is not a finding. The zones are estimates ([story-structure.md](../director/references/story-structure.md)), so a `low` or `medium` flag is a should-fix. It is a must-fix only when a key shape (a face, the hand or prop the beat is about, on-screen text) is clearly inside a zone. Quote the report's percentages, never a position read by eye: that is never grounds for a must-fix.
 - **Props** in the state the story needs, from their state image.
-- **Shape and marks:** the film's shape (9:16 or 16:9), and no text, signature or watermark.
+- **Shape and marks:** the film's shape (9:16 or 16:9; `check-frame` states it and accepts a size within 2 % of the ratio, such as the image model's own 572 x 1024), and no text, signature or watermark.
 - **A time-lapse end frame:** identical to its start frame except for the light. **A wardrobe change:** the same framing as its base frame, not zoomed out.
 
 ## The verdict for the director
@@ -175,6 +220,7 @@ Fix: hair clip -> named edit with the character sheet attached (camera, paid edi
 ```
 
 - Verdict words: stand-ins `pass` or `rebuild`; clay `approve` or `fix`; frames `approve`, `fix` or `remake`; takes `keep`, `fix` or `reject`; cuts `pass` or `fix`, with one line per cut that needs work.
+- **A should-fix leaves the verdict at approve.** A finding the skill calls a should-fix (an estimated safe zone that no key shape is clearly inside) goes to the user as a note and is not a reason for `fix` or `remake`; only a must-fix is. Everything below applies to the must-fixes and to every other confirmed finding.
 - **Every confirmed finding, medium as well as high, gets a fix:** what changes, who makes it, and what it costs. For example: reshape the stand-in at the ears (layout, free); a block or grey change and a new render (layout, free, then a new clay approval); a `trim N.NNs` or `head N.NNs` you checked on stills (camera); an edit instruction in positive wording (camera, a paid edit); a prompt change (camera, a new take); a reference to attach; or a retake.
-- A finding inside the hook (the film's first seconds) counts as high.
+- A finding inside the hook (the film's first seconds) counts one step higher, but a should-fix stays a should-fix.
 - Report the money the checks spent, from the command output.

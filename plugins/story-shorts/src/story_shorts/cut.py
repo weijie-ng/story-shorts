@@ -1,7 +1,7 @@
 """Build a rough cut from the kept takes, frame-accurately, and save its edit list.
 
-Each shot is its kept take (04_prompts/<shot>.md), cut at its "trim N.NNs" and started at its
-"head N.NNs", in the order of 04_prompts/shots.json. A trim keeps every frame shown before that
+Each shot is its kept take (05_prompts/<shot>.md), cut at its "trim N.NNs" and started at its
+"head N.NNs", in the order of 05_prompts/shots.json. A trim keeps every frame shown before that
 time (frames at k/24 s < trim), so the cut lands on whole frames, and the audio is cut to the
 same length as the picture.
 
@@ -18,7 +18,7 @@ The default (smooth) build also hides what Omni does at a cut:
 The cut keeps the kept takes' frame size: the largest of them, never above Omni's top resolution
 (720p: 720x1280 for 9:16, 1280x720 for 16:9, by the film's aspect). Takes of different sizes are all scaled to that size, with a warning.
 
-With narration (01_story/narration.json and 06_edit/vo/takes.json, recorded by `narrate`), each line's WAV is laid
+With narration (01_story/narration.json and 07_edit/vo/takes.json, recorded by `narrate`), each line's WAV is laid
 over its shot at the shot's start in the built cut plus the line's offset_s, at NARRATION_DB; the shot's sound ducks
 DUCK_DB under the line's speech with DUCK_RAMP_S ramps. --no-narration leaves it out. The lines are in the edit list.
 
@@ -31,6 +31,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.check_cuts import camera_move
 from story_shorts.media import FPS, SR, clip_frames, clip_size, frame_size, has_audio, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
@@ -45,20 +46,20 @@ NARRATION_DB = -4.0   # narration level on the mix
 
 
 def _shots(root: Path) -> list:
-    f = Path(root) / "04_prompts" / "shots.json"
+    f = Path(root) / folders.PROMPTS / "shots.json"
     if not f.is_file():
-        raise ProjectError("no 04_prompts/shots.json to build the cut from")
+        raise ProjectError(f"no {folders.PROMPTS}/shots.json to build the cut from")
     try:
         spec = json.loads(f.read_text(encoding="utf-8"))
     except ValueError as e:
-        raise ProjectError(f"04_prompts/shots.json is not valid JSON: {e}") from None
+        raise ProjectError(f"{folders.PROMPTS}/shots.json is not valid JSON: {e}") from None
     shots = spec.get("shots") if isinstance(spec, dict) else None
     if not isinstance(shots, list) or not all(isinstance(s, dict) and s.get("id") for s in shots):
-        raise ProjectError('04_prompts/shots.json: expected an object with a "shots" list of {"id": ...}')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: expected an object with a "shots" list of {{"id": ...}}')
     for s in shots:
         edit = s.get("edit")
         if edit is not None and not (isinstance(edit, dict) and _valid_reframe(edit.get("reframe"))):
-            raise ProjectError(f'04_prompts/shots.json: {s["id"]}: "edit" must be like {{"reframe": {{"zoom": 1.06, '
+            raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: "edit" must be like {{"reframe": {{"zoom": 1.06, '
                                f'"anchor_y": 0.5, "ease_in_s": 1.5}}}}, with numbers ("zoom" is required)')
         _check_audio(s)
     return shots
@@ -72,12 +73,12 @@ def _check_audio(s) -> None:
     bad = ('"audio" must be like {"mute": true} or {"duck": 6} ("duck" is a number of dB from 0 to 60, '
            'lowering the shot sound by that much)')
     if not isinstance(a, dict):
-        raise ProjectError(f'04_prompts/shots.json: {s["id"]}: {bad}')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: {bad}')
     if "mute" in a and not isinstance(a["mute"], bool):
-        raise ProjectError(f'04_prompts/shots.json: {s["id"]}: audio.mute must be true or false')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: audio.mute must be true or false')
     d = a.get("duck")
     if "duck" in a and not (isinstance(d, (int, float)) and not isinstance(d, bool) and 0 <= d <= 60):
-        raise ProjectError(f'04_prompts/shots.json: {s["id"]}: audio.duck must be a number from 0 to 60 (dB)')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: audio.duck must be a number from 0 to 60 (dB)')
 
 
 def shot_gain(row) -> float:
@@ -104,7 +105,7 @@ def shot_range(arg, ids):
     a, _, b = arg.partition("-")
     for x in (a, b or a):
         if x not in ids:
-            raise ProjectError(f"{x} is not in 04_prompts/shots.json")
+            raise ProjectError(f"{x} is not in {folders.PROMPTS}/shots.json")
     i, j = ids.index(a), ids.index(b or a)
     if j < i:
         raise ProjectError(f"--only {arg}: {b} comes before {a} in shots.json")
@@ -344,7 +345,7 @@ def narration_lines(root, rows) -> list:
         shot = x.get("shot")
         if shot not in starts:
             if shot not in all_ids:
-                raise ProjectError(f"narration {x['id']}: its shot {shot} is not in 04_prompts/shots.json")
+                raise ProjectError(f"narration {x['id']}: its shot {shot} is not in {folders.PROMPTS}/shots.json")
             continue  # a shot left out by --only
         wav = root / VO_DIR / f"{x['id']}.wav"
         if not wav.is_file():
@@ -549,9 +550,9 @@ def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
 
 def _next_output(root: Path) -> Path:
     n = 1
-    while (root / "06_edit" / f"roughcut_v{n}.mp4").exists():
+    while (root / folders.EDIT / f"roughcut_v{n}.mp4").exists():
         n += 1
-    return root / "06_edit" / f"roughcut_v{n}.mp4"
+    return root / folders.EDIT / f"roughcut_v{n}.mp4"
 
 
 def register(sub) -> None:
@@ -559,9 +560,9 @@ def register(sub) -> None:
     p.add_argument("--plain", action="store_true",
                    help="plain cuts only (default: ease chained cuts, carry sound across cuts, limit peaks)")
     p.add_argument("--no-narration", action="store_true",
-                   help="leave the narration (01_story/narration.json, 06_edit/vo/) out of the cut")
+                   help=f"leave the narration ({folders.STORY}/narration.json, {folders.EDIT}/vo/) out of the cut")
     p.add_argument("--only", help="a range of shots by shots.json order, e.g. S01-S04 (default: all)")
-    p.add_argument("--out", help="the cut to write (default: the next free 06_edit/roughcut_vN.mp4)")
+    p.add_argument("--out", help=f"the cut to write (default: the next free {folders.EDIT}/roughcut_vN.mp4)")
 
 
 def run(args) -> int:

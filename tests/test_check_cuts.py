@@ -15,15 +15,15 @@ BRIEF = "Mira finds an old brass compass in the attic.\nIt is raining.\n\n## Bea
 def _build(root, shots=(("S01", "A"), ("S02", "B"))):
     from story_shorts.cut import build_cut
 
-    (root / "04_prompts").mkdir(exist_ok=True)
-    (root / "04_prompts" / "shots.json").write_text(
+    (root / "05_prompts").mkdir(exist_ok=True)
+    (root / "05_prompts" / "shots.json").write_text(
         json.dumps({"shots": [{"id": s, "scene": sc} for s, sc in shots]}), encoding="utf-8")
     for sid, _ in shots:
-        (root / "04_prompts" / f"{sid}.md").write_text(
+        (root / "05_prompts" / f"{sid}.md").write_text(
             f"# {sid} · 1s · x\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ | |\n",
             encoding="utf-8")
-        make_clip(root / "05_generations" / f"{sid}_T01_360p.mp4", seconds=1.0)
-    return build_cut(root, root / "06_edit" / "t.mp4", smooth=False)
+        make_clip(root / "06_generations" / f"{sid}_T01_360p.mp4", seconds=1.0)
+    return build_cut(root, root / "07_edit" / "t.mp4", smooth=False)
 
 
 def test_story_summary_from_brief(film):
@@ -154,7 +154,7 @@ def test_unicode_space_path(tmp_path, monkeypatch):
     init_project(root, title="Test Film")
     _build(root)
     monkeypatch.chdir(root)
-    assert main(["check-cuts", "06_edit/t.mp4"]) == 0
+    assert main(["check-cuts", "07_edit/t.mp4"]) == 0
     folder = root / "qc" / "cuts" / "t"
     assert (folder / "S01_last.png").is_file() and (folder / "cut_S01_S02.png").is_file()
     assert (folder / "sheet_1.jpg").is_file()

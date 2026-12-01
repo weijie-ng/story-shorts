@@ -1,7 +1,7 @@
 """`story-shorts narrate`: the narration to one mono 48 kHz WAV per line, from Gemini TTS.
 
 Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S01", "offset_s": 0.3, "text": "..."}]}
-Output 06_edit/vo/<id>.wav and 06_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
+Output 07_edit/vo/<id>.wav and 07_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
 The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
 text changed. Auditions go to vo/audition/<voice>_<id>.wav and never touch takes.json."""
@@ -10,20 +10,21 @@ import json
 import os
 import re
 import sys
+import time
 import wave
 from pathlib import Path
 
-from story_shorts import spend
+from story_shorts import folders, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 VOICES = ("Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba "
           "Despina Erinome Algenib Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird "
           "Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat").split()
 DEFAULT_VOICE = "Sulafat"  # described as "warm"
-NARRATION_FILE = "01_story/narration.json"
-STYLE_FILE = "02_references/voice/narrator.md"
+NARRATION_FILE = f"{folders.STORY}/narration.json"
+STYLE_FILE = f"{folders.VOICE}/narrator.md"
 STYLE_HEADING = "Locked voice"
-VO_DIR = "06_edit/vo"
+VO_DIR = f"{folders.EDIT}/vo"
 WPS = 2.0  # storybook pace, for estimates
 
 
@@ -144,7 +145,7 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             elif state == "todo":
                 est.append((x["id"], s * price))
                 ids_out.append(x["id"])
-        print(spend.format_estimate(est))
+        print(spend.format_estimate(est, root, cfg))
         return ids_out
 
     style = read_style(root)
@@ -160,8 +161,9 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
         for v in voices:
             for x in todo:
                 dst = out_dir / f"{v}_{x['id']}.wav"
-                usd = tts.speak(x["text"], v, line_style(style, x), dst)
-                spend.record(root, "narrate", x["id"], usd, f"audition {v}")
+                with spend.reserve(root, cfg, _line_estimate(x, price), f"{x['id']} {v}"):
+                    usd = tts.speak(x["text"], v, line_style(style, x), dst)
+                    spend.record(root, "narrate", x["id"], usd, f"audition {v}")
                 print(f"{v}_{x['id']}: {wav_seconds(dst):.2f}s")
                 done.append(x["id"])
         return done
@@ -176,26 +178,38 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             print(f"{i}: skipped, up to date{note}")
             continue
         if wav.exists() and not old and not force:
-            raise ProjectError(f"{i}: {VO_DIR}/{i}.wav exists with no takes.json entry; use --force to replace it")
+            raise ProjectError(
+                f"{i}: {VO_DIR}/{i}.wav exists with no takes.json entry. If `story-shorts narrate` made it and a "
+                f"takes.json save failed, it is paid for: add the entry that the failed run printed to "
+                f"{VO_DIR}/takes.json by hand. If it was made elsewhere, --force records the line again, which pays "
+                "again")
         part = wav.with_name(wav.name + ".part.wav")
-        try:
-            usd = tts.speak(x["text"], voice, line_style(style, x), part)
-        except ProjectError:
-            raise
-        except Exception as e:
-            raise ProjectError(f"{i}: {e}") from None
-        dur = wav_seconds(part)
-        if dur <= 0:
-            part.unlink(missing_ok=True)
-            raise ProjectError(f"{i}: the audio is empty")
-        os.replace(part, wav)
-        warn = duration_warning(dur, x["text"], x.get("delivery"))
-        if warn:
-            print(f"WARNING {i}: {warn}", file=sys.stderr)
-        takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
-                    "dur_s": round(dur, 2), "cost_usd": usd}
-        _save_atomic(takes_path, json.dumps(takes, indent=2))
-        spend.record(root, "narrate", i, usd, f"{voice}, {dur:.2f}s")
+        with spend.reserve(root, cfg, _line_estimate(x, price), i):  # held until the spend line is written
+            try:
+                usd = tts.speak(x["text"], voice, line_style(style, x), part)
+            except Exception as e:  # the backend's ProjectError too: name the line
+                raise ProjectError(f"{i}: {e}") from None
+            spend.record(root, "narrate", i, usd, voice)  # money first: the call is billed whatever happens next
+            moved = False  # once the recording is at `wav`, the .part.wav is gone
+            try:
+                dur = wav_seconds(part)
+                if dur <= 0:
+                    part.unlink(missing_ok=True)
+                    raise ProjectError(f"{i}: the audio is empty")
+                os.replace(part, wav)
+                moved = True
+                warn = duration_warning(dur, x["text"], x.get("delivery"))
+                if warn:
+                    print(f"WARNING {i}: {warn}", file=sys.stderr)
+                takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
+                            "dur_s": round(dur, 2), "cost_usd": usd}
+                _save_takes(takes_path, takes, i)
+            except ProjectError:
+                raise
+            except OSError as e:
+                if moved:
+                    raise ProjectError(_takes_unsaved(i, e, takes[i])) from None
+                raise ProjectError(f"{i}: could not save the take ({e}); the recording is left at {part}") from None
         total += usd
         recorded.append(i)
         print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
@@ -203,12 +217,40 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
     return recorded
 
 
-def _ids(s: "str | None") -> "list[str] | None":
+def _save_takes(path: Path, takes: dict, i: str, tries: int = 4, wait: float = 0.3) -> None:
+    """Save takes.json, trying again a few times over about a second: a lock on Windows is usually brief."""
+    for n in range(tries):
+        try:
+            _save_atomic(path, json.dumps(takes, indent=2))
+            return
+        except OSError:
+            if n == tries - 1:
+                raise
+            time.sleep(wait)
+
+
+def _takes_unsaved(i: str, err: OSError, entry: dict) -> str:
+    """The failure when the recording is in place but takes.json could not be written. Not `--force`: that would
+    record, and pay for, the line again. Nor a plain run: until the entry is in takes.json a run of the line (a
+    changed line has an old entry, so the stop for a recording without one does not hold it) records it again."""
+    return (f"{i}: the recording is paid for and saved at {VO_DIR}/{i}.wav, but {VO_DIR}/takes.json was not updated "
+            f"({err}). Add this entry to {VO_DIR}/takes.json by hand, or replace the entry the line already has: "
+            f"{json.dumps({i: entry})}. Do not use --force: it records, and pays for, the line again. Do not run the line "
+            f"again, with or without --force, until the entry is in {VO_DIR}/takes.json: a run before that records it, "
+            "and pays for it, again")
+
+
+def _line_estimate(x: dict, price: float) -> float:
+    """What the dry run estimates for one line: its words at WPS, at the TTS price per second."""
+    return len(x["text"].split()) / WPS * price
+
+
+def split_ids(s: "str | None") -> "list[str] | None":
     return [p.strip() for p in s.split(",") if p.strip()] if s else None
 
 
 def register(sub) -> None:
-    p = sub.add_parser("narrate", help="Record the narration lines with Gemini TTS into 06_edit/vo/.")
+    p = sub.add_parser("narrate", help=f"Record the narration lines with Gemini TTS into {folders.EDIT}/vo/.")
     p.add_argument("--only", help="comma-separated line ids")
     p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV")
     p.add_argument("--dry-run", action="store_true", help="list lines, words and the estimated cost; no API call")
@@ -217,6 +259,6 @@ def register(sub) -> None:
 
 
 def run(args) -> int:
-    run_narrate(find_root(), only=_ids(args.only), force=args.force, dry_run=args.dry_run,
-                audition=_ids(args.audition), voices=_ids(args.voices))
+    run_narrate(find_root(), only=split_ids(args.only), force=args.force, dry_run=args.dry_run,
+                audition=split_ids(args.audition), voices=split_ids(args.voices))
     return 0

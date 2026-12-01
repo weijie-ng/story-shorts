@@ -61,9 +61,38 @@ def test_agents_preload_existing_skills():
             assert (SKILLS / skill / "SKILL.md").is_file(), f"{name} preloads missing skill {entry}"
 
 
-def test_reviewer_cannot_edit():
-    tools = [t.strip() for t in agent("reviewer")[0]["tools"].split(",")]
-    assert "Edit" not in tools and "Write" not in tools
+def tools_of(name):
+    return [t.strip() for t in agent(name)[0]["tools"].split(",")]
+
+
+def test_reviewer_writes_its_reports_but_cannot_edit():
+    """Write, so its qc/ reports never go through a shell heredoc; no Edit, so it cannot change other files."""
+    assert "Write" in tools_of("reviewer") and "Edit" not in tools_of("reviewer")
+    _, body = agent("reviewer")
+    assert "no Edit or Write" not in body and "`qc/**`" in body
+
+
+def test_every_crew_agent_has_monitor():
+    """A long command is waited on with Monitor: sleep is blocked and nohup files are a workaround."""
+    for name in CREW:
+        assert "Monitor" in tools_of(name), name
+
+
+def test_layout_names_its_handoff_file():
+    layout = (SKILLS / "layout" / "SKILL.md").read_text(encoding="utf-8")
+    assert "03_blender/shots/<shot>/handoff.md" in layout and "report.md" in layout
+    assert "handoff.md" in agent("layout")[1]
+    assert "handoff.md" in (SKILLS / "director" / "SKILL.md").read_text(encoding="utf-8")
+    assert "handoff.md" in (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_crew_skills_tell_agents_how_to_wait_and_which_python():
+    for name in CREW:
+        text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+        assert "Monitor" in text and "nohup" in text, name
+    for name in ("layout", "reviewer", "art-designer"):
+        assert "story-shorts-python" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8"), name
+    assert "story-shorts-python" in (SKILLS / "layout" / "references" / "scripts.md").read_text(encoding="utf-8")
 
 
 def crew_table():
@@ -101,7 +130,7 @@ def test_no_personal_content_in_plugin():
         scanned.add(rel.as_posix())
         text = data.decode("utf-8", errors="replace").lower()
         hits += [(rel.as_posix(), w) for w in FORBIDDEN if w in text and (rel.as_posix(), w) not in ALLOWED]
-    assert {"bin/story-shorts", "hooks/session-start", "uv.lock"} <= scanned
+    assert {"bin/story-shorts", "bin/story-shorts-python", "hooks/session-start", "uv.lock"} <= scanned
     assert hits == []
 
 
@@ -119,3 +148,78 @@ def test_no_personal_content_in_root_readme():
     assert readme.is_file() and readme.stat().st_size > 0
     text = readme.read_text(encoding="utf-8").lower()
     assert [w for w in FORBIDDEN if w in text] == []
+
+
+SKIP_SUFFIXES = {".png", ".jpg", ".mp4", ".wav", ".blend", ".pyc", ".ttf", ".otf", ".woff2"}
+
+
+def _git_files(base, repo):
+    """The files under `base` that git knows (tracked) or would take (not ignored), or None when git cannot be run
+    in `repo`. Git-ignored local output (evals/, tests/skill-evals/) is not in it; a tracked hidden file is."""
+    import subprocess
+
+    try:
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", str(base)],
+                           cwd=repo, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return sorted({Path(repo) / name for name in r.stdout.decode("utf-8").split("\0") if name})
+
+
+def _text_files(base, repo=None):
+    """The text files under `base` that the repository holds: what git knows and would take, run from the
+    repository root. When git cannot be run, the files on disk, except the dot folders and __pycache__."""
+    found = _git_files(base, repo or PLUGIN.parents[1])
+    if found is not None:
+        yield from (p for p in found if p.is_file() and p.suffix not in SKIP_SUFFIXES and "__pycache__" not in p.parts)
+        return
+    for path in sorted(base.rglob("*")):
+        if (path.is_file() and path.suffix not in SKIP_SUFFIXES
+                and not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(base).parts)):
+            yield path
+
+
+def test_the_file_walk_reads_what_git_knows_and_not_what_it_ignores(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("evals/\n", encoding="utf-8")
+    for name in ("plugin/.claude-plugin/plugin.json", "plugin/evals/run.log", "plugin/a.md", "plugin/pic.png"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"x")
+    git("add", ".gitignore", "plugin/.claude-plugin/plugin.json")  # tracked; a.md is not added but not ignored either
+    seen = {p.relative_to(tmp_path).as_posix() for p in _text_files(tmp_path / "plugin", repo=tmp_path)}
+    assert seen == {"plugin/.claude-plugin/plugin.json", "plugin/a.md"}
+    (tmp_path / "plugin" / "evals" / "run.log").unlink()
+    assert _git_files(tmp_path / "plugin", tmp_path / "nowhere") is None  # git cannot run there: the disk is walked
+
+
+def test_no_text_file_holds_a_control_byte():
+    """A backspace where a regex's word boundary was meant made a ban match nothing: only tab, LF and CR are allowed."""
+    bad = []
+    for base in (PLUGIN, Path(__file__).parent, PLUGIN.parents[1] / "README.md"):
+        for path in ([base] if base.is_file() else _text_files(base)):
+            data = path.read_bytes()
+            if b"\0" in data[:8192]:
+                continue  # a binary file
+            if any(b < 32 and b not in (9, 10, 13) for b in data):
+                bad.append(path.name)
+    assert bad == []
+
+
+def test_no_personal_words_in_the_tests():
+    """The tests are published too. The machine-path strings are skipped on purpose: this file holds them."""
+    words = []
+    if PERSONAL_WORDS.is_file():
+        words = [w.strip().lower() for w in PERSONAL_WORDS.read_text(encoding="utf-8").splitlines()
+                 if w.strip() and not w.strip().startswith("#")]
+    hits = []
+    for path in _text_files(Path(__file__).parent):
+        if path == PERSONAL_WORDS:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        hits += [(path.name, i) for i, w in enumerate(words) if w in text]  # the index, never the word
+    assert hits == []

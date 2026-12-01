@@ -1,26 +1,27 @@
-"""`story-shorts shot`: generate takes of one shot (04_prompts/<id>.md) on the configured video backend.
+"""`story-shorts shot`: generate takes of one shot (05_prompts/<id>.md) on the configured video backend.
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
 approved clay to an Omni edit with its character and prop references; each result is trimmed back to the clay's
-real length, and the untrimmed result, as paid for, stays in 05_generations/_raw/."""
+real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/."""
 import dataclasses
 import json
 import re
+import shutil
 from pathlib import Path
 
-from story_shorts import check_clip, clay, media, spend
+from story_shorts import approvals, check_clip, clay, folders, media, spend
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import SHOT_ID, append_take, kept_take, next_take_id, parse_shot
 
-RAW = "_raw"  # 05_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
+RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 CLIP_MIN_S, CLIP_MAX_S = 3, 15  # the lengths Omni makes; a clay is sent at its padded whole seconds
 CLIP_MAX_TWO_FRAMES_S = 10  # ... and at most this long with both a start and an end frame
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
 
 
 def _is_set_ref(name: str) -> bool:
-    return "/settings/" in "/" + name.replace("\\", "/")
+    return f"/{folders.LOCATIONS_DIR}/" in "/" + name.replace("\\", "/")
 
 
 def _rel(root: Path, path: Path) -> str:
@@ -41,7 +42,7 @@ def _plan(root: Path, shot):
         clip, take = kept_take(root, shot.chain_from)
         if clip is None:
             raise ProjectError(f"{sid} is chained from {shot.chain_from}, but no {shot.chain_from} take is marked "
-                               f"kept (✓) in 04_prompts/{shot.chain_from}.md")
+                               f"kept (✓) in {folders.PROMPTS}/{shot.chain_from}.md")
         chain = (clip, take)
         files = [shot.chain_end] if shot.chain_end else []
     elif shot.mode == "i2v":
@@ -51,22 +52,57 @@ def _plan(root: Path, shot):
         sets = [n for n in files if _is_set_ref(n)]
         if sets:
             raise ProjectError(f"{sid}: {', '.join(sets)} is a set reference, which makes Omni drift or dissolve "
-                               "toward its view; take it out of the shot's \"attach\" in 04_prompts/shots.json, "
+                               f"toward its view; take it out of the shot's \"attach\" in {folders.PROMPTS}/shots.json, "
                                "then run `story-shorts prompts`")
         if len(files) > MAX_IMAGES:
             raise ProjectError(f"{sid}: {len(files)} reference images on its **Attach:** line, but Omni takes at most "
-                               f"{MAX_IMAGES}; cut the shot's \"attach\" in 04_prompts/shots.json, then run "
+                               f"{MAX_IMAGES}; cut the shot's \"attach\" in {folders.PROMPTS}/shots.json, then run "
                                "`story-shorts prompts`")
     if shot.mode == "i2v" and not chain and not files:
         raise ProjectError(f"{sid}: no input frames; refusing a call that would ignore the chain")
     if shot.mode == "r2v" and not files:
-        raise ProjectError(f"{sid}: no reference images to send; check the **Attach:** line in 04_prompts/{sid}.md")
+        raise ProjectError(f"{sid}: no reference images to send; check the **Attach:** line in {folders.PROMPTS}/{sid}.md")
     paths = [Path(root) / f for f in files]
     for p, name in zip(paths, files):
         if not p.is_file():
             raise ProjectError(f"{sid}: input image {name} not found at {p}; make it first "
                                "(`story-shorts frames` or `story-shorts refs`)")
     return chain, paths
+
+
+def _check_frames_approved(root: Path, sid: str, files, allow_unapproved: bool) -> None:
+    """Refuse, before any key is read or call made, a take from a frame that is not approved or was replaced after
+    its approval (only frames that `frames.json` lists are judged). `allow_unapproved` prints a warning instead."""
+    problems = approvals.frame_problems(root, files)
+    if not problems:
+        return
+    what = "; ".join(f"{fid} ({rel}) is {why}" for fid, rel, why in problems)
+    if allow_unapproved:
+        print(f"warning: {sid} sends frames that are not approved: {what}")
+        return
+    review = ("; have the reviewer check a frame built from changed inputs against the change first, since the "
+              "approval records what it was built from" if any(why.startswith("built from") for _, _, why in problems)
+              else "")
+    raise ProjectError(f"{sid} would send frames that are not approved: {what}. Look at each one and, after the "
+                       f"user's yes, run `story-shorts approve <id>`{review} (--allow-unapproved goes on anyway, for "
+                       "a film whose frames were made before this check)")
+
+
+def _check_clay_review(root: Path, sid: str, allow_unapproved: bool) -> None:
+    """Refuse, before any key is read or call made, a Blender shot whose approved clay was built from a rule or file
+    that changed since (clay.clay_review). `allow_unapproved` prints a warning instead."""
+    if clay.clay_state(root, sid) != "review":
+        return
+    what = "; ".join(clay.clay_review(root, sid))
+    if allow_unapproved:
+        print(f"warning: {sid}'s clay needs review: {what}")
+        return
+    if clay.blend_only_review(root, sid):
+        raise ProjectError(f"{sid}'s clay was approved before its .blend or a build script changed: {what}. (--allow-unapproved goes "
+                           "on anyway)")
+    raise ProjectError(f"{sid}'s clay was approved before an input changed: {what}. Have the reviewer check the clay "
+                       f"against the change and, after the user's yes, run `story-shorts approve {sid}:clay`, which "
+                       "records the new inputs (--allow-unapproved goes on anyway)")
 
 
 def _frame_refs(root: Path, shot, n_frames: int) -> tuple:
@@ -90,7 +126,7 @@ def _frame_refs(root: Path, shot, n_frames: int) -> tuple:
 
 
 def _chain_start(root: Path, sid: str, prev: str, clip: Path, take) -> Path:
-    frames = Path(root) / "05_generations" / "_frames"
+    frames = Path(root) / folders.GENERATIONS / "_frames"
     frames.mkdir(parents=True, exist_ok=True)
     stem = f"{sid}_start_from_{prev}_{take.take}"
     if take.trim is not None:
@@ -102,7 +138,7 @@ def next_free_take(root: Path, sid: str) -> str:
     """The next take id, past every row in the table and every clip file on disk, untrimmed restyles in _raw/
     included (a paid clip is never overwritten)."""
     n = int(next_take_id(root, sid)[1:])
-    gen = Path(root) / "05_generations"
+    gen = Path(root) / folders.GENERATIONS
     for p in [*gen.glob(f"{sid}_T*_*.mp4"), *(gen / RAW).glob(f"{sid}_T*_*.mp4")]:
         m = re.match(rf"{re.escape(sid)}_T(\d+)_", p.name)
         if m:
@@ -110,15 +146,16 @@ def next_free_take(root: Path, sid: str) -> str:
     return f"T{n:02d}"
 
 
-def record_billed_failure(root, command: str, item: str, video) -> None:
+def record_billed_failure(root, command: str, item: str, video, recover_hint: bool = True) -> None:
     """A call that was paid for but gave no video: the money is spent, so the spend log says so, and the
-    command that recovers the video is printed. `item` is <shot>_<take>_<res>."""
+    command that recovers the video is printed. `item` is <shot>_<take>_<res>. `recover_hint=False` leaves the
+    command out, for a call that is not a shot of the film (the doctor probe), which no command can recover."""
     billed = getattr(video, "billed", None)
     if billed:
         iid = getattr(video, "last_id", None)
-        spend.record(root, command, item, billed, f"billed, no video; interaction {iid}" if iid
-                     else "billed, no video; no interaction id")
-        if iid:
+        spend.record(root, command, item, billed, f"billed, no video; interaction {iid}{shape_note(video)}" if iid
+                     else f"billed, no video; no interaction id{shape_note(video)}")
+        if iid and recover_hint:
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
 
@@ -127,6 +164,45 @@ def id_note(video) -> str:
     """", id <interaction id>" for a take's notes, or "" when the backend gave none."""
     iid = getattr(video, "last_id", None)
     return f", id {iid}" if iid else ""
+
+
+def shape_note(video) -> str:
+    """", <request shape>" for a take's notes and the spend detail, or "" when the backend records none. It goes
+    before the id note, and holds no "trim" or "head": shotfile.py parses the notes for those."""
+    shape = getattr(video, "last_shape", "")
+    return f", {shape}" if shape else ""
+
+
+def wrong_shape(clip: Path, aspect: str, lenient: bool = False) -> "str | None":
+    """None when `clip` has the film's aspect, else the size that came back ("640x360"). A paid clip whose size
+    cannot be read is refused ("unreadable"), since nothing shows its shape is right. `lenient` is for recovering
+    a take with no ffmpeg on the machine: it prints a warning and lets the take through."""
+    try:
+        if media.matches_aspect(clip, aspect):
+            return None
+        return "x".join(str(n) for n in media.clip_size(clip))
+    except ProjectError as e:
+        if lenient:
+            print(f"warning: could not check the shape of {Path(clip).name} ({e}); run check-clip on it")
+            return None
+        return "unreadable"
+
+
+def shape_detail(base: str, size: "str | None", aspect: str) -> str:
+    """The spend line's detail: `base`, plus a note when the video came back the wrong shape."""
+    return base if size is None else f"{base}; video was {size}, not {aspect}: wrong shape, no take logged"
+
+
+def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str) -> Path:
+    """Move a wrong-shape video to _raw/ (so check-clip --all finds no clip without a row), say so, and return
+    where it is. `label` is what the message starts with, e.g. "S04 T01"."""
+    keep = Path(root) / folders.GENERATIONS / RAW / Path(clip).name
+    if Path(clip).resolve() != keep.resolve():
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        Path(clip).replace(keep)
+    print(f"{label}: the video came back {size}, not the film's {aspect}; no take was logged. "
+          f"It is kept at {_rel(Path(root), keep)}")
+    return keep
 
 
 def _check_take(root: Path, sid: str, tid: str) -> None:
@@ -165,14 +241,14 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
     sid = shot.id
     if cfg.backend == "gflow":  # Flow can't take a source video, whatever the state of the clay
         raise ProjectError(f'{sid} is a Blender shot: restyling clay needs the api backend. Set backend = "api", '
-                           'or give the shot "route": "frames" in 04_prompts/shots.json, then run `story-shorts prompts`.')
+                           f'or give the shot "route": "frames" in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`.')
     p = clay.clay_paths(root, sid)
     state = clay.clay_state(root, sid)
     if state == "missing":
         raise ProjectError(f"{sid} is a Blender shot with no clay yet: block it in {_rel(root, p.blend)}, render it "
                            f"with `story-shorts clay {sid}`, check the contact sheet and, after the user's yes, run "
                            f"`story-shorts approve {sid}:clay` (or give the shot \"route\": \"frames\" in "
-                           "04_prompts/shots.json, then run `story-shorts prompts`)")
+                           f"{folders.PROMPTS}/shots.json, then run `story-shorts prompts`)")
     if state == "unapproved":
         raise ProjectError(f"{sid}'s clay is not approved: check {_rel(root, p.sheet)} against the camera plan and, "
                            f"after the user's yes, run `story-shorts approve {sid}:clay`")
@@ -185,7 +261,7 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
 
 def _ref_name(root: Path, path: Path) -> str:
     """A reference as a take's notes name it: its path under 02_references/, without .png."""
-    return _rel(root, path).removeprefix("02_references/").removesuffix(".png")
+    return _rel(root, path).removeprefix(f"{folders.REFERENCES}/").removesuffix(".png")
 
 
 def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
@@ -207,11 +283,11 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     if refs and not ref_paths:
         print(f"warning: {sid} sends no reference images, so Omni restyles the clay from the words alone and will "
               "drift off-model; add its characters' and props' references to its \"attach\" list in "
-              "04_prompts/shots.json (or pass --no-refs to silence this)")
+              f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
     if dropped:
         print(f"note: {sid} sends at most {MAX_IMAGES} reference images, so these are left out: " + ", ".join(dropped))
     if shot.duration != padded_s:
-        print(f"note: 04_prompts/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
+        print(f"note: {folders.PROMPTS}/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
               "the take follows the clay")
     names = [p.mp4.name] + [f"ref {_ref_name(root, r)}" for r in ref_paths]
     print(f"{sid}: clay restyle, {real_s:g}s (sent as {padded_s}s), {res}, {count} take(s), "
@@ -220,7 +296,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
         if check:  # check-clip reviews every new take
             lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-        print(spend.format_estimate(lines))
+        print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return []
 
@@ -229,7 +305,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
     video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
-    dest = root / "05_generations"
+    dest = root / folders.GENERATIONS
     (dest / RAW).mkdir(parents=True, exist_ok=True)
     ref_note = ", ".join(_ref_name(root, r) for r in ref_paths) or "none"
     made = []
@@ -239,16 +315,23 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         raw, target = dest / RAW / f"{item}.mp4", dest / f"{item}.mp4"
         print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
               flush=True)
-        cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, duration_s=padded_s, task="edit")
-        if cost is None:
-            record_billed_failure(root, "shot", item, video)
-            print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+        with spend.reserve(root, cfg, est / count, item):  # one take's share of the estimate
+            cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
+            if cost is None:
+                record_billed_failure(root, "shot", item, video)
+                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+                break
+            size = wrong_shape(raw, cfg.aspect)  # the raw restyle, before the trim
+            # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
+            spend.record(root, "shot", item, cost,
+                         shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect))
+        if size:
+            keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
+            print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
-        # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
-        spend.record(root, "shot", item, cost, f"{cfg.backend}, clay restyle {padded_s}s")
         _trim_to_clay(root, sid, tid, raw, target, real_s)
         notes = (f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {padded_s}s, clay restyle, refs {ref_note}, "
-                 f"trim to {real_s:g}s{id_note(video)}")
+                 f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
         made.append(tid)
         print(f"saved  {_rel(root, target)}  (US${cost:.3f}; trimmed to {real_s:g}s, untrimmed in {_rel(root, raw)})",
@@ -261,13 +344,17 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
 # ---------------------------------------------------------------- shot
 
 def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, check=True,
-             video: "VideoBackend | None" = None, refs=True) -> list:
+             video: "VideoBackend | None" = None, refs=True, allow_unapproved=False) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
 
     A Blender shot (the default route) restyles its approved clay with an Omni edit, on the api backend only, and
     sends its character and prop references with it. A Frames shot on the Gemini API also sends its character and
     prop references after its frames. Flow's Frames mode can't take them, so the gflow backend never sends them.
     `refs=False` sends no references.
+    Refused before any call: a Frames shot's frame that `frames.json` lists and that is not approved, changed after
+    its approval, or was approved before an input it was built from changed (a character rule or a reference
+    image); a Blender shot whose clay was approved before an input changed (a rule, a stand-in, the .blend or a
+    build script). `allow_unapproved=True` only warns about all of these.
 
     Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
     root = Path(root)
@@ -280,19 +367,21 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
     left = sorted(set(VARIABLE.findall(shot.prompt)))
     if left:
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
-                           "variable to 02_references/refs.json (the art designer's), then run `story-shorts prompts`")
+                           f"variable to {folders.REFERENCES}/refs.json (the art designer's), then run `story-shorts prompts`")
     if shot.route == "blender":
+        _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
                              refs=refs)
     est = spend.estimate_video(cfg, shot.duration * count, res)  # also rejects an unsupported res
     chain, files = _plan(root, shot)
+    _check_frames_approved(root, sid, files, allow_unapproved)
 
     n_frames = len(files) + (1 if chain else 0)
     top = CLIP_MAX_TWO_FRAMES_S if shot.mode == "i2v" and n_frames == 2 else CLIP_MAX_S
     if not CLIP_MIN_S <= shot.duration <= top:
         two = "with a start and an end frame " if top < CLIP_MAX_S else ""
         raise ProjectError(f"{sid} is {shot.duration}s, but a clip {two}runs {CLIP_MIN_S}-{top} s: change its \"dur\" "
-                           "in 04_prompts/shots.json, then run `story-shorts prompts`")
+                           f"in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
     ref_paths, dropped = [], []
     if shot.mode == "r2v":
         roles = ROLES_R2V
@@ -306,7 +395,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         if cfg.backend != "gflow" and refs and not ref_paths and not dropped:
             print(f"warning: {sid} sends no reference images, so Omni sees only the frame(s) and the words and "
                   "will exaggerate them; add its characters' and props' references to its \"attach\" list in "
-                  "04_prompts/shots.json (or pass --no-refs to silence this)")
+                  f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
         if dropped:
             print(f"note: {sid} sends at most {MAX_IMAGES} images, so these references are left out: "
                   + ", ".join(dropped))
@@ -319,7 +408,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
         if check:  # check-clip reviews every new take
             lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-        print(spend.format_estimate(lines))
+        print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return []
 
@@ -335,21 +424,30 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         start_note = f", start from {shot.chain_from} {take.take}" + (f" at {take.trim:g}s" if take.trim is not None else "")
 
     images += ref_paths
-    dest = Path(root) / "05_generations"
+    dest = Path(root) / folders.GENERATIONS
     dest.mkdir(parents=True, exist_ok=True)
     made = []
     for i in range(count):
         tid = next_free_take(root, sid)
         target = dest / f"{sid}_{tid}_{res}.mp4"
         print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-        cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
-        if cost is None:
-            record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
-            print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+        # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
+        with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
+            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
+            if cost is None:
+                record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
+                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+                break
+            size = wrong_shape(target, cfg.aspect)
+            # money first: the spend line is written before the take row, so a failure after the call never loses it
+            spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
+                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}",
+                                      size, cfg.aspect))
+        if size:
+            keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
+            print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
-        # money first: the spend line is written before the take row, so a failure after the call never loses it
-        spend.record(root, "shot", f"{sid}_{tid}_{res}", cost, "flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s")
-        notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{id_note(video)}"
+        notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{shape_note(video)}{id_note(video)}"
         append_take(root, sid, tid, res, notes)
         made.append(tid)
         print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
@@ -367,15 +465,15 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     root = Path(root)
     cfg = load_config(root)
     spend.estimate_video(cfg, 0, res)  # rejects an unsupported res
-    shot = parse_shot(root, sid)  # the take's row goes in 04_prompts/<sid>.md
+    shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
     real_s = _clay_lengths(root, sid)[0] if shot.route == "blender" else None
     tid = next_free_take(root, sid)
-    target = root / "05_generations" / f"{sid}_{tid}_{res}.mp4"
+    target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     out = target.parent / RAW / target.name if real_s else target
     print(f"{sid}: recovering interaction {interaction_id} as {target.relative_to(root).as_posix()} "
           + (f"(trimmed to the clay's {real_s:g}s) " if real_s else "") + "(already billed: no new spend)")
     if dry_run:
-        print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])]) if check
+        print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])], root, cfg) if check
               else "nothing paid is sent")
         print("dry run: nothing sent")
         return None
@@ -389,6 +487,10 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     out.parent.mkdir(parents=True, exist_ok=True)
     if not video.recover(interaction_id, out):
         raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
+    size = wrong_shape(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe")))  # already billed: no spend line, but the shape is checked all the same
+    if size:
+        keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)
+        raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     notes = f"recovered from {interaction_id}"
     if real_s:
         _trim_to_clay(root, sid, tid, out, target, real_s)
@@ -410,6 +512,10 @@ def register(sub) -> None:
     p.add_argument("--no-refs", action="store_true",
                    help="send no character or prop references: a Blender shot sends only its clay, a Frames shot "
                         "only its frames")
+    p.add_argument("--allow-unapproved", action="store_true",
+                   help="a shot refuses a frame that is not approved or was changed after its approval, and a "
+                        "clay or frame whose recorded inputs changed since its approval; this only warns "
+                        "instead (for a film made before these checks, or when you have looked and accept the change)")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
     p.add_argument("--recover", metavar="INTERACTION_ID",
                    help="save the video of an earlier call that was billed but gave none, as a new take (no new spend)")
@@ -426,5 +532,6 @@ def run(args) -> int:
         recover_take(find_root(), args.shot, args.recover, res=args.res, check=not args.no_check, dry_run=args.dry_run)
         return 0
     made = run_shot(find_root(), args.shot, res=args.res or "360p", count=args.count, backend=args.backend,
-                    dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs)
+                    dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
+                    allow_unapproved=args.allow_unapproved)
     return 1 if not args.dry_run and len(made) < args.count else 0

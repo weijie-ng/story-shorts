@@ -41,6 +41,11 @@ omni_out_per_token = 12e-6
 # Estimated US$ per thinking token for video.
 omni_think_per_token = 9e-6
 
+[budget]
+# An optional spend cap in US$. Every paid call is refused before it is made when it would take the film
+# past it. Remove the "#" to set one; with none, nothing is capped.
+# cap_usd = 25.00
+
 [gflow]
 # The folder the gflow container sees as /output, where Flow's takes land. backend = "gflow" needs it;
 # left empty, a gflow run stops with an error.

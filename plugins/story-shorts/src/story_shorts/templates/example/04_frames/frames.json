@@ -3,12 +3,12 @@
   "jobs": [
     {
       "id": "frame_S01_start",
-      "out": "03_frames/example_S01_start.png",
+      "out": "04_frames/example_S01_start.png",
       "aspect": "9:16",
       "refs": [
         "02_references/characters/example_mira/fullbody.png",
         "02_references/characters/example_mira/portrait.png",
-        "02_references/settings/example_attic/establishing.png",
+        "02_references/locations/example_attic/establishing.png",
         "02_references/scale-lineup.png",
         "02_references/style/example_style-frame.png"
       ],
@@ -16,10 +16,10 @@
     },
     {
       "id": "frame_S01_end",
-      "out": "03_frames/example_S01_end.png",
+      "out": "04_frames/example_S01_end.png",
       "aspect": "9:16",
       "refs": [
-        "03_frames/example_S01_start.png",
+        "04_frames/example_S01_start.png",
         "02_references/characters/example_mira/fullbody.png",
         "02_references/characters/example_mira/portrait.png",
         "02_references/props/example_compass/hero.png",

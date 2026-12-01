@@ -33,7 +33,7 @@ def test_versions_match():
     import story_shorts
 
     plugin = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    assert plugin["version"] == story_shorts.__version__ == "0.2.0"
+    assert plugin["version"] == story_shorts.__version__ == "0.3.0"
 
 
 def test_launchers_exist_with_lf():
@@ -41,6 +41,15 @@ def test_launchers_exist_with_lf():
     assert b"\r\n" not in sh
     assert sh.startswith(b"#!/usr/bin/env sh")
     assert (PLUGIN / "bin" / "story-shorts.cmd").is_file()
+
+
+def test_python_launchers_exist_with_lf():
+    sh = (PLUGIN / "bin" / "story-shorts-python").read_bytes()
+    assert b"\r\n" not in sh
+    assert sh.startswith(b"#!/usr/bin/env sh")
+    assert sh.rstrip().endswith(b' python "$@"')
+    cmd = (PLUGIN / "bin" / "story-shorts-python.cmd").read_bytes()
+    assert b" python %*" in cmd
 
 
 @pytest.mark.skipif(BASH is None or not shutil.which("uv"), reason="needs bash and uv")
@@ -52,7 +61,18 @@ def test_launcher_runs_from_spaced_cwd(tmp_path):
         cwd=cwd, capture_output=True, text=True,
     )
     assert r.returncode == 0, r.stderr
-    assert "story-shorts 0.2.0" in r.stdout
+    assert "story-shorts 0.3.0" in r.stdout
+
+
+@pytest.mark.skipif(BASH is None or not shutil.which("uv"), reason="needs bash and uv")
+def test_python_launcher_has_the_plugin_environment_from_spaced_cwd(tmp_path):
+    cwd = tmp_path / "my film"
+    cwd.mkdir()
+    r = subprocess.run(
+        [BASH, _bash_path(PLUGIN / "bin" / "story-shorts-python"), "-c", "import numpy, PIL, cv2, story_shorts"],
+        cwd=cwd, capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.skipif(BASH is None, reason="needs bash")

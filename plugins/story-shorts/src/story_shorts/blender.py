@@ -83,7 +83,7 @@ def register(sub) -> None:
 
 def run(args) -> int:
     try:
-        root = project.find_root()
+        root = project.find_root(layout=False)  # only the config is read: no film paths are built
     except ProjectError:
         root = None
     if args.blender_command == "path":

@@ -130,3 +130,96 @@ def test_status_version_warning(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["status"]) == 0
     assert "This film started with story-shorts 0.0.1; installed is" in capsys.readouterr().out
+
+
+def test_format_status_without_frame_lines_is_unchanged(film):
+    from story_shorts.status import format_status
+
+    prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
+    assert not any("frames" in line for line in format_status("T", prod))
+    assert not any("frames" in line for line in format_status("T", prod, ["S04"]))
+
+
+def test_format_status_lists_unapproved_and_changed_frames(film):
+    from story_shorts.status import format_status
+
+    prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
+    lines = format_status("T", prod, [], ["S02_start"], ["S03_start"])
+    assert any(l.startswith("Unapproved frames: S02_start") and "story-shorts approve" in l for l in lines)
+    assert any(l.startswith("Changed frames: S03_start") and "changed after" in l for l in lines)
+    only_changed = format_status("T", prod, [], [], ["S03_start"])
+    assert not any(l.startswith("Unapproved frames") for l in only_changed)
+
+
+def test_status_reports_frames_through_the_cli(film, monkeypatch, capsys):
+    import json
+
+    from PIL import Image
+
+    from story_shorts.approvals import FRAMES
+
+    Image.new("RGB", (9, 16)).save(film / "04_frames" / "a.png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [{"id": "a", "out": "04_frames/a.png", "prompt": "p"}]}),
+                               encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Unapproved frames: a" in capsys.readouterr().out
+    assert main(["approve", "a"]) == 0
+    capsys.readouterr()
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Unapproved frames" not in out and "Changed frames" not in out
+
+
+def test_format_status_lists_what_needs_review():
+    from story_shorts.status import format_status
+
+    prod = parse_production(_text("| 0 | Setup | | approved | | |"))
+    lines = format_status("T", prod, [], [], [], ["S04 clay: Moving in a/character.md changed since the approval"])
+    assert any(l.startswith("Needs review") for l in lines)
+    assert "  S04 clay: Moving in a/character.md changed since the approval" in lines
+    assert not any("Needs review" in line for line in format_status("T", prod))
+
+
+def test_status_names_clay_and_frames_that_need_review(film, monkeypatch, capsys):
+    import hashlib
+    import json
+
+    from cast import edit_rule, write_cast
+    from story_shorts import clay
+    from story_shorts.approvals import FRAMES, approve
+
+    write_cast(film, {"S04": ["mira"], "S05": ["pip"]})
+    for sid in ("S04", "S05"):
+        p = clay.clay_paths(film, sid)
+        p.dir.mkdir(parents=True)
+        p.mp4.write_bytes(b"clay")
+        p.json.write_text(json.dumps({"shot": sid, "sha256": hashlib.sha256(b"clay").hexdigest()}), encoding="utf-8")
+        approve(film, f"{sid}:clay")
+    (film / "04_frames" / "S04_start.png").write_bytes(b"png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [
+        {"id": "S04_start", "out": "04_frames/S04_start.png", "prompt": "mira at the door"}]}), encoding="utf-8")
+    approve(film, "S04_start")
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Needs review" not in capsys.readouterr().out  # nothing changed
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    md = "02_references/characters/mira/character.md"
+    assert f"S04 clay: Moving in {md} changed since the approval" in out
+    assert f"S04_start frame: Moving in {md} changed since the approval" in out
+    assert "S05" not in out and "Stale clay" not in out
+    # each line says what clears it: the rule lines name the route, with the id `approve` takes for that item
+    lines = [l.strip() for l in out.splitlines() if l.strip().startswith("S04")]
+    assert len(lines) == 2
+    assert lines[0].endswith("; have the reviewer check it against the change, then, after the user's yes, approve it again "
+                             "(story-shorts approve S04:clay)")
+    assert lines[1].endswith("; have the reviewer check it against the change, then, after the user's yes, approve it again "
+                             "(story-shorts approve S04_start)")
+    clay.clay_paths(film, "S04").blend.write_bytes(b"blocking moved")
+    assert clay.clay_state(film, "S04") == "review"
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "S04.blend changed since the approval; render the clay again with `story-shorts clay S04`" in out
+    assert all("story-shorts" in l for l in out.splitlines() if l.strip().startswith("S04"))

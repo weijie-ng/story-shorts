@@ -22,11 +22,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from story_shorts import blender, characters
+from story_shorts import blender, characters, folders
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.review import Flag, write_report
 
-STANDINS = "03_blender/standins"
+STANDINS = folders.STANDINS
 SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_standin.py"
 RENDER_SIZE = 800
 TURNAROUND_VIEWS = 4  # front, three-quarter, side, back
@@ -161,12 +161,15 @@ def proportions(folder: Path) -> list[str]:
     md = folder / "character.md"
     if not md.is_file():
         return []
-    out, inside = [], False
+    out, inside, label = [], False, ""
     for line in md.read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
-            inside = line.lstrip("#").strip().lower() == "proportions"
+            inside, label = line.lstrip("#").strip().lower() == "proportions", ""
+        elif inside and line.strip().startswith("**") and not line.lstrip().startswith("- "):
+            label = line.strip().replace("**", "").rstrip(":").strip()  # a state block's bold label line
         elif inside and line.lstrip().startswith("- ") and not re.search(r"<[^>]+>", line):
-            out.append(line.lstrip()[2:].strip().replace("**", ""))
+            bullet = line.lstrip()[2:].strip().replace("**", "")
+            out.append(f"{label}: {bullet}" if label else bullet)
     return out
 
 
@@ -193,8 +196,11 @@ def check_standin(root, name: str, *, runner=None) -> Path:
     views, notes = sheet_views(folder)
     out = (root / "qc" / "standins" / name).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.png"):
-        old.unlink()
+    # only the files this check writes: the folder may hold other files than the check's own (the layout skill's
+    # renders now live beside it, in qc/standins/<name>_front.png), so only these four are deleted
+    for view in ("front", "side"):
+        for old in (out / f"{view}.png", out / f"{view}_overlay.png"):
+            old.unlink(missing_ok=True)
     kw = {} if runner is None else {"runner": runner}
     code = blender.run_blender(root, SCRIPT, blend.resolve(), ["--out", out, "--size", RENDER_SIZE], **kw)
     if code != 0:
@@ -238,7 +244,7 @@ def check_standin(root, name: str, *, runner=None) -> Path:
 def register(sub) -> None:
     p = sub.add_parser("check-standin",
                        help="Compare a character's Blender stand-in silhouette with its sheet (free, headless).")
-    p.add_argument("name", help="the character folder name under 02_references/characters/")
+    p.add_argument("name", help=f"the character folder name under {folders.CHARACTERS}/")
 
 
 def run(args) -> int:

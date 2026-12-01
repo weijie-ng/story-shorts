@@ -21,5 +21,5 @@
     {"label": "C2 reverse", "x": 200, "y": 25, "aim": 180, "fov": 55, "color": "#d9822b"}
   ],
   "marks": [],
-  "check_text": "@02_references/settings/<name>/location.md#Layout"
+  "check_text": "@02_references/locations/<name>/location.md#Layout"
 }

@@ -142,6 +142,22 @@ def test_threshold_from_config(film):
     assert json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))["views"]["front"]["pass"] is True
 
 
+def test_check_keeps_other_files_in_its_folder_and_replaces_its_own(film):
+    runner, _ = _setup(film, render_w=50, sheet_w=50)
+    out = film / "qc" / "standins" / "lead"
+    out.mkdir(parents=True)
+    keep = [out / "lead_front.png", out / "lead_arm_L.png", out / "notes.txt"]
+    for f in keep:
+        f.write_bytes(b"mine")
+    for stale in ("side.png", "side_overlay.png"):
+        (out / stale).write_bytes(b"stale")  # from an earlier run that had a turnaround
+    standin.check_standin(film, "lead", runner=runner)
+    assert all(f.read_bytes() == b"mine" for f in keep)
+    assert not (out / "side.png").exists() or (out / "side.png").read_bytes() != b"stale"
+    assert not (out / "side_overlay.png").exists()  # no turnaround this time: the old overlay is not left to mislead
+    assert (out / "front_overlay.png").is_file()
+
+
 def test_side_from_turnaround(film):
     runner, _ = _setup(film, render_w=50, sheet_w=50, side=True)
     md = standin.check_standin(film, "lead", runner=runner)
@@ -189,6 +205,16 @@ def test_cli_exit_code(film, monkeypatch):
     real = bl.run_blender
     monkeypatch.setattr(bl, "run_blender", lambda *a, **k: real(*a, runner=runner))
     assert main(["check-standin", "lead"]) == 1
+
+
+def test_proportions_keep_the_state_label(tmp_path):
+    folder = tmp_path / "lead"
+    folder.mkdir()
+    (folder / "character.md").write_text(
+        "## Proportions\n- **Head to body:** 0.40\n\n**Coat off, from `pose-sheet-coat-off.png`:**\n"
+        "- **Head to body:** 0.36\n- **Legs:** <ratio>\n\n## Moving\n- no\n", encoding="utf-8")
+    assert standin.proportions(folder) == ["Head to body: 0.40",
+                                           "Coat off, from `pose-sheet-coat-off.png`: Head to body: 0.36"]
 
 
 def _have_blender():

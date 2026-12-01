@@ -1,4 +1,4 @@
-"""`story-shorts export`: the rough cut to the finished film in 07_exports/.
+"""`story-shorts export`: the rough cut to the finished film in 08_exports/.
 
 Captions burned in (phrases of at most five words timed over each narration line), an optional music bed at
 MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it."""
@@ -10,20 +10,21 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.captions import phrases, render_caption, timed
 from story_shorts.cut import _tail, duck_envelope, read_audio
 from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DB = -18.0
-EXPORT_DIR = "07_exports"
+EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
 
 
 def latest_cut(root: Path) -> Path | None:
-    """The highest-numbered 06_edit/roughcut_vN.mp4, or None."""
+    """The highest-numbered 07_edit/roughcut_vN.mp4, or None."""
     found = []
-    for p in (Path(root) / "06_edit").glob("roughcut_v*.mp4"):
+    for p in (Path(root) / folders.EDIT).glob("roughcut_v*.mp4"):
         m = re.fullmatch(r"roughcut_v(\d+)\.mp4", p.name)
         if m:
             found.append((int(m.group(1)), p))
@@ -91,7 +92,7 @@ def mix_music(cut: Path, music: Path, spans, out_raw: Path) -> None:
 
 
 def run_export(root, *, cut: Path | None = None, music: Path | None = None, captions: bool = True) -> Path:
-    """Write 07_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path."""
+    """Write 08_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path."""
     require_ffmpeg()
     root = Path(root)
     cfg = load_config(root)
@@ -149,7 +150,7 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
 
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
-    p.add_argument("--cut", help="the cut to export (default: the latest 06_edit/roughcut_vN.mp4)")
+    p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
     p.add_argument("--music", help=f"a music file, looped to the film's length at {MUSIC_DB:g} dB, "
                                    "ducked under the narration")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")

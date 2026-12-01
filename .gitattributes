@@ -1,3 +1,4 @@
 plugins/story-shorts/bin/story-shorts text eol=lf
+plugins/story-shorts/bin/story-shorts-python text eol=lf
 plugins/story-shorts/hooks/* text eol=lf
 plugins/story-shorts/bin/*.cmd text eol=crlf

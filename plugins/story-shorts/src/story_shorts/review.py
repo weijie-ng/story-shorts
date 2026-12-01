@@ -2,6 +2,7 @@
 
 Used by `check-clip` and by the later review commands (the report writer is generic)."""
 import json
+import math
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
@@ -103,15 +104,23 @@ def jpeg(path, size: int = 768) -> bytes:
     return buf.getvalue()
 
 
-def stills(clip, step: float = 0.5) -> list:
-    """(time, JPEG bytes) every `step` seconds, plus the very last frame."""
+def video_seconds(clip) -> float:
+    """The length of the clip's video stream, in seconds; the container's length when the stream gives none. A clip
+    whose audio runs past its video has a container longer than anything there is to see."""
     media.require_ffmpeg()
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)],
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    try:
-        dur = float(r.stdout.strip())
-    except ValueError:
-        raise ProjectError(f"could not read the length of {Path(clip).name}") from None
+    for args in (["-select_streams", "v:0", "-show_entries", "stream=duration"], ["-show_entries", "format=duration"]):
+        r = subprocess.run(["ffprobe", "-v", "error", *args, "-of", "csv=p=0", str(clip)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        try:
+            return float(r.stdout.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            continue
+    raise ProjectError(f"could not read the length of {Path(clip).name}")
+
+
+def stills(clip, step: float = 0.5) -> list:
+    """(time, JPEG bytes) every `step` seconds, plus the very last frame (of the video, not of a longer audio)."""
+    dur = video_seconds(clip)
     times = [round(i * step, 2) for i in range(int(dur / step) + 1) if i * step < dur - 0.05]
     times.append(round(max(dur - 0.05, 0), 2))
     out = []
@@ -119,6 +128,44 @@ def stills(clip, step: float = 0.5) -> list:
         for t in times:
             f = media.frame_at(clip, Path(tmp) / "f.png", t)
             out.append((t, jpeg(f, 640)))
+    return out
+
+
+def _same_picture(a: float, b: float, fps: float) -> bool:
+    """Whether the times `a` and `b` (s) show one frame of a clip at `fps`: `media.frame_at` seeks with `-ss` before
+    `-i`, which returns the first frame at or after the time, so the frame of time t is number ceil(t * fps). Two
+    times a hundredth of a second apart can still be two frames, so there is no nearness rule beyond this."""
+    return math.ceil(a * fps - 1e-6) == math.ceil(b * fps - 1e-6)
+
+
+def dense_times(times, duration: float, *, count: int = 5, gap_frames: int = 2, fps: int = media.FPS,
+                limit: int = 12, exclude=()) -> tuple:
+    """(times, cut): `count` closely spaced moments (`gap_frames` apart) centred on each of `times`, clamped into the
+    clip, without repeats or any moment that falls on the same frame as one of `exclude` (the plain grid's own
+    stills), in time order: two such times give one picture.
+    At most `limit` are kept, the centres of every time first so that no time loses all its close-ups; `cut`
+    is how many were left out."""
+    last = max(duration - 0.05, 0.0)
+    half = count // 2
+    ranks = [0] + [k for n in range(1, half + 1) for k in (-n, n)]
+    chosen, seen = [], set()
+    for k in ranks:
+        for t in times:
+            at = round(min(max(t + k * gap_frames / fps, 0.0), last), 2)
+            if at in seen or any(_same_picture(at, e, fps) for e in exclude):
+                continue
+            seen.add(at)
+            chosen.append(at)
+    return sorted(chosen[:limit]), max(len(chosen) - limit, 0)
+
+
+def stills_at(clip, times) -> list:
+    """(time, JPEG bytes) at each of `times`: the close-ups around a flagged moment (`stills` is the plain grid)."""
+    media.require_ffmpeg()
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for t in times:
+            out.append((t, jpeg(media.frame_at(clip, Path(tmp) / "f.png", t), 640)))
     return out
 
 
@@ -140,12 +187,15 @@ def needs_review(report: Path, local_only: bool) -> bool:
     return review.get("verdict") == "error" and review.get("billed") is False
 
 
-def print_dry_run(command: str, items: list, calls: int, price: float) -> None:
-    """A check command's dry run: what a real run would review, then the estimate. Nothing is sent."""
+def print_dry_run(command: str, items: list, calls: int, price: float, notes=(), root=None, cfg=None) -> None:
+    """A check command's dry run: what a real run would review, then the estimate (and any `notes` about what could
+    cost more); with `root` and `cfg`, a line about the budget cap. Nothing is sent."""
     for item in items:
         print(f"check  {item}")
     if calls:
-        print(spend.format_estimate([(f"{command}: {calls} review call(s)", calls * price)]))
+        print(spend.format_estimate([(f"{command}: {calls} review call(s)", calls * price)], root, cfg))
+        for n in notes:
+            print(n)
     else:
         print("nothing paid is sent: local measurements only")
     print("dry run: nothing sent")

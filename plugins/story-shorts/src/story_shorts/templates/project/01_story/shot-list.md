@@ -1,6 +1,6 @@
 # Shot List
 
-Stage 5. State the total length and shot count here. The camera turns this list into `04_prompts/shots.json`, the machine-readable version that sets the film's order, and the camera plan, `04_prompts/camera-plan.md`.
+Stage 5. State the total length and shot count here. The camera turns this list into `05_prompts/shots.json`, the machine-readable version that sets the film's order, and the camera plan, `05_prompts/camera-plan.md`.
 
 - **Shot:** `S01`, `S02` and so on; a shot inserted later takes a suffix (`S03a`).
 - **Dur:** whole seconds, 3–15 s (3–10 s for a `frames` shot with both a start and an end frame). A narrated shot runs at least its `min_s` from `01_story/timing.json` (narrated films); a wordless shot takes its length from the pacing budget.

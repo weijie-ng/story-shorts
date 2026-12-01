@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, clay
+from story_shorts import __version__, approvals, clay, migrate
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -49,7 +49,9 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def parse_production(text: str) -> Production:
+def parse_production(text: str, *, check_status: bool = True) -> Production:
+    """The stage table of production.md. `check_status=False` accepts any status word, so `doctor` can tell a
+    table of the current stages with one bad word from a table of older stages."""
     lines = text.splitlines()
     header = next((i for i, ln in enumerate(lines) if ln.strip() == _HEADER), None)
     if header is None:
@@ -68,7 +70,7 @@ def parse_production(text: str) -> Production:
         except ValueError:
             raise ProjectError(_TABLE_ERROR) from None
         row = StageRow(stage, *cells[1:])
-        if row.status not in STATUSES:
+        if check_status and row.status not in STATUSES:
             raise ProjectError(
                 f"production.md: stage {stage} {row.name} has unknown status "
                 f"'{row.status}'; use one of: {', '.join(STATUSES)}"
@@ -101,13 +103,28 @@ def table_matches(prod: Production) -> bool:
     return seen == names
 
 
-def format_status(title: str, prod: Production, stale_clay: Sequence[str] = ()) -> list[str]:
-    """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay)."""
+def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
+                  unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = (),
+                  needs_review: Sequence[str] = ()) -> list[str]:
+    """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay).
+    `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
+    (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
+    something that changed since (clay.review_clay, approvals.frame_review)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
         lines.append(f"Stale clay: {', '.join(stale_clay)} (changed after approval; check it, then "
                      "story-shorts approve <shot>:clay)")
+    if needs_review:
+        lines.append("Needs review (built from something that changed since the approval; each line says what "
+                     "to do):")
+        lines += [f"  {r}" for r in needs_review]
+    if unapproved_frames:
+        lines.append(f"Unapproved frames: {', '.join(unapproved_frames)} (a take will not start from them; look at "
+                     "each and, after the user's yes, story-shorts approve <id>)")
+    if changed_frames:
+        lines.append(f"Changed frames: {', '.join(changed_frames)} (changed after approval; check each, then "
+                     "story-shorts approve <id>)")
     if not table_matches(prod):
         lines.append(OLD_TABLE)
     if prod.version != __version__:
@@ -119,12 +136,34 @@ def register(sub) -> None:
     sub.add_parser("status", help="Show the film title, the next stage and progress.")
 
 
-def run(args) -> int:
-    root = find_root()
+def _read_production(root) -> Production:
     path = root / "production.md"
     if not path.is_file():
         raise ProjectError("production.md not found")
-    prod = parse_production(path.read_text(encoding="utf-8"))
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root)):
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ProjectError(f"production.md could not be read ({e})") from e
+    return parse_production(text)
+
+
+def run(args) -> int:
+    root = find_root(layout=False)
+    try:
+        prod = _read_production(root)
+    except ProjectError:
+        # The folder names come first: a film on the 0.2 names is told to migrate whatever state production.md is
+        # in (an unreadable file is then read again after the migration).
+        problem = migrate.layout_problem(root)
+        if not problem:
+            raise
+        print(problem)
+        return 0
+    unapproved, changed = approvals.frame_states(root)
+    review = clay.review_clay(root) + approvals.frame_review(root)
+    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):
         print(line)
+    problem = migrate.layout_report(root)
+    if problem:
+        print(problem)
     return 0

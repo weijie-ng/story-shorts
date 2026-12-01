@@ -17,9 +17,10 @@ import fnmatch
 import json
 from pathlib import Path
 
+from story_shorts import folders
 from story_shorts.project import ProjectError
 
-VALUES = "03_blender/clay-values.json"
+VALUES = f"{folders.BLENDER}/clay-values.json"
 MIN_ROLE_GAP = 0.05  # roles closer than this cannot be told apart in the clay
 LIGHTINGS = ("studio", "flat")
 

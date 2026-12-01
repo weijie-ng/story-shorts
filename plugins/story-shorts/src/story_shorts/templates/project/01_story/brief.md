@@ -14,14 +14,13 @@ Stage 1: fill it in one section at a time. The guides are in the director skill'
 - **Target length:** (seconds, and number of shots)
 - **Rough budget:** (US$, from the prices in `story-shorts.toml`)
 - **Audience:** (age range, and anything that must stay gentle)
-- **Publish date:**
 
 ## Characters
-One row per character or important prop.
+One row per character or important prop. The user gives each size; a style word such as "miniature" or "toy" does not settle it, so ask.
 
-| Name | Role | Speaks? (dialogue in the take / narrates / sounds only / silent) | Reference folder |
-|---|---|---|---|
-| | | | |
+| Name | Role | Size (cm, or against something real) | Speaks? (dialogue in the take / narrates / sounds only / silent) | Body: what it lacks or cannot do (no mouth, no hands, how many limbs) | Reference folder |
+|---|---|---|---|---|---|
+| | | | | | |
 
 ## Narration
 Choose with `narration-styles.md` and storycraft's narration voice. Record both words, for example "Narrated, atmospheric".

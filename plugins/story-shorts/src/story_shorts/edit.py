@@ -3,39 +3,40 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import media, spend
+from story_shorts import folders, media, spend
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import next_free_take, id_note, record_billed_failure
+from story_shorts.shot import (id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_detail,
+                               shape_note, wrong_shape)
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes
 
 KEEP = "Keep everything else the same."
 
 
 def _named(root: Path, sid: str, name: str) -> str:
-    f = Path(root) / "04_prompts" / "shots.json"
+    f = Path(root) / folders.PROMPTS / "shots.json"
     if not f.is_file():
-        raise ProjectError("no 04_prompts/shots.json to look up the named edit in")
+        raise ProjectError(f"no {folders.PROMPTS}/shots.json to look up the named edit in")
     try:
         spec = json.loads(f.read_text(encoding="utf-8"))
     except ValueError as e:
-        raise ProjectError(f"04_prompts/shots.json is not valid JSON: {e}") from None
+        raise ProjectError(f"{folders.PROMPTS}/shots.json is not valid JSON: {e}") from None
     shots = spec.get("shots") if isinstance(spec, dict) else None
     if not isinstance(shots, list):
-        raise ProjectError('04_prompts/shots.json: expected an object with a "shots" list')
+        raise ProjectError(f'{folders.PROMPTS}/shots.json: expected an object with a "shots" list')
     shot = next((s for s in shots if isinstance(s, dict) and s.get("id") == sid), None)
     if shot is None:
-        raise ProjectError(f"{sid} is not in 04_prompts/shots.json")
+        raise ProjectError(f"{sid} is not in {folders.PROMPTS}/shots.json")
     edits = shot.get("edits") or {}
     if not isinstance(edits, dict):
-        raise ProjectError(f'"edits" for {sid} in 04_prompts/shots.json must be an object of name: instruction')
+        raise ProjectError(f'"edits" for {sid} in {folders.PROMPTS}/shots.json must be an object of name: instruction')
     if name not in edits:
         have = ", ".join(sorted(edits)) or "none"
         raise ProjectError(f"{sid} has no edit named {name!r}; available names: {have}")
     text = edits[name]
     if not isinstance(text, str):
-        raise ProjectError(f"{sid} edit {name!r} in 04_prompts/shots.json must be a string instruction")
+        raise ProjectError(f"{sid} edit {name!r} in {folders.PROMPTS}/shots.json must be a string instruction")
     return text
 
 
@@ -47,7 +48,7 @@ def _resolve_refs(root: Path, refs) -> list:
     refs = list(refs)
     if len(refs) > MAX_REFS:
         raise ProjectError(f"Omni takes at most {MAX_REFS} reference images; got {len(refs)}")
-    base = (root / "02_references").resolve()
+    base = (root / folders.REFERENCES).resolve()
     out = []
     for r in refs:
         p = Path(r)
@@ -55,16 +56,16 @@ def _resolve_refs(root: Path, refs) -> list:
         if not p.is_file():
             p = base / (r if r.endswith(".png") else r + ".png")
         if not p.is_file():
-            raise ProjectError(f"no reference image {r!r}: give a path or a name under 02_references/ without .png")
+            raise ProjectError(f"no reference image {r!r}: give a path or a name under {folders.REFERENCES}/ without .png")
         rp = p.resolve()
-        if rp.is_relative_to(base) and rp.relative_to(base).parts[0] == "settings":
-            raise ProjectError(f"{r}: a set reference makes Omni drift; send characters and props, not settings/")
+        if rp.is_relative_to(base) and rp.relative_to(base).parts[0] == folders.LOCATIONS_DIR:
+            raise ProjectError(f"{r}: a set reference makes Omni drift; send characters and props, not {folders.LOCATIONS_DIR}/")
         out.append(p)
     return out
 
 
 def _ref_name(root: Path, p: Path) -> str:
-    base = (root / "02_references").resolve()
+    base = (root / folders.REFERENCES).resolve()
     rp = p.resolve()
     return rp.with_suffix("").relative_to(base).as_posix() if rp.is_relative_to(base) else p.name
 
@@ -93,10 +94,10 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     else:
         row = next((t for t in takes(root, sid) if t.take == take), None)
         if row is None:
-            raise ProjectError(f"{sid} has no take {take} in 04_prompts/{sid}.md")
-        src = root / "05_generations" / f"{sid}_{take}_{row.res}.mp4"
+            raise ProjectError(f"{sid} has no take {take} in {folders.PROMPTS}/{sid}.md")
+        src = root / folders.GENERATIONS / f"{sid}_{take}_{row.res}.mp4"
         if not src.is_file():
-            raise ProjectError(f"the clip for {sid} {take} is missing: expected 05_generations/{src.name}")
+            raise ProjectError(f"the clip for {sid} {take} is missing: expected {folders.GENERATIONS}/{src.name}")
         res = res or row.res
     text = (_named(root, sid, named) if named else instruction).strip()
     if not text:
@@ -105,27 +106,34 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         text = f"{text} {KEEP}"
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
-    whole = media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+    media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
     seconds = media.clip_frames(src) / media.FPS
     est = spend.estimate_edit(cfg, seconds, res)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {cfg.models['video']}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
-        print(spend.format_estimate([(f"{sid} {take} edit {res} {seconds:.1f}s", est)]))
+        print(spend.format_estimate([(f"{sid} {take} edit {res} {seconds:.1f}s", est)], root, cfg))
         print("dry run: nothing sent")
         return ""
 
     video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
     tid = next_free_take(root, sid)
-    target = root / "05_generations" / f"{sid}_{tid}_{res}.mp4"
+    target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-    cost = video.edit(src, text, res, target, ref_paths, whole)
     item = f"{sid}_{tid}_{res}"
-    if cost is None:
-        record_billed_failure(root, "edit", item, video)
-        raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
-    spend.record(root, "edit", item, cost, f"{cfg.backend}, edit of {take}")  # money before the row
+    with spend.reserve(root, cfg, est, item):
+        cost = video.edit(src, text, res, target, ref_paths)
+        if cost is None:
+            record_billed_failure(root, "edit", item, video)
+            raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
+        size = wrong_shape(target, cfg.aspect)
+        spend.record(root, "edit", item, cost,  # money before the row
+                     shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect))
+    if size:
+        keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
+        raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "
+                           "no take was logged")
     # The source's cut points go first and the snippet is defused ("trim 3s" -> "trim: 3s"), so the first
     # trim/head match in the notes is always the carried one and the edit can replace the source safely.
     extra = ""
@@ -139,7 +147,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if ref_paths:
         extra += ", refs " + ", ".join(_ref_name(root, p) for p in ref_paths)
     snippet = re.sub(r"\b(trim|head)\b(?=\s+(?:at\s+)?\d)", r"\1:", text, flags=re.I)[:60]
-    notes = f"edit of {take}{extra}: {snippet}, {cfg.backend} US${cost:.3f}{id_note(video)}"
+    notes = f"edit of {take}{extra}: {snippet}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
     return tid
@@ -154,7 +162,7 @@ def register(sub) -> None:
     p.add_argument("--dry-run", action="store_true", help="print the estimate and send nothing")
     p.add_argument("--src", metavar="PATH", help="edit this clip instead of the take's (whole seconds); TAKE is then a label")
     p.add_argument("--ref", action="append", default=[], metavar="NAME",
-                   help="reference image (repeatable, up to 6): a path, or a name under 02_references/ without .png")
+                   help=f"reference image (repeatable, up to 6): a path, or a name under {folders.REFERENCES}/ without .png")
     p.add_argument("--res", choices=["360p", "720p"], help="result resolution (default: the source take's, or 360p with --src)")
 
 
