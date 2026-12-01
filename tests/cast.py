@@ -7,11 +7,11 @@ from PIL import Image
 CHARACTER_MD = """# Character: {name}
 
 ## User notes
-- 2025-01-01: "keep the ears short"
+- 2025-01-01: "keep the scarf red"
 
 ## Locked description
 
-> {name}, a small figure with short ears.
+> {name}, a small figure with a red scarf.
 
 ## Proportions
 - **Head height to full body height:** 0.4 (240 / 600 px)

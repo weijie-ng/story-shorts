@@ -309,14 +309,113 @@ def test_layout_review_renders_go_under_qc():
         assert old not in layout
 
 
+def _paragraph(text: str, start: str) -> str:
+    """The paragraph that begins with `start` (a bold lead-in), up to the next blank line."""
+    i = text.index(start)
+    j = text.find("\n\n", i)
+    return text[i:j if j != -1 else len(text)]
+
+
 def test_route_change_lists_every_step():
-    """`prompts` refuses a frames shot with no mode, and keeps the blender wording: the steps say so."""
+    """The route-change paragraph holds each step; the reviewer's opening names its review file."""
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    steps = {
+        "route and mode": '(1) in `shots.json` set `"route": "frames"`',
+        "mode or chain": '`"mode"` (`F2V`, or `"chain": true`)',
+        "frames key": '`"frames"`',
+        "frame jobs": "(2) add the start (and end) frame jobs to `04_frames/frames.json`",
+        "no restyle opening": "no `{RESTYLE}` opening",
+        "clay variable": "{<LOC>_CLAY}",
+        "action tie-lines": "The light grey ... is ...",
+        "prompts": "(4) run `story-shorts prompts`",
+        "to the director": "report the new prompt to the director, who shows it to the user and gets the user's yes",
+        "frames made": "(5) stage 9 makes and approves the start (and end) frames",
+        "logged": "Log it under `## Decisions`",
+    }
+    for what, need in steps.items():
+        assert need in para, what
+    assert "that the reviewer confirms" in para
+    director = _paragraph(skill_md("director"), "- **When to leave the route:**")
+    assert "that the reviewer confirms" in director
+    assert "the camera's report of the new prompt, which you show to the user for the user's yes" in skill_md("director")
+    assert "each as `qc/<kind>/<item>_review.md`" in skill_md("reviewer").split("\n## ")[0]
+
+
+def test_prompts_statement_in_route_change_is_true():
+    """What the step says `prompts` and `shot` refuse matches the code: no mode and no chain is refused by
+    `prompts`; "frames" is not looked at by it."""
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    assert "refuses a `frames` shot with neither a mode nor a chain" in para
+    assert "a chained shot needs `\"frames\"` only for an end frame" in para
+    assert "refuses a `frames` shot without them" not in para
+
+
+def test_omni_fidelity_is_a_claim_not_a_fact():
+    """Every crew sentence about what Omni keeps of a clay says what it is meant to keep."""
     camera = skill_md("camera")
-    for need in ('"mode"', '"frames"', "04_frames/frames.json", "{RESTYLE}", "story-shorts prompts"):
-        assert need in camera, need
-    assert "that the reviewer confirms" in camera and "that the reviewer confirms" in skill_md("director")
-    assert "is meant to keep the clay" in skill_md("layout")
-    assert "report.md" in skill_md("reviewer").split("## ")[0]
+    assert "and is meant to keep the motion of a clip it is asked to restyle" in _paragraph(
+        camera, "The clay route exists because")
+    assert "Omni is meant to keep the clay, and a prompt that asks for another view" in _paragraph(
+        camera, "Never ask the restyle for a different framing")
+    assert "Omni is meant to keep the clay's shapes" in _paragraph(skill_md("reviewer"), "5. **Check upstream")
+    for name in ("camera", "reviewer", "director", "layout", "art-designer"):
+        text = skill_md(name)
+        assert not re.search(r"Omni keeps (the|its|a)", text), name
+        assert "but keeps the motion of a clip" not in text
+
+
+def test_pilot_passes_on_confirmed_flags_only():
+    """A layout flag the reviewer dismisses does not fail the pilot; a failed pilot is the route-change trigger."""
+    director = skill_md("director")
+    pilot = director[director.index("**Route pilot"):director.index("### 7 Locations")]
+    pass_line = _paragraph(pilot, "- **A pass**")
+    assert "no layout flag that the reviewer confirms" in pass_line
+    assert "A flag the reviewer dismisses does not fail it" in pass_line
+    assert "the reviewer agrees" not in pass_line
+    fail_line = _paragraph(pilot, "- **A fail**")
+    assert "route-change rule of stage 11 applies to that shot at once" in fail_line
+    assert "first round" in fail_line and "confirms" in fail_line
+
+
+def test_layout_scripts_and_tools_rule():
+    """A build script stays beside its .blend; a check, test or helper script goes in tools/. Layout, the director
+    and scripts.md say the same, and every run line follows it."""
+    rule = _paragraph(skill_md("layout"), "- **Tests go under `qc/`.**")
+    assert "A build script stays beside the `.blend` it builds" in rule
+    assert "Every other script (a check, a test render, a helper for this film) goes in `tools/`" in rule
+    line = _paragraph(skill_md("director"), "Every agent's tests, crops")
+    assert "the one exception is the script that builds a `.blend`, which layout keeps beside it" in line
+    scripts = _scripts_md()
+    head = scripts.split("## Contents")[0]
+    assert "beside the file it builds (a build script)" in head and "into `tools/` at the film's root (a check or test script" in head
+    runs = re.findall(r"^Run: `story-shorts blender run (\S+)", scripts, re.M)
+    assert runs
+    for run in runs:
+        name = run.rsplit("/", 1)[-1]
+        if name.startswith("build_") or run.startswith("03_blender/shots/"):
+            assert run.startswith("03_blender/"), run
+        else:
+            assert run.startswith("tools/"), run
+
+
+def test_layout_render_paths_are_the_flat_ones():
+    """The stand-in renders layout makes sit beside the check's report, never inside the folder it empties."""
+    layout = skill_md("layout")
+    assert "qc/standins/<name>_front.png" in layout and "qc/standins/<name>_<part>.png" in layout
+    assert "qc/standins/<name>/" not in layout
+    assert '"qc", "standins", f"{NAME}_front.png"' in _scripts_md()
+
+
+def test_examples_are_plain():
+    """The sizes example and the no-hands example are the plain ones."""
+    assert '"as tall as a kitchen chair"' in skill_md("director")
+    assert "six-year-old" not in skill_md("director")
+    assert "teeth" not in skill_md("art-designer")
+    assert "no mouth" not in _paragraph(skill_md("camera"), "- **Check each action against the body.**")
+    assert "teeth" not in _paragraph(skill_md("reviewer"), "- **Possible:** every action in the shot")
+    assert "cannot hold a cup" in _paragraph(skill_md("camera"), "- **Check each action against the body.**")
+    assert "cannot hold a cup" in _paragraph(skill_md("reviewer"), "- **Possible:**")
+    assert "cannot hold a cup" in skill_md("art-designer")
 
 
 def test_layout_standins_only_for_blender_shots():

@@ -142,6 +142,22 @@ def test_threshold_from_config(film):
     assert json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))["views"]["front"]["pass"] is True
 
 
+def test_check_keeps_other_files_in_its_folder_and_replaces_its_own(film):
+    runner, _ = _setup(film, render_w=50, sheet_w=50)
+    out = film / "qc" / "standins" / "lead"
+    out.mkdir(parents=True)
+    keep = [out / "lead_front.png", out / "lead_ear_L.png", out / "notes.txt"]
+    for f in keep:
+        f.write_bytes(b"mine")
+    for stale in ("side.png", "side_overlay.png"):
+        (out / stale).write_bytes(b"stale")  # from an earlier run that had a turnaround
+    standin.check_standin(film, "lead", runner=runner)
+    assert all(f.read_bytes() == b"mine" for f in keep)
+    assert not (out / "side.png").exists() or (out / "side.png").read_bytes() != b"stale"
+    assert not (out / "side_overlay.png").exists()  # no turnaround this time: the old overlay is not left to mislead
+    assert (out / "front_overlay.png").is_file()
+
+
 def test_side_from_turnaround(film):
     runner, _ = _setup(film, render_w=50, sheet_w=50, side=True)
     md = standin.check_standin(film, "lead", runner=runner)

@@ -196,8 +196,10 @@ def check_standin(root, name: str, *, runner=None) -> Path:
     views, notes = sheet_views(folder)
     out = (root / "qc" / "standins" / name).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.png"):
-        old.unlink()
+    # only the files this check writes: the folder also holds the layout skill's own renders (front still, ear views)
+    for view in ("front", "side"):
+        for old in (out / f"{view}.png", out / f"{view}_overlay.png"):
+            old.unlink(missing_ok=True)
     kw = {} if runner is None else {"runner": runner}
     code = blender.run_blender(root, SCRIPT, blend.resolve(), ["--out", out, "--size", RENDER_SIZE], **kw)
     if code != 0:
