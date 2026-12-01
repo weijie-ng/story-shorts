@@ -162,7 +162,7 @@ def test_director_has_route_pilot_and_route_change_rule():
     assert "(medium or high)" in text
     assert "Leave the route when it does not hold" in skill_md("camera")
     assert "route pilot" in skill_md("camera")
-    assert "only the cameras that `blender` shots use" in skill_md("art-designer")
+    assert "only the view cameras (C1, C2, ...)" in skill_md("art-designer")
     assert len(STAGES) == 14  # the pilot is a sub-step: the stage table keeps its rows
 
 
@@ -170,7 +170,7 @@ def test_layout_blockouts_only_where_a_blender_shot_uses_them():
     text = skill_md("layout")
     assert "One blockout per location that a `blender` shot uses" in text
     assert "One blockout per location:" not in text
-    assert "only the plan cameras that `blender` shots use" in text
+    assert "only the view cameras (C1, C2, ...)" in text
 
 
 def test_omni_guide_states_its_basis():
@@ -280,3 +280,44 @@ def test_check_frame_is_named_by_camera_and_director():
     stage9 = section(skill_md("camera"), "Stage 9: start and end frames (`frames` shots only, paid)")
     assert "story-shorts check-frame" in stage9
     assert "story-shorts check-frame" in skill_md("director")
+
+
+def _scripts_md() -> str:
+    return (SKILLS / "layout" / "references" / "scripts.md").read_text(encoding="utf-8")
+
+
+def test_set_template_builds_only_view_cameras():
+    """A frames shot's camera (labelled with its shot id) is a note, so the set template skips it."""
+    build = _scripts_md().split("## Set gate")[0]
+    assert "if not VIEW_CAMERA.match(c[\"label\"])" in build
+    layout = skill_md("layout")
+    assert "each plan camera" not in layout and "Put the plan's cameras in it" not in layout
+    assert "plan cameras that" not in layout
+    assert "view cameras (C1, C2" in layout
+    assert "plan cameras that" not in skill_md("director") and "plan cameras that" not in skill_md("art-designer")
+
+
+def test_layout_review_renders_go_under_qc():
+    """The templates write review renders where the skill says: qc/<kind>/, never 03_blender/."""
+    text = _scripts_md()
+    assert '"qc", "locations"' in text and '"qc", "standins"' in text and '"qc", "clay"' in text
+    assert '"03_blender", "locations", "review"' not in text
+    assert '"03_blender", "standins", f"{NAME}_front.png"' not in text
+    layout = skill_md("layout")
+    for old in ("03_blender/standins/<name>_<part>.png", "03_blender/standins/<name>_front.png",
+                "03_blender/standins/<prop>_front.png"):
+        assert old not in layout
+
+
+def test_route_change_lists_every_step():
+    """`prompts` refuses a frames shot with no mode, and keeps the blender wording: the steps say so."""
+    camera = skill_md("camera")
+    for need in ('"mode"', '"frames"', "04_frames/frames.json", "{RESTYLE}", "story-shorts prompts"):
+        assert need in camera, need
+    assert "that the reviewer confirms" in camera and "that the reviewer confirms" in skill_md("director")
+    assert "is meant to keep the clay" in skill_md("layout")
+    assert "report.md" in skill_md("reviewer").split("## ")[0]
+
+
+def test_layout_standins_only_for_blender_shots():
+    assert "One per character and key prop that appears in a `blender` shot" in skill_md("layout")

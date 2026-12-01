@@ -5,7 +5,7 @@ description: Builds every blender-route shot of a story-shorts film in Blender a
 
 # Layout
 
-You build each shot in Blender and render its clay: one flat base grey per element, lit by a fixed studio light. The camera sends that clay to Omni as a video edit, with the character and prop references and a restyle prompt. Omni keeps the clay's shapes, positions, motion, timing, framing and camera move, and invents the materials, colour and light. So what the clay shows is what the film gets, and anything the clay does not draw clearly, Omni redraws as its own generic idea.
+You build each shot in Blender and render its clay: one flat base grey per element, lit by a fixed studio light. The camera sends that clay to Omni as a video edit, with the character and prop references and a restyle prompt. Omni is meant to keep the clay's shapes, positions, motion, timing, framing and camera move (the route pilot tests it), and invents the materials, colour and light. So what the clay shows is what the film is meant to get, and anything the clay does not draw clearly, Omni redraws as its own generic idea.
 
 - **You own:** `03_blender/**`: `standins/`, `locations/`, `shots/<shot>/` and `clay-values.json`. Everything else is read-only. Ask the director for changes elsewhere.
 - **Tests go under `qc/`.** Tests, crops, comparison views and review renders go in `qc/standins/`, `qc/clay/` or `qc/locations/`, never beside the work in `03_blender/`; use these folder names, never a round number or a name of your own. A helper script for this film goes in `tools/` at the film's root, never inside a content folder.
@@ -47,25 +47,25 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 
 | Stage | Measure | Look at |
 |---|---|---|
-| Set blockout | `bx_audit.deliverable(parts, profile="render", ground=0.0)`: no floating or inside-out parts, no z-fighting (ignore its no-material warnings; the clay colours objects itself) | each floor-plan camera's render beside the matching reference view |
+| Set blockout | `bx_audit.deliverable(parts, profile="render", ground=0.0)`: no floating or inside-out parts, no z-fighting (ignore its no-material warnings; the clay colours objects itself) | each view camera's render beside the matching reference view |
 | Stand-in | `story-shorts check-standin <name>`: every checked view at or above the threshold | the front and side overlays, and the eye line against the sheet |
 | Blocking | beat frames against `timing.json`; `bx_anim.staging_report`; the chaser depth check | stills on the beats, or a playblast (`bx_review.playblast`) |
 | Clay | the clay command's refusals; the neighbour gaps | the contact sheet against the camera plan; the flat and lit value studies from `flat_still.py` |
 
 ## Stage 7: set blockouts
 
-One blockout per location that a `blender` shot uses: `03_blender/locations/<location>.blend`, built by `03_blender/locations/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the plan cameras that `blender` shots use: a `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
+One blockout per location that a `blender` shot uses: `03_blender/locations/<location>.blend`, built by `03_blender/locations/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the view cameras (C1, C2, ...) of the plan, to gate the blockout. A camera labelled with a `frames` shot's id is a composition note for its start frame: the set template skips it, and a `blender` shot's own camera is built in stage 9.
 
 - **Build from `floor-plan.json`**, in metres: Blender X = x / 100 and Y = −y / 100, so the far wall sits at Y = 0, the room runs toward −Y and floor-plan cameras with aim 0 look along +Y. Heights come from `location.md`; the plan has none.
 - **Simple solid boxes**, one object per piece the story or the camera needs. Merge clutter into one mass or leave it out: a small detail in clay comes back as something else. Openings are cut with hidden boolean cutters, which never render and need no grey.
 - **Names carry the role:** `set_<location>_<key>` with the plan's keys, so one clay rule covers a kind of piece across every set.
-- **One collection, `SET_<location>`,** so shots append it by name. Put the plan's cameras in it as reference cameras; shots delete them and add their own.
+- **One collection, `SET_<location>`,** so shots append it by name. Put the view cameras in it as reference cameras; shots delete them and add their own.
 - **Outdoors:** a ground big enough to fill every camera's view, a few masses for landmarks, and the sky left to the clay's background grey. Travel reads only against things the subject passes, so put separate masses at several depths along any path.
-- **Gate:** render each plan camera at the film's shape and compare it with `establishing.png` and the views, wall by wall (a reverse angle swaps left and right). The art designer owns the look; you match the layout.
+- **Gate:** render each view camera at the film's shape and compare it with `establishing.png` and the views, wall by wall (a reverse angle swaps left and right). The art designer owns the look; you match the layout.
 
 ## Stage 8: stand-ins
 
-One per character and key prop: `03_blender/standins/<name>.blend`, built by `03_blender/standins/build_standin.py`.
+One per character and key prop that appears in a `blender` shot: `03_blender/standins/<name>.blend`, built by `03_blender/standins/build_standin.py`.
 
 - **A user model wins.** If `02_references/characters/<name>/3d/*.blend` exists, `check-standin` checks it and shots append it; build no stand-in. Never edit it: it is the art designer's. If its file also holds a floor, backdrop or studio, the check frames them too and fails: tell the director, who asks the user for a character-only copy. In the shot file, hide its fur and hair (see Clay values). If the folder holds several .blend files, the check uses the first by name; tell the director.
 - **Measure, don't eyeball.** Read the figure off `fullbody.png` and the turnaround's side view in pixels: top of head, eye line, chin, shoulders, widest point, ear or hat tips, soles. Put them in a design table at the top of the script, sized by the line-up's `height_cm`, then check the ratios in `## Proportions` on a render. The ratios alone are not enough: a past build passed every one of them with the eyes and a hat brim in the wrong place, and the eye line and the tips are what the restyle locks onto.

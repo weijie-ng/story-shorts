@@ -7,7 +7,7 @@ description: Plans and shoots every shot of a story-shorts film as its camera. C
 
 You turn the approved story, the narration timings and the references into the shot plan, the prompts and the takes. Every shot follows one of two routes:
 
-- **`blender` (the default):** layout blocks the shot in Blender from your camera plan and renders a grey "clay" pass, one grey per element. You write a restyle prompt. `story-shorts shot` uploads the approved clay and sends it to Omni as an edit task, with the shot's character and prop references. Omni keeps the clay's shapes, motion, beat timing, framing and camera move, and paints the materials, colour and light.
+- **`blender` (the default):** layout blocks the shot in Blender from your camera plan and renders a grey "clay" pass, one grey per element. You write a restyle prompt. `story-shorts shot` uploads the approved clay and sends it to Omni as an edit task, with the shot's character and prop references. Omni is meant to keep the clay's shapes, motion, beat timing, framing and camera move (the route pilot tests it), and paints the materials, colour and light.
 - **`frames` (the exception):** walks and other travel on legs, still or near-still shots, close details, relit time-lapses. You make on-model start (and end) frames, and Omni animates from them.
 
 The clay route exists because Omni gets motion wrong from words and frames alone, but keeps the motion of a clip it is asked to restyle.
@@ -235,7 +235,7 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
    | a light change too weak | the art designer strengthens the change's paragraph (through the director), then `story-shorts prompts`; layout can make the light shapes bigger. Never add light words of your own |
    | high `length`: the restyle came back short | a new take |
 
-   **Leave the route when it does not hold.** If two restyles of one shot both get a layout flag (medium or high), or a first round of restyles fails for every shot, stop and report to the director before any more takes. The director offers the `frames` route for those shots. If the user agrees, set `"route": "frames"` on the shot in `shots.json` and run `story-shorts prompts`; the shot's clay render can guide the composition of its start frame (Stage 9).
+   **Leave the route when it does not hold.** If two restyles of one shot both get a layout flag (medium or high) that the reviewer confirms, or a first round fails for every shot (each shot's take has a confirmed layout flag or a reviewer reject), stop and report to the director before any more takes. The director offers the `frames` route for those shots. If the user agrees, change the route in this order: (1) in `shots.json` set `"route": "frames"` on the shot and give it a `"mode"` (`F2V`, or `"chain": true`) and `"frames"` (`prompts` refuses a `frames` shot without them, and the blender shot's text is not converted); (2) add the start (and end) frame jobs to `04_frames/frames.json`; (3) rewrite the shot's camera and location fields as a frames prompt: no `{RESTYLE}` opening and no clay-materials variable (`{<LOC>_CLAY}`), which describe a grey clay video the take no longer has; (4) run `story-shorts prompts` and show the user the new prompt; (5) stage 9 makes and approves the start (and end) frames; the shot's clay render can guide the composition of the first. Log it under `## Decisions`.
 
 5. **Keeper at 720p:** `story-shorts shot S04 --res 720p --dry-run`, then the same without `--dry-run`. It is checked the same way. 720p is Omni's top resolution: there is no upscale, and only a 720p take is ever kept.
 6. **Trim.** A `blender` take already has the clay's length, and the clay holds a clean frame at each end, so it usually needs no trim. A `frames` take finishes its motion early and holds its end frame: find where the motion stops.
@@ -283,7 +283,7 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
 ## Omni behaviour to plan for
 
 [google-flow-omni.md](references/google-flow-omni.md) has the detail. The ones that shape every plan:
-- **It keeps the clay's shapes, motion, beat timing, framing and camera move,** but keeps the move only when the prompt names it, brings light changes through weaker, and redraws anything the clay doesn't draw clearly as its own generic idea.
+- **It is meant to keep the clay's shapes, motion, beat timing, framing and camera move (how well is not yet measured),** but keeps the move only when the prompt names it, brings light changes through weaker, and redraws anything the clay doesn't draw clearly as its own generic idea.
 - **It enlarges every input 2.2-2.8 %, centred,** and fades each clip's sound in over about 0.75 s. The editor's smooth cut eases both; don't fight them in prompts.
 - **It never sees the previous clip.** Camera position, set state, light and sizes can jump at a cut: chain `frames` shots inside a scene, block matches across `blender` shots, and cut hard where the place changes.
 - **Frames→Video finishes early and holds its end frame,** and the end frame drives the clip: a different set makes a morph, a mid-air pose a float, a tiny character a size pop.

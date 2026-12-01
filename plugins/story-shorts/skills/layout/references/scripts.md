@@ -31,6 +31,7 @@ Run: `story-shorts blender run 03_blender/locations/build_set.py -- attic`
 import json
 import math
 import os
+import re
 import sys
 
 import bmesh
@@ -45,6 +46,7 @@ WALL_H = 2.4                     # metres; heights come from location.md, the pl
 HEIGHTS = {"table": 0.75}        # item key -> height in metres
 OPENING = {"window": (0.9, 2.0), "door": (-0.1, 2.0)}  # bottom and top of the hole, metres
 EYE = 1.2                        # reference camera height; the shot's camera plan sets the real one
+VIEW_CAMERA = re.compile(r"C\d")  # view cameras are labelled C1, C2 ...; every other label is a shot id
 
 plan = json.load(open(PLAN, encoding="utf-8"))
 for o in list(bpy.data.objects):  # the factory scene's cube, camera and light
@@ -89,6 +91,8 @@ for it in plan.get("items", []):
         box(f"set_{LOC}_{it['key']}", it["x"], it["y"], it["x"] + it["w"], it["y"] + it["d"],
             0.0, HEIGHTS.get(it["key"], 0.5))
 for c in plan.get("cameras", []):  # the plan's views, to check the blockout against the reference images
+    if not VIEW_CAMERA.match(c["label"]):
+        continue  # labelled with a shot id: a frames shot's start frame, a composition note, not built
     data = bpy.data.cameras.new(c["label"])
     data.sensor_fit = "HORIZONTAL"
     data.angle_x = math.radians(c.get("fov", 55))
