@@ -1,6 +1,7 @@
 """Test doubles for the image backends."""
 import io
 from collections import namedtuple
+from pathlib import Path
 
 ImageCall = namedtuple("ImageCall", "model refs prompt")
 
@@ -14,8 +15,9 @@ class FakeImages:
     ImageCall(model, refs, prompt) named tuple, failed ones included.
     """
 
-    def __init__(self, fail_on=()):
+    def __init__(self, fail_on=(), echo_first=False):
         self.fail_on = set(fail_on)
+        self.echo_first = echo_first  # return the first input file unchanged, as a model that ignores an edit does
         self.calls = []
 
     def generate(self, model, refs, prompt, aspect, size):
@@ -25,6 +27,8 @@ class FakeImages:
         for marker in self.fail_on:
             if marker in prompt:
                 raise RuntimeError(f"fake failure for {marker}")
+        if self.echo_first and refs:
+            return Path(refs[0]).read_bytes(), 0.13
         buf = io.BytesIO()
         Image.new("RGB", (90, 160), (200, 120, 60)).save(buf, "PNG")
         return buf.getvalue(), 0.13

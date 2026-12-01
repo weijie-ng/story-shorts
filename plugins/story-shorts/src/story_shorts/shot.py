@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
-from story_shorts import check_clip, clay, media, spend
+from story_shorts import approvals, check_clip, clay, media, spend
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import SHOT_ID, append_take, kept_take, next_take_id, parse_shot
@@ -68,6 +68,21 @@ def _plan(root: Path, shot):
             raise ProjectError(f"{sid}: input image {name} not found at {p}; make it first "
                                "(`story-shorts frames` or `story-shorts refs`)")
     return chain, paths
+
+
+def _check_frames_approved(root: Path, sid: str, files, allow_unapproved: bool) -> None:
+    """Refuse, before any key is read or call made, a take from a frame that is not approved or was replaced after
+    its approval (only frames that `frames.json` lists are judged). `allow_unapproved` prints a warning instead."""
+    problems = approvals.frame_problems(root, files)
+    if not problems:
+        return
+    what = "; ".join(f"{fid} ({rel}) is {why}" for fid, rel, why in problems)
+    if allow_unapproved:
+        print(f"warning: {sid} sends frames that are not approved: {what}")
+        return
+    raise ProjectError(f"{sid} would send frames that are not approved: {what}. Look at each one and, after the "
+                       "user's yes, run `story-shorts approve <id>` (--allow-unapproved goes on anyway, for a film "
+                       "whose frames were made before this check)")
 
 
 def _frame_refs(root: Path, shot, n_frames: int) -> tuple:
@@ -307,13 +322,15 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
 # ---------------------------------------------------------------- shot
 
 def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, check=True,
-             video: "VideoBackend | None" = None, refs=True) -> list:
+             video: "VideoBackend | None" = None, refs=True, allow_unapproved=False) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
 
     A Blender shot (the default route) restyles its approved clay with an Omni edit, on the api backend only, and
     sends its character and prop references with it. A Frames shot on the Gemini API also sends its character and
     prop references after its frames. Flow's Frames mode can't take them, so the gflow backend never sends them.
     `refs=False` sends no references.
+    A Frames shot refuses a frame that `frames.json` lists and that is not approved or changed after its approval;
+    `allow_unapproved=True` only warns.
 
     Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
     root = Path(root)
@@ -332,6 +349,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
                              refs=refs)
     est = spend.estimate_video(cfg, shot.duration * count, res)  # also rejects an unsupported res
     chain, files = _plan(root, shot)
+    _check_frames_approved(root, sid, files, allow_unapproved)
 
     n_frames = len(files) + (1 if chain else 0)
     top = CLIP_MAX_TWO_FRAMES_S if shot.mode == "i2v" and n_frames == 2 else CLIP_MAX_S
@@ -467,6 +485,9 @@ def register(sub) -> None:
     p.add_argument("--no-refs", action="store_true",
                    help="send no character or prop references: a Blender shot sends only its clay, a Frames shot "
                         "only its frames")
+    p.add_argument("--allow-unapproved", action="store_true",
+                   help="a Frames shot refuses a frame that is not approved, or changed after its approval; this "
+                        "only warns instead, for a film whose frames were made before that check")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
     p.add_argument("--recover", metavar="INTERACTION_ID",
                    help="save the video of an earlier call that was billed but gave none, as a new take (no new spend)")
@@ -483,5 +504,6 @@ def run(args) -> int:
         recover_take(find_root(), args.shot, args.recover, res=args.res, check=not args.no_check, dry_run=args.dry_run)
         return 0
     made = run_shot(find_root(), args.shot, res=args.res or "360p", count=args.count, backend=args.backend,
-                    dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs)
+                    dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
+                    allow_unapproved=args.allow_unapproved)
     return 1 if not args.dry_run and len(made) < args.count else 0

@@ -76,7 +76,7 @@ When a stand-in fails on the sheet itself (the side not checked, a figure touchi
 5. The rules hold in every style: pencil, felt, clay or photoreal.
 
 ### Prop state images, before any frame or take
-- A prop that changes state gets one image per state, `props/<name>/<state>.png` (`closed.png`, `open.png`), each made from `hero.png` with the hero first in `refs`: "The same compass as the attached image, exactly the same design; change only: the lid is closed and the needle is dark."
+- A prop that changes state gets one image per state, `props/<name>/<state>.png` (`closed.png`, `open.png`), each made from `hero.png` with the hero first in `refs`: "Edit of the first attached image: the same compass, exactly the same design; change only: the lid is closed and the needle is dark."
 - List the states under `## States` in `prop.md` and give the camera their names: shots attach the state image, never the hero, when one exists.
 
 ## Scale
@@ -139,8 +139,8 @@ Once layout has given a set its greys in `03_blender/clay-values.json` and rende
 
 ## Changing a reference
 
-- Change one thing at a time. Attach the image being changed first, say what changes, and end with "Keep everything else the same."
-- Remake one job with `story-shorts refs --only <id> --force --dry-run`, then without `--dry-run` after the user's yes. `--only` matches job ids that contain the text, so check the dry run lists only the jobs you mean.
+- Change one thing at a time. Attach the image being changed first, say what changes, and end with "Keep everything else the same." Open the prompt with "Edit of the first attached image:" or set `"edit": true`, or the job is not treated as an edit.
+- Remake one job with `story-shorts refs --only <id> --force --dry-run`, then without `--dry-run` after the user's yes. `--only` takes one id or a comma-separated list. An entry is an exact job id; when no job has that id it matches ids that contain the text. An entry that matches nothing is an error. Check the dry run lists only the jobs you mean.
 - Anything made from the changed image may now be wrong: sheets, the line-up, stand-ins, clay greys chosen against it, frames. Tell the director what depends on it.
 
 ## Check every image before you report
@@ -162,4 +162,4 @@ Once layout has given a set its greys in `03_blender/clay-values.json` and rende
 - The local jobs (`compose`, `lineup`, `floorplan`, `crop`) never call a model and are rebuilt on every run.
 - The command exits 1 if a job failed and lists the failures. Re-running makes only the missing images, so nothing paid is made twice.
 
-The job format: `id`, `out` and `aspect` (`1:1`, `9:16` or `16:9`); `refs`, earlier images fed back in, with the identity anchor first; and `prompt`, with `{VARIABLES}`. Optional: `model`, `size` (`4K` for one job) and `"use_style": false` to skip the style suffix.
+The job format: `id`, `out` and `aspect` (`1:1`, `9:16` or `16:9`); `refs`, earlier images fed back in, with the identity anchor first; and `prompt`, with `{VARIABLES}`. Optional: `model`, `size` (`4K` for one job) and `"use_style": false` to skip the style suffix. A job that edits its first ref (`"edit": true`, or a prompt that opens "Edit of the first attached image: ...") gets no style suffix unless it sets `"use_style": true`, and fails, unsaved, if the result comes back unchanged (`"allow_unchanged": true` turns that off).

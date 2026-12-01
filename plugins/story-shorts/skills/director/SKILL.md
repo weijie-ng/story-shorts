@@ -13,8 +13,9 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
 
 ## Every session starts here
 
-1. Run `story-shorts status` from the film folder. It prints the title, the next stage (the first row that is not `approved`) and how many rows are approved. Three more lines appear when they apply:
+1. Run `story-shorts status` from the film folder. It prints the title, the next stage (the first row that is not `approved`) and how many rows are approved. Five more lines appear when they apply:
    - "Stale clay: ..." names shots whose clay was rendered again after approval. See stage 9.
+   - "Unapproved frames: ..." names frames that have an image but no approval, and "Changed frames: ..." names frames whose image was replaced after approval. `story-shorts shot` refuses a take from either. See stage 9.
    - "production.md has the stage table of an older story-shorts..." means a film begun with story-shorts 0.1. Go to "Older films" before anything else.
    - "This film started with story-shorts A; installed is B." Tell the user before anything else, and say what it means: the tools changed since the film began. Ask whether to go on, and log the answer under `## Decisions` in `production.md`. Mention it once per session, not on every step.
 2. A command that fails prints `error:` and names the fix. For machine problems (ffmpeg, Blender, Python packages, the API key) run `story-shorts doctor`.
@@ -146,7 +147,7 @@ Hand to `story-shorts:layout`: one stand-in per character and key prop that appe
 One location at a time, one row per location in `production.md`.
 - **`blender` shots:** hand to `story-shorts:layout`. It blocks each shot from the camera plan and `timing.json` (narrated films), renders the clay with `story-shorts clay <shot>` (free; on twos, `--ones` for fast action) into `03_blender/shots/<shot>/clay/`, and checks the contact sheet itself. Then `story-shorts:reviewer` checks the clay against the camera plan and the composition. Show the user `<shot>_clay.mp4` and its contact sheet with the layout's report (move, beats, light changes, greys). After their yes, run `story-shorts approve <shot>:clay`. It records the clay's hash; `story-shorts shot` restyles only approved clay.
 - **Stale clay:** clay rendered again with different pixels after its approval is stale, and `story-shorts status` lists it. Have the reviewer check the new clay, ask the user, and approve it again. If a keeper was already made from the old clay, ask whether the change needs a new take. Changing a role's grey in `03_blender/clay-values.json` means rendering every shot that uses it again, and each needs a new approval.
-- **`frames` shots:** hand to `story-shorts:camera` for the start (and end) frames: `story-shorts frames --only S03 --dry-run`, the cost gate, then the run. Each frame goes to the reviewer, then to the user. After the user's yes, run `story-shorts approve <frame id>`, with the job id from `03_frames/frames.json` (for example `story-shorts approve frame_S03_end`).
+- **`frames` shots:** hand to `story-shorts:camera` for the start (and end) frames: `story-shorts frames --only S03 --dry-run`, the cost gate, then the run. Each frame goes to the reviewer, then to the user. After the user's yes, run `story-shorts approve <frame id>`, with the job id from `03_frames/frames.json` (for example `story-shorts approve frame_S03_end`). A frame made again after its approval is "Changed" in `story-shorts status`: have it checked and approve it again. `story-shorts frames --only` takes one job id or a comma-separated list; an id that matches no job is an error.
 - If layout reports that a shot is mostly a walk, it belongs on the `frames` route: agree it with the user, have the camera change the route in `shots.json`, and log the decision.
 
 ### 10 Prompts
@@ -162,6 +163,7 @@ Hand to `story-shorts:camera`, one location at a time, after the cost gate for t
   - a shot whose clay is missing, unapproved or stale;
   - clay outside 3–15 s (layout changes the length in Blender);
   - the gflow backend. The ways out are `"route": "frames"` for that shot, or `backend = "api"`.
+- **A `frames` take** sends its start and end frames. `story-shorts shot` refuses, before any call, a frame that `03_frames/frames.json` lists and that is not approved or changed after its approval. The way out is to check the frame and, after the user's yes, run `story-shorts approve <frame id>`. `--allow-unapproved` only warns: use it for a film whose frames were made before this check, and tell the user.
 - **Every take is checked:** `story-shorts check-clip` runs after each one (about US$0.01). For a `blender` take it also compares the take with its clay, for free, and flags layout drift (the take left the clay's shapes or framing) and timing shifts (beats early or late). The reviewer confirms the flags. Drift is fixed in the prompt, or in the clay (back to layout, then a new approval).
 - **The user picks the keeper and its trim;** the camera records them. A small fix to a keeper is `story-shorts edit` (paid, its own estimate), not a new take.
 

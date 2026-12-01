@@ -6,19 +6,27 @@ jobs file is relative to the project root.
 """
 import io
 import json
+import re
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from story_shorts import spend
-from story_shorts.characters import named_characters
+from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
+from story_shorts.narrate import _ids as split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
 from story_shorts.variables import expand, read_md_section, resolve_variables
 
 LOCAL_KEYS = ("compose", "lineup", "floorplan", "crop")
 ATTEMPTS = 3
+# An edit whose result differs from its input by less than this (largest mean grey difference of any cell of an
+# 8 by 8 grid, on 0 to 255) changed nothing. First setting: the issue measured a whole-image mean difference of
+# about 4 for an unchanged result and about 45 for a real change; adjust it when real edits are caught.
+UNCHANGED_BELOW = 8.0
+UNCHANGED_SIZE = 64
+UNCHANGED_GRID = 8
 
 
 @dataclass
@@ -98,17 +106,69 @@ def _sources(job: dict) -> list[str]:
     return job.get("compose", job.get("refs", []))
 
 
+def is_edit_job(job: dict, prompt: str) -> bool:
+    """An edit job changes the first attached image. `"edit": true` says so and `"edit": false` says not; without
+    the key a job with refs is an edit when its prompt opens with the word "edit" (the camera skill teaches
+    "Edit of the first attached image: change only ...")."""
+    if "edit" in job:
+        return bool(job["edit"])
+    return bool(job.get("refs")) and re.match(r"\s*edit\b", prompt, re.I) is not None
+
+
+def _removes(clause: str, pattern: str) -> bool:
+    """True when the clause takes the named character out of the picture and shows it nowhere: every mention of
+    the name is right after a removing word ("remove Pip", "without the Pip", "no Pip") or right before "is hidden"
+    or "is gone". A possessive ("remove Pip's hat") is a mention that shows the character, so is any other mention:
+    when in doubt the clause shows the character."""
+    name = rf"(?P<n>(?:{pattern})\b(?!['’]s))"
+    before = rf"\b(?:remove|removing|delete|erase|without|no)\s+(?:(?:the|a|an|any)\s+)?{name}"
+    after = rf"{name}\s+(?:is|are|stays|remains|will be)?\s*(?:hidden|gone|removed|absent|out of frame|not visible)\b"
+    covered = {m.span("n") for rx in (before, after) for m in re.finditer(rx, clause, re.I)}
+    mentions = [m.span() for m in re.finditer(rf"\b(?:{pattern})\b", clause, re.I)]
+    return bool(covered) and all(m in covered for m in mentions)
+
+
+def _only_removed(folder: Path, prompt: str) -> bool:
+    clauses = clauses_naming(folder, prompt)
+    return clauses is not None and all(_removes(c, p) for c, p in clauses)
+
+
 def missing_character_refs(root: Path, job: dict, prompt: str) -> list:
     """The characters (folder names) that `prompt` names and that have reference images, none of which is in the
-    job's refs. A job that makes a character's own reference (its output is in that folder) is not checked."""
+    job's refs. A job that makes a character's own reference (its output is in that folder) is not checked, and
+    nor is a character the prompt only removes or hides."""
     refs = {r.replace("\\", "/") for r in job.get("refs", [])}
     out = str(job["out"]).replace("\\", "/")
     missing = []
     for d in named_characters(root, prompt):
         rel = d.relative_to(root).as_posix() + "/"
-        if not out.startswith(rel) and not any(r.startswith(rel) for r in refs):
+        if not out.startswith(rel) and not any(r.startswith(rel) for r in refs) and not _only_removed(d, prompt):
             missing.append(d.name)
     return missing
+
+
+def _largest_cell_difference(before, after) -> float:
+    """The largest mean grey difference (0 to 255) over the cells of an 8 by 8 grid, both images at 64 by 64.
+    The largest cell, not the whole-image mean: a real edit of a small area barely moves the mean."""
+    import numpy as np
+
+    def grey(img):
+        return np.asarray(img.convert("L").resize((UNCHANGED_SIZE, UNCHANGED_SIZE)), dtype=float)
+
+    diff = np.abs(grey(before) - grey(after))
+    n = UNCHANGED_SIZE // UNCHANGED_GRID
+    return float(diff.reshape(UNCHANGED_GRID, n, UNCHANGED_GRID, n).mean(axis=(1, 3)).max())
+
+
+def _edit_difference(source: Path, result):
+    """How far an edit's result is from the image it edited, or None when the source cannot be read as an image."""
+    from PIL import Image
+
+    try:
+        with Image.open(source) as before:
+            return _largest_cell_difference(before, result)
+    except Exception:
+        return None
 
 
 def _build_local(root: Path, job: dict):
@@ -139,6 +199,55 @@ def _build_local(root: Path, job: dict):
     return lu.compose(root, job, Image)
 
 
+def _refusal(root: Path, job: dict, variables: dict, character_refs: bool) -> str | None:
+    """Why a job is refused before any call (no prompt, a character named without a reference), else None.
+    Only the job itself is judged: its inputs are not looked at."""
+    if any(k in job for k in LOCAL_KEYS):
+        return None
+    if "prompt" not in job:
+        return "no prompt"
+    prompt = expand(job["prompt"], variables)
+    if character_refs and not is_edit_job(job, prompt) and not job.get("no_character_refs"):
+        lacking = missing_character_refs(root, job, prompt)
+        if lacking:
+            return (f"the prompt names {', '.join(lacking)} but no reference of theirs is attached; attach the "
+                    'character sheet and the closest pose in "refs" (without it the model follows the words '
+                    'alone and exaggerates them). If the job edits the attached frame, set "edit": true. '
+                    '"no_character_refs": true is only for a silhouette or a figure too small to read')
+    return None
+
+
+def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool, character_refs: bool) -> tuple:
+    """(viable, failing) for a dry run, whatever the order of the jobs. `viable` are the outputs a real run would
+    make: the job is not refused and each of its inputs exists or is itself viable. `failing` maps the output of
+    every other job that would make none to why, so a dependant can say it waits for a job that fails. A real run
+    goes in order and does not use this."""
+    def skipped(job):  # the image is already there and is not rebuilt
+        return not any(k in job for k in LOCAL_KEYS) and (root / job["out"]).exists() and not force
+
+    failing = {}
+    for job in jobs:
+        why = None if skipped(job) else _refusal(root, job, variables, character_refs)
+        if why:
+            failing[root / job["out"]] = why
+    viable: set[Path] = set()
+    grew = True
+    while grew:  # a producer can be listed after its consumer, so settle by passes
+        grew = False
+        for job in jobs:
+            out = root / job["out"]
+            if out in viable or out in failing or skipped(job):
+                continue
+            if all((root / p).exists() or root / p in viable for p in _sources(job)):
+                viable.add(out)
+                grew = True
+    for job in jobs:
+        out = root / job["out"]
+        if out not in viable and out not in failing and not skipped(job):
+            failing[out] = "its own inputs are missing"
+    return viable, failing
+
+
 def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None, dry_run=False,
                  backend: ImageBackend | None = None, command="refs", on_saved=None,
                  character_refs=False) -> list[JobResult]:
@@ -159,7 +268,6 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
     variables = spec.get("variables", {})
     style = spec.get("style_suffix", "")
     backends: dict[bool, ImageBackend] = {}
-    planned_outs: set[Path] = set()
     results: list[JobResult] = []
     estimate: list[tuple[str, float]] = []
 
@@ -178,11 +286,18 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             if kind not in backends:
                 backends[kind] = image_backend_for(job.get("model", default_model), root)
 
+    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs) if dry_run else (set(), {})
+    made_by = {root / j["out"]: j["id"] for j in jobs}
+
     for job in jobs:
         out = root / job["out"]
         local = any(k in job for k in LOCAL_KEYS)
         inputs = [root / p for p in _sources(job)]
-        missing = [p for p in _sources(job) if not (root / p).exists() and not (dry_run and root / p in planned_outs)]
+        missing = [p for p in _sources(job) if not (root / p).exists() and root / p not in viable]
+        if missing and all(root / p in failing for p in missing):  # a dry run: made by a job that fails
+            note = "; ".join(f"waits for {made_by[root / p]} ({p}), which fails: {failing[root / p]}" for p in missing)
+            finish(job, "wait", note, line=f"wait   {job['id']}: {note}")
+            continue
         if missing:
             note = f"missing {', '.join(missing)}"
             finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
@@ -196,16 +311,12 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             finish(job, "fail", "no prompt", line=f"FAIL   {job['id']}: no prompt")
             continue
         prompt = expand(job["prompt"], variables) if not local else ""
-        if character_refs and not local and not job.get("no_character_refs"):
-            lacking = missing_character_refs(root, job, prompt)
-            if lacking:
-                note = (f"the prompt names {', '.join(lacking)} but no reference of theirs is attached; add the "
-                        'character sheet and the closest pose to "refs" (without it the model follows the words '
-                        'alone and exaggerates them), or set "no_character_refs": true on the job')
-                finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
-                continue
+        edit = not local and is_edit_job(job, prompt)
+        refusal = _refusal(root, job, variables, character_refs)
+        if refusal:
+            finish(job, "fail", refusal, line=f"FAIL   {job['id']}: {refusal}")
+            continue
         if dry_run:
-            planned_outs.add(out)
             finish(job, "planned", line=f"plan   {job['out']} ({'local' if local else job_model})")
             if not local:
                 estimate.append((job["id"], cfg.prices["image"]))
@@ -222,7 +333,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 finish(job, "built", line=f"built  {job['out']}")
             continue
 
-        if style and job.get("use_style", True):
+        if style and job.get("use_style", not edit):  # an edit keeps the look of the image it edits
             prompt += " " + style
         if backend is not None:
             active = backend
@@ -242,12 +353,24 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if data is None:
             finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
             continue
+        delta = None
         try:
             img = Image.open(io.BytesIO(data))
             dims = f"{img.width}x{img.height}"
-            err = save_atomic(img, out)
+            if edit and inputs and not job.get("allow_unchanged"):
+                delta = _edit_difference(inputs[0], img)
+            if delta is not None and delta < UNCHANGED_BELOW:
+                err = None
+            else:
+                err = save_atomic(img, out)
         except Exception as e:
             dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
+        if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has
+            spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved")
+            note = (f"the edit came back unchanged (largest difference {delta:.1f}, below {UNCHANGED_BELOW:g}) and "
+                    'was not saved; say in the prompt what must change, or set "allow_unchanged": true on the job')
+            finish(job, "fail", note, usd=usd, line=f"FAIL   {job['id']}: {note}")
+            continue
         if err:  # the call was made and billed: the spend log says so even though no image was saved
             spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, image not saved: {err[:200]}")
             finish(job, "fail", err, usd=usd, line=f"FAIL   {job['id']}: {err}")
@@ -263,16 +386,38 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
     return results
 
 
+def select_jobs(jobs: list[dict], only: str | None) -> list[dict]:
+    """The jobs `--only` names, in the file's order: a comma-separated list, each entry matched as an exact id and,
+    only when no job has that id, as text an id contains (`--only S05` runs every S05 job). An entry that matches
+    nothing is an error naming it and the known ids, so a typo never ends in a run of nothing."""
+    if only is None:
+        return jobs
+    entries = split_ids(only) or []
+    known = [j["id"] for j in jobs]
+    if not entries:
+        raise ProjectError(f"--only names no job id; known ids: {', '.join(known) or 'none'}")
+    chosen, unmatched = set(), []
+    for entry in entries:
+        hits = [i for i in known if i == entry] or [i for i in known if entry in i]
+        chosen.update(hits)
+        if not hits:
+            unmatched.append(entry)
+    if unmatched:
+        raise ProjectError(f"--only {', '.join(unmatched)} matches no job; known ids: {', '.join(known) or 'none'}")
+    return [j for j in jobs if j["id"] in chosen]
+
+
 def run_jobs(root, jobs_path: Path, *, only=None, force=False, model=None, dry_run=False,
              backend: ImageBackend | None = None, command="refs", character_refs=False) -> list[JobResult]:
     spec = load_spec(root, jobs_path)
-    jobs = [j for j in spec.get("jobs", []) if not only or only in j["id"]]
+    jobs = select_jobs(spec.get("jobs", []), only)
     return run_job_list(root, spec, jobs, force=force, model=model, dry_run=dry_run,
                         backend=backend, command=command, character_refs=character_refs)
 
 
 def add_job_flags(parser) -> None:
-    parser.add_argument("--only", help="only run jobs whose id contains this text")
+    parser.add_argument("--only", help="one job id or a comma-separated list; an entry is an exact id, or when no "
+                                       "job has that id, text its job ids contain; an entry that matches nothing is an error")
     parser.add_argument("--force", action="store_true", help="overwrite existing images")
     parser.add_argument("--model", help="override the jobs file's model (a 'vendor/name' id runs on OpenRouter)")
     parser.add_argument("--dry-run", action="store_true", help="print the planned jobs and an estimate; spend nothing")

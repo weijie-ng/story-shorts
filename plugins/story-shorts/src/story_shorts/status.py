@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, clay
+from story_shorts import __version__, approvals, clay
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -101,13 +101,22 @@ def table_matches(prod: Production) -> bool:
     return seen == names
 
 
-def format_status(title: str, prod: Production, stale_clay: Sequence[str] = ()) -> list[str]:
-    """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay)."""
+def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
+                  unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = ()) -> list[str]:
+    """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay).
+    `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
+    (approvals.frame_states)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
         lines.append(f"Stale clay: {', '.join(stale_clay)} (changed after approval; check it, then "
                      "story-shorts approve <shot>:clay)")
+    if unapproved_frames:
+        lines.append(f"Unapproved frames: {', '.join(unapproved_frames)} (a take will not start from them; look at "
+                     "each and, after the user's yes, story-shorts approve <id>)")
+    if changed_frames:
+        lines.append(f"Changed frames: {', '.join(changed_frames)} (changed after approval; check each, then "
+                     "story-shorts approve <id>)")
     if not table_matches(prod):
         lines.append(OLD_TABLE)
     if prod.version != __version__:
@@ -125,6 +134,7 @@ def run(args) -> int:
     if not path.is_file():
         raise ProjectError("production.md not found")
     prod = parse_production(path.read_text(encoding="utf-8"))
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root)):
+    unapproved, changed = approvals.frame_states(root)
+    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed):
         print(line)
     return 0

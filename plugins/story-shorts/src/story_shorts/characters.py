@@ -55,6 +55,19 @@ def is_named(root: Path, folder: Path, text: str) -> bool:
     return len(locked) >= 20 and locked[:80] in re.sub(r"\s+", " ", text)
 
 
+def clauses_naming(folder: Path, text: str):
+    """The clauses of `text` (split at . ; , ! ? and line breaks) that hold the character's folder name or display
+    name, each as (clause, name pattern). None when no name is written out (the character is matched only by its
+    pasted locked description), because then the mentions cannot be told apart."""
+    names = [n for n in (folder.name, _display_name(folder)) if n]
+    pattern = "|".join(_words(n) for n in names)
+    found = []
+    for clause in re.split(r"[.;,!?\n]+", text):
+        if re.search(rf"\b(?:{pattern})\b", clause, re.I):
+            found.append((clause, pattern))
+    return found or None
+
+
 def named_characters(root: Path, text: str) -> list:
     """The character folders (with at least one image) that `text` names."""
     return [d for d in character_dirs(root) if images_in(d) and is_named(root, d, text)]

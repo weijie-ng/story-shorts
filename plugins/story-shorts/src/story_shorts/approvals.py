@@ -53,6 +53,43 @@ def is_approved(job: dict, root: Path) -> bool:
             and _sha256(Path(root) / job["out"]) == job["approved_hash"])
 
 
+def _frame_state(job: dict, root: Path) -> str | None:
+    """"ok", "unapproved" or "changed" for a frame job whose image exists; None when there is no image yet."""
+    if _sha256(Path(root) / job["out"]) is None:
+        return None
+    if is_approved(job, root):
+        return "ok"
+    return "changed" if job.get("status") == "approved" and job.get("approved_hash") else "unapproved"
+
+
+def _frame_jobs(root: Path) -> list[dict]:
+    data = _read_json(Path(root) / FRAMES)
+    return [j for j in (data or {}).get("jobs", []) if isinstance(j, dict) and "id" in j and "out" in j]
+
+
+def frame_problems(root: Path, paths) -> list[tuple]:
+    """What is wrong with the frame images a shot would send, as (job id, path, problem) in the order of `paths`.
+    Only an image that is the `out` of a job in 03_frames/frames.json is judged, as "not approved" or "changed
+    after it was approved" (is_approved): nothing records where any other image came from."""
+    root = Path(root)
+    by_out = {(root / j["out"]).resolve(): j for j in _frame_jobs(root)}
+    found = []
+    for p in paths:
+        job = by_out.get(Path(p).resolve())
+        state = _frame_state(job, root) if job else None
+        if state in ("unapproved", "changed"):
+            found.append((job["id"], job["out"].replace("\\", "/"),
+                          "not approved" if state == "unapproved" else "changed after it was approved"))
+    return found
+
+
+def frame_states(root: Path) -> tuple:
+    """(unapproved, changed) frame job ids, for `status`: frames that have an image but no approval, and frames
+    whose image changed after their approval."""
+    states = [(j["id"], _frame_state(j, root)) for j in _frame_jobs(root)]
+    return [i for i, s in states if s == "unapproved"], [i for i, s in states if s == "changed"]
+
+
 def approve(root: Path, item_id: str) -> str:
     """Mark a frame (frames.json) approved, with the sha256 of its image; `<shot>:clay` approves the shot's clay."""
     root = Path(root)

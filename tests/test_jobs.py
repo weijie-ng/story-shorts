@@ -385,3 +385,257 @@ def test_frames_command_refuses_through_the_cli(project, monkeypatch):
     monkeypatch.chdir(project)
     monkeypatch.setattr("story_shorts.jobs.image_backend_for", lambda model, root: FakeImages())
     assert main(["frames"]) == 1
+
+
+
+# --- edit jobs: an edit of an attached image (issue #8, items 1 to 3) ---
+
+EDIT = "Edit of the first attached image: change only the light. Keep everything else the same."
+
+
+def make_frame(project, rel="03_frames/base.png", color=(200, 120, 60)):
+    make_png(project, rel, size=(90, 160), color=color)
+    return rel
+
+
+def test_edit_job_naming_a_character_is_not_refused(project):
+    make_character(project)
+    base = make_frame(project, color=(10, 10, 10))
+    fake = FakeImages()
+    r = run_frames(project, [frame_job("a", f"{EDIT} Pip stays where he is.", refs=[base])], backend=fake)
+    assert [x.status for x in r] == ["saved"] and len(fake.calls) == 1
+
+
+def test_edit_true_marks_a_job_whatever_its_prompt_says(project):
+    make_character(project)
+    base = make_frame(project, color=(10, 10, 10))
+    job = frame_job("a", "Pip with the lamp lit.", refs=[base], edit=True)
+    assert [x.status for x in run_frames(project, [job])] == ["saved"]
+
+
+def test_edit_false_is_never_an_edit(project, capsys):
+    make_character(project)
+    base = make_frame(project)
+    job = frame_job("a", f"{EDIT} Pip waves.", refs=[base], edit=False)
+    assert [x.status for x in run_frames(project, [job])] == ["fail"]
+    assert "pip_robot" in capsys.readouterr().out
+
+
+def test_an_edit_prompt_without_refs_is_not_an_edit(project):
+    make_character(project)
+    r = run_frames(project, [frame_job("a", f"{EDIT} Pip waves.")])
+    assert [x.status for x in r] == ["fail"]
+
+
+def test_refusal_asks_for_the_reference_first(project, capsys):
+    make_character(project)
+    run_frames(project, [frame_job("a", "Pip waves.")])
+    out = capsys.readouterr().out
+    assert "pip_robot" in out and "no_character_refs" in out and '"edit": true' in out
+    assert out.index("character sheet") < out.index("no_character_refs")
+
+
+@pytest.mark.parametrize("prompt", [
+    "An empty hill. Remove Pip from the scene.",
+    "A hill, without Pip.",
+    "Pip is hidden behind the post.",
+    "A hill and a post, Pip is gone.",
+    "A hill with no Pip in frame.",
+])
+def test_a_character_only_removed_or_hidden_is_not_checked(project, prompt):
+    make_character(project)
+    assert [x.status for x in run_frames(project, [frame_job("a", prompt)])] == ["saved"]
+
+
+@pytest.mark.parametrize("prompt", [
+    "Pip waves. Remove the hat.",
+    "Remove the hat from Pip.",
+    "Pip stands without a hat.",
+    "Remove Pip's hat.",
+    "Pip is hidden behind the post, then Pip steps out.",
+    "Remove Pip's hat without Pip noticing.",
+    "Pip walks with no Pip shadow.",
+    "Pip walks, with no Pip shadow.",
+])
+def test_a_character_still_shown_is_still_checked(project, prompt):
+    make_character(project)
+    assert [x.status for x in run_frames(project, [frame_job("a", prompt)])] == ["fail"]
+
+
+def test_a_character_named_in_two_clauses_is_skipped_only_when_both_remove_it(project):
+    make_character(project)
+    r = run_frames(project, [frame_job("a", "Remove Pip. Pip is gone.")])
+    assert [x.status for x in r] == ["saved"]
+
+
+def test_unchanged_edit_fails_unsaved_and_is_billed(project, capsys):
+    base = make_frame(project)
+    job = frame_job("a", EDIT, refs=[base])
+    (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True))
+    assert r.status == "fail" and r.usd == pytest.approx(0.13)
+    assert not (project / "03_frames/a.png").exists()
+    (line,) = spend_lines(project)
+    assert line["usd"] == pytest.approx(0.13) and "unchanged" in line["detail"] and "billed" in line["detail"]
+    out = capsys.readouterr().out
+    assert "unchanged" in out and "allow_unchanged" in out and "difference" in out
+
+
+def test_unchanged_edit_can_be_allowed(project):
+    base = make_frame(project)
+    job = frame_job("a", EDIT, refs=[base], allow_unchanged=True)
+    (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True))
+    assert r.status == "saved" and (project / "03_frames/a.png").exists()
+
+
+def test_a_real_edit_is_saved(project):
+    base = make_frame(project, color=(10, 10, 10))  # the fake paints (200, 120, 60), far from near-black
+    (r,) = run_frames(project, [frame_job("a", EDIT, refs=[base])])
+    assert r.status == "saved"
+
+
+class _SmallEdit:
+    """Returns the first input with one small block repainted."""
+
+    def generate(self, model, refs, prompt, aspect, size):
+        import io
+
+        img = Image.open(refs[0]).convert("RGB")
+        img.paste((255, 255, 255), (0, 0, 14, 14))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return buf.getvalue(), 0.13
+
+
+def test_a_small_area_edit_is_not_mistaken_for_no_change(project):
+    base = make_frame(project)
+    (r,) = run_frames(project, [frame_job("a", EDIT, refs=[base])], backend=_SmallEdit())
+    assert r.status == "saved"
+
+
+def test_a_job_that_is_not_an_edit_is_not_compared(project):
+    base = make_frame(project)
+    job = frame_job("a", "A new picture in the same colours.", refs=[base], edit=False)
+    (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True))
+    assert r.status == "saved"
+
+
+def _styled(project, job):
+    fake = FakeImages()
+    path = write_jobs(project, [job], rel="03_frames/frames.json", style_suffix="STYLE-WORDS")
+    run_jobs(project, path, backend=fake, character_refs=True)
+    return fake.calls[0].prompt
+
+
+def test_edit_job_gets_no_style_paragraph_by_default(project):
+    base = make_frame(project, color=(10, 10, 10))
+    assert "STYLE-WORDS" not in _styled(project, frame_job("a", EDIT, refs=[base]))
+
+
+def test_use_style_true_wins_on_an_edit_job(project):
+    base = make_frame(project, color=(10, 10, 10))
+    assert _styled(project, frame_job("a", EDIT, refs=[base], use_style=True)).endswith("STYLE-WORDS")
+
+
+def test_job_that_is_not_an_edit_keeps_the_style_paragraph(project):
+    assert _styled(project, frame_job("a", "A hill at dawn.")).endswith("STYLE-WORDS")
+
+
+# --- --only: exact ids, a comma list, an error for a typo (issue #8, item 4) ---
+
+def _only_jobs(project, ids=("S01_end", "S01_end_low", "S02_end", "portrait")):
+    return write_jobs(project, [img_job(i) for i in ids])
+
+
+def test_only_exact_id_does_not_run_the_longer_ids(project):
+    r = run_jobs(project, _only_jobs(project), backend=FakeImages(), only="S01_end")
+    assert [x.id for x in r] == ["S01_end"]
+
+
+def test_only_comma_list_runs_each_entry(project):
+    r = run_jobs(project, _only_jobs(project), backend=FakeImages(), only="S02_end, S01_end")
+    assert [x.id for x in r] == ["S01_end", "S02_end"]  # file order
+
+
+def test_only_falls_back_to_contains_when_no_id_is_exact(project):
+    jobs = _only_jobs(project)
+    assert [x.id for x in run_jobs(project, jobs, backend=FakeImages(), only="S01", dry_run=True)] == \
+        ["S01_end", "S01_end_low"]
+    assert [x.id for x in run_jobs(project, jobs, backend=FakeImages(), only="portr", dry_run=True)] == ["portrait"]
+
+
+def test_only_resolves_each_entry_on_its_own(project):
+    r = run_jobs(project, _only_jobs(project), backend=FakeImages(), only="S01_end,S02", dry_run=True)
+    assert [x.id for x in r] == ["S01_end", "S02_end"]
+
+
+def test_only_entry_that_matches_nothing_is_an_error_before_any_estimate(project, capsys):
+    fake = FakeImages()
+    with pytest.raises(ProjectError) as e:
+        run_jobs(project, _only_jobs(project), backend=fake, only="S01_end,S09", dry_run=True)
+    assert "S09" in str(e.value) and "S01_end_low" in str(e.value)  # names the entry and lists the known ids
+    assert "Total" not in capsys.readouterr().out and fake.calls == []
+
+
+def test_only_with_no_id_in_it_is_an_error(project):
+    with pytest.raises(ProjectError, match="--only"):
+        run_jobs(project, _only_jobs(project), backend=FakeImages(), only=" , ")
+
+
+def test_only_typo_exits_2_through_the_cli(project, monkeypatch, capsys):
+    write_jobs(project, [img_job("a")])
+    monkeypatch.chdir(project)
+    assert main(["refs", "--only", "zzz", "--dry-run"]) == 2
+    assert "zzz" in capsys.readouterr().err
+
+
+def test_only_help_text_says_exact_and_comma(capsys):
+    main(["refs", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "comma" in out and "exact" in out
+
+
+# --- a dry run does not promise what the real run will not deliver (issue #8, item 5) ---
+
+def test_dry_run_counts_a_producer_listed_after_its_consumer(project):
+    jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a")])
+    r = run_jobs(project, jobs, dry_run=True)
+    assert [x.status for x in r] == ["planned", "planned"]
+
+
+def test_real_run_keeps_in_order_behaviour(project):
+    jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a")])
+    r = run_jobs(project, jobs, backend=FakeImages())
+    assert [x.status for x in r] == ["fail", "saved"]
+
+
+def test_dry_run_dependant_of_a_refused_producer_waits(project, capsys):
+    make_character(project)
+    r = run_frames(project, [frame_job("b", "An empty hill.", refs=["03_frames/a.png"]),
+                             frame_job("a", "Pip waves.")], dry_run=True)
+    assert [x.status for x in r] == ["wait", "fail"]
+    out = capsys.readouterr().out
+    assert "fails" in out and "plan   03_frames/b.png" not in out
+
+
+def test_dry_run_dependant_of_a_producer_with_no_prompt_waits(project):
+    jobs = write_jobs(project, [{"id": "a", "out": "out/a.png"}, img_job("b", refs=["out/a.png"])])
+    assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["fail", "wait"]
+
+
+def test_dry_run_waiting_follows_a_chain_of_producers(project):
+    make_character(project)
+    r = run_frames(project, [frame_job("c", "A hill.", refs=["03_frames/b.png"]),
+                             frame_job("b", "A hill.", refs=["03_frames/a.png"]),
+                             frame_job("a", "Pip waves.")], dry_run=True)
+    assert [x.status for x in r] == ["wait", "wait", "fail"]
+
+
+def test_dry_run_missing_input_nobody_makes_is_still_missing(project):
+    jobs = write_jobs(project, [img_job("b", refs=["nowhere.png"])])
+    r = run_jobs(project, jobs, dry_run=True)
+    assert [x.status for x in r] == ["fail"] and "missing nowhere.png" in r[0].note
+
+
+def test_dry_run_producer_with_missing_input_makes_its_dependant_wait(project):
+    jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a", refs=["nowhere.png"])])
+    assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["wait", "fail"]

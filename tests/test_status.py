@@ -130,3 +130,42 @@ def test_status_version_warning(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["status"]) == 0
     assert "This film started with story-shorts 0.0.1; installed is" in capsys.readouterr().out
+
+
+def test_format_status_without_frame_lines_is_unchanged(film):
+    from story_shorts.status import format_status
+
+    prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
+    assert not any("frames" in line for line in format_status("T", prod))
+    assert not any("frames" in line for line in format_status("T", prod, ["S04"]))
+
+
+def test_format_status_lists_unapproved_and_changed_frames(film):
+    from story_shorts.status import format_status
+
+    prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
+    lines = format_status("T", prod, [], ["S02_start"], ["S03_start"])
+    assert any(l.startswith("Unapproved frames: S02_start") and "story-shorts approve" in l for l in lines)
+    assert any(l.startswith("Changed frames: S03_start") and "changed after" in l for l in lines)
+    only_changed = format_status("T", prod, [], [], ["S03_start"])
+    assert not any(l.startswith("Unapproved frames") for l in only_changed)
+
+
+def test_status_reports_frames_through_the_cli(film, monkeypatch, capsys):
+    import json
+
+    from PIL import Image
+
+    from story_shorts.approvals import FRAMES
+
+    Image.new("RGB", (9, 16)).save(film / "03_frames" / "a.png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [{"id": "a", "out": "03_frames/a.png", "prompt": "p"}]}),
+                               encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Unapproved frames: a" in capsys.readouterr().out
+    assert main(["approve", "a"]) == 0
+    capsys.readouterr()
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Unapproved frames" not in out and "Changed frames" not in out

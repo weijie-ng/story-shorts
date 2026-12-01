@@ -1192,3 +1192,68 @@ def test_unreadable_recovery_with_ffmpeg_is_refused(film_with_shots, monkeypatch
     monkeypatch.setattr(shot_mod.shutil, "which", lambda name: "/bin/x")
     with pytest.raises(ProjectError, match="unreadable"):
         recover_take(film_with_shots, "S01", "int-7", res="720p", video=FakeVideo())
+
+
+# --- the frame approval gate (issue #8, item 6) ---
+
+def _list_frames(root, names=("S02_start", "S02_end"), approve_names=()):
+    """frames.json listing these frames (as `story-shorts frames` would), some of them approved."""
+    from story_shorts.approvals import FRAMES, approve
+
+    (root / FRAMES).write_text(json.dumps({"jobs": [
+        {"id": n, "out": f"03_frames/{n}.png", "prompt": "p"} for n in names]}), encoding="utf-8")
+    for n in approve_names:
+        approve(root, n)
+
+
+def test_a_listed_frame_that_is_not_approved_stops_the_shot(film_with_shots, monkeypatch):
+    _list_frames(film_with_shots, approve_names=["S02_start"])
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)  # refused before a key is read
+    (film_with_shots / ".env").unlink()
+    fake = FakeVideo()
+    for dry_run in (True, False):
+        with pytest.raises(ProjectError) as e:
+            run_shot(film_with_shots, "S02", video=fake, dry_run=dry_run)
+        msg = str(e.value)
+        assert "S02_end" in msg and "03_frames/S02_end.png" in msg and "not approved" in msg
+        assert "S02_start" not in msg.replace("S02_start.png", "")  # the approved frame is not named
+        assert "story-shorts approve <id>" in msg and "--allow-unapproved" in msg
+    assert fake.calls == [] and spend_lines(film_with_shots) == []
+
+
+def test_a_frame_changed_after_its_approval_stops_the_shot(film_with_shots):
+    _list_frames(film_with_shots, approve_names=["S02_start", "S02_end"])
+    _png(film_with_shots / "03_frames" / "S02_end.png", color=(1, 2, 3))
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match=r"S02_end.*changed after it was approved"):
+        run_shot(film_with_shots, "S02", video=fake)
+    assert fake.calls == []
+
+
+@pytest.mark.ffmpeg
+def test_approved_frames_go_through(film_with_shots):
+    _list_frames(film_with_shots, approve_names=["S02_start", "S02_end"])
+    fake = FakeVideo()
+    assert run_shot(film_with_shots, "S02", video=fake) == ["T01"]
+
+
+def test_frames_no_job_lists_are_not_judged(film_with_shots):
+    _list_frames(film_with_shots, names=["S09_start"])  # a frames.json that lists none of this shot's frames
+    fake = FakeVideo()
+    assert run_shot(film_with_shots, "S02", video=fake, dry_run=True) == []
+
+
+def test_allow_unapproved_warns_and_goes_on(film_with_shots, capsys):
+    _list_frames(film_with_shots)
+    fake = FakeVideo()
+    assert run_shot(film_with_shots, "S02", video=fake, dry_run=True, allow_unapproved=True) == []
+    out = capsys.readouterr().out
+    assert "warning" in out and "S02_start" in out and "S02_end" in out
+
+
+def test_shot_cli_has_allow_unapproved(film_with_shots, monkeypatch, capsys):
+    _list_frames(film_with_shots)
+    monkeypatch.chdir(film_with_shots)
+    assert main(["shot", "S02", "--dry-run"]) == 2
+    assert "story-shorts approve" in capsys.readouterr().err
+    assert main(["shot", "S02", "--dry-run", "--allow-unapproved"]) == 0
