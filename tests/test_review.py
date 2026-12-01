@@ -51,11 +51,14 @@ def test_a_close_up_on_the_frame_of_a_plain_still_is_left_out_at_24_fps():
     assert 2.42 in times and 2.58 in times  # frames further away stay
 
 
-def test_a_time_within_half_a_frame_of_a_plain_still_is_left_out():
+def test_a_close_up_a_hundredth_or_two_after_a_grid_still_is_the_next_frame_and_is_kept():
+    """At 24 fps 1.0 s is frame 24 and 1.02 s is frame 25: two pictures, so the close-up stays."""
     from story_shorts.review import dense_times
 
-    times, _ = dense_times([1.0], 3.0, exclude=[1.02], fps=24)  # 0.02 s: under half a frame (0.0208 s)
-    assert 1.0 not in times
+    times, _ = dense_times([1.02], 3.0, exclude=[1.0], fps=24)
+    assert 1.02 in times
+    times, _ = dense_times([1.01], 3.0, exclude=[1.0], fps=24)
+    assert 1.01 in times
 
 
 @pytest.mark.ffmpeg
@@ -116,7 +119,7 @@ def test_no_close_up_of_a_numbered_24_fps_clip_copies_a_plain_still_whatever_the
     plain = stills(clip)
     grid = [t for t, _ in plain]
     seen = {img for _, img in plain}
-    centres = [0.5, 0.94, 0.95, 0.96, 0.97, 0.98, 1.04, 1.44, 1.46, 1.47, 1.48, 1.5, 1.94, 1.96, 1.97, 1.98]
+    centres = [0.5, 1.01, 1.02, 1.51, 1.52, 0.94, 0.95, 0.96, 0.97, 0.98, 1.04, 1.44, 1.46, 1.47, 1.48, 1.5, 1.94, 1.96, 1.97, 1.98]
     checked = 0
     for centre in centres:
         close, _ = dense_times([centre], 2.0, exclude=grid)
@@ -124,4 +127,3 @@ def test_no_close_up_of_a_numbered_24_fps_clip_copies_a_plain_still_whatever_the
             checked += 1
             assert img not in seen, f"the close-up at {t} s (flag at {centre} s) is a plain still"
     assert checked > 30
-

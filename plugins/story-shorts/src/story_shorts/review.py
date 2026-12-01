@@ -133,17 +133,16 @@ def stills(clip, step: float = 0.5) -> list:
 
 def _same_picture(a: float, b: float, fps: float) -> bool:
     """Whether the times `a` and `b` (s) show one frame of a clip at `fps`: `media.frame_at` seeks with `-ss` before
-    `-i`, which returns the first frame at or after the time, so the frame of time t is number ceil(t * fps); or
-    within half a frame (and never closer than 0.01 s, as before)."""
-    return (abs(a - b) < max(0.01, 0.5 / fps)
-            or math.ceil(a * fps - 1e-6) == math.ceil(b * fps - 1e-6))
+    `-i`, which returns the first frame at or after the time, so the frame of time t is number ceil(t * fps). Two
+    times a hundredth of a second apart can still be two frames, so there is no nearness rule beyond this."""
+    return math.ceil(a * fps - 1e-6) == math.ceil(b * fps - 1e-6)
 
 
 def dense_times(times, duration: float, *, count: int = 5, gap_frames: int = 2, fps: int = media.FPS,
                 limit: int = 12, exclude=()) -> tuple:
     """(times, cut): `count` closely spaced moments (`gap_frames` apart) centred on each of `times`, clamped into the
     clip, without repeats or any moment that falls on the same frame as one of `exclude` (the plain grid's own
-    stills) or within half a frame of it, in time order: two such times give one picture.
+    stills), in time order: two such times give one picture.
     At most `limit` are kept, the centres of every time first so that no time loses all its close-ups; `cut`
     is how many were left out."""
     last = max(duration - 0.05, 0.0)

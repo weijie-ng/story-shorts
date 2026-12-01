@@ -43,7 +43,7 @@ def _stage_table_check(root: Path) -> Check:
         try:
             older = not table_matches(parse_production((root / "production.md").read_text(encoding="utf-8"),
                                                        check_status=False))
-        except (ProjectError, OSError):
+        except (ProjectError, OSError, UnicodeDecodeError):
             older = False  # the file is missing or the table itself cannot be read
         return Check(name, False, OLD_TABLE if older else str(e))
 

@@ -140,7 +140,11 @@ def _read_production(root) -> Production:
     path = root / "production.md"
     if not path.is_file():
         raise ProjectError("production.md not found")
-    return parse_production(path.read_text(encoding="utf-8"))
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ProjectError(f"production.md could not be read ({e})") from e
+    return parse_production(text)
 
 
 def run(args) -> int:

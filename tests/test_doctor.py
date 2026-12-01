@@ -1,5 +1,6 @@
 import shutil
 import sys
+from pathlib import Path
 
 from story_shorts.cli import main
 from story_shorts.doctor import run_checks
@@ -336,9 +337,11 @@ def test_a_really_older_table_still_gets_the_older_table_message(film):
 def test_a_current_table_with_a_row_of_seven_cells_shows_the_real_error(film):
     p = film / "production.md"
     text = p.read_text(encoding="utf-8")
-    row = "| 3 | Script | | todo |"
+    row = "| 3 | Script | | todo | | |"
     assert row in text
-    p.write_text(text.replace(row, row + " | extra |"), encoding="utf-8")
+    p.write_text(text.replace(row, row + " extra |"), encoding="utf-8")
+    line = [x for x in p.read_text(encoding="utf-8").splitlines() if x.startswith("| 3 |")][0]
+    assert len(line.strip().strip("|").split("|")) == 7
     c = _stage_check(film)
     assert not c.ok
     assert c.fix == "production.md: could not read the stage table"
@@ -349,3 +352,39 @@ def test_a_missing_production_md_shows_the_real_error_not_the_older_table_messag
     (film / "production.md").unlink()
     c = _stage_check(film)
     assert not c.ok and c.fix == "production.md not found"
+
+
+def _unreadable(film, monkeypatch, how):
+    if how == "denied":
+        real = Path.read_text
+
+        def deny(self, *a, **k):
+            if self.name == "production.md":
+                raise PermissionError(13, "Permission denied")
+            return real(self, *a, **k)
+
+        monkeypatch.setattr(Path, "read_text", deny)
+        return "Permission denied"
+    (film / "production.md").write_bytes(b"# Film\n\xff\xfe\x80 not utf-8\n")
+    return "utf-8"
+
+
+@pytest.mark.parametrize("how", ["denied", "binary"])
+def test_an_unreadable_production_md_keeps_every_doctor_line_and_shows_the_message(film, monkeypatch, capsys, how):
+    expected = _unreadable(film, monkeypatch, how)
+    monkeypatch.chdir(film)
+    main(["doctor"])
+    out = capsys.readouterr().out
+    assert "production.md could not be read (" in out and expected in out
+    assert "ffmpeg" in out and "folder names match" in out
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize("how", ["denied", "binary"])
+def test_status_with_an_unreadable_production_md_gives_the_message_and_no_traceback(film, monkeypatch, capsys, how):
+    expected = _unreadable(film, monkeypatch, how)
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 2
+    err = capsys.readouterr().err
+    assert "production.md could not be read (" in err and expected in err
+    assert "Traceback" not in err
