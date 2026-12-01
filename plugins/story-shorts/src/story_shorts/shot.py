@@ -146,15 +146,16 @@ def next_free_take(root: Path, sid: str) -> str:
     return f"T{n:02d}"
 
 
-def record_billed_failure(root, command: str, item: str, video) -> None:
+def record_billed_failure(root, command: str, item: str, video, recover_hint: bool = True) -> None:
     """A call that was paid for but gave no video: the money is spent, so the spend log says so, and the
-    command that recovers the video is printed. `item` is <shot>_<take>_<res>."""
+    command that recovers the video is printed. `item` is <shot>_<take>_<res>. `recover_hint=False` leaves the
+    command out, for a call that is not a shot of the film (the doctor probe), which no command can recover."""
     billed = getattr(video, "billed", None)
     if billed:
         iid = getattr(video, "last_id", None)
         spend.record(root, command, item, billed, f"billed, no video; interaction {iid}{shape_note(video)}" if iid
                      else f"billed, no video; no interaction id{shape_note(video)}")
-        if iid:
+        if iid and recover_hint:
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
 

@@ -1345,3 +1345,14 @@ def test_a_changed_rule_stops_a_shot_from_a_frame_built_under_it(film_with_shots
     assert "S02_start" in msg and "S02_end" in msg and "Moving in" in msg and "reviewer" in msg
     assert fake.calls == []
     run_shot(film_with_shots, "S02", video=fake, dry_run=True, allow_unapproved=True)
+
+
+def test_record_billed_failure_can_leave_out_the_recover_command(film_with_shots, capsys):
+    class Billed:
+        billed, last_id, last_shape = 0.108, "int-9", ""
+
+    shot_mod.record_billed_failure(film_with_shots, "x", "S01_T01_360p", Billed())
+    assert "--recover int-9" in capsys.readouterr().out
+    shot_mod.record_billed_failure(film_with_shots, "x", "S01_T01_360p", Billed(), recover_hint=False)
+    assert "--recover" not in capsys.readouterr().out
+    assert len(spend_lines(film_with_shots)) == 2

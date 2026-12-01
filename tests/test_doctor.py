@@ -238,6 +238,21 @@ def test_live_an_edit_that_raises_after_it_was_billed_records_the_billed_failure
     assert round(first["usd"], 3) == 0.108 and "int-9" in str(first)
 
 
+def test_live_a_billed_probe_with_no_video_prints_no_recover_command(film, capsys):
+    class NoVideo(FakeVideo):
+        def edit(self, *a, **k):
+            self.billed, self.last_id = 0.108, "int-9"
+            return None
+
+    checks = doctor.live_probes(film, video=NoVideo(), tts=FakeTts())
+    out = capsys.readouterr().out
+    assert not checks[0].ok
+    assert "story-shorts shot omni-edit-probe" not in out and "--recover" not in out
+    assert "billed" in checks[0].fix and "int-9" in checks[0].fix and "0.108" in checks[0].fix
+    first = spend_lines(film)[0]
+    assert round(first["usd"], 3) == 0.108 and "int-9" in str(first)
+
+
 def test_dry_run_without_live_is_an_error(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["doctor", "--dry-run"]) != 0
@@ -262,14 +277,17 @@ def test_live_missing_key_skips_the_probes(film, machine_ok, monkeypatch, capsys
     monkeypatch.chdir(film)
     code = main(["doctor", "--live"])
     out = capsys.readouterr().out
-    assert code == 1 and "live checks skipped" in out and "GEMINI_API_KEY" in out
+    assert code == 1 and "live checks skipped: fix GEMINI_API_KEY first" in out
+    assert "✗ GEMINI_API_KEY: add GEMINI_API_KEY" in out
     assert video.calls == [] and tts.calls == []
 
 
 def test_live_outside_a_film_skips_the_probes(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert main(["doctor", "--live"]) == 1  # no probe ran: not a pass
-    assert "live checks skipped" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "live checks skipped: this is not a film folder" in out
+    assert "ffmpeg" in out  # the machine checks are still printed
 
 
 def test_live_missing_ffmpeg_skips_the_probes(film, monkeypatch, capsys):

@@ -161,7 +161,8 @@ class OmniAPI:
         """Delete an uploaded file, best effort: it expires by itself, so any error is ignored. The delete is
         bounded by DELETE_TIMEOUT_MS: it runs between the paid reply and the caller's spend line."""
         try:
-            self._client().files.delete(name=name, config={"http_options": {"timeout": DELETE_TIMEOUT_MS}})
+            client = self._client()  # held for the call: a dropped Client closes the transport it shares with `.files`
+            client.files.delete(name=name, config={"http_options": {"timeout": DELETE_TIMEOUT_MS}})
         except Exception:
             pass
 

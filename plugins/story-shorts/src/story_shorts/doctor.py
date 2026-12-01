@@ -103,6 +103,16 @@ def _probe_clip(aspect: str, out: Path) -> Path:
     return out
 
 
+def _billed_note(video) -> str:
+    """" The call was billed (US$x, interaction <id>); the probe's video cannot be recovered." or "": what the
+    probe says when a paid call gave no video. The spend line is written by record_billed_failure."""
+    billed = getattr(video, "billed", None)
+    if not billed:
+        return ""
+    iid = getattr(video, "last_id", None)
+    return f". The call was billed (US${billed:.3f}, {'interaction ' + str(iid) if iid else 'no interaction id'})"
+
+
 def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
     """One Omni edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
     anything that can fail, since the call is paid either way."""
@@ -122,11 +132,12 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
             try:
                 cost = video.edit(clip, "Restyle as a flat paper cut-out; keep the shape and the motion.", PROBE_RES, out)
             except Exception as e:  # a call can raise after it was billed
-                shot.record_billed_failure(root, "doctor", item, video)
-                return Check(name, False, f"{e}; {_CHANGED}")
+                shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
+                return Check(name, False, f"{e}{_billed_note(video)}; {_CHANGED}")
             if cost is None:
-                shot.record_billed_failure(root, "doctor", item, video)
-                return Check(name, False, f"no video came back (the message above has the API's error); {_CHANGED}")
+                shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
+                return Check(name, False, f"no video came back (the message above has the API's error)"
+                                          f"{_billed_note(video)}; {_CHANGED}")
             spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
@@ -218,11 +229,12 @@ def run(args) -> int:
     except ProjectError:
         root = None
     checks = run_checks(root)
+    skipped = False
     if live:
         why = _skip_reason(root, checks, basics=not dry)
         if why:
             print(f"live checks skipped: {why}")
-            return 1  # no probe ran, so it is not a pass
+            skipped = True  # no probe ran, so it is not a pass; the check lines below are still printed
         elif dry:
             print(live_estimate(root))
             print("dry run: nothing sent")
@@ -230,4 +242,4 @@ def run(args) -> int:
             checks += live_probes(root)
     for c in checks:
         print(f"✓ {c.name}" if c.ok else f"✗ {c.name}: {c.fix}")
-    return 0 if all(c.ok for c in checks) else 1
+    return 0 if not skipped and all(c.ok for c in checks) else 1

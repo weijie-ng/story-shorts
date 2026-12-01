@@ -312,3 +312,98 @@ def test_generate_downscales_references_not_frames(bodies, tmp_path):
     assert _sides(bodies[1]) == [3000, 1536, 1536]
     OmniAPI("k", "m", PRICES).generate("p", images, ROLES_R2V, "360p", 5, tmp_path / "o.mp4")
     assert _sides(bodies[2]) == [1536, 1536, 1536]  # ingredients: every image is a reference
+
+
+class _Transport:
+    """One per Client, as in the SDK. Requests that reach the server are logged in `requests`."""
+
+    def __init__(self, requests=None):
+        self.closed = False
+        self.requests = [] if requests is None else requests
+
+
+class _ClosingFiles:
+    """Holds the transport only, as the SDK's Files holds the API client, not the Client."""
+
+    def __init__(self, transport, states=("ACTIVE",)):
+        self.transport, self.states = transport, list(states)
+
+    def _send(self, what, name):
+        if self.transport.closed:
+            raise RuntimeError("Cannot send a request, as the client has been closed.")
+        self.transport.requests.append((what, name))
+
+    def upload(self, file, config):
+        self._send("upload", "files/abc")
+        return _File(_State(self.states.pop(0)))
+
+    def get(self, name):
+        self._send("get", name)
+        return _File(_State(self.states.pop(0) if len(self.states) > 1 else self.states[0]))
+
+    def delete(self, name, config=None):
+        self._send("delete", name)
+
+
+class _ClosingClient:
+    """Behaves as genai.Client does: when it is garbage collected it closes its transport."""
+
+    def __init__(self, transport, states=("ACTIVE",)):
+        self._transport = transport
+        self.files = _ClosingFiles(transport, states)
+
+    def __del__(self):
+        self._transport.closed = True
+
+
+@pytest.fixture
+def closing_sdk(monkeypatch):
+    server = _Transport()  # only its `requests` list is used: what the server received
+    states = []
+    monkeypatch.setattr(omni_api.time, "sleep", lambda s: None)
+    monkeypatch.setattr(OmniAPI, "_client",
+                        lambda self: _ClosingClient(_Transport(server.requests), states or ("ACTIVE",)))
+    return server, states
+
+
+def test_the_closing_fake_sees_a_dropped_client():
+    """The fake itself: a delete through a client nobody holds fails, one through a held client is sent."""
+    t = _Transport()
+    files = _ClosingClient(t).files  # the Client is dropped here
+    with pytest.raises(RuntimeError, match="closed"):
+        files.delete("files/x")
+    client = _ClosingClient(_Transport())
+    client.files.delete("files/x")
+    assert client._transport.requests == [("delete", "files/x")]
+
+
+def test_delete_file_is_sent_through_a_live_client(closing_sdk):
+    transport, _ = closing_sdk
+    OmniAPI("k", "m", PRICES)._delete_file("files/abc")
+    assert transport.requests == [("delete", "files/abc")]
+
+
+def test_edit_sends_the_delete_after_the_reply(closing_sdk, bodies, tmp_path):
+    transport, _ = closing_sdk
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    OmniAPI("k", "m", PRICES).edit(clip, "i", "360p", tmp_path / "o.mp4")
+    assert ("delete", "files/abc") in transport.requests
+
+
+def test_a_failed_upload_sends_the_delete(closing_sdk, tmp_path):
+    transport, states = closing_sdk
+    states += ["PROCESSING", "FAILED"]
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    assert OmniAPI("k", "m", PRICES)._upload_clip(clip) is None
+    assert ("delete", "files/abc") in transport.requests
+
+
+def test_the_poll_goes_through_the_client_that_uploaded(closing_sdk, tmp_path):
+    transport, states = closing_sdk
+    states += ["PROCESSING", "ACTIVE"]
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    assert OmniAPI("k", "m", PRICES)._upload_clip(clip) is not None
+    assert ("get", "files/abc") in transport.requests
