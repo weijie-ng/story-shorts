@@ -55,6 +55,7 @@ def test_scripts_are_executable_in_git():
         "plugins/story-shorts/hooks/run-hook.cmd",
         "plugins/story-shorts/hooks/session-start",
         "plugins/story-shorts/bin/story-shorts",
+        "plugins/story-shorts/bin/story-shorts-python",
     ]
     r = subprocess.run(["git", "ls-files", "-s", *paths], cwd=PLUGIN.parents[1], capture_output=True, text=True)
     modes = {line.split("\t")[1]: line.split()[0] for line in r.stdout.splitlines()}

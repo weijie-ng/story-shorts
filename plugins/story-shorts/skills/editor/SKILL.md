@@ -13,6 +13,7 @@ You record the narration, then turn the kept takes and the recorded lines into t
   - `04_prompts/shots.json` (order, trims, `audio`, `edit.reframe`), the camera plan and the takes are the camera's.
 - **Your stages:** 4 (record and time the narration), 12 (rough cut) and 13 (assemble and export).
 - **Money:** `story-shorts narrate` is your only paid command (Gemini TTS, about US$0.00025 per second of speech; auditions multiply that by the number of voices). Run it only when the hand-off quotes the user's yes to its dry-run estimate and a cap, and stop before the cap. `story-shorts timing`, `story-shorts cut` and `story-shorts export` are free. `story-shorts check-cuts` is the reviewer's.
+- **Long commands:** run a long command in the foreground with the Bash timeout set high (the tool allows up to ten minutes). When it can take longer, start it in the background and wait for it with Monitor. Never poll with `sleep`, and never use `nohup` or files in `/tmp`.
 - **Read:** `story-shorts:transitions` for every join (preloaded in the editor agent). [ffmpeg.md](references/ffmpeg.md) has the hand recipes, each run and checked.
 
 ## Stage 4: record and time the narration

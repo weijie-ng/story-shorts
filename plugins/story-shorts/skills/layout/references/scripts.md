@@ -214,7 +214,7 @@ bpy.ops.wm.save_as_mainfile(filepath=OUT)
 print(f"stand-in {NAME}: {len(PARTS)} parts, {HEIGHT} m tall, in {OUT}")
 ```
 
-Pose a part by rotating its object: its origin is the pivot. To read the figure's pixels, mask the sheet's figure against its plain background (the check does the same) and take the rows and columns of each landmark. The table spans 0 to FIG_PX, soles to ear tips, so the figure is HEIGHT tall with its feet on Z = 0.
+Pose a part by rotating its object: its origin is the pivot. To read the figure's pixels (with `story-shorts-python`, not plain `python`), mask the sheet's figure against its plain background (the check does the same) and take the rows and columns of each landmark. The table spans 0 to FIG_PX, soles to ear tips, so the figure is HEIGHT tall with its feet on Z = 0.
 
 ## A front still for the eye line: `front_still.py`
 

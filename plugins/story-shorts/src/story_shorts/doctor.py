@@ -55,7 +55,7 @@ def _blender_check(root: Path | None) -> Check:
 
 
 def run_checks(root: Path | None) -> list[Check]:
-    checks = [Check("python >= 3.10", sys.version_info >= (3, 10), "install Python 3.10 or newer"),
+    checks = [Check(f"python >= 3.10 ({sys.executable})", sys.version_info >= (3, 10), "install Python 3.10 or newer"),
               Check("uv", shutil.which("uv") is not None,
                     "install uv (https://docs.astral.sh/uv/getting-started/installation/); the plugin's "
                     "story-shorts command runs through it")]

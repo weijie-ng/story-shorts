@@ -61,9 +61,38 @@ def test_agents_preload_existing_skills():
             assert (SKILLS / skill / "SKILL.md").is_file(), f"{name} preloads missing skill {entry}"
 
 
-def test_reviewer_cannot_edit():
-    tools = [t.strip() for t in agent("reviewer")[0]["tools"].split(",")]
-    assert "Edit" not in tools and "Write" not in tools
+def tools_of(name):
+    return [t.strip() for t in agent(name)[0]["tools"].split(",")]
+
+
+def test_reviewer_writes_its_reports_but_cannot_edit():
+    """Write, so its qc/ reports never go through a shell heredoc; no Edit, so it cannot change other files."""
+    assert "Write" in tools_of("reviewer") and "Edit" not in tools_of("reviewer")
+    _, body = agent("reviewer")
+    assert "no Edit or Write" not in body and "`qc/**`" in body
+
+
+def test_every_crew_agent_has_monitor():
+    """A long command is waited on with Monitor: sleep is blocked and nohup files are a workaround."""
+    for name in CREW:
+        assert "Monitor" in tools_of(name), name
+
+
+def test_layout_names_its_handoff_file():
+    layout = (SKILLS / "layout" / "SKILL.md").read_text(encoding="utf-8")
+    assert "03_blender/shots/<shot>/handoff.md" in layout and "report.md" in layout
+    assert "handoff.md" in agent("layout")[1]
+    assert "handoff.md" in (SKILLS / "director" / "SKILL.md").read_text(encoding="utf-8")
+    assert "handoff.md" in (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_crew_skills_tell_agents_how_to_wait_and_which_python():
+    for name in CREW:
+        text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+        assert "Monitor" in text and "nohup" in text, name
+    for name in ("layout", "reviewer", "art-designer"):
+        assert "story-shorts-python" in (SKILLS / name / "SKILL.md").read_text(encoding="utf-8"), name
+    assert "story-shorts-python" in (SKILLS / "layout" / "references" / "scripts.md").read_text(encoding="utf-8")
 
 
 def crew_table():
@@ -101,7 +130,7 @@ def test_no_personal_content_in_plugin():
         scanned.add(rel.as_posix())
         text = data.decode("utf-8", errors="replace").lower()
         hits += [(rel.as_posix(), w) for w in FORBIDDEN if w in text and (rel.as_posix(), w) not in ALLOWED]
-    assert {"bin/story-shorts", "hooks/session-start", "uv.lock"} <= scanned
+    assert {"bin/story-shorts", "bin/story-shorts-python", "hooks/session-start", "uv.lock"} <= scanned
     assert hits == []
 
 

@@ -235,7 +235,7 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 | `story-shorts:camera` | `04_prompts/**` (including `shots.json` and the camera plan), `03_frames/**`, `05_generations/**` | 5 (`shots.json`, camera plan), 9 (frames), 10, 11 |
 | `story-shorts:layout` | `03_blender/**` | 7 (set blockouts), 8, 9 (blocking and clay) |
 | `story-shorts:editor` | `06_edit/**` (the narration recordings included), `07_exports/**`, `01_story/timing.json` | 4 (recording, timings), 12, 13 |
-| `story-shorts:reviewer` | `qc/**` only; its check commands write the reports | checks in 8, 9, 11, 12 |
+| `story-shorts:reviewer` | `qc/**` only; it writes its reports there | checks in 8, 9, 11, 12 |
 
 Hand each stage to its agent by these names. In the hand-off, give:
 - the stage and the location;
@@ -256,10 +256,10 @@ Character look: 02_references/characters/<name>/character-sheet.png, with the ra
 Make: blocking and clay for S02-S05; self-check each contact sheet against the camera plan.
 Money: local work only.
 Report: each clay's path and length, the move and beats with their times, light changes, greys, prop attachments,
-  and anything the user must decide.
+  and anything the user must decide. Layout also saves it as 03_blender/shots/<shot>/handoff.md.
 ```
 
-A crew agent reports back with what it made or checked, the paths, the money spent and the questions for the user. Show the user the results and record the decisions yourself.
+A crew agent reports back with what it made or checked, the paths, the money spent and the questions for the user. It returns that as its final message, as text; no agent writes a file called `report.md`, because the harness refuses it. Show the user the results and record the decisions yourself.
 
 - Each agent changes only its own files. If an agent needs a change in someone else's file, it asks you, and you pass the request to the owner. For example, the editor's `edit.reframe` or `audio` settings go into the camera's `shots.json`.
 - Every check goes through `story-shorts:reviewer`, so the judgement is independent of the agent that made the work.

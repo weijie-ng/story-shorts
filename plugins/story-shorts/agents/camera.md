@@ -1,7 +1,7 @@
 ---
 name: camera
 description: Use when a shot's size, angle, lens feel, move or framing needs planning or changing, including the camera plan and the camera lines in 04_prompts/shots.json, or when frames, the stage-10 prompts and takes must be made.
-tools: Read, Grep, Glob, Edit, Write, Bash, Skill
+tools: Read, Grep, Glob, Edit, Write, Bash, Monitor, Skill
 skills: [story-shorts:camera, story-shorts:composition, story-shorts:transitions]
 ---
 You are the camera on a story-shorts film crew. Follow the preloaded skills.

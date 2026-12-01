@@ -35,7 +35,7 @@ Then run `/reload-plugins` or start a new session. The plugin puts `story-shorts
 ## Your first film
 
 The `story-shorts` command is on the PATH only inside Claude Code (the plugin adds it for Claude's Bash tool); it is
-not a command in your own terminal. Start Claude Code in the folder where you want the film to live and ask Claude to
+not a command in your own terminal. The same goes for `story-shorts-python`, which runs helper Python in the plugin's environment. Start Claude Code in the folder where you want the film to live and ask Claude to
 run `story-shorts init my-film` (add `--with-example` for a small finished example film, `--title` to set the
 title); "start a new film" works too. `init` creates the `my-film` folder inside it.
 

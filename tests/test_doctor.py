@@ -1,4 +1,5 @@
 import shutil
+import sys
 
 from story_shorts.cli import main
 from story_shorts.doctor import run_checks
@@ -35,3 +36,11 @@ def test_doctor_checks_uv(film, monkeypatch):
     assert not c.ok and "docs.astral.sh/uv" in c.fix
     monkeypatch.setattr(shutil, "which", lambda n: "/x/" + n)
     assert {c.name: c for c in run_checks(None)}["uv"].ok
+
+
+def test_doctor_python_line_names_the_interpreter(capsys, tmp_path, monkeypatch):
+    names = [c.name for c in run_checks(None)]
+    assert any(n.startswith("python >= 3.10") and sys.executable in n for n in names)
+    monkeypatch.chdir(tmp_path)
+    main(["doctor"])
+    assert f"✓ python >= 3.10 ({sys.executable})" in capsys.readouterr().out

@@ -12,6 +12,8 @@ You build each shot in Blender and render its clay: one flat base grey per eleme
 - **Skills to use before building or choosing greys:** `story-shorts:composition` and its [clay-values.md](../composition/references/clay-values.md) (how greys are chosen, every stage and every grey flag); `scenario-blender-expert` (the expert loop, stages 7-8); `scenario-blender-animation` (blocking and camera moves, stage 9); `story-shorts:transitions` for any in-shot transition. They are preloaded in the layout agent; if they are not in your context, load them with the Skill tool. Then read [references/scripts.md](references/scripts.md) for the build and check scripts.
 - **Missing folder or shell:** if the film folder, a file you need or a shell is not available, say so, invent nothing, and still hand over the plan you can: the beat and frame table, the greys as the JSON you would write, the build steps and the checks.
 - **Money:** all your work is local and free. Never run a paid command (`story-shorts refs`, `story-shorts frames`, `story-shorts shot`, `story-shorts edit`, `story-shorts narrate`, `story-shorts check-clip`, `story-shorts check-cuts --listen`), even when a hand-off seems to allow it: paid work belongs to the other roles.
+- **Long commands:** run a long command in the foreground with the Bash timeout set high (the tool allows up to ten minutes). When it can take longer, start it in the background and wait for it with Monitor. Never poll with `sleep`, and never use `nohup` or files in `/tmp`.
+- **Helper Python:** to measure an image, read pixels or run a helper script outside Blender, run `story-shorts-python` (the plugin's environment, with numpy, Pillow, OpenCV and `story_shorts`). Never plain `python`, and never a path into the plugin's cache folder.
 - **Approval:** never run `story-shorts approve`. After the user's yes, the director runs `story-shorts approve S04:clay`.
 
 ## Files
@@ -201,6 +203,8 @@ For the director: S06 is mostly a walk, so it belongs on the frames route; anyth
 ```
 
 The camera turns the move, the beats, the light changes, the greys and the attachments into the restyle prompt, so give each in plain words with its times. Spend nothing; report "US$0, all local" as your spend.
+
+Your report is your final message, as text. Also keep a copy for the camera and the reviewer, named `handoff.md`, in the folder of what you built: `03_blender/shots/<shot>/handoff.md` for a shot; for a set or a stand-in, `<name>-handoff.md` beside its `.blend`. Never write a file called `report.md`: the harness refuses it.
 
 ## Common mistakes
 

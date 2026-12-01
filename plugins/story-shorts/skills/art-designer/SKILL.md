@@ -12,6 +12,8 @@ You make the film's references: the images and words every later frame, clay and
 - **Read first:** [STANDARDS.md](references/STANDARDS.md) (the build order, every sheet, scale, what goes to each model). For the style, the director's [visual styles](../director/references/visual-styles.md); for the voice, [narration styles](../director/references/narration-styles.md).
 - **The worked example:** a film made with `story-shorts init --with-example` has a full `refs.json` for Mira, the attic, the compass, the trunk and the glass float. It was made for start frames, but its job patterns hold.
 - **Money:** `story-shorts refs` calls the image model (about US$0.13 an image). Run it only when the hand-off quotes the user's yes to its dry-run estimate and a cap; stop before the cap. Local jobs are free.
+- **Long commands:** run a long command in the foreground with the Bash timeout set high (the tool allows up to ten minutes). When it can take longer, start it in the background and wait for it with Monitor. Never poll with `sleep`, and never use `nohup` or files in `/tmp`.
+- **Helper Python:** to measure an image, read pixels or run a helper script outside Blender, run `story-shorts-python` (the plugin's environment, with numpy, Pillow, OpenCV and `story_shorts`). Never plain `python`, and never a path into the plugin's cache folder.
 - **What reaches Omni:** only character and prop images, at most 6 per shot; sent with the clay, a shot's frames or a take to edit, each is shrunk to 1536 px on its long side. **Never a `settings/` image or the floor plan:** the clay or the start frame fixes the set, and a set reference makes Omni drift or dissolve toward it. Your location images serve the image jobs, layout and the user; the set's look reaches each take in words (below).
 - **Report back** to the director: what you made or changed, the paths, the money spent (from the command output) and anything the user must decide.
 
@@ -124,7 +126,7 @@ Layout builds the location as a Blender set from your floor plan and matches it 
 
 ## Before stage 10: the clay materials (free, one set at a time)
 
-Once layout has given a set its greys in `03_blender/clay-values.json` and rendered its clay, write `## Clay materials` in the location's `location.md`. Read the values file, layout's report (it lists each grey and what it marks) and the clay contact sheets; all three are layout's, read-only. Write one quoted paragraph, one short phrase per element of the set, each named by its grey and its place in the clay, then what it really is, in the materials and colours of your locked description:
+Once layout has given a set its greys in `03_blender/clay-values.json` and rendered its clay, write `## Clay materials` in the location's `location.md`. Read the values file, layout's report (`03_blender/sets/<name>-handoff.md`; it lists each grey and what it marks) and the clay contact sheets; all three are layout's, read-only. Write one quoted paragraph, one short phrase per element of the set, each named by its grey and its place in the clay, then what it really is, in the materials and colours of your locked description:
 
 ```markdown
 ## Clay materials
