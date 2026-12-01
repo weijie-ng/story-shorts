@@ -1,0 +1,327 @@
+"""`story-shorts check-frame <frame>`: measure a still for the reviewer, free, with no model call.
+
+Reviewers judged sizes and positions by eye and contradicted each other between rounds. This command gives the
+same numbers every time and writes them to qc/frames/<name>.json and .md, so a verdict can be checked against them.
+
+What it does not do: find a subject. The reviewer reads a labelled grid (`--grid`) and gives each box as
+percentages of the frame (`--box NAME=LEFT,TOP,RIGHT,BOTTOM`); the command measures the boxes.
+"""
+import json
+import re
+from pathlib import Path
+
+from story_shorts.project import ProjectError, find_root, load_config
+from story_shorts.review import Flag, write_report
+
+FRAMES = "03_frames/frames.json"
+REFS = "02_references/refs.json"
+OUT = "qc/frames"
+SCALE_TOLERANCE = 10.0  # percent: a measured height ratio further than this from the height_cm ratio is flagged
+MOSTLY_INSIDE = 0.5  # a box with at least this share of its area inside a zone is a medium flag, not a low one
+LETTERBOX_RATIO = 2.39
+_BOX_FORM = ("NAME=LEFT,TOP,RIGHT,BOTTOM (percentages of the frame, 0 to 100, LEFT < RIGHT and TOP < BOTTOM), "
+             "for example hero=30,20,60,80")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+# 9:16 interface zones as (left, top, right, bottom) percentages of the frame. They come from the director
+# skill's story-structure.md ("Safe zones on a vertical 1080x1920 frame"): roughly the top 120 px, the bottom
+# 300-350 px and the right 120-160 px. Those are third-party estimates (Kapwing, Reap), not platform rules, so
+# the outer edge of each range is used and the flags stay low or medium: never high. Change them here only.
+ZONES = {
+    "top": (0.0, 0.0, 100.0, 120 / 1920 * 100),
+    "bottom": (0.0, 100 - 350 / 1920 * 100, 100.0, 100.0),
+    "right": (100 - 160 / 1080 * 100, 0.0, 100.0, 100.0),
+}
+
+
+# ---------------------------------------------------------------- pure maths
+
+def has_shape(size: tuple[int, int], aspect: str) -> bool:
+    """Whether (width, height) has the film's aspect ("9:16"): the cross-multiplied test of media.matches_aspect."""
+    aw, ah = (int(n) for n in aspect.split(":"))
+    return size[0] * ah == size[1] * aw
+
+
+def letterbox_band(size: tuple[int, int]) -> tuple[float, float]:
+    """(top, bottom) of the 2.39 picture band as percentages of the frame height."""
+    w, h = size
+    bar = (1 - (w / LETTERBOX_RATIO) / h) / 2 * 100
+    return round(bar, 2), round(100 - bar, 2)
+
+
+def parse_box(text: str) -> dict:
+    """{"name", "left", "top", "right", "bottom"} from `NAME=LEFT,TOP,RIGHT,BOTTOM`, or a ProjectError."""
+    name, _, nums = text.partition("=")
+    parts = nums.split(",")
+    values = None
+    if len(parts) == 4:
+        try:
+            values = [float(p) for p in parts]
+        except ValueError:
+            values = None
+    ok = bool(_NAME.match(name)) and values is not None
+    if ok:
+        left, top, right, bottom = values
+        ok = all(0 <= v <= 100 for v in values) and left < right and top < bottom
+    if not ok:
+        raise ProjectError(f"box {text!r} is not valid: write it as {_BOX_FORM}")
+    return {"name": name, "left": left, "top": top, "right": right, "bottom": bottom}
+
+
+def measure(box: dict, size: tuple[int, int]) -> dict:
+    """A box's height and width as fractions of the frame, and its distance from each edge in percent."""
+    h = (box["bottom"] - box["top"]) / 100
+    w = (box["right"] - box["left"]) / 100
+    return {**box, "height": round(h, 4), "width": round(w, 4),
+            "height_px": round(h * size[1]), "width_px": round(w * size[0]),
+            "edges": {"left": round(box["left"], 2), "top": round(box["top"], 2),
+                      "right": round(100 - box["right"], 2), "bottom": round(100 - box["bottom"], 2)}}
+
+
+def zone_share(box: dict, zone: tuple) -> float:
+    """The share (0 to 1) of the box's area that lies inside the zone."""
+    zl, zt, zr, zb = zone
+    w = min(box["right"], zr) - max(box["left"], zl)
+    h = min(box["bottom"], zb) - max(box["top"], zt)
+    if w <= 1e-9 or h <= 1e-9:
+        return 0.0
+    return w * h / ((box["right"] - box["left"]) * (box["bottom"] - box["top"]))
+
+
+def zone_overlaps(box: dict) -> dict:
+    return {name: round(zone_share(box, z), 4) for name, z in ZONES.items()}
+
+
+# ---------------------------------------------------------------- inputs
+
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _frame_jobs(root: Path) -> list[dict]:
+    data = _read_json(root / FRAMES)
+    return [j for j in (data or {}).get("jobs", []) if isinstance(j, dict) and "id" in j and "out" in j]
+
+
+def resolve_frame(root: Path, frame: str) -> tuple[str, Path]:
+    """(name, image path) for a job id of 03_frames/frames.json or an image path inside the film."""
+    jobs = _frame_jobs(root)
+    for job in jobs:
+        if job["id"] == frame:
+            path = root / job["out"]
+            if not path.is_file():
+                raise ProjectError(f"frame {frame}: {job['out']} does not exist yet; make the frame first")
+            return frame, path
+    for candidate in (Path(frame), root / frame):
+        if candidate.is_file():
+            path = candidate.resolve()
+            if not path.is_relative_to(root.resolve()):
+                raise ProjectError(f"{frame} is outside the film folder; check-frame measures images inside the film")
+            return path.stem, path
+    known = ", ".join(str(j["id"]) for j in jobs) or "none yet"
+    raise ProjectError(f"{frame!r} is neither a job id in {FRAMES} nor an image in the film; known frame ids: {known}")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("._") or "frame"
+
+
+def lineup_heights(root: Path) -> dict:
+    """{lower-case name: height_cm} for the items of the scale line-up job in refs.json that have a height.
+    An item is known by its `name`, its image's folder name and its image's file name without extension."""
+    data = _read_json(root / REFS)
+    out = {}
+    for job in (data or {}).get("jobs", []):
+        if not isinstance(job, dict) or not isinstance(job.get("lineup"), dict):
+            continue
+        every = [i for i in job["lineup"].get("items", []) if isinstance(i, dict)]
+        stems = [Path(str(i.get("image", ""))).stem.lower() for i in every]
+        for item, stem in zip(every, stems):
+            if not _usable_height(item.get("height_cm")):
+                continue
+            image = Path(str(item.get("image", "")))
+            # a stem shared by several items (hero.png) would match the wrong one, so it is not a key
+            keys = (item.get("name"), image.parent.name, stem if stems.count(stem) == 1 else None)
+            for key in keys:
+                if key:
+                    out.setdefault(str(key).lower(), float(item["height_cm"]))
+        break
+    return out
+
+
+def _usable_height(value) -> bool:
+    """A number above 0 that is not a bool: a bad height is skipped like a missing one, not divided by."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def compare_scale(measured: list[dict], heights: dict) -> list[dict]:
+    """For each pair of boxes whose names are in the line-up: measured ratio of heights, expected ratio of
+    `height_cm`, and the difference in percent. The shorter thing is first, so the ratio is at most 1."""
+    known = [(b, heights[b["name"].lower()]) for b in measured if b["name"].lower() in heights]
+    out = []
+    for i, first in enumerate(known):
+        for second in known[i + 1:]:
+            (a, cm_a), (b, cm_b) = sorted((first, second), key=lambda t: t[1])
+            got, want = a["height"] / b["height"], cm_a / cm_b
+            diff = (got / want - 1) * 100
+            out.append({"pair": f"{a['name']} to {b['name']}", "measured": round(got, 3),
+                        "expected": round(want, 3), "difference_pct": round(diff, 1),
+                        "flag": abs(diff) > SCALE_TOLERANCE})
+    return out
+
+
+# ---------------------------------------------------------------- the grid
+
+def draw_grid(src: Path, out: Path) -> None:
+    """A copy of the image with a line every 10 % of its width and height, each labelled with its percentage."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    with Image.open(src) as im:
+        img = im.convert("RGB")
+    w, h = img.size
+    size = max(12, round(min(w, h) / 45))
+    try:
+        font = ImageFont.load_default(size=size)
+    except TypeError:  # Pillow before 10.1 has only the small bitmap font
+        font = ImageFont.load_default()
+    draw = ImageDraw.Draw(img)
+    for pct in range(0, 101, 10):
+        x, y = min(round(w * pct / 100), w - 1), min(round(h * pct / 100), h - 1)
+        colour = (255, 0, 200) if pct == 50 else (0, 220, 255)
+        draw.line([(x, 0), (x, h)], fill=colour, width=1)
+        draw.line([(0, y), (w, y)], fill=colour, width=1)
+        for at in ((min(x + 3, w - size * 3), 2), (2, min(y + 2, h - size - 2))):
+            label = f"{pct}%"
+            draw.rectangle(draw.textbbox(at, label, font=font), fill=(0, 0, 0))
+            draw.text(at, label, fill=(255, 255, 255), font=font)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+
+
+# ---------------------------------------------------------------- the check
+
+def _table(head: list[str], rows: list[list]) -> list[str]:
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    return lines + ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+
+
+def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
+    """Measure a frame, write qc/frames/<name>.json and .md (and `<name>_grid.png` with `grid`); returns the .md."""
+    from PIL import Image
+
+    root = Path(root)
+    parsed = [parse_box(b) for b in boxes]
+    names = [b["name"].lower() for b in parsed]
+    if len(set(names)) != len(names):
+        raise ProjectError("two boxes have the same name: give each --box its own NAME")
+    name, path = resolve_frame(root, frame)
+    name = _slug(name)
+    cfg = load_config(root)
+    try:
+        with Image.open(path) as im:
+            size = im.size
+    except OSError:
+        raise ProjectError(f"{path.name} is not an image") from None
+    flags, notes = [], []
+    shape_ok = has_shape(size, cfg.aspect)
+    notes.append(f"image {size[0]} x {size[1]}; the film is {cfg.aspect}: "
+                 f"{'the frame has its shape' if shape_ok else 'the frame does NOT have its shape'}")
+    if not shape_ok:
+        flags.append(Flag("shape", "medium", f"the frame is {size[0]} x {size[1]}, not {cfg.aspect}: "
+                                             "remake it in the film's shape"))
+    band = None
+    if cfg.letterbox:
+        band = letterbox_band(size)
+        notes.append(f"2.39 letterbox: the picture band runs from {band[0]:.1f}% to {band[1]:.1f}% of the height")
+    here = root.resolve()
+    result = {"image": path.relative_to(here).as_posix() if path.is_relative_to(here) else str(path),
+              "size": list(size), "aspect": cfg.aspect, "shape_ok": shape_ok,
+              "letterbox_band": list(band) if band else None}
+    if grid:
+        out = root / OUT / f"{name}_grid.png"
+        draw_grid(path, out)
+        result["grid"] = out.relative_to(root).as_posix()
+        notes.append(f"grid: {result['grid']} (a line every 10% of the width and height)")
+    measured = [measure(b, size) for b in parsed]
+    summary = []
+    if measured:
+        summary += _table(["Box", "Height", "Width", "Left", "Top", "Right", "Bottom"], [
+            [m["name"], f"{m['height']:.3f} ({m['height_px']} px)", f"{m['width']:.3f} ({m['width_px']} px)",
+             *(f"{m['edges'][e]:.1f}%" for e in ("left", "top", "right", "bottom"))] for m in measured])
+        summary.append("")
+        notes.append("height and width are fractions of the frame; left, top, right and bottom are the box's "
+                     "distance from that edge as a percentage of the frame")
+    result["boxes"] = measured
+    pairs = compare_scale(measured, lineup_heights(root))
+    if pairs:
+        summary += _table(["Pair", "Measured ratio", "Expected ratio", "Difference"],
+                          [[p["pair"], p["measured"], p["expected"], f"{p['difference_pct']:+.1f}%"] for p in pairs])
+        summary.append("")
+        notes.append("the ratios compare heights as drawn, so they hold only when both things stand at the same "
+                     "distance from the camera, upright and uncropped")
+        for p in pairs:
+            if p["flag"]:
+                flags.append(Flag("scale", "medium", f"{p['pair']}: measured {p['measured']}, expected {p['expected']} "
+                                  f"from height_cm in {REFS}, {p['difference_pct']:+.1f}% (limit {SCALE_TOLERANCE:g}%)"))
+    elif len(measured) >= 2:
+        notes.append(f"no two boxes are named like items of the line-up in {REFS}, so no size comparison was made")
+    result["scale"] = pairs
+    zones = {}
+    if cfg.aspect == "9:16" and measured:
+        rows = []
+        for m in measured:
+            shares = zone_overlaps(m)
+            zones[m["name"]] = shares
+            rows.append([m["name"], *(f"{shares[z]:.0%}" for z in ZONES)])
+            for z, share in shares.items():
+                if share > 0:
+                    flags.append(Flag("safe-zone", "medium" if share >= MOSTLY_INSIDE else "low",
+                                      f"{m['name']}: {share:.0%} of the box is inside the {z} zone (an estimate, "
+                                      "so a should-fix unless a key shape is clearly inside)"))
+        summary += _table(["Box", *(f"In {z} zone" for z in ZONES)], rows) + [""]
+        notes.append("zones are third-party estimates of the platform interface (top 120 px, bottom 350 px, right "
+                     "160 px of 1080 x 1920; see story-structure.md in the director skill)")
+    result["zones"] = zones
+    write_report(root, "frames", name, flags, {**result, "summary": "\n".join(summary).rstrip(), "notes": notes})
+    return root / OUT / f"{name}.md"
+
+
+# ---------------------------------------------------------------- CLI
+
+def register(sub) -> None:
+    p = sub.add_parser("check-frame", help="Measure a frame's shape, box sizes and safe-zone overlap (free).")
+    p.add_argument("frame", help="a job id in 03_frames/frames.json, or an image path inside the film")
+    p.add_argument("--grid", action="store_true",
+                   help="also write qc/frames/<name>_grid.png: the frame with a labelled line every 10%%")
+    p.add_argument("--box", action="append", default=[], metavar="NAME=LEFT,TOP,RIGHT,BOTTOM",
+                   help="a box in percentages of the frame (repeatable); names that match the scale line-up are "
+                        "compared with its height_cm")
+
+
+def run(args) -> int:
+    root = find_root()
+    md = check_frame(root, args.frame, grid=args.grid, boxes=args.box)
+    data = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
+    print(f"{args.frame}: {data['size'][0]} x {data['size'][1]}, "
+          f"{'has' if data['shape_ok'] else 'does NOT have'} the film's shape ({data['aspect']})")
+    if data.get("letterbox_band"):
+        print(f"  2.39 picture band: {data['letterbox_band'][0]:.1f}% to {data['letterbox_band'][1]:.1f}% of the height")
+    for m in data["boxes"]:
+        e = m["edges"]
+        print(f"  {m['name']}: height {m['height']:.3f}, width {m['width']:.3f}; from the left {e['left']:.1f}%, "
+              f"top {e['top']:.1f}%, right {e['right']:.1f}%, bottom {e['bottom']:.1f}%")
+    for p in data["scale"]:
+        print(f"  {p['pair']}: measured {p['measured']}, expected {p['expected']}, {p['difference_pct']:+.1f}%"
+              f"{'  SCALE FLAG' if p['flag'] else ''}")
+    if data["scale"]:
+        print("  (heights as drawn: valid only when both stand at the same distance from the camera, "
+              "upright and uncropped)")
+    for f in data["flags"]:
+        print(f"  {f['severity'].upper()} [{f['category']}] {f['text']}")
+    if data.get("grid"):
+        print(f"Grid: {data['grid']}")
+    print(f"Report: {md.relative_to(root).as_posix()}")
+    return 0

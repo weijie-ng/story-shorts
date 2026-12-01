@@ -1,0 +1,209 @@
+"""check-frame: shape, grid, box maths, line-up comparison, safe zones, report files and frame lookup."""
+import json
+
+import pytest
+from PIL import Image
+
+from story_shorts import check_frame as cf
+from story_shorts.cli import main
+from story_shorts.project import ProjectError
+
+LINEUP = {"jobs": [{"id": "scale_lineup", "out": "02_references/scale-lineup.png", "lineup": {"items": [
+    {"image": "02_references/props/trunk/hero.png", "height_cm": 50},
+    {"image": "02_references/characters/mira/fullbody.png", "height_cm": 150},
+    {"image": "02_references/props/compass/hero.png", "width_cm": 7.5}]}}]}
+
+
+def _frame(root, size=(1080, 1920), job="S01_start"):
+    out = root / "03_frames" / f"{job}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, (120, 120, 120)).save(out)
+    (root / "03_frames" / "frames.json").write_text(
+        json.dumps({"jobs": [{"id": job, "out": f"03_frames/{job}.png", "prompt": "x"}]}), encoding="utf-8")
+    return out
+
+
+def _report(root, name):
+    return json.loads((root / "qc" / "frames" / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _set_film(root, aspect, letterbox=None):
+    text = (root / "story-shorts.toml").read_text(encoding="utf-8")
+    text = text.replace('aspect = "9:16"', f'aspect = "{aspect}"')
+    if letterbox:
+        text = text.replace('# letterbox = "2.39"', 'letterbox = "2.39"')
+    (root / "story-shorts.toml").write_text(text, encoding="utf-8")
+
+
+def test_shape_is_checked_for_both_film_shapes(film):
+    _frame(film, (1080, 1920))
+    cf.check_frame(film, "S01_start")
+    assert _report(film, "S01_start")["shape_ok"] is True
+    _frame(film, (1920, 1080))
+    cf.check_frame(film, "S01_start")
+    data = _report(film, "S01_start")
+    assert data["shape_ok"] is False and [f["category"] for f in data["flags"]] == ["shape"]
+    _set_film(film, "16:9")
+    cf.check_frame(film, "S01_start")
+    assert _report(film, "S01_start")["shape_ok"] is True
+
+
+def test_letterbox_band_is_reported(film):
+    _set_film(film, "16:9", letterbox=True)
+    _frame(film, (1920, 1080))
+    cf.check_frame(film, "S01_start")
+    top, bottom = _report(film, "S01_start")["letterbox_band"]
+    assert top == pytest.approx(12.8, abs=0.1) and bottom == pytest.approx(87.2, abs=0.1)
+
+
+def test_grid_image_has_the_films_size(film):
+    _frame(film, (540, 960))
+    md = cf.check_frame(film, "S01_start", grid=True)
+    grid = film / "qc" / "frames" / "S01_start_grid.png"
+    assert grid.is_file()
+    with Image.open(grid) as im:
+        assert im.size == (540, 960)
+        assert im.getpixel((54, 500)) == (0, 220, 255)  # the 10 % line, over a plain grey frame
+    assert "S01_start_grid.png" in md.read_text(encoding="utf-8")
+    assert _report(film, "S01_start")["grid"] == "qc/frames/S01_start_grid.png"
+
+
+def test_box_maths(film):
+    _frame(film, (1000, 2000))
+    cf.check_frame(film, "S01_start", boxes=["hero=20,10,60,70"])
+    (box,) = _report(film, "S01_start")["boxes"]
+    assert box["height"] == pytest.approx(0.6) and box["width"] == pytest.approx(0.4)
+    assert box["height_px"] == 1200 and box["width_px"] == 400
+    assert box["edges"] == {"left": 20, "top": 10, "right": 40, "bottom": 30}
+
+
+@pytest.mark.parametrize("bad", ["hero", "hero=1,2,3", "hero=a,b,c,d", "hero=-1,0,50,50", "hero=0,0,101,50",
+                                 "hero=50,0,40,50", "hero=0,50,50,50", "=0,0,50,50", "he ro=0,0,50,50"])
+def test_a_bad_box_is_refused_with_the_expected_form(film, bad):
+    _frame(film)
+    with pytest.raises(ProjectError, match="NAME=LEFT,TOP,RIGHT,BOTTOM"):
+        cf.check_frame(film, "S01_start", boxes=[bad])
+
+
+def test_duplicate_box_names_are_refused(film):
+    _frame(film)
+    with pytest.raises(ProjectError, match="same name"):
+        cf.check_frame(film, "S01_start", boxes=["a=0,0,10,10", "A=20,20,30,30"])
+
+
+def _lineup(root):
+    (root / "02_references" / "refs.json").write_text(json.dumps(LINEUP), encoding="utf-8")
+
+
+def test_lineup_comparison_passes_at_the_right_ratio(film):
+    _lineup(film)
+    _frame(film)
+    cf.check_frame(film, "S01_start", boxes=["mira=30,20,60,80", "trunk=10,50,30,70"])  # 0.2 / 0.6 = 1/3
+    data = _report(film, "S01_start")
+    (pair,) = data["scale"]
+    assert pair["pair"] == "trunk to mira"
+    assert pair["measured"] == pytest.approx(0.333, abs=0.001) and pair["expected"] == pytest.approx(0.333, abs=0.001)
+    assert pair["difference_pct"] == pytest.approx(0, abs=0.5) and not pair["flag"]
+    assert not [f for f in data["flags"] if f["category"] == "scale"]
+
+
+def test_lineup_comparison_flags_a_wrong_ratio(film):
+    _lineup(film)
+    _frame(film)
+    cf.check_frame(film, "S01_start", boxes=["mira=30,20,60,80", "trunk=10,40,30,80"])  # 0.4 / 0.6 = 2/3, twice too big
+    data = _report(film, "S01_start")
+    assert data["scale"][0]["difference_pct"] == pytest.approx(100, abs=1) and data["scale"][0]["flag"]
+    assert [f["category"] for f in data["flags"] if f["category"] == "scale"] == ["scale"]
+    md = (film / "qc" / "frames" / "S01_start.md").read_text(encoding="utf-8")
+    assert "same distance from the camera" in md
+
+
+def test_bad_lineup_heights_are_skipped_not_divided_by(film):
+    bad = {"jobs": [{"id": "l", "out": "x.png", "lineup": {"items": [
+        {"image": "a/zero.png", "name": "zero", "height_cm": 0},
+        {"image": "a/flag.png", "name": "flag", "height_cm": True},
+        {"image": "a/ok.png", "name": "ok", "height_cm": 10}]}}]}
+    (film / "02_references" / "refs.json").write_text(json.dumps(bad), encoding="utf-8")
+    assert set(cf.lineup_heights(film)) == {"ok", "a"}
+
+
+def test_a_stem_shared_by_two_items_is_not_a_key(film):
+    _lineup(film)
+    heights = cf.lineup_heights(film)
+    assert "hero" not in heights and heights["trunk"] == 50 and heights["fullbody"] == 150
+
+
+def test_boxes_not_in_the_lineup_are_not_compared(film):
+    _lineup(film)
+    _frame(film)
+    cf.check_frame(film, "S01_start", boxes=["mira=30,20,60,80", "ghost=10,40,30,80"])
+    assert _report(film, "S01_start")["scale"] == []
+
+
+def test_zone_overlap_inside_touching_and_clear(film):
+    _frame(film)
+    cf.check_frame(film, "S01_start",
+                   boxes=["clear=20,20,60,60", "touch=20,50,60,85", "inside=30,85,70,98", "edge=20,20,60,81.77"])
+    data = _report(film, "S01_start")
+    zones = data["zones"]
+    assert zones["clear"] == {"top": 0, "bottom": 0, "right": 0}
+    assert 0 < zones["touch"]["bottom"] < 0.5
+    assert zones["inside"]["bottom"] == 1.0
+    sev = {(f["text"].split(":")[0]): f["severity"] for f in data["flags"] if f["category"] == "safe-zone"}
+    assert sev == {"touch": "low", "inside": "medium"}  # "edge" ends on the zone's edge: touching is not inside
+    assert all(f["severity"] != "high" for f in data["flags"])
+
+
+def test_right_and_top_zones(film):
+    _frame(film)
+    cf.check_frame(film, "S01_start", boxes=["side=50,30,100,60", "head=40,0,60,4"])
+    zones = _report(film, "S01_start")["zones"]
+    assert zones["side"]["right"] == pytest.approx(0.2963, abs=0.001)
+    assert zones["head"]["top"] == 1.0
+
+
+def test_no_zones_on_a_16_9_film(film):
+    _set_film(film, "16:9")
+    _frame(film, (1920, 1080))
+    cf.check_frame(film, "S01_start", boxes=["a=95,90,100,100"])
+    data = _report(film, "S01_start")
+    assert data["zones"] == {} and not data["flags"]
+    assert "zone" not in (film / "qc" / "frames" / "S01_start.md").read_text(encoding="utf-8").lower()
+
+
+def test_report_files_hold_the_numbers(film):
+    _lineup(film)
+    _frame(film)
+    md = cf.check_frame(film, "S01_start", boxes=["mira=30,20,60,80", "trunk=10,50,30,70"])
+    text = md.read_text(encoding="utf-8")
+    assert md.name == "S01_start.md" and md.with_suffix(".json").is_file()
+    assert "| mira | 0.600 (1152 px)" in text and "| trunk to mira | 0.333 | 0.333 |" in text
+    assert "In bottom zone" in text
+    assert _report(film, "S01_start")["item"] == "S01_start"
+
+
+def test_a_job_id_resolves_through_frames_json_and_an_unknown_id_lists_the_known(film):
+    _frame(film)
+    assert cf.resolve_frame(film, "S01_start")[1] == film / "03_frames" / "S01_start.png"
+    with pytest.raises(ProjectError, match="known frame ids: S01_start"):
+        cf.check_frame(film, "S09_end")
+
+
+def test_an_image_path_inside_the_film_works_and_one_outside_is_refused(film, tmp_path):
+    _frame(film)
+    cf.check_frame(film, str(film / "03_frames" / "S01_start.png"))
+    assert (film / "qc" / "frames" / "S01_start.json").is_file()
+    outside = tmp_path / "elsewhere.png"
+    Image.new("RGB", (10, 10)).save(outside)
+    with pytest.raises(ProjectError, match="outside the film"):
+        cf.check_frame(film, str(outside))
+
+
+def test_cli_prints_and_returns_zero(film, monkeypatch, capsys):
+    _frame(film)
+    monkeypatch.chdir(film)
+    code = main(["check-frame", "S01_start", "--grid", "--box", "a=10,10,30,30", "--box", "b=40,40,45,95"])
+    out = capsys.readouterr().out
+    assert code == 0 and "has the film's shape" in out and "a: height 0.200" in out
+    assert "[safe-zone]" in out and "Report: qc/frames/S01_start.md" in out
+    assert main(["check-frame", "nope"]) == 2

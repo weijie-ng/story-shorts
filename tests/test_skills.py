@@ -190,7 +190,7 @@ def test_reviewer_checks_pose_and_possible_action():
     """A head that disagrees with its body, or an action the design cannot do, is a must-fix in the frame
     checklist, the clay checks and the takes review."""
     text = skill_md("reviewer")
-    for heading in ("Clay (stage 9)", "Takes (stage 11)", "The frame checklist (`frames` shots, no command)"):
+    for heading in ("Clay (stage 9)", "Takes (stage 11)", "The frame checklist (`frames` shots)"):
         part = section(text, heading)
         assert "**Pose:**" in part, heading
         assert "**Possible:**" in part, heading
@@ -200,15 +200,16 @@ def test_reviewer_checks_pose_and_possible_action():
 
 
 def test_reviewer_measures_sizes_and_never_contradicts_its_numbers():
-    part = section(skill_md("reviewer"), "The frame checklist (`frames` shots, no command)")
-    assert "measured pixels" in part.lower() and "expected ratio" in part.lower()
-    assert "helper Python" in part
-    assert "ore than about 10 %" in part and "never contradict" in part
+    part = section(skill_md("reviewer"), "The frame checklist (`frames` shots)")
+    assert "measured ratio" in part.lower() and "expected ratio" in part.lower()
+    assert "story-shorts check-frame" in part and "--grid" in part and "--box" in part
+    assert "numbers table" in part
+    assert "ore than 10 %" in part and "never contradict" in part
 
 
 def test_reviewer_safe_zones_are_a_should_fix():
     text = skill_md("reviewer")
-    for heading in ("Clay (stage 9)", "The frame checklist (`frames` shots, no command)"):
+    for heading in ("Clay (stage 9)", "The frame checklist (`frames` shots)"):
         part = section(text, heading)
         assert "estimates" in part and "should-fix" in part, heading
         assert "story-structure.md" in part, heading
@@ -273,3 +274,9 @@ def test_reviewer_measures_pose_and_state_sheets_and_compares_notes():
     assert "## Proportions" in part and "## Moving" in part and "table" in part
     assert "## User notes" in part and "outside a limit" in part
     assert "end of its range" in section(text, "Stand-ins (stage 8)")
+
+
+def test_check_frame_is_named_by_camera_and_director():
+    stage9 = section(skill_md("camera"), "Stage 9: start and end frames (`frames` shots only, paid)")
+    assert "story-shorts check-frame" in stage9
+    assert "story-shorts check-frame" in skill_md("director")
