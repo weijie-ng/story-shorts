@@ -18,7 +18,7 @@ Claude loads this file in every session in this folder. It says where each file 
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
-| `tools/` | any | any crew member | helper scripts written for this film; made when first needed | whoever wrote them |
+| `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
 
 ## Source and generated files
 

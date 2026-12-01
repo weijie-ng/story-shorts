@@ -148,3 +148,41 @@ def test_no_personal_content_in_root_readme():
     assert readme.is_file() and readme.stat().st_size > 0
     text = readme.read_text(encoding="utf-8").lower()
     assert [w for w in FORBIDDEN if w in text] == []
+
+
+SKIP_SUFFIXES = {".png", ".jpg", ".mp4", ".wav", ".blend", ".pyc", ".ttf", ".otf", ".woff2"}
+
+
+def _text_files(base):
+    for path in sorted(base.rglob("*")):
+        if (path.is_file() and path.suffix not in SKIP_SUFFIXES
+                and not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(base).parts)):
+            yield path
+
+
+def test_no_text_file_holds_a_control_byte():
+    """A backspace where a regex's word boundary was meant made a ban match nothing: only tab, LF and CR are allowed."""
+    bad = []
+    for base in (PLUGIN, Path(__file__).parent, PLUGIN.parents[1] / "README.md"):
+        for path in ([base] if base.is_file() else _text_files(base)):
+            data = path.read_bytes()
+            if b"\0" in data[:8192]:
+                continue  # a binary file
+            if any(b < 32 and b not in (9, 10, 13) for b in data):
+                bad.append(path.name)
+    assert bad == []
+
+
+def test_no_personal_words_in_the_tests():
+    """The tests are published too. The machine-path strings are skipped on purpose: this file holds them."""
+    words = []
+    if PERSONAL_WORDS.is_file():
+        words = [w.strip().lower() for w in PERSONAL_WORDS.read_text(encoding="utf-8").splitlines()
+                 if w.strip() and not w.strip().startswith("#")]
+    hits = []
+    for path in _text_files(Path(__file__).parent):
+        if path == PERSONAL_WORDS:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        hits += [(path.name, i) for i, w in enumerate(words) if w in text]  # the index, never the word
+    assert hits == []

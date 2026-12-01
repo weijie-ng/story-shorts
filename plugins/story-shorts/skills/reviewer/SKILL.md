@@ -30,7 +30,7 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 | Item | Stage | Run | Read |
 |---|---|---|---|
 | Pose sheet and state sheets | 6 | `story-shorts check-frame <sheet path>`: one run per sheet, with a `--box` for each figure (the section below) | your verdict, before the director asks the user |
-| Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; renders and overlays in `qc/standins/<name>/` |
+| Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; the check's renders and overlays are in `qc/standins/<name>/`; layout's front still and end-of-range renders are beside that folder, `qc/standins/<name>_front.png` and `qc/standins/<name>_<part>.png` |
 | Clay | 9 | no command: the contact sheet against the camera plan | `03_blender/shots/<shot>/clay/` |
 | Start or end frame | 9, `frames` route | `story-shorts check-frame <job id> --grid`, then `--box`: the frame checklist | your verdict |
 | Take | 11 | `story-shorts check-clip S04 --take T02`; `story-shorts shot` already runs it after each take | `qc/clips/S04_T02.md` and `.json` |

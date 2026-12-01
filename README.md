@@ -105,7 +105,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
-| `tools/` | any | any crew member | helper scripts written for this film; made when first needed | whoever wrote them |
+| `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
 
 Some files look unused and are needed: `05_prompts/prompt-template.md` (read by `story-shorts prompts`),
 `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
@@ -123,7 +123,7 @@ and make the keeper at 720p. Blender work, clay renders and cuts are free.
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
-says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; a reply that was paid for but could not be read or saved (no image in it, audio that could not be written) is not in the spend log.
+says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; an image reply that held no image, or narration audio that the voice backend could not write, was paid for but is not in the spend log. An image that came back but could not be read or saved is in the log ("billed, image not saved").
 
 ## Optional: live Blender connection
 

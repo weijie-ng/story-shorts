@@ -10,7 +10,7 @@
 
 ## How to use this file
 
-Use it when a clay frame or a restyled frame looks wrong, or when asked to review a frame's composition. Composition faults are fixed in the Blender block (positions, camera) and the clay greys, then re-rendered, and then the shot is restyled again. A prompt change cannot reliably fix them because Omni keeps the shapes, positions and camera it was given.
+Use it when a clay frame or a restyled frame looks wrong, or when asked to review a frame's composition. Composition faults are fixed in the Blender block (positions, camera) and the clay greys, then re-rendered, and then the shot is restyled again. A prompt change cannot reliably fix them because Omni is asked to keep the shapes, positions and camera it was given.
 
 ## Diagnosis order
 

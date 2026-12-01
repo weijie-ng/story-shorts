@@ -15,7 +15,7 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
 
 1. Run `story-shorts status` from the film folder. It prints the title, the next stage (the first row that is not `approved`) and how many rows are approved. More lines appear when they apply:
    - "Stale clay: ..." names shots whose clay was rendered again after approval. See stage 9.
-   - "Needs review (...)" lists approved clay and frames whose character rule (or stand-in, `.blend` or reference image) changed after the approval, one line per change. See stage 9.
+   - "Needs review (...)" lists approved clay and frames whose character rule (or stand-in, `.blend`, build script or reference image) changed after the approval, one line per change. See stage 9.
    - "Unapproved frames: ..." names frames that have an image but no approval, and "Changed frames: ..." names frames whose image was replaced after approval. `story-shorts shot` refuses a take from either. See stage 9.
    - "production.md has the stage table of an older story-shorts..." means a film begun with story-shorts 0.1. Go to "Older films" before anything else.
    - "this film uses the folder names of story-shorts 0.2..." means the folders have the old names, and every command but `story-shorts status`, `story-shorts doctor` and `story-shorts migrate` refuses to run. Go to "Older films" before anything else.
@@ -144,12 +144,12 @@ Each character's `character.md` gets measured ratios under `## Proportions`, one
 - **Re-check the script against `## Cannot`.** Once the art designer has written each character's `## Cannot`, re-read `01_story/script.md` and the shot list against it before you ask for the yes on the references. Change any row the body cannot do, and have the camera correct the plan and `shots.json` rows it breaks.
 - A user's own 3D model of a character goes in `02_references/characters/<name>/3d/`; layout uses it instead of a stand-in.
 
-**Route pilot, before the full build of stages 7 to 9.** Every `blender` shot depends on one thing nobody has measured on this film: that Omni keeps the clay's framing, set and motion. Test it on one shot before the other sets, stand-ins and clay are built. A film with no `blender` shot has no pilot.
+**Route pilot, before the full build of stages 7 to 9.** Every `blender` shot depends on one thing nobody has measured on this film: that a restyle by Omni, which is asked to keep the clay's framing, set and motion, does keep them. Test it on one shot before the other sets, stand-ins and clay are built. A film with no `blender` shot has no pilot.
 - Pick the hardest `blender` shot: the most motion, a camera move, the character that is hardest to keep on model.
 - Take only what that shot needs through stages 7 to 10: its location's blockout, its stand-ins, its clay (the user approves it as in stage 9) and its restyle prompt. A restyle needs the stage 6 references, so they come first. Note the pilot in the notes of that location's rows in `production.md` ("pilot S04"); it has no row of its own.
 - Run one 360p restyle through the cost gate (about US$0.20 for a 5 s shot, with the clip check), then `story-shorts check-clip` and the reviewer's read of its report. This is the film's first 360p take, so it also tests the prompt format (see the camera skill).
 - Show the user the take beside the clay and log the result under `## Decisions`.
-- **A pass** means the take kept the clay's framing, set and motion: the check raised no layout flag that the reviewer confirms. A flag the reviewer dismisses does not fail it. Then build the other sets, stand-ins and clay.
+- **A pass** means the take kept the clay's framing, set and motion: the check raised no layout flag that the reviewer confirms, and no reviewer reject. A flag the reviewer dismisses does not fail it. Then build the other sets, stand-ins and clay.
 - **A fail** (a layout flag the reviewer confirms, or a reviewer reject) means the route-change rule of stage 11 applies to that shot at once: the pilot is one shot, so its failed first round is that rule's trigger. The camera stops and reports, and you offer the user the `frames` route for the shot before anything else is built.
 
 ### 7 Locations
@@ -264,7 +264,7 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 | `story-shorts:editor` | `07_edit/**` (the narration recordings included), `08_exports/**`, `01_story/timing.json`; `qc/**` for its tests and `tools/**` for its scripts | 4 (recording, timings), 12, 13 |
 | `story-shorts:reviewer` | `qc/**` only; it writes its reports there | checks in 6, 8, 9, 11, 12 |
 
-Every agent's tests, crops, comparison views and review renders go under `qc/<kind>/` with a fixed word for the kind (`standins`, `clips`, `cuts`, `frames`, `locations`, `references`, `clay`), never beside the work in a content folder. A replaced image goes to `_old/` by itself when its job runs with `--force`; nobody keeps old versions under names of their own. A helper script an agent writes for the film goes in `tools/` at the film's root, never inside a content folder; the one exception is the script that builds a `.blend`, which layout keeps beside it.
+Every agent's tests, crops, comparison views and review renders go under `qc/<kind>/` with a fixed word for the kind (`standins`, `clips`, `cuts`, `frames`, `locations`, `references`, `clay`), never beside the work in a content folder. A replaced image goes to `_old/` by itself when its job runs with `--force`; nobody keeps old versions under names of their own. A helper script an agent writes for the film goes in `tools/` at the film's root, never inside a content folder; the exceptions are the script that builds a `.blend`, which layout keeps beside it, and the reviewer's helper scripts, which stay under `qc/` (the only place it may write).
 
 Hand each stage to its agent by these names. In the hand-off, give:
 - the stage and the location;

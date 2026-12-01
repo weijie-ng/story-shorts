@@ -338,7 +338,9 @@ def test_route_change_lists_every_step():
     director = _paragraph(skill_md("director"), "- **When to leave the route:**")
     assert "that the reviewer confirms" in director
     assert "the camera's report of the new prompt, which you show to the user for the user's yes" in skill_md("director")
-    assert "each as `qc/<kind>/<item>_review.md`" in skill_md("reviewer").split("\n## ")[0]
+    head = skill_md("reviewer").split("\n## ")[0]
+    assert "each as `qc/<kind>/<item>_review.md`" in head
+    assert "never a file called `report.md`" in head
 
 
 def test_prompts_statement_in_route_change_is_true():
@@ -348,6 +350,18 @@ def test_prompts_statement_in_route_change_is_true():
     assert "refuses a `frames` shot with neither a mode nor a chain" in para
     assert "a chained shot needs `\"frames\"` only for an end frame" in para
     assert "refuses a `frames` shot without them" not in para
+
+
+OMNI_KEEPS = re.compile(r"Omni keeps (the|its|a)\b")
+
+
+def test_omni_keeps_ban_matches_the_sentences_it_is_meant_to_ban():
+    """The pattern once held a backspace byte where a word boundary was meant, so it matched nothing."""
+    assert chr(8) not in OMNI_KEEPS.pattern
+    for bad in ("Omni keeps the clay's framing.", "that Omni keeps its framing", "Omni keeps a camera move"):
+        assert OMNI_KEEPS.search(bad), bad
+    assert not OMNI_KEEPS.search("Omni keeps theatre lighting")
+    assert not OMNI_KEEPS.search("Omni is asked to keep the clay")
 
 
 def test_omni_fidelity_is_a_claim_not_a_fact():
@@ -360,7 +374,7 @@ def test_omni_fidelity_is_a_claim_not_a_fact():
     assert "Omni is meant to keep the clay's shapes" in _paragraph(skill_md("reviewer"), "5. **Check upstream")
     for name in ("camera", "reviewer", "director", "layout", "art-designer"):
         text = skill_md(name)
-        assert not re.search(r"Omni keeps (the|its|a)", text), name
+        assert not OMNI_KEEPS.search(text), name
         assert "but keeps the motion of a clip" not in text
 
 
@@ -369,7 +383,7 @@ def test_pilot_passes_on_confirmed_flags_only():
     director = skill_md("director")
     pilot = director[director.index("**Route pilot"):director.index("### 7 Locations")]
     pass_line = _paragraph(pilot, "- **A pass**")
-    assert "no layout flag that the reviewer confirms" in pass_line
+    assert "no layout flag that the reviewer confirms, and no reviewer reject" in pass_line
     assert "A flag the reviewer dismisses does not fail it" in pass_line
     assert "the reviewer agrees" not in pass_line
     fail_line = _paragraph(pilot, "- **A fail**")
@@ -384,7 +398,7 @@ def test_layout_scripts_and_tools_rule():
     assert "A build script stays beside the `.blend` it builds" in rule
     assert "Every other script (a check, a test render, a helper for this film) goes in `tools/`" in rule
     line = _paragraph(skill_md("director"), "Every agent's tests, crops")
-    assert "the one exception is the script that builds a `.blend`, which layout keeps beside it" in line
+    assert "the exceptions are the script that builds a `.blend`, which layout keeps beside it" in line
     scripts = _scripts_md()
     head = scripts.split("## Contents")[0]
     assert "beside the file it builds (a build script)" in head and "into `tools/` at the film's root (a check or test script" in head
@@ -532,3 +546,40 @@ def test_the_directors_older_films_steps_match_what_migrate_does(tmp_path):
     said = migrate.layout_problem(tmp_path)  # the message every command gives, as the code prints it
     listed = text.split("## The stages")[0]
     assert f'"{said}"' in listed and "step 3" in listed.split(said)[1].split("\n")[0]
+
+
+def test_reviewer_standin_row_names_where_each_file_is():
+    row = next(l for l in skill_md("reviewer").splitlines() if l.startswith("| Stand-in |"))
+    assert "the check's renders and overlays are in `qc/standins/<name>/`" in row
+    assert "layout's front still and end-of-range renders are beside that folder" in row
+    assert "`qc/standins/<name>_front.png` and `qc/standins/<name>_<part>.png`" in row
+
+
+def test_the_reviewers_helper_scripts_exception_is_named_wherever_the_rule_is_stated():
+    readme = (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    template = (PLUGIN / "src/story_shorts/templates/project/CLAUDE.md").read_text(encoding="utf-8")
+    for what, text in (("README", readme), ("template CLAUDE.md", template)):
+        row = next(l for l in text.splitlines() if l.startswith("| `tools/`"))
+        assert "any crew member except the reviewer, whose helper scripts go under `qc/`" in row, what
+    rule = _paragraph(skill_md("director"), "Every agent's tests, crops")
+    assert "the reviewer's helper scripts, which stay under `qc/` (the only place it may write)" in rule
+    assert "A helper script an agent writes for the film goes in `tools/`" in rule
+
+
+def test_route_change_step_one_gives_the_frame_pair_length_limit():
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    step1 = para[para.index("(1) in"):para.index("(2) add")]
+    assert ("a shot with both a start and an end frame runs 3 to 10 s, so give a longer shot a start frame only, "
+            "or ask the director to split it") in step1
+
+
+def test_every_crew_skill_names_the_helper_python():
+    for name in CREW:
+        bullet = _paragraph(skill_md(name), "- **Helper Python:**")
+        assert "`story-shorts-python`" in bullet and "Never plain `python`" in bullet, name
+
+
+def test_director_session_summary_lists_the_build_script_among_what_needs_review():
+    summary = skill_md("director").split("## The stages")[0]
+    line = next(l for l in summary.splitlines() if l.lstrip().startswith('- "Needs review ('))
+    assert "(or stand-in, `.blend`, build script or reference image)" in line

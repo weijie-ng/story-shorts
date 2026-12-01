@@ -110,7 +110,7 @@ The clay's light is fixed: a studio key from the upper left, in front, tied to t
 
 ### Camera
 
-Build the camera move the plan names and key its changes on the beats: turn the move's start and end times into frames the way beats are (1 + round(seconds × 24)); on twos that frame can be an even, undrawn one, so put each key on the drawn frame at or just before it, and hold a clean frame before the start and after the end. Check the camera never passes through or grazes a set piece anywhere along the move, and that the subject stays large in frame throughout. Omni keeps a camera move only when the restyle prompt names it: without that, a swing round a character came back static. The camera writes the prompt, so your hand-off names the move, its frames and the beats inside it.
+Build the camera move the plan names and key its changes on the beats: turn the move's start and end times into frames the way beats are (1 + round(seconds × 24)); on twos that frame can be an even, undrawn one, so put each key on the drawn frame at or just before it, and hold a clean frame before the start and after the end. Check the camera never passes through or grazes a set piece anywhere along the move, and that the subject stays large in frame throughout. Omni is asked to keep a camera move, and in practice it does so only when the restyle prompt names it: without that, a swing round a character came back static. The camera writes the prompt, so your hand-off names the move, its frames and the beats inside it.
 
 ### In-shot transitions
 

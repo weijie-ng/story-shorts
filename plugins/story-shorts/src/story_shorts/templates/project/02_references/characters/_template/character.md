@@ -53,7 +53,7 @@ Limits around the reference, not targets. Say what must not change in terms of t
 ## Cannot
 Fill this in when you write the locked description. What this body cannot do, and what it does instead. The director, camera and reviewer check every action in the film against it.
 
-- <e.g. has no mouth: never bites, carries or speaks with one; carries with its hands>
+- <e.g. has no hands: holds nothing in them (for example, cannot hold a cup); it hugs things to its chest instead>
 
 ## Voice
 Fill in what applies. A character who never says words (wordless shorts, or a narrator tells their story) still needs their sounds described at the end.

@@ -292,3 +292,13 @@ def test_no_render_the_layout_skill_hands_over_lands_in_03_blender():
     assert 'os.path.join(ROOT, "qc", "locations")' in text
     assert 'os.path.join(ROOT, "qc", "standins", f"{NAME}_front.png")' in text
     assert '"qc", "clay", shot' in text
+
+
+def test_character_template_cannot_example_is_the_art_designers():
+    template = _read("src/story_shorts/templates/project/02_references/characters/_template/character.md")
+    cannot = template.split("## Cannot")[1].split("\n## ")[0]
+    skill = _read("skills/art-designer/SKILL.md")
+    example = "has no hands: holds nothing in them (for example, cannot hold a cup); it hugs things to its chest instead"
+    assert f"- <e.g. {example}>" in cannot
+    assert f'("{example}")' in skill
+    assert "has no mouth" not in template and "carries with its hands" not in template
