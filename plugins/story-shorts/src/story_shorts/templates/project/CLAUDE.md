@@ -9,19 +9,20 @@ Claude loads this file in every session in this folder. It says where each file 
 | `.env` | 0 | you | `GEMINI_API_KEY`, never committed | the paid commands, from this folder only |
 | `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
-| `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md`, `narration.json`, `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
+| `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
 | `02_references/` | 2, 6, 7 | art designer | `style/`, `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
 | `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-standin`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
-| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md`, `prompt-template.md`, and `S01.md`, `S02.md` and so on | `prompts`, `shot`, `cut`, `check-clip` |
+| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md`, and `S01.md`, `S02.md` and so on | `prompts`, `shot`, `cut`, `check-clip` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape | `check-clip`, `cut` |
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
-| `qc/` | 8 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
+| `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
 | `tools/` | any | any crew member | helper scripts written for this film; made when first needed | whoever wrote them |
 
 ## Source and generated files
 
+- `01_story/narration.json` is the source of the spoken words from stage 4 on; `script.md` is the director's draft, so change a line in `narration.json` and, if the story changed, in `script.md` too. `05_prompts/camera-plan.md` is notes for the crew: where it disagrees with `shots.json`, `shots.json` wins.
 - `05_prompts/shots.json` is the source of the shot plan once it exists. `01_story/shot-list.md` is the director's table of the same shots; `story-shorts prompts` warns where the two disagree on ids, order, length, route or location.
 - `05_prompts/S01.md`, `S02.md` and the rest are generated from `shots.json` and `prompt-template.md` by `story-shorts prompts`. Never edit them by hand: the next run rewrites them (only their `## Takes` table is kept).
 - A character's rules (`## Locked description`, `## Moving`, `## Cannot`) live only in its `character.md`. A prompt gets them through a variable such as `{MIRA}`, never as pasted text; `prompts` warns about a pasted run.
@@ -35,7 +36,7 @@ Claude loads this file in every session in this folder. It says where each file 
 - `.story-shorts/`: the spend log, and the budget cap's reservations while a paid command runs. Neither file is edited by hand.
 - `08_exports/` and `qc/cuts/`: empty until stages 12 and 13 write into them.
 - `_template` folders in `02_references/`: copy one to start a character, prop, location, style or voice. Every command skips them.
-- `.gitignore`: keeps `.env` and the spend log's lock file out of git. Everything else is yours to commit or ignore.
+- `.gitignore`: keeps `.env`, the spend log's lock file and the cap's reservation files out of git. Everything else is yours to commit or ignore.
 
 ## Notes
 

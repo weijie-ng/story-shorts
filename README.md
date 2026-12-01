@@ -86,7 +86,8 @@ with Omni) or `frames` (generate start and end frames, then a clip). Details are
 
 Every film folder has the same layout. This table is also the film's own `CLAUDE.md`, which Claude loads in every
 session there, so check it before making a new folder. `05_prompts/shots.json` is the source of the shot plan, and
-`05_prompts/S01.md` and the other prompt files are generated from it: never edit them by hand.
+`05_prompts/S01.md` and the other prompt files are generated from it: never edit them by hand. From stage 4 on,
+`01_story/narration.json` is the source of the spoken words and `script.md` is the director's draft.
 
 | Path | Stage | Written by | What it holds | Read by |
 |---|---|---|---|---|
@@ -95,15 +96,15 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `.env` | 0 | you | `GEMINI_API_KEY`, never committed | the paid commands, from this folder only |
 | `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
-| `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md`, `narration.json`, `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
+| `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
 | `02_references/` | 2, 6, 7 | art designer | `style/`, `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
 | `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-standin`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
-| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md`, `prompt-template.md`, and `S01.md`, `S02.md` and so on | `prompts`, `shot`, `cut`, `check-clip` |
+| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md`, and `S01.md`, `S02.md` and so on | `prompts`, `shot`, `cut`, `check-clip` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape | `check-clip`, `cut` |
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
-| `qc/` | 8 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
+| `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/` |
 | `tools/` | any | any crew member | helper scripts written for this film; made when first needed | whoever wrote them |
 
 Some files look unused and are needed: `05_prompts/prompt-template.md` (read by `story-shorts prompts`),

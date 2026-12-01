@@ -144,7 +144,7 @@ def run(args) -> int:
     review = clay.review_clay(root) + approvals.frame_review(root)
     for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):
         print(line)
-    pairs = migrate.old_layout(root)
-    if pairs:
-        print(migrate.old_layout_message(pairs))
+    problem = migrate.layout_report(root)
+    if problem:
+        print(problem)
     return 0

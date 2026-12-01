@@ -1,6 +1,6 @@
 # Layout scripts
 
-Templates for the build and check scripts. Copy one into `03_blender/` beside the file it builds, change the tables at its top, and run it with `story-shorts blender run` from the film folder. The set, stand-in, shot, check and flat-still scripts have been run headless end to end, with `story-shorts check-standin` and `story-shorts clay`.
+Templates for the build and check scripts. Copy one into `03_blender/` beside the file it builds (a build script) or into `tools/` at the film's root (a check or test script, which writes only to `qc/`), change the tables at its top, and run it with `story-shorts blender run` from the film folder. The set, stand-in, shot, check and flat-still scripts have been run headless end to end, with `story-shorts check-standin` and `story-shorts clay`.
 
 ## Contents
 - Conventions every script follows
@@ -106,7 +106,7 @@ print(f"set {LOC}: {len(coll.objects)} objects in {OUT}")
 ## Set gate: `review_set.py`
 
 Renders every camera in the set at the film's shape (studio-lit Workbench, the clay's look) and runs the delivery gate.
-Run: `story-shorts blender run 03_blender/locations/review_set.py 03_blender/locations/attic.blend -- attic`
+Run: `story-shorts blender run tools/review_set.py 03_blender/locations/attic.blend -- attic`
 
 ```python
 import os
@@ -119,7 +119,7 @@ from story_shorts.project import load_config
 
 LOC = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-OUT = os.path.join(ROOT, "03_blender", "locations", "review")
+OUT = os.path.join(ROOT, "qc", "locations")  # review renders are tests: never beside the .blend
 os.makedirs(OUT, exist_ok=True)
 
 sc = bpy.context.scene
@@ -218,8 +218,8 @@ Pose a part by rotating its object: its origin is the pivot. To read the figure'
 
 ## A front still for the eye line: `front_still.py`
 
-After `check-standin` passes, render the figure front-on with its eyes and mouth dark, for the eye line and the tips. Orthographic and framed on the bounds of what renders, like the check; the .blend is not saved. A prop works the same way (`<prop>_front.png`).
-Run: `story-shorts blender run 03_blender/standins/front_still.py 03_blender/standins/hero.blend -- hero`
+After `check-standin` passes, render the figure front-on with its eyes and mouth dark, for the eye line and the tips. Orthographic and framed on the bounds of what renders, like the check; the .blend is not saved. A prop works the same way (`qc/standins/<prop>_front.png`).
+Run: `story-shorts blender run tools/front_still.py 03_blender/standins/hero.blend -- hero`
 
 ```python
 import os
@@ -230,7 +230,8 @@ from mathutils import Vector
 
 NAME = sys.argv[sys.argv.index("--") + 1]
 ROOT = os.path.abspath(os.getcwd())
-OUT = os.path.join(ROOT, "03_blender", "standins", f"{NAME}_front.png")
+OUT = os.path.join(ROOT, "qc", "standins", f"{NAME}_front.png")  # a test render: never beside the .blend
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
 DARK = ("eye", "mouth")  # parts whose name holds one of these render DARK_GREY, the rest BODY_GREY
 BODY_GREY, DARK_GREY = 0.6, 0.08
 
@@ -367,7 +368,7 @@ Character animation goes in the same script: key the parts and the root with `ke
 
 ## Blocking checks: `check_shot.py`
 
-Run: `story-shorts blender run 03_blender/shots/check_shot.py 03_blender/shots/S04/S04.blend -- hero chaser`. The first name is the subject; the second, if given, is a chaser that must stay at or behind the subject's depth.
+Run: `story-shorts blender run tools/check_shot.py 03_blender/shots/S04/S04.blend -- hero chaser`. The first name is the subject; the second, if given, is a chaser that must stay at or behind the subject's depth.
 
 ```python
 import sys
@@ -421,7 +422,7 @@ A swing round the subject changes the depth order as it turns. In testing, a swi
 ## A flat clay still: `flat_still.py`
 
 Renders one frame unlit, so the pixels are the exact base greys, and writes `bx_light.value_study` (desaturated, value groups, squint) for it and for the same frame of the lit clay, when `story-shorts clay` has rendered it. Compare the two: the lit one is what Omni gets. The film's values file and the .blend are not changed.
-Run: `story-shorts blender run 03_blender/shots/flat_still.py 03_blender/shots/S04/S04.blend -- 63`
+Run: `story-shorts blender run tools/flat_still.py 03_blender/shots/S04/S04.blend -- 63`
 
 ```python
 import os
@@ -442,13 +443,15 @@ sc.frame_set(sc.frame_start)  # map the objects as the clay command does
 missing = ss.apply_clay(sc, spec)
 if missing:
     sys.exit(f"no grey for: {', '.join(missing)}")
-out = os.path.join(os.path.dirname(bpy.data.filepath), "clay", f"flat_{frame:04d}.png")
+shot = os.path.basename(os.path.dirname(bpy.data.filepath))  # S04
+lit_dir = os.path.join(os.path.dirname(bpy.data.filepath), "clay", "frames")  # the clay command's own output, only read
+out = os.path.join(root, "qc", "clay", shot, f"flat_{frame:04d}.png")  # a test render: never beside the .blend
 os.makedirs(os.path.dirname(out), exist_ok=True)
 sc.frame_set(frame)
 sc.render.filepath = out
 bpy.ops.render.render(write_still=True)
 bx_light.value_study(out, out.replace(".png", "_values.png"))
-lit = os.path.join(os.path.dirname(out), "frames", f"clay_{frame - sc.frame_start + 1:04d}.png")
+lit = os.path.join(lit_dir, f"clay_{frame - sc.frame_start + 1:04d}.png")
 if os.path.isfile(lit):
     bx_light.value_study(lit, os.path.join(os.path.dirname(out), f"lit_{frame:04d}_values.png"))
 print(f"flat still and value studies: {out}")

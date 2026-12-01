@@ -47,7 +47,7 @@ Image and video stages run one location at a time; the narration is recorded for
 
 ### 0 Setup
 - No `story-shorts.toml` in this folder or above it: ask the user for the film's name, run `story-shorts init <name>` (`--with-example` for the worked example), then `cd` into that folder and work there.
-- The folder you are in already holds the user's source files or `.env` (so `init <name>` would nest a second setup inside it): run `story-shorts init .` there. It adds the template's files and folders, changes no file that exists and prints what it skipped; it still refuses a folder with a `story-shorts.toml`. Any other non-empty target is refused. If it says `.gitignore` does not ignore `.env`, tell the user. A key is read only from the film folder's `.env`, never from a parent folder: the error names the file it looked for. If it says `CLAUDE.md` was kept, the film has no folder map: offer to append the map from the README's "The film folder" to the user's `CLAUDE.md`, and do it only on a yes.
+- The folder you are in already holds the user's source files or `.env` (so `init <name>` would nest a second setup inside it): run `story-shorts init .` there. It adds the template's files and folders, changes no file that exists and prints what it skipped; it still refuses a folder with a `story-shorts.toml`. Any other non-empty target is refused. If it says `.gitignore` does not ignore `.env`, tell the user. A key is read only from the film folder's `.env`, never from a parent folder: the error names the file it looked for. If it says `CLAUDE.md` was kept, the film has no folder map: offer to append the map from the plugin's `src/story_shorts/templates/project/CLAUDE.md` to the user's `CLAUDE.md`, and do it only on a yes.
 - The film's `CLAUDE.md` is the folder map: which folder holds what, who writes it and what reads it. Keep it true when a folder is added.
 - Run `story-shorts doctor`. Every line must show ✓; each ✗ line prints its fix. It checks Python, uv, ffmpeg, Blender 5.2 or newer, the Gemini key and the stage table, and makes no call. Then run `story-shorts doctor --live` once per film, and again when a paid command starts failing with an API error: it sends a 3 s Omni edit and one TTS line to show a refused request now, not in the middle of the film. It is paid (about US$0.11), so it goes through the cost gate: `story-shorts doctor --live --dry-run`, the estimate, the user's yes. `story-shorts blender path` shows which Blender it found; `[blender] path` in `story-shorts.toml` points it at another. A film with no `blender` shot can go on without Blender, but say so to the user.
 - The key goes in `.env` as `GEMINI_API_KEY=...`, and `.env.example` shows the line. Ask the user to paste the key into `.env` themselves. Never ask for it in chat. Never print it, copy it elsewhere or commit it.
@@ -97,7 +97,7 @@ Write `01_story/script.md` from storycraft's beat sheet: one row per shot, each 
 ### 4 Narration
 Only for a narrated film. A film with no narrator skips it once the user has agreed in stage 1 (see `production.md` below: "skipped: wordless" or "skipped: dialogue only").
 
-1. **Write the lines** in `01_story/narration.json`, from the approved script's `VO` rows:
+1. **Write the lines** in `01_story/narration.json`, from the approved script's `VO` rows. From here `narration.json` is the source of the spoken words and `script.md` is your draft: change a line in `narration.json` first and, if the story changed, in `script.md` too.
    ```json
    {"voice": "Sulafat",
     "lines": [

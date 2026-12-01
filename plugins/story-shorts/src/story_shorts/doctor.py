@@ -44,9 +44,8 @@ def _stage_table_check(root: Path) -> Check:
 def _layout_check(root: Path) -> Check:
     from story_shorts import migrate
 
-    pairs = migrate.old_layout(root)
-    return Check(f"folder names match story-shorts {__version__}", not pairs,
-                 migrate.old_layout_message(pairs) if pairs else "")
+    problem = migrate.layout_report(root)
+    return Check(f"folder names match story-shorts {__version__}", not problem, problem)
 
 
 def _blender_check(root: Path | None) -> Check:

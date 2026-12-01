@@ -167,7 +167,7 @@ def test_init_dot_says_when_claude_md_was_kept_and_so_the_folder_map_is_missing(
     (f / "CLAUDE.md").write_text("my own notes\n", encoding="utf-8")
     assert main(["init", "."]) == 0
     out = capsys.readouterr().out
-    assert "folder map was not written" in out and "The film folder" in out
+    assert "folder map was not written" in out and "templates/project/CLAUDE.md" in out
     assert (f / "CLAUDE.md").read_text(encoding="utf-8") == "my own notes\n"
 
 

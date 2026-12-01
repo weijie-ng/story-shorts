@@ -268,3 +268,27 @@ def test_gitignore_keeps_the_cap_reservations_out_of_git_and_the_folder_maps_nam
     readme = (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
     for text in (claude, readme):
         assert "reservations" in text and "by hand" in text
+
+
+def test_the_folder_maps_say_which_file_is_the_source_of_the_words_and_who_reads_the_camera_plan():
+    readme = (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    claude = _read("src/story_shorts/templates/project/CLAUDE.md")
+    for text in (readme, claude):
+        assert "narration.json` is the source of the spoken words" in text.replace("\r\n", "\n").replace("\n", " ")
+    assert "no command reads it" in claude and "| `qc/` | 2, 6 to 13 |" in claude
+    assert "cap's reservation files" in claude
+    assert "source of the spoken words and `script.md` is your draft" in _read("skills/director/SKILL.md")
+    assert "README's \"The film folder\"" not in _read("skills/director/SKILL.md")
+    assert "changes that section's hash" not in _read("skills/director/SKILL.md")
+
+
+def test_no_render_the_layout_skill_hands_over_lands_in_03_blender():
+    """Tests and review renders go to qc/; only .blend files and the clay command's own output stay in 03_blender/."""
+    text = _read("skills/layout/references/scripts.md") + _read("skills/layout/SKILL.md")
+    assert "locations/review" not in text
+    for line in text.splitlines():
+        if ".png" in line and "03_blender" in line:
+            assert "clay/frames" in line or "`story-shorts clay`" in line, line
+    assert 'os.path.join(ROOT, "qc", "locations")' in text
+    assert 'os.path.join(ROOT, "qc", "standins", f"{NAME}_front.png")' in text
+    assert '"qc", "clay", shot' in text

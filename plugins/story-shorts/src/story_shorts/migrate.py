@@ -8,6 +8,7 @@ rewritten too.
 """
 import os
 import re
+import time
 from pathlib import Path
 
 from story_shorts import folders
@@ -27,7 +28,7 @@ TEXT_SUFFIXES = (".json", ".md", ".txt", ".py")  # the only files that are read:
 SKIP_TOP = (folders.RAW,)  # at the film's root; every folder that starts with a dot is skipped at any depth
 SEP = r"[/\\]+"  # a path separator as written in a file, or doubled inside JSON
 
-_NOT_NAME = r"(?<![\w-])"  # the name is not the end of a longer word
+_NOT_NAME = r"(?:(?<![\w-])|(?<=\\[nrtbf]))"  # not the end of a longer word; a JSON escape (\n, \t) may stand before it
 _NOT_MORE = r"(?![\w-])"
 # A numbered folder is replaced wherever it stands as a whole word: nothing else is called 03_frames.
 _NUMBERED = [(re.compile(_NOT_NAME + re.escape(old) + _NOT_MORE), new) for old, new in RENAMES if "/" not in old]
@@ -41,7 +42,8 @@ _SUBFOLDERS = [(re.compile(_NOT_NAME + re.escape(old.split("/")[0]) + "(" + SEP 
 # part: beside a / operator, after its parent in a list of parts ("02_references", "settings"), or as the second
 # argument of os.path.join(BASE, "sets", ...).
 _Q = "[\"']"
-_BARE = [(re.compile(f"[\"'`](?P<w>{old.split('/')[1]})(?=[/\\\\])"), new.split("/")[1]) for old, new in RENAMES if "/" in old]
+_BARE = [(re.compile(f"(?:[\"'`]|(?<=\\.\\.[/\\\\]))(?P<w>{old.split('/')[1]})(?=[/\\\\])"), new.split("/")[1])
+         for old, new in RENAMES if "/" in old]  # also after "../" and "..\": a relative path out of a folder
 _PART = [(re.compile(pattern.format(q=_Q, parent=re.escape(old.split("/")[0]), name=old.split("/")[1])), new.split("/")[1])
          for old, new in RENAMES if "/" in old
          for pattern in (r"/\s*{q}(?P<w>{name}){q}", r"{q}(?P<w>{name}){q}\s*/",
@@ -65,6 +67,39 @@ def old_layout_message(pairs) -> str:
             "run `story-shorts migrate --dry-run`, then `story-shorts migrate`")
 
 
+PENDING = "migrate-pending"  # a file in .story-shorts/: the folders were renamed and the rewrite has not finished
+
+
+def _pending_path(root: Path) -> Path:
+    return Path(root) / folders.STATE / PENDING
+
+
+def unfinished(root: Path) -> bool:
+    """True when an earlier `story-shorts migrate` renamed the folders and stopped before it rewrote every file."""
+    return _pending_path(root).is_file()
+
+
+def layout_problem(root: Path) -> str:
+    """Why a film cannot be used yet (old names, or a migrate that did not finish), or "" when it can."""
+    pairs = old_layout(root)
+    if pairs:
+        return old_layout_message(pairs)
+    if unfinished(root):
+        return ("an earlier `story-shorts migrate` stopped before it had rewritten every file; "
+                "run `story-shorts migrate` again")
+    return ""
+
+
+def layout_report(root: Path) -> str:
+    """For `status` and `doctor`: `layout_problem`, or a note on a pair whose old and new folder both exist (a build
+    script that recreated an old folder), which no command refuses but `migrate` cannot merge."""
+    both = both_exist(root)
+    return layout_problem(root) or (
+        "both the old and the new folder exist: " + "; ".join(f"{o} and {n}" for o, n in both)
+        + ". Move what is in the old folder into the new one, point the script that made it at the new name, "
+          "and remove the old one" if both else "")
+
+
 def both_exist(root: Path) -> list[tuple[str, str]]:
     root = Path(root)
     return [(old, new) for old, new in RENAMES if (root / old).exists() and (root / new).exists()]
@@ -84,15 +119,22 @@ def rewrite_text(text: str, suffix: str = ".md") -> str:
     return text
 
 
-def _files(root: Path):
-    """Every text file the rewrite may read, in a fixed order: by extension, never under a dot folder, `raw/`, or
-    `.env`."""
+def _files(root: Path, suffixes=TEXT_SUFFIXES):
+    """Every text file the rewrite may read, in a fixed order: by extension (and the film's own `.gitignore`), never
+    under a dot folder, `raw/`, a link, or `.env`."""
     for base, dirs, names in os.walk(root):
         rel = Path(base).relative_to(root)
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (rel == Path(".") and d in SKIP_TOP))
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (rel == Path(".") and d in SKIP_TOP)
+                         and not _is_link(Path(base) / d))  # a junction or symlink may lead out of the film
         for name in sorted(names):
-            if name.lower().endswith(TEXT_SUFFIXES):
-                yield Path(base) / name
+            path = Path(base) / name
+            if (name.lower().endswith(suffixes) or (name == ".gitignore" and rel == Path("."))) and not _is_link(path):
+                yield path
+
+
+def _is_link(path: Path) -> bool:
+    """A symlink or a Windows junction: `os.walk` follows a junction, and a replace would turn a link into a file."""
+    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
 def _new_bytes(path: Path) -> bytes | None:
@@ -105,6 +147,41 @@ def _new_bytes(path: Path) -> bytes | None:
         return None
     new = rewrite_text(text, path.suffix.lower())
     return new.encode("utf-8") if new != text else None
+
+
+SCAN_SUFFIXES = TEXT_SUFFIXES + (".sh", ".bat", ".cmd", ".ps1", ".toml", ".yml", ".yaml", ".cfg", ".csv")
+# What the rewrite may have missed: an old numbered name, or "settings"/"sets" beside a path separator.
+_LEFT = re.compile("|".join([_NOT_NAME + re.escape(old) + _NOT_MORE for old, _ in RENAMES if "/" not in old]
+                            + [r"(?<![\w-])(?:settings|sets)[/\\]", r"[/\\](?:settings|sets)(?![\w.-])"]))
+MAX_LEFT = 30
+
+
+def unresolved(root: Path, pairs=()) -> list[str]:
+    """`file:line` of every line that still names an old folder after the rewrite (computed in memory, so it is the
+    same before and after the files are written), for the user to check by hand."""
+    root, found = Path(root), []
+    for p in _files(root, SCAN_SUFFIXES):
+        try:
+            text = p.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if p.suffix.lower() in TEXT_SUFFIXES or p.name == ".gitignore":  # the others are only read, never rewritten
+            text = rewrite_text(text, p.suffix.lower())
+        for n, line in enumerate(text.splitlines(), 1):
+            if _LEFT.search(line):
+                found.append(f"{_shown(root, p, pairs)}:{n}")
+    return found
+
+
+def _say_unresolved(root: Path, pairs, out) -> None:
+    found = unresolved(root, pairs)
+    if not found:
+        return
+    out(f"Check by hand: {len(found)} lines may still name an old folder (the rewrite only changes whole paths):")
+    for item in found[:MAX_LEFT]:
+        out(f"  {item}")
+    if len(found) > MAX_LEFT:
+        out(f"  ... and {len(found) - MAX_LEFT} more")
 
 
 def _shown(root: Path, path: Path, pairs) -> str:
@@ -131,9 +208,28 @@ def plan(root: Path):
 
 
 def _write(path: Path, data: bytes) -> None:
+    """Atomic write. Windows can briefly lock a file (an editor, antivirus, a sync client), so the replace is retried."""
     tmp = path.with_name(path.name + ".migrate-tmp")
     tmp.write_bytes(data)
-    os.replace(tmp, path)
+    for attempt in range(1, 6):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as e:
+            if attempt == 5:
+                tmp.unlink(missing_ok=True)
+                raise e from None
+            time.sleep(attempt * 0.2)
+
+
+def _check_cwd(root: Path, todo) -> None:
+    """A folder cannot be renamed while the shell stands in it: refuse before anything is renamed."""
+    cwd = Path.cwd().resolve()
+    for old, _ in todo:
+        folder = (Path(root) / old).resolve()
+        if cwd == folder or folder in cwd.parents:
+            raise ProjectError(f"the current folder is inside {old}, which is to be renamed. Nothing was changed. "
+                               "Run `story-shorts migrate` from the film folder")
 
 
 def _rename_all(root: Path, todo) -> list[str]:
@@ -167,17 +263,32 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
         out(f"Files to rewrite ({len(changes)}):" if changes else "No file to rewrite.")
         for p, _ in changes:
             out(f"  {_shown(root, p, todo)}")
+        _say_unresolved(root, todo, out)
         out("Nothing was changed. If this is right and the user agrees, run `story-shorts migrate`.")
         return [f"{o} -> {n}" for o, n in todo], [p for p, _ in changes]
+    if todo:
+        _check_cwd(root, todo)
+    marker = _pending_path(root)
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text("run `story-shorts migrate` again", encoding="utf-8")
     renamed = _rename_all(root, todo)
     written: list[Path] = []
     for p, data in changes:
         target = root / _shown(root, p, todo)
-        _write(target, data)
+        try:
+            _write(target, data)
+        except OSError as e:
+            raise ProjectError(
+                f"could not rewrite {target.relative_to(root).as_posix()} ({e}). "
+                f"Renamed: {', '.join(renamed) or 'nothing'}. Rewritten: {len(written)} of {len(changes)} files. "
+                "Close the programs that use the file (an editor, a sync client), then run "
+                "`story-shorts migrate` again: it carries on from here") from None
         written.append(target)
+    marker.unlink(missing_ok=True)
     out(f"Renamed {len(renamed)} folders; rewrote paths in {len(written)} files.")
     for p in written:
         out(f"  {p.relative_to(root).as_posix()}")
+    _say_unresolved(root, (), out)
     if renamed:
         out("A .blend file stores paths inside itself: one that loads an image or another .blend from a renamed folder "
             "needs its paths found again in Blender (File > External Data > Find Missing Files). The plugin's own "

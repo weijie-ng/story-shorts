@@ -68,9 +68,9 @@ def check_layout(root: Path) -> None:
     """Refuse a film that still has the folder names of story-shorts 0.2: one message that names the fix."""
     from story_shorts import migrate  # lazy: it is the one module that knows the old names
 
-    pairs = migrate.old_layout(root)
-    if pairs:
-        raise ProjectError(migrate.old_layout_message(pairs))
+    problem = migrate.layout_problem(root)
+    if problem:
+        raise ProjectError(problem)
 
 
 def find_root(start: Path | None = None, *, layout: bool = True) -> Path:

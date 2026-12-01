@@ -215,6 +215,106 @@ def test_a_rename_that_fails_says_what_is_done_and_the_next_run_finishes(old_fil
     assert _state(old_film)["clay"] == "approved"
 
 
+def _lock_file(monkeypatch, name, times):
+    """os.replace in the migration fails `times` times for the file `name`, as a locked file does on Windows."""
+    real, calls = os.replace, []
+
+    def replace(src, dst):
+        if Path(dst).name == name and len(calls) < times:
+            calls.append(dst)
+            raise PermissionError(13, "in use by another program")
+        return real(src, dst)
+
+    monkeypatch.setattr(migrate.os, "replace", replace)
+    monkeypatch.setattr(migrate.time, "sleep", lambda s: None)
+    return calls
+
+
+def test_a_locked_file_is_retried_and_the_migration_finishes(old_film, monkeypatch):
+    calls = _lock_file(monkeypatch, "shots.json", 2)
+    migrate.run_migrate(old_film)
+    assert len(calls) == 2 and not migrate.unfinished(old_film) and migrate.layout_problem(old_film) == ""
+    assert "04_prompts" not in (old_film / "05_prompts" / "shots.json").read_text(encoding="utf-8")
+
+
+def test_a_file_that_stays_locked_stops_commands_until_migrate_has_run_again(old_film, monkeypatch, capsys):
+    _lock_file(monkeypatch, "shots.json", 99)
+    with pytest.raises(ProjectError) as e:
+        migrate.run_migrate(old_film)
+    msg = str(e.value)
+    assert "could not rewrite 05_prompts/shots.json" in msg and "run `story-shorts migrate` again" in msg
+    assert "Renamed: 03_frames -> 04_frames" in msg
+    assert not list(old_film.rglob("*.migrate-tmp"))
+    assert migrate.old_layout(old_film) == [] and migrate.unfinished(old_film)
+    with pytest.raises(ProjectError, match="stopped before it had rewritten every file"):
+        find_root(old_film)
+    monkeypatch.chdir(old_film)
+    assert main(["status"]) == 0 and "run `story-shorts migrate` again" in capsys.readouterr().out
+    assert main(["doctor"]) in (0, 1) and "stopped before it had rewritten" in capsys.readouterr().out
+    monkeypatch.undo()
+    migrate.run_migrate(old_film)
+    assert not migrate.unfinished(old_film) and find_root(old_film) == old_film.resolve()
+    assert "04_prompts" not in (old_film / "05_prompts" / "shots.json").read_text(encoding="utf-8")
+
+
+def test_migrate_from_inside_an_old_folder_changes_nothing_and_says_where_to_run_it(old_film, monkeypatch):
+    monkeypatch.chdir(old_film / "04_prompts")
+    with pytest.raises(ProjectError, match="from the film folder"):
+        migrate.run_migrate(old_film)
+    assert (old_film / "03_frames").is_dir() and not migrate.unfinished(old_film)
+
+
+def test_a_json_escape_or_a_relative_path_before_an_old_name_is_rewritten():
+    assert migrate.rewrite_text(r'"line one\n03_frames/x.png"', ".json") == r'"line one\n04_frames/x.png"'
+    assert migrate.rewrite_text(r'"col\t02_references/settings/x.png"', ".json") == r'"col\t02_references/locations/x.png"'
+    assert migrate.rewrite_text('"../settings/attic/view.png"', ".json") == '"../locations/attic/view.png"'
+    assert migrate.rewrite_text('"//../../sets/attic.blend"', ".py") == '"//../../locations/attic.blend"'
+    assert migrate.rewrite_text(r"see ..\sets\attic.blend", ".md") == r"see ..\locations\attic.blend"
+    assert migrate.rewrite_text("Mn03_frames and 03_frames.zip", ".md") == "Mn03_frames and 04_frames.zip"
+
+
+def test_lines_the_rewrite_cannot_decide_are_listed_in_the_dry_run_and_after_the_run(old_film, capsys):
+    (old_film / "tools" / "odd.py").write_text(
+        'a = f"{B}/sets/attic.blend"\nb = "02_references" + "/settings/x.png"\nc = 1\n', encoding="utf-8")
+    (old_film / "tools" / "run.sh").write_text("cp 05_generations/a.mp4 .\n", encoding="utf-8")
+    migrate.run_migrate(old_film, dry_run=True)
+    out = capsys.readouterr().out
+    assert "Check by hand" in out and "tools/odd.py:1" in out and "tools/odd.py:2" in out and "tools/run.sh:1" in out
+    assert "tools/odd.py:3" not in out
+    migrate.run_migrate(old_film)
+    out = capsys.readouterr().out
+    assert "Check by hand" in out and "tools/odd.py:1" in out and "tools/run.sh:1" in out
+    assert "tools/build.py" not in out.split("Check by hand")[1]
+
+
+def test_a_gitignore_that_names_an_old_folder_is_rewritten(old_film):
+    (old_film / ".gitignore").write_text(".env\n05_generations/\n07_exports/\n", encoding="utf-8")
+    migrate.run_migrate(old_film)
+    assert (old_film / ".gitignore").read_text(encoding="utf-8") == ".env\n06_generations/\n08_exports/\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
+def test_a_junction_out_of_the_film_is_not_followed(old_film, tmp_path):
+    import subprocess
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "linked.md").write_text("see 03_frames/\n", encoding="utf-8")
+    link = old_film / "02_references" / "shared"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
+    migrate.run_migrate(old_film)
+    assert (outside / "linked.md").read_text(encoding="utf-8") == "see 03_frames/\n"
+
+
+def test_status_and_doctor_report_a_pair_whose_old_and_new_folder_both_exist(film, monkeypatch, capsys):
+    (film / "03_blender" / "sets").mkdir()
+    monkeypatch.chdir(film)
+    assert migrate.old_layout(film) == []
+    assert "both the old and the new folder exist: 03_blender/sets and 03_blender/locations" in migrate.layout_report(film)
+    main(["status"])
+    assert "03_blender/sets and 03_blender/locations" in capsys.readouterr().out
+
+
 def test_the_cli_runs_migrate_in_a_film_on_the_old_names(old_film, monkeypatch, capsys):
     monkeypatch.chdir(old_film)
     assert main(["migrate", "--dry-run"]) == 0

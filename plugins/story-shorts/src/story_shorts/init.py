@@ -132,8 +132,8 @@ def run(args) -> int:
         for p in skipped:
             print(f"skip  {p.relative_to(target).as_posix()} (exists, not changed)")
         if target / "CLAUDE.md" in skipped:
-            print("warn  CLAUDE.md already existed, so the folder map was not written: see 'The film folder' "
-                  "in the README, and ask the director to add it to your CLAUDE.md only if you say yes")
+            print("warn  CLAUDE.md already existed, so the folder map was not written: see "
+                  "templates/project/CLAUDE.md in the plugin (or 'The film folder' in the README), and ask the director to add it to your CLAUDE.md only if you say yes")
         gitignore = target / ".gitignore"
         if gitignore in skipped and not env_is_ignored(gitignore):
             print("warn  .gitignore does not ignore .env: add a line `.env` so your API key is never committed "
