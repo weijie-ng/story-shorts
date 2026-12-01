@@ -15,7 +15,7 @@ from pathlib import Path
 from story_shorts import spend
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
-from story_shorts.narrate import _ids as split_ids  # the one comma-list parser: narrate --only uses it too
+from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
 from story_shorts.variables import expand, read_md_section, resolve_variables
 

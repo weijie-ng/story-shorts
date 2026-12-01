@@ -510,8 +510,9 @@ def register(sub) -> None:
                    help="send no character or prop references: a Blender shot sends only its clay, a Frames shot "
                         "only its frames")
     p.add_argument("--allow-unapproved", action="store_true",
-                   help="a Frames shot refuses a frame that is not approved, or changed after its approval; this "
-                        "only warns instead, for a film whose frames were made before that check")
+                   help="a Frames shot refuses a frame that is not approved, or changed after its approval, and a "
+                        "Blender shot refuses clay that needs review; this only warns instead, for a film made "
+                        "before those checks")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
     p.add_argument("--recover", metavar="INTERACTION_ID",
                    help="save the video of an earlier call that was billed but gave none, as a new take (no new spend)")

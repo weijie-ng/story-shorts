@@ -184,18 +184,23 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
                 usd = tts.speak(x["text"], voice, line_style(style, x), part)
             except Exception as e:  # the backend's ProjectError too: name the line
                 raise ProjectError(f"{i}: {e}") from None
-            dur = wav_seconds(part)
-            if dur <= 0:
-                part.unlink(missing_ok=True)
-                raise ProjectError(f"{i}: the audio is empty")
-            os.replace(part, wav)
-            warn = duration_warning(dur, x["text"], x.get("delivery"))
-            if warn:
-                print(f"WARNING {i}: {warn}", file=sys.stderr)
-            takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
-                        "dur_s": round(dur, 2), "cost_usd": usd}
-            _save_atomic(takes_path, json.dumps(takes, indent=2))
-            spend.record(root, "narrate", i, usd, f"{voice}, {dur:.2f}s")
+            spend.record(root, "narrate", i, usd, voice)  # money first: the call is billed whatever happens next
+            try:
+                dur = wav_seconds(part)
+                if dur <= 0:
+                    part.unlink(missing_ok=True)
+                    raise ProjectError(f"{i}: the audio is empty")
+                os.replace(part, wav)
+                warn = duration_warning(dur, x["text"], x.get("delivery"))
+                if warn:
+                    print(f"WARNING {i}: {warn}", file=sys.stderr)
+                takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
+                            "dur_s": round(dur, 2), "cost_usd": usd}
+                _save_atomic(takes_path, json.dumps(takes, indent=2))
+            except ProjectError:
+                raise
+            except OSError as e:
+                raise ProjectError(f"{i}: could not save the take ({e}); the recording is left at {part}") from None
         total += usd
         recorded.append(i)
         print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
@@ -208,7 +213,7 @@ def _line_estimate(x: dict, price: float) -> float:
     return len(x["text"].split()) / WPS * price
 
 
-def _ids(s: "str | None") -> "list[str] | None":
+def split_ids(s: "str | None") -> "list[str] | None":
     return [p.strip() for p in s.split(",") if p.strip()] if s else None
 
 
@@ -222,6 +227,6 @@ def register(sub) -> None:
 
 
 def run(args) -> int:
-    run_narrate(find_root(), only=_ids(args.only), force=args.force, dry_run=args.dry_run,
-                audition=_ids(args.audition), voices=_ids(args.voices))
+    run_narrate(find_root(), only=split_ids(args.only), force=args.force, dry_run=args.dry_run,
+                audition=split_ids(args.audition), voices=split_ids(args.voices))
     return 0

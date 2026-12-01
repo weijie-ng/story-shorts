@@ -132,3 +132,21 @@ def test_cli_missing_narration(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["narrate", "--dry-run"]) == 2
     assert "narration.json" in capsys.readouterr().err
+
+
+def test_billed_line_keeps_its_spend_line_when_the_file_move_fails(narr, monkeypatch):
+    """The spend line is written as soon as speak returns, before the file moves that can fail."""
+    import os
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("N01.wav"):
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    tts = FakeTts()
+    with pytest.raises(ProjectError, match=r"N01.*\.part\.wav"):
+        run_narrate(narr, tts=tts, only=["N01"])
+    assert len(tts.calls) == 1
+    assert [(s["command"], s["item"]) for s in spend_lines(narr)] == [("narrate", "N01")]
