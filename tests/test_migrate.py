@@ -259,9 +259,11 @@ def test_a_file_that_stays_locked_stops_commands_until_migrate_has_run_again(old
 
 def test_migrate_from_inside_an_old_folder_changes_nothing_and_says_where_to_run_it(old_film, monkeypatch):
     monkeypatch.chdir(old_film / "04_prompts")
+    lines = []
     with pytest.raises(ProjectError, match="from the film folder"):
-        migrate.run_migrate(old_film)
+        migrate.run_migrate(old_film, out=lines.append)
     assert (old_film / "03_frames").is_dir() and not migrate.unfinished(old_film)
+    assert not any("Renaming" in line or "->" in line for line in lines)  # nothing is said about a rename
 
 
 def test_a_json_escape_or_a_relative_path_before_an_old_name_is_rewritten():
@@ -287,14 +289,50 @@ def test_lines_the_rewrite_cannot_decide_are_listed_in_the_dry_run_and_after_the
     assert "tools/build.py" not in out.split("Check by hand")[1]
 
 
+def test_a_quoted_bare_folder_part_the_rewrite_leaves_in_a_python_file_is_listed(old_film, capsys):
+    (old_film / "tools" / "parts.py").write_text(
+        "a = os.path.join(ROOT, B, \"sets\", \"attic.blend\")\nb = Path(B, 'sets')\n"
+        'c = os.path.join(BLENDER, sub, "settings")\nd = 1\ne = "locations"\n', encoding="utf-8")
+    migrate.run_migrate(old_film, dry_run=True)
+    out = capsys.readouterr().out
+    for n in (1, 2, 3):
+        assert f"tools/parts.py:{n}" in out, n
+    assert "tools/parts.py:4" not in out and "tools/parts.py:5" not in out
+    migrate.run_migrate(old_film)
+    out = capsys.readouterr().out.split("Check by hand")[1]
+    assert all(f"tools/parts.py:{n}" in out for n in (1, 2, 3))
+    assert "sets" in (old_film / "tools" / "parts.py").read_text(encoding="utf-8").splitlines()[0]  # not rewritten
+
+
+def test_the_dry_run_shows_each_changed_line_of_a_python_file_and_writes_nothing(old_film, capsys):
+    long_tail = "x" * 300
+    (old_film / "tools" / "home.py").write_text(
+        'a = os.path.join(HOME, "settings")\nb = 2\nc = "03_frames.zip"\n'
+        f'd = "{long_tail}" + "03_frames/y.png" + "{long_tail}"\n', encoding="utf-8")
+    before = _snapshot(old_film)
+    migrate.run_migrate(old_film, dry_run=True)
+    assert _snapshot(old_film) == before
+    out = capsys.readouterr().out
+    assert "read them before" in out
+    assert 'tools/home.py:1: a = os.path.join(HOME, "settings") -> a = os.path.join(HOME, "locations")' in out
+    assert 'tools/home.py:3: c = "03_frames.zip" -> c = "04_frames.zip"' in out
+    assert "tools/home.py:2:" not in out
+    long_line = [line for line in out.splitlines() if "tools/home.py:4:" in line]
+    assert len(long_line) == 1 and len(long_line[0]) < 400 and "03_frames/y.png" in long_line[0] \
+        and "04_frames/y.png" in long_line[0]
+    migrate.run_migrate(old_film)
+    out = capsys.readouterr().out
+    assert "read them before" in out and 'tools/home.py:3: c = "03_frames.zip" -> c = "04_frames.zip"' in out
+
+
 def test_a_gitignore_that_names_an_old_folder_is_rewritten(old_film):
     (old_film / ".gitignore").write_text(".env\n05_generations/\n07_exports/\n", encoding="utf-8")
     migrate.run_migrate(old_film)
     assert (old_film / ".gitignore").read_text(encoding="utf-8") == ".env\n06_generations/\n08_exports/\n"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
-def test_a_junction_out_of_the_film_is_not_followed(old_film, tmp_path):
+def _junction_film(old_film, tmp_path):
+    """The old film with a junction inside it that leads to a folder outside it."""
     import subprocess
 
     outside = tmp_path / "outside"
@@ -302,8 +340,26 @@ def test_a_junction_out_of_the_film_is_not_followed(old_film, tmp_path):
     (outside / "linked.md").write_text("see 03_frames/\n", encoding="utf-8")
     link = old_film / "02_references" / "shared"
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
+    return outside / "linked.md"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
+def test_a_junction_out_of_the_film_is_not_followed_on_python_3_10(old_film, tmp_path, monkeypatch):
+    """Path.is_junction only exists from Python 3.12: the check must not need it."""
+    monkeypatch.delattr(Path, "is_junction", raising=False)
+    linked = _junction_film(old_film, tmp_path)
     migrate.run_migrate(old_film)
-    assert (outside / "linked.md").read_text(encoding="utf-8") == "see 03_frames/\n"
+    assert linked.read_text(encoding="utf-8") == "see 03_frames/\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
+def test_a_folder_whose_real_path_is_outside_the_film_is_not_followed(old_film, tmp_path, monkeypatch):
+    """The second guard: even when the link is not recognised, a folder that leads out of the film is skipped."""
+    monkeypatch.delattr(Path, "is_junction", raising=False)
+    monkeypatch.setattr(migrate, "_is_reparse_point", lambda path: False)
+    linked = _junction_film(old_film, tmp_path)
+    migrate.run_migrate(old_film)
+    assert linked.read_text(encoding="utf-8") == "see 03_frames/\n"
 
 
 def test_status_and_doctor_report_a_pair_whose_old_and_new_folder_both_exist(film, monkeypatch, capsys):
@@ -313,6 +369,10 @@ def test_status_and_doctor_report_a_pair_whose_old_and_new_folder_both_exist(fil
     assert "both the old and the new folder exist: 03_blender/sets and 03_blender/locations" in migrate.layout_report(film)
     main(["status"])
     assert "03_blender/sets and 03_blender/locations" in capsys.readouterr().out
+    from story_shorts.doctor import run_checks
+
+    (check,) = [c for c in run_checks(film) if c.name.startswith("folder names match")]
+    assert not check.ok and "03_blender/sets" in check.fix and "03_blender/locations" in check.fix
 
 
 def test_the_cli_runs_migrate_in_a_film_on_the_old_names(old_film, monkeypatch, capsys):

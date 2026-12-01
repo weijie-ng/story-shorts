@@ -412,3 +412,24 @@ def test_round2_look_rules_in_the_text_that_carries_them(tmp_path):
     # the director's line on "Needs review" matches what status prints
     needs = _bullet_block(skill_md("director"), "- **Needs review:**")
     assert "Each line ends with what clears it" in needs and "Each line says what to do." not in needs
+
+
+
+def test_the_directors_older_films_steps_match_what_migrate_does(tmp_path):
+    from story_shorts import folders, migrate
+
+    text = skill_md("director").replace("\r\n", "\n")
+    steps = re.search(r"^### A film started with story-shorts 0\.2\n.*?(?=^#{1,3} |\Z)", text, flags=re.S | re.M).group(0)
+    step2, step3 = (re.search(rf"^{n}\. .*?(?=^\d\. )", steps, flags=re.S | re.M).group(0) for n in (2, 3))
+    for shown in ("the changed lines of Python files", "file:line: old text -> new text", "\"Check by hand\" lines"):
+        assert shown in step2, shown
+    assert "open each \"Check by hand\" line" in step3 and "`story-shorts migrate --dry-run` again" in step3
+    assert ".story-shorts/migrate-pending" in step3 and "never touches" in step3 and "spend.jsonl" in step3
+    for stop in ("could not rename", "could not rewrite", "the current folder is inside", "close the program"):
+        assert stop in step3, stop
+    assert "A second run finishes what the first began" in step3
+    (tmp_path / folders.STATE).mkdir()
+    (tmp_path / folders.STATE / migrate.PENDING).write_text("x", encoding="utf-8")
+    said = migrate.layout_problem(tmp_path)  # the message every command gives, as the code prints it
+    listed = text.split("## The stages")[0]
+    assert f'"{said}"' in listed and "step 3" in listed.split(said)[1].split("\n")[0]

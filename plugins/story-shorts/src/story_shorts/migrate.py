@@ -8,6 +8,7 @@ rewritten too.
 """
 import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -122,19 +123,41 @@ def rewrite_text(text: str, suffix: str = ".md") -> str:
 def _files(root: Path, suffixes=TEXT_SUFFIXES):
     """Every text file the rewrite may read, in a fixed order: by extension (and the film's own `.gitignore`), never
     under a dot folder, `raw/`, a link, or `.env`."""
+    real_root = os.path.realpath(root)
     for base, dirs, names in os.walk(root):
         rel = Path(base).relative_to(root)
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (rel == Path(".") and d in SKIP_TOP)
-                         and not _is_link(Path(base) / d))  # a junction or symlink may lead out of the film
+                         and not _leads_out(Path(base) / d, real_root))  # a junction or symlink may lead out of the film
         for name in sorted(names):
             path = Path(base) / name
-            if (name.lower().endswith(suffixes) or (name == ".gitignore" and rel == Path("."))) and not _is_link(path):
+            if (name.lower().endswith(suffixes) or (name == ".gitignore" and rel == Path("."))) \
+                    and not path.is_symlink() and _inside(path, real_root):
                 yield path
 
 
-def _is_link(path: Path) -> bool:
-    """A symlink or a Windows junction: `os.walk` follows a junction, and a replace would turn a link into a file."""
-    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+def _is_reparse_point(path: Path) -> bool:
+    """A Windows junction or symlink, seen without `Path.is_junction` (it exists only from Python 3.12, and the
+    plugin runs on 3.10): its file attributes carry the reparse-point bit. Other systems have no such bit."""
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _inside(path: Path, real_root: str) -> bool:
+    """True when the real path of `path` (links followed) lies inside the film's real root."""
+    real = os.path.realpath(path)
+    try:
+        return os.path.commonpath([real, real_root]) == real_root
+    except ValueError:  # another drive
+        return False
+
+
+def _leads_out(folder: Path, real_root: str) -> bool:
+    """A folder `os.walk` must not enter: a symlink or junction (a replace would turn a link into a file), or any
+    folder whose real path is not inside the film."""
+    return folder.is_symlink() or _is_reparse_point(folder) or not _inside(folder, real_root)
 
 
 def _new_bytes(path: Path) -> bytes | None:
@@ -154,6 +177,9 @@ SCAN_SUFFIXES = TEXT_SUFFIXES + (".sh", ".bat", ".cmd", ".ps1", ".toml", ".yml",
 _LEFT = re.compile("|".join([_NOT_NAME + re.escape(old) + _NOT_MORE for old, _ in RENAMES if "/" not in old]
                             + [r"(?<![\w-])(?:settings|sets)[/\\]", r"[/\\](?:settings|sets)(?![\w.-])"]))
 MAX_LEFT = 30
+# In a Python file a quoted "settings" or "sets" that the rewrite left in place: a bare word could be anything (a
+# folder part in os.path.join(ROOT, B, "sets"), Path(B, "sets"), or not a folder at all), so it is listed, not changed.
+_LEFT_PART = re.compile(f"{_Q}(?:settings|sets){_Q}")
 
 
 def unresolved(root: Path, pairs=()) -> list[str]:
@@ -168,9 +194,54 @@ def unresolved(root: Path, pairs=()) -> list[str]:
         if p.suffix.lower() in TEXT_SUFFIXES or p.name == ".gitignore":  # the others are only read, never rewritten
             text = rewrite_text(text, p.suffix.lower())
         for n, line in enumerate(text.splitlines(), 1):
-            if _LEFT.search(line):
+            if _LEFT.search(line) or (p.suffix.lower() == ".py" and _LEFT_PART.search(line)):
                 found.append(f"{_shown(root, p, pairs)}:{n}")
     return found
+
+
+LINE_WIDTH = 100  # characters kept of a changed line on each side of the change
+
+
+def _excerpt(old: str, new: str) -> tuple[str, str]:
+    """`old` and `new` cut to the stretch around the change, so a very long line stays readable."""
+    old, new = old.strip(), new.strip()
+    head = 0
+    while head < min(len(old), len(new)) and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    start, room = max(0, head - LINE_WIDTH // 2), LINE_WIDTH // 2
+
+    def cut(s: str) -> str:
+        end = min(len(s), len(s) - tail + room)
+        return ("..." if start else "") + s[start:end] + ("..." if end < len(s) else "")
+
+    return cut(old), cut(new)
+
+
+def python_changes(root: Path, changes, pairs=()) -> list[str]:
+    """`file:line: old text -> new text` for every line of a `.py` file the rewrite would change. The Python rules
+    also catch a path that is not the film's (os.path.join(HOME, "settings")), so the user reads each line."""
+    root, shown = Path(root), []
+    for p, data in changes:
+        if p.suffix.lower() != ".py":
+            continue
+        old_lines = p.read_bytes().decode("utf-8").splitlines()
+        new_lines = data.decode("utf-8").splitlines()
+        for n, (old, new) in enumerate(zip(old_lines, new_lines), 1):
+            if old != new:
+                before, after = _excerpt(old, new)
+                shown.append(f"  {_shown(root, p, pairs)}:{n}: {before} -> {after}")
+    return shown
+
+
+def _say_python_changes(lines, out) -> None:
+    if lines:
+        out(f"Changed lines in Python files ({len(lines)}); read them before running the real thing, "
+            "a path that is not the film's is changed too:")
+        for line in lines:
+            out(line)
 
 
 def _say_unresolved(root: Path, pairs, out) -> None:
@@ -253,6 +324,8 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
     `dry_run` prints the same lists and changes nothing."""
     root = Path(root)
     todo, changes = plan(root)
+    if todo and not dry_run:
+        _check_cwd(root, todo)  # before anything is said about a rename that will not happen
     if todo:
         out(f"Folders to rename ({len(todo)}):" if dry_run else f"Renaming {len(todo)} folders:")
         for old, new in todo:
@@ -263,11 +336,11 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
         out(f"Files to rewrite ({len(changes)}):" if changes else "No file to rewrite.")
         for p, _ in changes:
             out(f"  {_shown(root, p, todo)}")
+        _say_python_changes(python_changes(root, changes, todo), out)
         _say_unresolved(root, todo, out)
         out("Nothing was changed. If this is right and the user agrees, run `story-shorts migrate`.")
         return [f"{o} -> {n}" for o, n in todo], [p for p, _ in changes]
-    if todo:
-        _check_cwd(root, todo)
+    python_lines = python_changes(root, changes, todo)  # read before the folders move
     marker = _pending_path(root)
     marker.parent.mkdir(exist_ok=True)
     marker.write_text("run `story-shorts migrate` again", encoding="utf-8")
@@ -288,6 +361,7 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
     out(f"Renamed {len(renamed)} folders; rewrote paths in {len(written)} files.")
     for p in written:
         out(f"  {p.relative_to(root).as_posix()}")
+    _say_python_changes(python_lines, out)
     _say_unresolved(root, (), out)
     if renamed:
         out("A .blend file stores paths inside itself: one that loads an image or another .blend from a renamed folder "
