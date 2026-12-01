@@ -199,6 +199,37 @@ def test_an_image_path_inside_the_film_works_and_one_outside_is_refused(film, tm
         cf.check_frame(film, str(outside))
 
 
+@pytest.mark.parametrize("size,ok", [((572, 1024), True), ((768, 1376), True), ((1024, 1024), False),
+                                     ((1024, 572), False)])
+def test_native_image_model_sizes_have_the_shape_within_a_tolerance(film, size, ok):
+    _frame(film, size)
+    cf.check_frame(film, "S01_start")
+    data = _report(film, "S01_start")
+    assert data["shape_ok"] is ok and bool([f for f in data["flags"] if f["category"] == "shape"]) is (not ok)
+
+
+def test_sheet_reports_by_path_do_not_overwrite_each_other(film):
+    for who in ("mira", "pip"):
+        folder = film / "02_references" / "characters" / who
+        folder.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1080, 1920)).save(folder / "pose-sheet.png")
+        cf.check_frame(film, str(folder / "pose-sheet.png"), boxes=[f"{who}=10,10,50,90"])
+    names = sorted(p.name for p in (film / "qc" / "frames").glob("*.json"))
+    assert len(names) == 2 and all("pose-sheet" in n for n in names)
+    assert {json.loads((film / "qc" / "frames" / n).read_text(encoding="utf-8"))["boxes"][0]["name"]
+            for n in names} == {"mira", "pip"}
+
+
+def test_a_width_cm_item_is_compared_by_its_width(film):
+    _lineup(film)
+    _frame(film)  # the compass is 7.5 cm wide and mira 150 cm tall: 1/20
+    cf.check_frame(film, "S01_start", boxes=["mira=30,20,60,80", "compass=10,50,12,52"])
+    (pair,) = _report(film, "S01_start")["scale"]
+    assert pair["pair"] == "compass to mira"
+    # the compass box is 2% of 1080 = 21.6 px wide, mira 60% of 1920 = 1152 px tall: 0.01875 against 0.05
+    assert pair["measured"] == pytest.approx(0.019, abs=0.001) and pair["flag"]
+
+
 def test_cli_prints_and_returns_zero(film, monkeypatch, capsys):
     _frame(film)
     monkeypatch.chdir(film)

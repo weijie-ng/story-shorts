@@ -177,6 +177,21 @@ def test_a_changed_reference_image_flags_the_frame(film):
     assert frame_review(film) == ["S01_start frame: 04_frames/pose.png changed since the approval"]
 
 
+def test_a_crop_frames_source_is_an_input(film):
+    from story_shorts.approvals import frame_review
+
+    Image.new("RGB", (90, 160), (9, 9, 9)).save(film / "04_frames" / "wide.png")
+    Image.new("RGB", (40, 60), (5, 6, 7)).save(film / "04_frames" / "S03_end.png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [
+        {"id": "S03_end", "out": "04_frames/S03_end.png", "prompt": "",
+         "crop": {"image": "04_frames/wide.png", "box": [0, 0, 40, 60]}}]}), encoding="utf-8")
+    approve(film, "S03_end")
+    job = json.loads((film / FRAMES).read_text(encoding="utf-8"))["jobs"][0]
+    assert "04_frames/wide.png" in job["inputs"]
+    Image.new("RGB", (90, 160), (200, 9, 9)).save(film / "04_frames" / "wide.png")
+    assert frame_review(film) == ["S03_end frame: 04_frames/wide.png changed since the approval"]
+
+
 def test_a_frame_approved_without_a_record_is_left_alone(film):
     from cast import edit_rule
     from story_shorts.approvals import frame_problems, frame_review

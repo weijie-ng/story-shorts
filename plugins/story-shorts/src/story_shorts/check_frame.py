@@ -19,6 +19,7 @@ REFS = f"{folders.REFERENCES}/refs.json"
 OUT = "qc/frames"
 SCALE_TOLERANCE = 10.0  # percent: a measured height ratio further than this from the height_cm ratio is flagged
 MOSTLY_INSIDE = 0.5  # a box with at least this share of its area inside a zone is a medium flag, not a low one
+SHAPE_TOLERANCE = 0.02  # a frame whose ratio is within 2% of the film's has its shape (models' native sizes)
 LETTERBOX_RATIO = 2.39
 _BOX_FORM = ("NAME=LEFT,TOP,RIGHT,BOTTOM (percentages of the frame, 0 to 100, LEFT < RIGHT and TOP < BOTTOM), "
              "for example hero=30,20,60,80")
@@ -38,9 +39,10 @@ ZONES = {
 # ---------------------------------------------------------------- pure maths
 
 def has_shape(size: tuple[int, int], aspect: str) -> bool:
-    """Whether (width, height) has the film's aspect ("9:16"): the cross-multiplied test of media.matches_aspect."""
+    """Whether (width, height) is within SHAPE_TOLERANCE of the film's aspect ("9:16"). Image models return
+    their own native sizes (572 x 1024, 768 x 1376), never exactly 9:16, and a remake comes back the same."""
     aw, ah = (int(n) for n in aspect.split(":"))
-    return size[0] * ah == size[1] * aw
+    return abs(size[0] * ah / (size[1] * aw) - 1) <= SHAPE_TOLERANCE
 
 
 def letterbox_band(size: tuple[int, int]) -> tuple[float, float]:
@@ -121,9 +123,19 @@ def resolve_frame(root: Path, frame: str) -> tuple[str, Path]:
             path = candidate.resolve()
             if not path.is_relative_to(root.resolve()):
                 raise ProjectError(f"{frame} is outside the film folder; check-frame measures images inside the film")
-            return path.stem, path
+            return _path_name(path, root), path
     known = ", ".join(str(j["id"]) for j in jobs) or "none yet"
     raise ProjectError(f"{frame!r} is neither a job id in {FRAMES} nor an image in the film; known frame ids: {known}")
+
+
+def _path_name(path: Path, root: Path) -> str:
+    """The report name of an image given by path: its path inside the film, so two characters' pose-sheet.png
+    do not overwrite each other. An image that is a frame job's output keeps the job's id."""
+    here = root.resolve()
+    for job in _frame_jobs(root):
+        if (root / job["out"]).resolve() == path:
+            return str(job["id"])
+    return path.relative_to(here).with_suffix("").as_posix().replace("/", "_")
 
 
 def _slug(text: str) -> str:
@@ -133,6 +145,15 @@ def _slug(text: str) -> str:
 def lineup_heights(root: Path) -> dict:
     """{lower-case name: height_cm} for the items of the scale line-up job in refs.json that have a height.
     An item is known by its `name`, its image's folder name and its image's file name without extension."""
+    return _lineup_sizes(root, "height_cm")
+
+
+def lineup_widths(root: Path) -> dict:
+    """The same for the items sized by `width_cm` alone (a small prop). They are compared by box width."""
+    return {k: v for k, v in _lineup_sizes(root, "width_cm").items() if k not in lineup_heights(root)}
+
+
+def _lineup_sizes(root: Path, field: str) -> dict:
     data = _read_json(root / REFS)
     out = {}
     for job in (data or {}).get("jobs", []):
@@ -141,14 +162,14 @@ def lineup_heights(root: Path) -> dict:
         every = [i for i in job["lineup"].get("items", []) if isinstance(i, dict)]
         stems = [Path(str(i.get("image", ""))).stem.lower() for i in every]
         for item, stem in zip(every, stems):
-            if not _usable_height(item.get("height_cm")):
+            if not _usable_height(item.get(field)):
                 continue
             image = Path(str(item.get("image", "")))
             # a stem shared by several items (hero.png) would match the wrong one, so it is not a key
             keys = (item.get("name"), image.parent.name, stem if stems.count(stem) == 1 else None)
             for key in keys:
                 if key:
-                    out.setdefault(str(key).lower(), float(item["height_cm"]))
+                    out.setdefault(str(key).lower(), float(item[field]))
         break
     return out
 
@@ -158,15 +179,24 @@ def _usable_height(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
-def compare_scale(measured: list[dict], heights: dict) -> list[dict]:
+def compare_scale(measured: list[dict], heights: dict, widths: dict | None = None,
+                  size: tuple[int, int] = (1, 1)) -> list[dict]:
     """For each pair of boxes whose names are in the line-up: measured ratio of heights, expected ratio of
-    `height_cm`, and the difference in percent. The shorter thing is first, so the ratio is at most 1."""
-    known = [(b, heights[b["name"].lower()]) for b in measured if b["name"].lower() in heights]
+    `height_cm`, and the difference in percent. The shorter thing is first, so the ratio is at most 1.
+    A thing sized only by `width_cm` (in `widths`) is measured by its box width, in pixels of `size`."""
+    widths = widths or {}
+    known = []
+    for b in measured:
+        key = b["name"].lower()
+        if key in heights:
+            known.append((b, heights[key], b["height"] * size[1]))
+        elif key in widths:
+            known.append((b, widths[key], b["width"] * size[0]))
     out = []
     for i, first in enumerate(known):
         for second in known[i + 1:]:
-            (a, cm_a), (b, cm_b) = sorted((first, second), key=lambda t: t[1])
-            got, want = a["height"] / b["height"], cm_a / cm_b
+            (a, cm_a, px_a), (b, cm_b, px_b) = sorted((first, second), key=lambda t: t[1])
+            got, want = px_a / px_b, cm_a / cm_b
             diff = (got / want - 1) * 100
             out.append({"pair": f"{a['name']} to {b['name']}", "measured": round(got, 3),
                         "expected": round(want, 3), "difference_pct": round(diff, 1),
@@ -177,7 +207,8 @@ def compare_scale(measured: list[dict], heights: dict) -> list[dict]:
 # ---------------------------------------------------------------- the grid
 
 def draw_grid(src: Path, out: Path) -> None:
-    """A copy of the image with a line every 10 % of its width and height, each labelled with its percentage."""
+    """A copy of the image with a line every 10 % of its width and height, each labelled with its percentage, and
+    a short tick on the edges every 2 %."""
     from PIL import Image, ImageDraw, ImageFont
 
     with Image.open(src) as im:
@@ -198,6 +229,11 @@ def draw_grid(src: Path, out: Path) -> None:
             label = f"{pct}%"
             draw.rectangle(draw.textbbox(at, label, font=font), fill=(0, 0, 0))
             draw.text(at, label, fill=(255, 255, 255), font=font)
+    tick = max(4, round(min(w, h) / 80))
+    for pct in range(0, 101, 2):  # short ticks every 2% on the edges, so a small prop's box can be read tightly
+        x, y = min(round(w * pct / 100), w - 1), min(round(h * pct / 100), h - 1)
+        for xy in (((x, h - tick), (x, h)), ((x, 0), (x, tick)), ((0, y), (tick, y)), ((w - tick, y), (w, y))):
+            draw.line(xy, fill=(255, 255, 0), width=1)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out)
 
@@ -256,7 +292,7 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
         notes.append("height and width are fractions of the frame; left, top, right and bottom are the box's "
                      "distance from that edge as a percentage of the frame")
     result["boxes"] = measured
-    pairs = compare_scale(measured, lineup_heights(root))
+    pairs = compare_scale(measured, lineup_heights(root), lineup_widths(root), size)
     if pairs:
         summary += _table(["Pair", "Measured ratio", "Expected ratio", "Difference"],
                           [[p["pair"], p["measured"], p["expected"], f"{p['difference_pct']:+.1f}%"] for p in pairs])
@@ -266,9 +302,10 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
         for p in pairs:
             if p["flag"]:
                 flags.append(Flag("scale", "medium", f"{p['pair']}: measured {p['measured']}, expected {p['expected']} "
-                                  f"from height_cm in {REFS}, {p['difference_pct']:+.1f}% (limit {SCALE_TOLERANCE:g}%)"))
+                                  f"from the line-up sizes in {REFS}, {p['difference_pct']:+.1f}% (limit {SCALE_TOLERANCE:g}%)"))
     elif len(measured) >= 2:
-        notes.append(f"no two boxes are named like items of the line-up in {REFS}, so no size comparison was made")
+        notes.append(f"no two boxes are named like items of the line-up in {REFS} (an item with neither height_cm "
+                     "nor width_cm is not compared), so no size comparison was made")
     result["scale"] = pairs
     zones = {}
     if cfg.aspect == "9:16" and measured:

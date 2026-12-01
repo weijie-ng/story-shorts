@@ -155,7 +155,11 @@ def frame_inputs(root: Path, job: dict) -> dict:
     except ProjectError:  # an unresolvable {VARIABLE}: the words as written still name the characters
         pass
     keys = character_keys(root, characters.named_characters(root, prompt))
-    keys += [r.replace("\\", "/") for r in job.get("refs", []) if isinstance(r, str)]
+    try:  # the images it is built from: its refs, or the source of a crop or compose job
+        sources = jobs._sources(job)
+    except (KeyError, TypeError):
+        sources = job.get("refs", [])
+    keys += [r.replace("\\", "/") for r in sources if isinstance(r, str)]
     return record_inputs(root, keys)
 
 

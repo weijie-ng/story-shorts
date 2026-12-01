@@ -114,8 +114,8 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
         lines.append(f"Stale clay: {', '.join(stale_clay)} (changed after approval; check it, then "
                      "story-shorts approve <shot>:clay)")
     if needs_review:
-        lines.append("Needs review (built from something that changed since the approval; have the reviewer check "
-                     "each against the change, then approve it again):")
+        lines.append("Needs review (built from something that changed since the approval; each line says what "
+                     "to do):")
         lines += [f"  {r}" for r in needs_review]
     if unapproved_frames:
         lines.append(f"Unapproved frames: {', '.join(unapproved_frames)} (a take will not start from them; look at "

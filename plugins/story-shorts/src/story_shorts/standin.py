@@ -161,12 +161,15 @@ def proportions(folder: Path) -> list[str]:
     md = folder / "character.md"
     if not md.is_file():
         return []
-    out, inside = [], False
+    out, inside, label = [], False, ""
     for line in md.read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
-            inside = line.lstrip("#").strip().lower() == "proportions"
+            inside, label = line.lstrip("#").strip().lower() == "proportions", ""
+        elif inside and line.strip().startswith("**") and not line.lstrip().startswith("- "):
+            label = line.strip().replace("**", "").rstrip(":").strip()  # a state block's bold label line
         elif inside and line.lstrip().startswith("- ") and not re.search(r"<[^>]+>", line):
-            out.append(line.lstrip()[2:].strip().replace("**", ""))
+            bullet = line.lstrip()[2:].strip().replace("**", "")
+            out.append(f"{label}: {bullet}" if label else bullet)
     return out
 
 

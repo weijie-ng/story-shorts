@@ -191,6 +191,16 @@ def test_cli_exit_code(film, monkeypatch):
     assert main(["check-standin", "lead"]) == 1
 
 
+def test_proportions_keep_the_state_label(tmp_path):
+    folder = tmp_path / "lead"
+    folder.mkdir()
+    (folder / "character.md").write_text(
+        "## Proportions\n- **Head to body:** 0.40\n\n**Coat off, from `pose-sheet-coat-off.png`:**\n"
+        "- **Head to body:** 0.36\n- **Legs:** <ratio>\n\n## Moving\n- no\n", encoding="utf-8")
+    assert standin.proportions(folder) == ["Head to body: 0.40",
+                                           "Coat off, from `pose-sheet-coat-off.png`: Head to body: 0.36"]
+
+
 def _have_blender():
     try:
         bl.find_blender(None)
