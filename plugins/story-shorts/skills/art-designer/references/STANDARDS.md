@@ -23,6 +23,7 @@ Each step is generated *from* the approved image of the step before it.
 | | Model sheet / turnaround | Front · ¾ · side · back, same scale, one row, with clear gaps between the four figures (the stand-in check splits the sheet there) | `character-sheet.png` | 16:9 |
 | | Pose sheet | The poses it uses in motion (walk, run, reach, sit, land), one row, same scale and proportions, feet on one baseline | `pose-sheet.png` | 16:9 |
 | | Expression sheet | 6–8 faces | `expressions.png` | 16:9 |
+| | State sheet | The poses again for one alternate state of a character (a costume piece off), one row, same scale as the pose sheet | `pose-sheet-<state>.png`, for example `pose-sheet-coat-off.png` | 16:9 |
 | | 3D model (optional) | The user's own model, used instead of a Blender stand-in | `3d/<name>.blend` | – |
 | **Prop** | Hero image | Isolated on plain grey (also feeds the line-up) | `props/<name>/hero.png` | 1:1 / 16:9 |
 | | Prop design sheet | Orthographic front/side/back/top, ¾ hero, details, in a hand for scale | `prop-sheet.png` | 16:9 |

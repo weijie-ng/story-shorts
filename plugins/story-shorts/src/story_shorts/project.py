@@ -136,4 +136,5 @@ def load_key(root: Path, name: str = "GEMINI_API_KEY") -> str:
             key, _, val = line.partition("=")
             if key.strip() == name and val.strip():
                 return val.strip().strip("\"'")
-    raise ProjectError(f"{name} not found in the environment or .env")
+    raise ProjectError(f"{name} not found in the environment or in {env_file}: put `{name}=...` in that file "
+                       "(only the film folder's .env is read, never a parent folder's)")

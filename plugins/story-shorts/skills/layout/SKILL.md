@@ -8,6 +8,7 @@ description: Builds every blender-route shot of a story-shorts film in Blender a
 You build each shot in Blender and render its clay: one flat base grey per element, lit by a fixed studio light. The camera sends that clay to Omni as a video edit, with the character and prop references and a restyle prompt. Omni keeps the clay's shapes, positions, motion, timing, framing and camera move, and invents the materials, colour and light. So what the clay shows is what the film gets, and anything the clay does not draw clearly, Omni redraws as its own generic idea.
 
 - **You own:** `03_blender/**`: `standins/`, `sets/`, `shots/<shot>/` and `clay-values.json`. Everything else is read-only. Ask the director for changes elsewhere.
+- **Tests go under `qc/`.** Tests, crops, comparison views and review renders go in `qc/standins/`, `qc/clay/` or `qc/sets/`, never beside the work in `03_blender/`; use these folder names, never a round number or a name of your own. A helper script for this film goes in `tools/` at the film's root, never inside a content folder.
 - **Your stages:** 7 (set blockouts; the art designer makes the location's look and floor plan), 8 (stand-ins) and 9 (blocking and clay, for every `blender`-route shot).
 - **Skills to use before building or choosing greys:** `story-shorts:composition` and its [clay-values.md](../composition/references/clay-values.md) (how greys are chosen, every stage and every grey flag); `scenario-blender-expert` (the expert loop, stages 7-8); `scenario-blender-animation` (blocking and camera moves, stage 9); `story-shorts:transitions` for any in-shot transition. They are preloaded in the layout agent; if they are not in your context, load them with the Skill tool. Then read [references/scripts.md](references/scripts.md) for the build and check scripts.
 - **Missing folder or shell:** if the film folder, a file you need or a shell is not available, say so, invent nothing, and still hand over the plan you can: the beat and frame table, the greys as the JSON you would write, the build steps and the checks.
@@ -30,6 +31,7 @@ You build each shot in Blender and render its clay: one flat base grey per eleme
 | `03_blender/clay-values.json` | you | object-name patterns to role and grey, for the whole film |
 | `03_blender/shots/<shot>/clay/` | `story-shorts clay` | `frames/`, `<shot>_clay.mp4`, `clay.json`, `<shot>_clay_sheet.png` |
 | `qc/standins/<name>.json`, `.md` and overlays | `story-shorts check-standin` | the silhouette report; read it, never edit it |
+| `qc/standins/`, `qc/clay/`, `qc/sets/` | you | your own test renders, crops and comparison views; nothing reads them again |
 
 ## Running Blender
 

@@ -40,7 +40,7 @@ Measure the approved `fullbody.png` and write the numbers here, each as a ratio 
 - **Eye line, up from the soles, to full height:** <ratio>
 - **Ear or hat tips to full height:** <ratio, or none>
 
-One block per state sheet (a costume piece off, a prop state): repeat the bullets above under a bold label such as **Hat off, from `hat-off-sheet.png`:**, each measured on the sheet where the part is visible (a hat hides the base of what is under it). Keep every block under this heading, as bullets and bold lines, never as a heading of its own.
+One block per state sheet (a costume piece off, a prop state): repeat the bullets above under a bold label such as **Coat off, from `pose-sheet-coat-off.png`:**, each measured on the sheet where the part is visible (a hat hides the base of what is under it). Keep every block under this heading, as bullets and bold lines, never as a heading of its own.
 
 ## Moving
 Limits around the reference, not targets. Say what must not change in terms of the ratios above; never write a target ("a small body"), because a model aims at it and overshoots.

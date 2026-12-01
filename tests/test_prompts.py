@@ -232,3 +232,160 @@ def test_characters_and_sheets_are_valid_shot_keys(project):
     assert [p.name for p in build_prompts(project)] == ["S01.md"]
     text = (project / "04_prompts" / "S01.md").read_text(encoding="utf-8")
     assert "pose-sheet-bare" not in text and "characters" not in text.split("## Prompt")[0]
+
+
+# --- the shot list is checked against shots.json (#4) ---
+
+LIST = "01_story/shot-list.md"
+
+
+def _shot_list(root, rows, header="| Shot | Dur | Route | Location | Action |"):
+    lines = ["# Shot List", "", "Text before the table.", "", header, "|---|---|---|---|---|"]
+    lines += [("| " + " | ".join(r) + " |") for r in rows]
+    (root / "01_story").mkdir(exist_ok=True)
+    (root / LIST).write_text("\n".join(lines) + "\n\n## Notes\nx\n", encoding="utf-8")
+
+
+def _two_shots(root):
+    _refs(root)
+    _shots(root, [_clay_shot("S01", scene="attic", dur="5s"), _shot("S02", scene="hall", dur="6s")])
+
+
+def _list_warnings(capsys):
+    return [l for l in capsys.readouterr().out.splitlines() if l.startswith("warn  shot list")]
+
+
+def test_a_matching_shot_list_is_silent(project, capsys):
+    _two_shots(project)
+    _shot_list(project, [["S01", "5", "blender", "Attic", "x"], ["S02", "6 s", "frames", "hall", "y"]])
+    build_prompts(project)
+    assert _list_warnings(capsys) == []
+
+
+@pytest.mark.parametrize("write", [
+    lambda r: None,  # no shot list at all
+    lambda r: (r / LIST).write_text("# Shot List\n\nNo table yet.\n", encoding="utf-8"),
+    lambda r: (r / LIST).write_bytes(b"\xff\xfe\x00 not text | at | all"),
+])
+def test_a_missing_or_unreadable_shot_list_is_no_error(project, capsys, write):
+    _two_shots(project)
+    (project / "01_story").mkdir(exist_ok=True)
+    write(project)
+    assert len(build_prompts(project)) == 2
+    assert _list_warnings(capsys) == []
+
+
+def test_the_templates_empty_row_says_nothing_to_compare(project, capsys):
+    _refs(project)
+    _shots(project, [_clay_shot("S01", dur="5s")])
+    _shot_list(project, [["S01", "", "blender", "", ""]])
+    build_prompts(project)
+    assert _list_warnings(capsys) == []
+
+
+def test_a_shot_only_in_one_of_the_two_is_named(project, capsys):
+    _two_shots(project)
+    _shot_list(project, [["S01", "5", "blender", "attic", ""], ["S03", "4", "frames", "", ""]])
+    build_prompts(project)
+    out = "\n".join(_list_warnings(capsys))
+    assert "S03 is in the shot list but not in shots.json" in out
+    assert "S02 is in shots.json but not in the shot list" in out
+
+
+def test_a_different_order_is_named(project, capsys):
+    _two_shots(project)
+    _shot_list(project, [["S02", "6", "frames", "hall", ""], ["S01", "5", "blender", "attic", ""]])
+    build_prompts(project)
+    (line,) = _list_warnings(capsys)
+    assert "order" in line and "S02, S01" in line and "S01, S02" in line
+
+
+def test_a_different_length_route_and_location_are_each_named(project, capsys):
+    _two_shots(project)
+    _shot_list(project, [["S01", "7", "blender", "attic", ""], ["S02", "6", "blender", "cellar", ""]])
+    build_prompts(project)
+    out = _list_warnings(capsys)
+    assert any("S01" in l and "7" in l and "5s" in l and "length" in l for l in out)
+    assert any("S02" in l and "route" in l and "frames" in l for l in out)
+    assert any("S02" in l and "location" in l and "cellar" in l and "hall" in l for l in out)
+    assert len(out) == 3
+
+
+def test_the_warnings_do_not_stop_the_build(project, capsys):
+    _two_shots(project)
+    _shot_list(project, [["S09", "1", "frames", "x", ""]])
+    assert len(build_prompts(project)) == 2
+
+
+# --- a character's rule pasted into a shot is flagged (#4) ---
+
+LOCKED = "A tall, thin girl of nine with short red hair, round glasses and a green coat with brass buttons."
+MOVING = "Her arms swing no further than the hip and her head stays level with the shoulders at all times."
+CANNOT = "She cannot fly and never lifts more than a small bucket with both hands."
+PLACEHOLDER = "<e.g. a placeholder line that is long enough to match>"
+
+
+def _mira(root):
+    d = root / "02_references/characters/mira"
+    d.mkdir(parents=True)
+    (d / "character.md").write_text(
+        f"# Character: Mira\n\n## Locked description\n> {LOCKED}\n\n## Moving\n- {MOVING}\n- {PLACEHOLDER}\n\n"
+        f"## Cannot\n- {CANNOT}\n\n## Voice\n- x\n", encoding="utf-8")
+    (root / "02_references/refs.json").write_text(
+        json.dumps({"variables": {"MIRA": "@02_references/characters/mira/character.md#Locked description",
+                                  "PLACE": "mossy glade"}}), encoding="utf-8")
+
+
+def _pasted(capsys):
+    return [l for l in capsys.readouterr().out.splitlines() if "pastes" in l]
+
+
+@pytest.mark.parametrize("text, section", [(LOCKED, "Locked description"), (MOVING, "Moving"), (CANNOT, "Cannot")])
+def test_a_long_run_of_a_character_section_in_a_shot_is_flagged(project, capsys, text, section):
+    _mira(project)
+    _shots(project, [_shot("S01", action=f"Mira walks. {text} Then she stops."), _shot("S02")])
+    assert len(build_prompts(project)) == 2  # a warning, never an error
+    (line,) = _pasted(capsys)
+    assert "S01" in line and "mira" in line.lower() and section in line
+
+
+def test_the_flag_names_the_variable_to_use(project, capsys):
+    _mira(project)
+    _shots(project, [_shot("S01", action=f"Mira stands. {LOCKED}")])
+    build_prompts(project)
+    (line,) = _pasted(capsys)
+    assert "{MIRA}" in line
+
+
+def test_a_shot_that_uses_the_variable_or_a_short_phrase_is_not_flagged(project, capsys):
+    _mira(project)
+    _shots(project, [_shot("S01", action="{MIRA} walks to the door."),
+                     _shot("S02", action="Mira has short red hair and round glasses."),
+                     _shot("S03", action="She cannot fly.")])
+    build_prompts(project)
+    assert _pasted(capsys) == []
+
+
+def test_a_placeholder_line_in_the_template_is_never_matched(project, capsys):
+    _mira(project)
+    _shots(project, [_shot("S01", action=PLACEHOLDER)])
+    build_prompts(project)
+    assert _pasted(capsys) == []
+
+
+def test_a_rule_pasted_through_defaults_is_flagged_for_each_shot(project, capsys):
+    _mira(project)
+    shots = [{k: v for k, v in _shot(sid).items() if k != "sound"} for sid in ("S01", "S02")]
+    path = _shots(project, shots)
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    spec["defaults"]["sound"] = MOVING
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    build_prompts(project)
+    assert len(_pasted(capsys)) == 2
+
+
+def test_no_character_folders_means_no_check(project, capsys):
+    _refs(project)
+    _shots(project, [_shot("S01", action=LOCKED)])
+    build_prompts(project)
+    assert _pasted(capsys) == []

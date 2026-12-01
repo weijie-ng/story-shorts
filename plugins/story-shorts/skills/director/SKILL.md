@@ -46,6 +46,8 @@ Image and video stages run one location at a time; the narration is recorded for
 
 ### 0 Setup
 - No `story-shorts.toml` in this folder or above it: ask the user for the film's name, run `story-shorts init <name>` (`--with-example` for the worked example), then `cd` into that folder and work there.
+- The folder you are in already holds the user's source files or `.env` (so `init <name>` would nest a second setup inside it): run `story-shorts init .` there. It adds the template's files and folders, changes no file that exists and prints what it skipped; it still refuses a folder with a `story-shorts.toml`. Any other non-empty target is refused. If it says `.gitignore` does not ignore `.env`, tell the user. A key is read only from the film folder's `.env`, never from a parent folder: the error names the file it looked for. If it says `CLAUDE.md` was kept, the film has no folder map: offer to append the map from the README's "The film folder" to the user's `CLAUDE.md`, and do it only on a yes.
+- The film's `CLAUDE.md` is the folder map: which folder holds what, who writes it and what reads it. Keep it true when a folder is added.
 - Run `story-shorts doctor`. Every line must show ✓; each ✗ line prints its fix. It checks Python, uv, ffmpeg, Blender 5.2 or newer, the Gemini key and the stage table. `story-shorts blender path` shows which Blender it found; `[blender] path` in `story-shorts.toml` points it at another. A film with no `blender` shot can go on without Blender, but say so to the user.
 - The key goes in `.env` as `GEMINI_API_KEY=...`, and `.env.example` shows the line. Ask the user to paste the key into `.env` themselves. Never ask for it in chat. Never print it, copy it elsewhere or commit it.
 - Check that the crew agents can be started (see "Working without the crew agents").
@@ -126,7 +128,7 @@ Write `01_story/shot-list.md`, one row per shot, with these columns: Shot, Dur, 
   A `frames` shot needs no stand-in or clay; it gets start (and end) frames in stage 9. The gflow backend can't restyle clay, so a film on `backend = "gflow"` runs `frames` shots only.
 - **Transitions:** plan every join with `story-shorts:transitions`. A hard cut is the default. Any other transition names its reason, where it is built and who builds it (the camera plan, layout inside the clip, the editor in the cut). Decide them now: layout blocks the shots to them. A dissolve or dip of D seconds needs D clear of narration on each side of the join: the camera lengthens the outgoing shot, or you move the incoming line (`offset_s`, then `story-shorts timing`).
 - **Feasibility:** check each Action cell against what the brief says about the character's body, as in stage 3. The design is locked only at stage 6, so stage 6 checks again.
-- **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films) and the brief's shape. It writes `04_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `04_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Then check that the list and `shots.json` agree on ids, order, lengths, routes and locations.
+- **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films) and the brief's shape. It writes `04_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `04_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Once `shots.json` exists it is the source: change a shot there, then bring the list into step. `story-shorts prompts` warns for each id, the order, length, route or location (`scene`) where the two differ; fix every warning.
 - Show the user the list and the camera plan, with the film's length and estimates for stages 6, 7, 9 and 11. Their yes to both ends the stage.
 
 ### 6 References
@@ -253,12 +255,14 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 
 | Agent | May change | Stages |
 |---|---|---|
-| director (you, the main conversation) | `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, `production.md`; `story-shorts.toml` | 0, 1, 3, 4 (lines), 5 (list); every approval |
-| `story-shorts:art-designer` | `02_references/**` | 2, 6, 7 (look), and each set's clay materials before 10 |
-| `story-shorts:camera` | `04_prompts/**` (including `shots.json` and the camera plan), `03_frames/**`, `05_generations/**` | 5 (`shots.json`, camera plan), 9 (frames), 10, 11 |
-| `story-shorts:layout` | `03_blender/**` | 7 (set blockouts), 8, 9 (blocking and clay) |
-| `story-shorts:editor` | `06_edit/**` (the narration recordings included), `07_exports/**`, `01_story/timing.json` | 4 (recording, timings), 12, 13 |
+| director (you, the main conversation) | `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, `production.md`; `story-shorts.toml`, `CLAUDE.md` | 0, 1, 3, 4 (lines), 5 (list); every approval |
+| `story-shorts:art-designer` | `02_references/**`; `qc/**` for its tests and `tools/**` for its scripts | 2, 6, 7 (look), and each set's clay materials before 10 |
+| `story-shorts:camera` | `04_prompts/**` (including `shots.json` and the camera plan), `03_frames/**`, `05_generations/**`; `qc/**` for its tests and `tools/**` for its scripts | 5 (`shots.json`, camera plan), 9 (frames), 10, 11 |
+| `story-shorts:layout` | `03_blender/**`; `qc/**` for its tests and `tools/**` for its scripts | 7 (set blockouts), 8, 9 (blocking and clay) |
+| `story-shorts:editor` | `06_edit/**` (the narration recordings included), `07_exports/**`, `01_story/timing.json`; `qc/**` for its tests and `tools/**` for its scripts | 4 (recording, timings), 12, 13 |
 | `story-shorts:reviewer` | `qc/**` only; it writes its reports there | checks in 8, 9, 11, 12 |
+
+Every agent's tests, crops, comparison views and review renders go under `qc/<kind>/` with a fixed word for the kind (`standins`, `clips`, `cuts`, `frames`, `sets`, `references`, `clay`), never beside the work in a content folder. A replaced image goes to `_old/` by itself when its job runs with `--force`; nobody keeps old versions under names of their own. A helper script an agent writes for the film goes in `tools/` at the film's root, never inside a content folder.
 
 Hand each stage to its agent by these names. In the hand-off, give:
 - the stage and the location;

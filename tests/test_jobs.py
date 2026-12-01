@@ -1,5 +1,7 @@
 import json
+import re
 import time
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -639,3 +641,110 @@ def test_dry_run_missing_input_nobody_makes_is_still_missing(project):
 def test_dry_run_producer_with_missing_input_makes_its_dependant_wait(project):
     jobs = write_jobs(project, [img_job("b", refs=["out/a.png"]), img_job("a", refs=["nowhere.png"])])
     assert [x.status for x in run_jobs(project, jobs, dry_run=True)] == ["wait", "fail"]
+
+
+# --- --force moves the image it replaces to _old/ (#4) ---
+
+def _old_files(project, folder="out"):
+    old = project / folder / "_old"
+    return sorted(p.name for p in old.iterdir()) if old.is_dir() else []
+
+
+def test_force_moves_the_old_image_to_old_before_saving(project):
+    jobs = write_jobs(project, [img_job("a")])
+    run_jobs(project, jobs, backend=FakeImages())
+    make_png(project, "out/a.png", color=(1, 2, 3))  # the live file is now one the user has
+    kept = (project / "out/a.png").read_bytes()
+    (r,) = run_jobs(project, jobs, backend=FakeImages(), force=True)
+    assert r.status == "saved"
+    (name,) = _old_files(project)
+    assert re.fullmatch(r"a-\d{8}-\d{6}\.png", name)
+    assert (project / "out/_old" / name).read_bytes() == kept
+    assert (project / "out/a.png").read_bytes() != kept
+
+
+def test_a_first_run_and_a_skip_archive_nothing(project):
+    jobs = write_jobs(project, [img_job("a")])
+    run_jobs(project, jobs, backend=FakeImages())
+    run_jobs(project, jobs, backend=FakeImages())  # skipped: exists
+    assert _old_files(project) == []
+
+
+def test_repeated_forces_in_one_second_never_collide(project, monkeypatch):
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "20260101-120000")
+    jobs = write_jobs(project, [img_job("a")])
+    run_jobs(project, jobs, backend=FakeImages())
+    for _ in range(3):
+        run_jobs(project, jobs, backend=FakeImages(), force=True)
+    assert _old_files(project) == ["a-20260101-120000-2.png", "a-20260101-120000-3.png", "a-20260101-120000.png"]
+
+
+def test_a_failed_call_replaces_and_archives_nothing(project):
+    jobs = write_jobs(project, [img_job("a")])
+    run_jobs(project, jobs, backend=FakeImages())
+    before = (project / "out/a.png").read_bytes()
+    (r,) = run_jobs(project, jobs, backend=FakeImages(fail_on=["job-a"]), force=True)
+    assert r.status == "fail"
+    assert (project / "out/a.png").read_bytes() == before and _old_files(project) == []
+
+
+def test_a_job_that_reads_its_own_output_still_has_it_when_it_is_sent(project):
+    jobs = write_jobs(project, [img_job("a", refs=["out/a.png"])])
+    make_png(project, "out/a.png")
+    fake = FakeImages()
+    run_jobs(project, jobs, backend=fake, force=True)
+    assert [Path(p).name for p in fake.calls[0].refs] == ["a.png"]
+    assert len(_old_files(project)) == 1
+
+
+def test_a_failed_save_puts_the_old_image_back(project, monkeypatch):
+    jobs = write_jobs(project, [img_job("a")])
+    run_jobs(project, jobs, backend=FakeImages())
+    before = (project / "out/a.png").read_bytes()
+
+    def broken(img, out):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("story_shorts.lineup.save_atomic", broken)
+    (r,) = run_jobs(project, jobs, backend=FakeImages(), force=True)
+    assert r.status == "fail"
+    assert (project / "out/a.png").read_bytes() == before and _old_files(project) == []
+
+
+def test_a_save_that_returns_an_error_puts_the_old_image_back(project, monkeypatch):
+    jobs = write_jobs(project, [img_job("a")])
+    run_jobs(project, jobs, backend=FakeImages())
+    before = (project / "out/a.png").read_bytes()
+    monkeypatch.setattr("story_shorts.lineup.save_atomic", lambda img, out: "could not write a.png")
+    (r,) = run_jobs(project, jobs, backend=FakeImages(), force=True)
+    assert r.status == "fail" and "could not write" in r.note
+    assert (project / "out/a.png").read_bytes() == before and _old_files(project) == []
+
+
+def test_an_unchanged_edit_archives_nothing(project):
+    base = make_frame(project)
+    job = frame_job("a", EDIT, refs=[base])
+    make_png(project, "03_frames/a.png")
+    (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True), force=True)
+    assert r.status == "fail"
+    assert (project / "03_frames/a.png").exists() and _old_files(project, "03_frames") == []
+
+
+def test_local_jobs_are_rebuilt_in_place_and_never_archived(project):
+    make_png(project, "a.png")
+    jobs = write_jobs(project, [{"id": "sheet", "out": "sheet.png", "compose": ["a.png"]}])
+    run_jobs(project, jobs)
+    run_jobs(project, jobs, force=True)
+    run_jobs(project, jobs)
+    assert not (project / "_old").exists()
+
+
+def test_old_is_not_a_characters_image_or_a_character(project):
+    from story_shorts.characters import character_dirs, images_in
+
+    folder = project / "02_references/characters/pip"
+    make_png(project, "02_references/characters/pip/portrait.png")
+    make_png(project, "02_references/characters/pip/_old/portrait-20260101-120000.png")
+    make_png(project, "02_references/characters/_old/x.png")
+    assert [p.name for p in images_in(folder)] == ["portrait.png"]
+    assert [p.name for p in character_dirs(project)] == ["pip"]

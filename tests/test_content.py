@@ -150,3 +150,110 @@ def test_brief_and_character_templates_hold_sizes_and_user_notes(tmp_path):
     assert "one block per state sheet" in text.lower()
     # a state block must not be a heading of its own: standin.proportions stops at the next heading
     assert "## Proportions" in text and text.count("## Proportions") == 1
+
+
+# --- the folder map (#4) ---
+
+def _map_text(path_text):
+    return path_text.replace("\r\n", "\n")
+
+
+def test_film_claude_md_names_every_top_level_folder_init_creates(tmp_path):
+    """The map cannot fall behind the template: a folder `init` makes must be in the film's CLAUDE.md."""
+    root = tmp_path / "film"
+    init_project(root, title="Blank", with_example=True)
+    text = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    folders = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+    assert "02_references" in folders and "qc" in folders
+    for name in folders:
+        assert f"`{name}/`" in text, f"CLAUDE.md does not name the folder {name}/"
+
+
+def test_film_claude_md_says_what_looks_unused_and_which_files_are_generated(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    text = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    for must in ("prompt-template.md", "brief.md", ".story-shorts/", "07_exports/", "qc/cuts/", "_template", "_old/",
+                 "_raw/", "handoff.md", "tools/", "settings/", "sets/", "Locations", "--force", "shots.json",
+                 "Never edit them by hand"):
+        assert must in text, must
+    assert "{{" not in text and "Blank: folder map" in text
+    assert text.rstrip().endswith("Your own notes for Claude about this film go here.")  # the notes stay last
+
+
+def test_folder_map_rows_name_an_owner_and_a_reader(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    rows = [l for l in (root / "CLAUDE.md").read_text(encoding="utf-8").splitlines() if l.startswith("| `")]
+    assert len(rows) >= 14
+    for row in rows:
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        assert len(cells) == 5 and all(cells), row
+
+
+def test_readme_has_the_same_folder_map():
+    readme = _map_text((PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8"))
+    template = _map_text((PLUGIN / "src/story_shorts/templates/project/CLAUDE.md").read_text(encoding="utf-8"))
+    rows = [l.strip() for l in template.splitlines() if l.startswith("| `")]
+    assert rows
+    readme_rows = {l.strip() for l in readme.splitlines()}
+    for row in rows:  # the whole row, so wording in any column cannot drift
+        assert row in readme_rows, f"README folder map differs from CLAUDE.md in the row {row[:60]}"
+    assert "init .`" in readme
+
+
+def test_gitignore_keeps_env_and_the_spend_lock_but_not_the_spend_log(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    lines = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".env" in lines and ".story-shorts/spend.lock" in lines
+    assert not any("spend.jsonl" in l or l.strip() in (".story-shorts", ".story-shorts/") for l in lines)
+
+
+def _read(rel):
+    return (PLUGIN / rel).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["layout", "art-designer", "camera", "editor"])
+def test_every_crew_skill_and_agent_sends_tests_to_qc_and_scripts_to_tools(name):
+    skill, agent = _read(f"skills/{name}/SKILL.md"), _read(f"agents/{name}.md")
+    assert "never beside the work" in skill and "`tools/` at the film's root" in skill
+    assert "`qc/<kind>/`" in agent and "- `qc/**`" in agent and "- `tools/**`" in agent
+
+
+def test_the_qc_folder_names_are_fixed_words():
+    text = "\n".join(_read(f"skills/{n}/SKILL.md") for n in ("layout", "art-designer", "camera", "editor"))
+    for kind in ("standins", "clay", "sets", "references", "frames", "clips", "cuts"):
+        assert f"`qc/{kind}/`" in text, kind
+    assert "round number" in text
+    assert "06_edit/still_" not in _read("skills/editor/references/ffmpeg.md")
+    assert "05_generations/_frames" not in _read("skills/camera/SKILL.md")
+
+
+def test_redo_an_image_with_force_in_camera_and_art_designer_skills():
+    for name in ("camera", "art-designer"):
+        text = _read(f"skills/{name}/SKILL.md")
+        assert "`_old/`" in text and "--force" in text and "Never copy a file to a new name" in text
+    assert "Narration takes keep their own history" in _read("skills/camera/SKILL.md")
+
+
+def test_director_says_init_dot_shots_json_source_and_the_crew_may_write_qc():
+    text = _read("skills/director/SKILL.md")
+    assert "`story-shorts init .`" in text and "never from a parent folder" in text
+    assert "Once `shots.json` exists it is the source" in text
+    assert text.count("for its tests and `tools/**` for its scripts") == 4
+
+
+def test_camera_skill_says_character_rules_reach_a_prompt_only_through_a_variable():
+    assert "Character rules reach a prompt only through a variable" in _read("skills/camera/SKILL.md")
+
+
+def test_one_file_name_for_a_state_sheet():
+    standards = _read("skills/art-designer/references/STANDARDS.md")
+    template = _read("src/story_shorts/templates/project/02_references/characters/_template/character.md")
+    camera = _read("skills/camera/SKILL.md")
+    designer = _read("skills/art-designer/SKILL.md")
+    for text in (standards, template, camera, designer):
+        assert "pose-sheet-coat-off.png" in text
+    assert "pose-sheet-<state>.png" in standards and "pose-sheet-<state>.png" in designer
+    assert "hat-off-sheet" not in template and "pose-sheet-bare" not in camera

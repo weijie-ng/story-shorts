@@ -40,7 +40,17 @@ def test_load_key_from_env_file(project, monkeypatch):
 
 def test_load_key_missing(project, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False); (project / ".env").unlink()
-    with pytest.raises(ProjectError, match="GEMINI_API_KEY not found in the environment or .env"):
+    with pytest.raises(ProjectError, match="GEMINI_API_KEY not found in the environment or in") as e:
+        load_key(project)
+    assert str(project / ".env") in str(e.value)  # the exact file it looked for
+
+
+def test_load_key_never_reads_a_parent_folders_env(project, monkeypatch):
+    """A key found in another project's folder would spend that project's money."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    (project / ".env").unlink()
+    (project.parent / ".env").write_text("GEMINI_API_KEY=parent-key\n", encoding="utf-8")
+    with pytest.raises(ProjectError, match="not found"):
         load_key(project)
 
 

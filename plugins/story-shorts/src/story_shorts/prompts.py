@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from story_shorts import clay
+from story_shorts.characters import _NOT_TEXT, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import CLAY_MODE, SHOT_ID, TAKES_HEADER
@@ -39,6 +40,9 @@ MODES = {
 }
 ROUTES = ("blender", "frames")
 DEFAULT_ROUTE = "blender"
+SHOT_LIST = "01_story/shot-list.md"
+RULE_SECTIONS = ("Locked description", "Moving", "Cannot")  # a character's rules, which prompts pull in by variable
+PASTE_MIN = 40  # a verbatim run this long, from one of those sections, was pasted rather than pulled in
 
 
 def _load(root: Path, shots_path: Path) -> dict:
@@ -98,11 +102,127 @@ def _check(spec, name: str) -> None:
             raise ProjectError(f"{name}: {sid} is chained, but it is the first shot")
 
 
+def _cells(line: str) -> list[str]:
+    return [c.strip().strip("`*").strip() for c in line.strip().strip("|").split("|")]
+
+
+def _shot_list_rows(root: Path) -> list[dict]:
+    """The rows of the shot list's table, each as {lowercase column name: cell}. [] when the file is missing,
+    unreadable or has no table: the shot list is the director's working notes, so it is never an error."""
+    try:
+        text = (Path(root) / SHOT_LIST).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    head, rows = None, []
+    for line in text.splitlines():
+        if not line.strip().startswith("|"):
+            head = None
+            continue
+        cells = _cells(line)
+        if cells[0].lower() == "shot":
+            head = [c.lower() for c in cells]
+        elif head and re.fullmatch(SHOT_ID, cells[0]):
+            rows.append(dict(zip(head, cells)))
+    return rows
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _shot_list_warnings(root: Path, spec: dict) -> list[str]:
+    """Where the shot list's table and shots.json disagree on what both hold: shot ids, their order, length,
+    route and location (shots.json's "scene"). shots.json is the source, so each line says where it differs."""
+    rows = _shot_list_rows(root)
+    defaults = spec.get("defaults", {})
+    shots = {x["id"]: {**defaults, **x} for x in spec["shots"]}
+    if not rows or not shots:
+        return []
+    listed = {r["shot"]: r for r in rows}
+    out = [f"warn  shot list: {sid} is in the shot list but not in shots.json" for sid in listed if sid not in shots]
+    out += [f"warn  shot list: {sid} is in shots.json but not in the shot list" for sid in shots if sid not in listed]
+    both_listed = [sid for sid in listed if sid in shots]
+    both_json = [sid for sid in shots if sid in listed]
+    if both_listed != both_json:
+        out.append(f"warn  shot list: the order differs: {SHOT_LIST} has {', '.join(both_listed)}; "
+                   f"shots.json has {', '.join(both_json)}")
+    for sid in both_json:
+        row, shot = listed[sid], shots[sid]
+        m = re.search(r"\d+", row.get("dur", ""))
+        if m and f"{int(m.group())}s" != shot["dur"]:
+            out.append(f'warn  shot list: {sid} has length {int(m.group())} s in the shot list but "dur" '
+                       f'{shot["dur"]} in shots.json')
+        route, want = row.get("route", "").lower(), shot.get("route", DEFAULT_ROUTE)
+        if route in ROUTES and route != want:
+            out.append(f'warn  shot list: {sid} has route {route} in the shot list but "route" {want} in shots.json')
+        place, scene = row.get("location", ""), shot.get("scene")
+        if place and isinstance(scene, str) and not (_norm(place) in _norm(scene) or _norm(scene) in _norm(place)):
+            out.append(f'warn  shot list: {sid} has location {place} in the shot list but "scene" {scene} in shots.json')
+    return out
+
+
+def _section_units(md: str, heading: str) -> list[str]:
+    """The quoted (>) paragraphs and bullet lines under `## heading` of a character.md, one per line (the quoted
+    lines of a paragraph are joined), with whitespace squeezed. A line that still has a <placeholder> is left out."""
+    units, quote, inside = [], [], False
+    for line in md.splitlines() + ["#"]:
+        if line.startswith("#"):
+            if inside and quote:
+                units.append(" ".join(quote))
+            quote = []
+            inside = line.lstrip("#").strip().lower() == heading.lower()
+        elif inside and line.startswith(">"):
+            quote.append(line[1:].strip())
+        elif inside and re.match(r"\s*[-*] ", line):
+            units.append(re.sub(r"^\s*[-*] ", "", line).replace("**", ""))
+    squeezed = (re.sub(r"\s+", " ", u).strip() for u in units)
+    return [u for u in squeezed if len(u) >= PASTE_MIN and not re.search(r"<[^>]+>", u)]
+
+
+def _pasted_rule_warnings(root: Path, spec: dict) -> list[str]:
+    """A shot whose own text (unexpanded) holds a run of PASTE_MIN characters or more of a character's locked
+    description, Moving or Cannot section. Pasted copies are missed when the rule changes; a variable is not."""
+    folders = {}
+    for d in character_dirs(root):
+        try:
+            md = (d / "character.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        folders[d.name] = {sec: _section_units(md, sec) for sec in RULE_SECTIONS}
+    if not folders:
+        return []
+    defaults = spec.get("defaults", {})
+    out = []
+    for raw in spec["shots"]:
+        shot = {**defaults, **raw}
+        fields = {k: re.sub(r"\s+", " ", v) for k, v in shot.items() if k not in _NOT_TEXT and isinstance(v, str)}
+        for name, sections in folders.items():
+            for sec, units in sections.items():
+                hit = next(((k, u[i:i + PASTE_MIN]) for k, text in fields.items() for u in units
+                            for i in range(len(u) - PASTE_MIN + 1) if u[i:i + PASTE_MIN] in text), None)
+                if hit:
+                    out.append(f"warn  {raw['id']}: {hit[0]} pastes a run of {name}'s {sec} section; "
+                               + _variable_advice(spec, hit[1], name, sec))
+    return out
+
+
+def _variable_advice(spec: dict, run: str, folder: str, section: str) -> str:
+    var = next((k for k, v in spec["variables"].items()
+                if isinstance(v, str) and run in re.sub(r"\s+", " ", v)), None)
+    if var:
+        return f"write {{{var}}} instead, so a correction reaches every shot"
+    name = f"{folder}_{section.split()[0]}".upper()
+    return (f'define a variable ("{name}": "@02_references/characters/{folder}/character.md#{section}", '
+            f"the rule as a quoted > paragraph) in refs.json and write {{{name}}} instead")
+
+
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
+    for line in _shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec):
+        print(line)
     out_dir = root / spec.get("out_dir", "04_prompts")
     out_dir.mkdir(parents=True, exist_ok=True)
     order = [x["id"] for x in spec["shots"]]

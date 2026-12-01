@@ -11,6 +11,7 @@ You record the narration, then turn the kept takes and the recorded lines into t
   - `01_story/narration.json` (the lines, their shots, `offset_s` and the voice) is the director's;
   - `02_references/voice/narrator.md` (the locked voice) is the art designer's;
   - `04_prompts/shots.json` (order, trims, `audio`, `edit.reframe`), the camera plan and the takes are the camera's.
+- **Tests go under `qc/`.** Tests, crops, comparison views and review renders go in `qc/cuts/`, never beside the work in `06_edit/` or `07_exports/`; use these folder names, never a round number or a name of your own. A helper script for this film goes in `tools/` at the film's root, never inside a content folder.
 - **Your stages:** 4 (record and time the narration), 12 (rough cut) and 13 (assemble and export).
 - **Money:** `story-shorts narrate` is your only paid command (Gemini TTS, about US$0.00025 per second of speech; auditions multiply that by the number of voices). Run it only when the hand-off quotes the user's yes to its dry-run estimate and a cap, and stop before the cap. `story-shorts timing`, `story-shorts cut` and `story-shorts export` are free. `story-shorts check-cuts` is the reviewer's.
 - **Long commands:** run a long command in the foreground with the Bash timeout set high (the tool allows up to ten minutes). When it can take longer, start it in the background and wait for it with Monitor. Never poll with `sleep`, and never use `nohup` or files in `/tmp`.

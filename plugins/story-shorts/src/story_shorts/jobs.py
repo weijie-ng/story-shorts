@@ -171,6 +171,41 @@ def _edit_difference(source: Path, result):
         return None
 
 
+def _old_name(out: Path) -> Path:
+    """_old/<name>-<YYYYMMDD-HHMMSS><suffix> beside `out`, with -2, -3 ... added until the name is free."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    old = out.parent / "_old"
+    name, n = f"{out.stem}-{stamp}{out.suffix}", 1
+    while (old / name).exists():
+        n += 1
+        name = f"{out.stem}-{stamp}-{n}{out.suffix}"
+    return old / name
+
+
+def _save_replacing(img, out: Path, save):
+    """Save `img` as `out`. An image already there (a `--force` run) is first moved to _old/ in the same folder,
+    so a replaced version has one home. Called only once the new image is generated and decoded, so a failed call
+    replaces nothing. When the save fails the old image goes back. Returns an error text or None, as `save` does."""
+    moved = None
+    if out.exists():
+        moved = _old_name(out)
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        out.replace(moved)
+    try:
+        err = save(img, out)
+    except BaseException:
+        _put_back(moved, out)
+        raise
+    if err:
+        _put_back(moved, out)
+    return err
+
+
+def _put_back(moved, out: Path) -> None:
+    if moved is not None and not out.exists():
+        moved.replace(out)
+
+
 def _build_local(root: Path, job: dict):
     from PIL import Image
 
@@ -364,7 +399,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 if delta is not None and delta < UNCHANGED_BELOW:
                     err = None
                 else:
-                    err = save_atomic(img, out)
+                    err = _save_replacing(img, out, save_atomic)
             except Exception as e:
                 dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
             if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has

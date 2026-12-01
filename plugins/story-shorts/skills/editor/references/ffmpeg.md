@@ -30,13 +30,13 @@ ffmpeg -hide_banner -i 07_exports/my-film_v1.mp4 -vn -af volumedetect -f null -
 One still at a time:
 
 ```
-ffmpeg -v error -y -ss 12.50 -i 07_exports/my-film_v1.mp4 -frames:v 1 06_edit/still_12.50s.png
+ffmpeg -v error -y -ss 12.50 -i 07_exports/my-film_v1.mp4 -frames:v 1 qc/cuts/still_12.50s.png
 ```
 
 The last frame of a clip. Check afterwards that the file exists:
 
 ```
-ffmpeg -v error -y -sseof -0.5 -i 07_exports/my-film_v1.mp4 -update 1 06_edit/last.png
+ffmpeg -v error -y -sseof -0.5 -i 07_exports/my-film_v1.mp4 -update 1 qc/cuts/last.png
 ```
 
 ## Sound effects, bridges and pre-laps
