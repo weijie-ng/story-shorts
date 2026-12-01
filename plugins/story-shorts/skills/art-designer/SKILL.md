@@ -28,6 +28,7 @@ A `blender` shot's prompt reaches Omni with only the clay and the character and 
 | SHOT & CAMERA, its opening | `## Restyle sentence` in `style/style.md` (stage 2) | `RESTYLE` |
 | STYLE | `## Locked style` and `## Motion feel` (stage 2) | `STYLE`, `MOTION` |
 | ACTION, one line per character | the character's `## Locked description` (stage 6) | `MIRA` |
+| ACTION, one line per prop with its own locked description | the prop's `## Locked description` (stage 6) | `COMPASS` |
 | LIGHTING | each light state and light change in the location's `location.md` (stage 7) | `ATTIC_DUSK` |
 | LOCATION | `## Clay materials` in the location's `location.md` (before stage 10) | `ATTIC_CLAY` |
 

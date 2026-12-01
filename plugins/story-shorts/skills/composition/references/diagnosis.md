@@ -34,6 +34,7 @@ Go in this order, most common and cheapest first:
 | Eye goes to the background | a background item has the extreme grey, a bright small patch, or high local contrast | pull it toward the ground; move the extreme to the subject |
 | Eye has no landing point | several elements of equal grey and size | pick the focal subject, push the rest toward the ground |
 | Frame looks flat when it should be deep | planes share a grey; no overlap; no size ratio | step the planes by 12-15; add overlap; add a near mass |
+| Two figures in a flat line facing the camera when the beat is a look, a hide or a find | staged as a portrait, not a beat | move one figure to another plane, turn a head or body toward the other, re-render the clay or remake the frame |
 | Frame looks busy or like noise | more than five greys, contrast on every component | cut greys; keep contrast on one or two components |
 | Climax reads like the setup | narrow tonal range, calm lines, flat space | widen the range; add scale contrast and a diagonal; remove one competing element |
 | Setup feels like a fight | too much contrast too early | narrow the range; flatten; keep the line horizontal |

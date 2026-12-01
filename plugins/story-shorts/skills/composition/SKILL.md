@@ -97,6 +97,8 @@ Block three planes and give each a role and a grey (adapted from the three-layer
 
 Overlap is the cheapest depth cue in clay: a nearer element partly covering a farther one only reads if their greys differ. Keep at most three planes plus a sky or backdrop, and at most five distinct greys in a shot. Drift never breaks the 12 gap wherever a far plane touches the ground.
 
+**Two or more figures.** Put them on different planes: one nearer, larger, and overlapping the other where the beat is about being seen or hidden. Do not line them up on one feet line facing the camera unless the beat is formal (see the Flat row). Their eyelines and the gap between them state the relationship, so pick it from [patterns.md](references/patterns.md) (proxemic distance, averted gaze) before you block.
+
 ## Negative space, frames within frames, leading lines
 
 - **Negative space** is a decision: calm (level 1, room to breathe), loneliness (small subject, large empty ground), or pressure (the same emptiness with the subject squeezed to one edge). Put the lead room in the direction the subject looks or moves.

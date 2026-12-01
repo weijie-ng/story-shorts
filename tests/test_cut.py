@@ -464,3 +464,23 @@ def test_duck_envelope_clamps_ramps_to_the_mix():
     assert env[0] < 1 and env[round(0.5 * 48000)] == pytest.approx(g)
     env = duck_envelope(n, [(1.0, 1.95)])  # the up-ramp runs past the end
     assert env[-1] > g and env[round(1.5 * 48000)] == pytest.approx(g)
+
+
+def _reject_report(root, item):
+    f = root / "qc" / "clips" / f"{item}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"item": item, "adjusted_verdict": "reject", "review": {"score": 3},
+                             "flags": [{"severity": "high", "text": "the lid never opens"}]}), encoding="utf-8")
+
+
+def test_cut_prints_known_flaws(film, monkeypatch, capsys):
+    _setup(film, [("S01", "A", 0.5, None), ("S02", "A", 0.5, None)], seconds=1.0)
+    monkeypatch.chdir(film)
+    assert main(["cut", "--plain", "--out", "07_edit/a.mp4"]) == 0
+    assert "Known flaws" not in capsys.readouterr().out
+    _reject_report(film, "S02_T01")
+    assert main(["cut", "--plain", "--out", "07_edit/b.mp4"]) == 0
+    out = capsys.readouterr().out
+    assert "Known flaws" in out and "S02 T01 reject 3/10 at 0.50s: the lid never opens" in out
+    assert main(["cut", "--plain", "--only", "S01", "--out", "07_edit/c.mp4"]) == 0
+    assert "Known flaws" not in capsys.readouterr().out

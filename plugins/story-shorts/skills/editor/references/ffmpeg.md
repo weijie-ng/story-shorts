@@ -49,6 +49,12 @@ Times come from the rough cut's edit list (`07_edit/roughcut_vN.edl.json`: each 
 ffmpeg -v error -y -i 08_exports/my-film_v1.mp4 -i 07_edit/sfx_door.wav -i 07_edit/rain.wav -filter_complex "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=7250|7250,volume=-6dB[s];[2:a]aformat=sample_rates=48000:channel_layouts=stereo,afade=t=in:d=0.5,afade=t=out:st=2:d=1,adelay=4000|4000,volume=-12dB[b];[0:a][s][b]amix=inputs=3:duration=first:normalize=0[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -movflags +faststart 08_exports/my-film_v1_sfx.mp4
 ```
 
+- The action under an effect: a still at the effect's time minus 0.2 s, at the time, and plus 0.2 s (here 7.05, 7.25, 7.45). The action must show in one of them:
+
+```
+ffmpeg -v error -y -ss 7.05 -i 08_exports/my-film_v1_sfx.mp4 -frames:v 1 qc/cuts/sfx_7.05.png
+```
+
 - One effect only: drop the third input and its chain, and use `amix=inputs=2`.
 - `duration=first` ends the mix with the picture. `normalize=0` keeps each input at its own level, so the narration and the music stay where the export put them.
 - The picture is copied, not re-encoded. Measure the peak afterwards; above −1 dB, lower the loudest effect and mix again.

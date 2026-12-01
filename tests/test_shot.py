@@ -1377,3 +1377,49 @@ def test_record_billed_failure_can_leave_out_the_recover_command(film_with_shots
     shot_mod.record_billed_failure(film_with_shots, "x", "S01_T01_360p", Billed(), recover_hint=False)
     assert "--recover" not in capsys.readouterr().out
     assert len(spend_lines(film_with_shots)) == 2
+
+
+# ---- a dropped prop image that the prompt names is a warning, not just a note (#18) ----
+
+COMPASS_LOCKED = "A brass pocket compass about 6 cm across with a cracked glass lid and one red needle."
+
+
+def _compass_film(root, action, locked=True):
+    attach = [f"characters/c{i}/sheet" for i in range(4)] + ["props/compass/hero", "props/lamp/hero"]
+    shots = [_shot("S01", mode="F2V", frames=["S01_start", "S01_end"], attach=attach, action=action)]
+    build_film(root, shots=shots, extra_frames=("S01_start", "S01_end"))
+    for name in attach:
+        _png(root / "02_references" / f"{name}.png")
+    for folder, text in (("compass", COMPASS_LOCKED), ("lamp", "A brass lamp with a green glass shade and a short cord.")):
+        (root / "02_references/props" / folder).mkdir(parents=True, exist_ok=True)
+        (root / "02_references/props" / folder / "prop.md").write_text(
+            f"# Prop: {folder.title()}\n\n## Locked description\n> {text}\n", encoding="utf-8")
+    build_prompts(root)
+
+
+def _warnings(capsys):
+    out = capsys.readouterr().out
+    return out, [ln for ln in out.splitlines() if ln.startswith("warning:") and "leaves out the image" in ln]
+
+
+@pytest.mark.parametrize("dry", [True, pytest.param(False, marks=pytest.mark.ffmpeg)])
+def test_a_dropped_prop_the_prompt_names_gets_a_warning_and_keeps_the_note(film, capsys, dry):
+    _compass_film(film, "The compass glows for 1 s.")
+    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=dry)
+    out, (line,) = _warnings(capsys)
+    assert "S01" in line and "props/compass" in line and "does not describe" in line and "attach" in line
+    assert "left out: props/compass/hero.png, props/lamp/hero.png" in out.replace("02_references/", "")
+    assert "lamp" not in line  # a dropped prop that is not named gets only the note
+
+
+def test_the_warning_is_softer_when_the_description_is_in_the_prompt(film, capsys):
+    _compass_film(film, f"The compass glows. {COMPASS_LOCKED}")
+    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=True)
+    _, (line,) = _warnings(capsys)
+    assert "props/compass" in line and "only its words reach Omni" in line and "does not describe" not in line
+
+
+def test_no_warning_when_the_named_prop_is_sent(film, capsys):
+    _compass_film(film, "Hero walks.")
+    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=True)
+    assert _warnings(capsys)[1] == []

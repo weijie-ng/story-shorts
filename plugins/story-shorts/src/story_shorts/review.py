@@ -38,7 +38,10 @@ class ReviewFailed(Exception):
 
 
 def _mime(data: bytes) -> str:
-    """JPEG stills are the usual input; `check-cuts --listen` also sends its soundtrack (an mp3)."""
+    """JPEG stills are the usual input; `check-cuts --listen` also sends its soundtrack (an mp3) and
+    `check-cuts --blind` a small mp4 (it has `ftyp` at bytes 4 to 8; an mp3 never does)."""
+    if data[4:8] == b"ftyp":
+        return "video/mp4"
     return "image/jpeg" if data[:2] == b"\xff\xd8" else "audio/mp3"
 
 

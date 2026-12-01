@@ -156,6 +156,19 @@ def register(sub) -> None:
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
 
 
+def _print_known_flaws(root, cut) -> None:
+    """After the export: the kept rejects in the cut, from its edit list. No edit list, nothing printed."""
+    from story_shorts.known_flaws import format_known_flaws, known_flaws
+
+    cut = cut or latest_cut(root)
+    try:
+        rows = json.loads(cut.with_suffix(".edl.json").read_text(encoding="utf-8")).get("shots")
+    except (AttributeError, OSError, ValueError):
+        return
+    for line in format_known_flaws(known_flaws(root, rows if isinstance(rows, list) else [])):
+        print(line)
+
+
 def run(args) -> int:
     root = find_root()
     out = run_export(root, cut=Path(args.cut) if args.cut else None,
@@ -165,4 +178,5 @@ def run(args) -> int:
     except ValueError:
         shown = str(out)
     print(f"saved {shown}")
+    _print_known_flaws(root, Path(args.cut) if args.cut else None)
     return 0

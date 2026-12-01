@@ -589,3 +589,144 @@ def test_director_session_summary_lists_the_build_script_among_what_needs_review
     summary = skill_md("director").split("## The stages")[0]
     line = next(l for l in summary.splitlines() if l.lstrip().startswith('- "Needs review ('))
     assert "(or stand-in, `.blend`, build script or reference image)" in line
+
+
+def test_reviewer_says_a_beat_the_prompt_asked_for_can_still_fail():
+    text = skill_md("reviewer")
+    assert "can still fail" in text and "not dismissed as planned" in text
+    catches = text.split("## Real catches")[1].split("\n## ")[0]
+    assert "a beat the prompt asked for" in catches
+
+
+def test_camera_names_a_beat_with_no_shape_as_a_risk_and_sends_it_to_the_360p_test():
+    text = skill_md("camera")
+    i = text.index("no shape in the clay or the frame")
+    assert "360p" in text[i : i + 400]
+
+
+def test_reviewer_frame_checklist_has_a_staging_item():
+    part = section(skill_md("reviewer"), "The frame checklist (`frames` shots)")
+    assert "**Staging:**" in part
+    for phrase in ("Bottom", "within 5 points", "must-fix", "start frame", "story-shorts:composition", "by eye alone"):
+        assert phrase in part, phrase
+
+
+def test_reviewer_clay_check_has_a_staging_item():
+    assert "**Staging:**" in section(skill_md("reviewer"), "Clay (stage 9)")
+
+
+def test_reviewer_fix_list_has_a_staging_example():
+    assert "the staging reshaped" in skill_md("reviewer")
+
+
+def test_composition_covers_two_or_more_figures():
+    assert "Two or more figures" in skill_md("composition")
+    assert "different planes" in skill_md("composition")
+    diag = (SKILLS / "composition" / "references" / "diagnosis.md").read_text(encoding="utf-8")
+    assert "Two figures in a flat line" in diag
+
+
+def test_camera_names_staging_for_two_characters():
+    assert "which is nearer the camera" in skill_md("camera")
+
+def test_known_flaws_are_listed_before_the_user_watches():
+    director = skill_md("director")
+    for heading in ("11 Takes", "12 Rough cut", "13 Assemble and export",
+                    "Approval: a stage ends only on the user's yes"):
+        assert "known flaw" in section(director, heading).lower(), heading
+    assert "## Decisions" in section(director, "12 Rough cut")
+    assert "covers spending" in section(director, "Approval: a stage ends only on the user's yes")
+    assert "unchanged by any join" in section(skill_md("reviewer"), "Rough cut (stage 12)")
+    assert "hides" in section(skill_md("editor"), "Report back")
+    ed = skill_md("editor")
+    assert "Known flaws: none printed" in section(ed, "Report back") and "`Known flaws:` block" in ed
+    assert ed.count("`Known flaws:` block") >= 2
+
+
+def test_director_reruns_the_setup_and_payoff_audit_on_a_cut_line():
+    text = skill_md("director")
+    s3, s4 = section(text, "3 Script"), section(text, "4 Narration")
+    assert "setup and payoff" in s3 and "for length" in s3 and "after the cut, not before it" in s3
+    assert "setup and payoff" in s4 and "Must read" in s4 and "name the takes the cut affects" in s4
+    assert "setup and payoff" in section(text, "12 Rough cut").lower()
+    assert "Must read" in section(text, "5 Shot list, routes and transitions")
+
+
+def test_camera_plan_carries_the_must_read_line():
+    text = skill_md("camera")
+    plan = text[text.index("### The camera plan"):text.index("### Size, angle, lens feel and moves")]
+    assert "Must read" in plan
+
+
+def test_reviewer_judges_the_must_read_line_first():
+    text = skill_md("reviewer")
+    takes = section(text, "Takes (stage 11)")
+    assert "Must read" in takes and "must-fix" in takes
+    assert "setup and payoff" in section(text, "Rough cut (stage 12)").lower()
+
+
+def test_storycraft_audit_is_rerun_on_a_late_cut():
+    fixing = section(skill_md("storycraft"), "Fixing a beat sheet")
+    assert "narration line" in fixing and "rough cut" in fixing
+    assert "before any clip exists" in fixing and "After a cut" in fixing
+
+def test_blind_watch_is_in_reviewer_and_director_and_every_paid_list():
+    rev = skill_md("reviewer")
+    part = section(rev, "The blind watch (stages 12 and 13)")
+    for phrase in ("--blind", "every export that goes to the user", "no brief, script, shot list, prompts or `production.md`",
+                   "logline", "0.5 s either side", "never a verdict", "unconfirmed medium `story` flag"):
+        assert phrase in part, phrase
+    whole = section(rev, "Every version is reviewed whole")
+    assert "known, open" in whole and "rejected" in whole
+    assert "stills only, not watched at speed" in section(rev, "Rough cut (stage 12)")
+    director = skill_md("director")
+    for heading in ("12 Rough cut", "13 Assemble and export"):
+        part = section(director, heading)
+        assert "--blind" in part and "yes" in part and "nothing about the story" in part, heading
+    assert "without `--listen` or `--blind`" in director
+    for name in ("director", "layout", "reviewer"):
+        assert "`story-shorts check-cuts --blind`" in skill_md(name), name
+
+
+def test_sound_needs_a_visible_action():
+    """#16: a sound lies on an action the viewer sees; the reviewer checks onsets, big level jumps and hand effects."""
+    rev = section(skill_md("reviewer"), "Rough cut (stage 12)")
+    assert "Sound onsets" in rev and "onset_*.png" in skill_md("reviewer")
+    assert "within about 0.2 s" in rev and "must-fix" in rev and "off-screen" in rev
+    assert "10 dB or more" in rev and "whether or not an onset is listed" in rev and "leftover" in rev
+    assert "Hand effects (stage 13 export)" in skill_md("reviewer")
+    ed = skill_md("editor")
+    assert "only on an action the viewer sees" in section(ed, "Stage 13: assemble and export")
+    assert "off-screen, scripted" in ed and "Effects: sfx_door.wav" in section(ed, "Report back")
+    assert "action a re-cut moved into another shot" in ed
+    assert "-ss 7.05" in (PLUGIN / "skills" / "editor" / "references" / "ffmpeg.md").read_text(encoding="utf-8")
+    assert "moves an action from one shot into another" in skill_md("director")
+
+def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_through_instruction():
+    """Issue 17: a thing that appears or vanishes in place between two plain stills."""
+    takes = section(skill_md("reviewer"), "Takes (stage 11)")
+    pop = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `pop`"))
+    for need in ("a reason to look, never a verdict, and it never turns `keep` into `fix`",
+                 "appears or vanishes in place",
+                 "a quick hand, a light flicker on part of the frame and camera shake",
+                 "a moving background, a fade-in over several frames",
+                 "too small to fill two 8-by-8-pixel blocks",
+                 "set on synthetic clips and have not been checked on real takes"):
+        assert need in pop, need
+    assert "around each `jump`, `dissolve` or `pop` time, at most 12" in takes
+    assert "step through that gap frame by frame with ffmpeg" in takes
+    assert "from the frame edge, from behind something along a path, or appeared in place" in takes
+
+
+def test_a_props_design_reaches_the_prompt_and_the_take_check():
+    """A prop with its own locked description is pasted into the action, its cut image is a warning, and the
+    reviewer compares the prop with its hero image."""
+    camera = skill_md("camera")
+    assert "has its own `## Locked description`" in camera and "`story-shorts prompts` warns when it is missing" in camera
+    assert "prints a `warning:` when the image of a prop its prompt names is cut" in camera
+    assert "is acceptable" not in camera
+    assert "| ACTION, one line per prop with its own locked description |" in skill_md("art-designer")
+    reviewer = skill_md("reviewer")
+    part = section(reviewer, "Takes (stage 11)")
+    assert "**Props with a design:**" in part and "`hero.png`" in part and "(prop design)" in part
+    assert "as in Props with a design" in section(reviewer, "Real catches: don't dismiss these")

@@ -389,3 +389,92 @@ def test_no_character_folders_means_no_check(project, capsys):
     _shots(project, [_shot("S01", action=LOCKED)])
     build_prompts(project)
     assert _pasted(capsys) == []
+
+
+# --- an action that names a prop must carry its locked description (#18) ---
+
+COMPASS = "A brass pocket compass about 6 cm across with a cracked glass lid and one red needle."
+BOX = "A small wooden box with a brass clasp, holding a brass compass about 6 cm across inside."
+UNFILLED = "<what it is, its parts, colours and size, long enough to match>"
+
+
+def _prop(root, folder, heading, text):
+    d = root / "02_references/props" / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "prop.md").write_text(f"# Prop: {heading}\n\n## Locked description\n> {text}\n", encoding="utf-8")
+
+
+def _props_film(root, variables=None):
+    _prop(root, "brass-compass", "Brass compass (example)", COMPASS)
+    _prop(root, "box", "Wooden box", BOX)
+    (root / "02_references/refs.json").write_text(json.dumps({"variables": {
+        "PLACE": "mossy glade",
+        "BOX": "@02_references/props/box/prop.md#Locked description", **(variables or {})}}), encoding="utf-8")
+
+
+def _unpasted(capsys):
+    return [l for l in capsys.readouterr().out.splitlines() if "Locked description is not in the prompt" in l]
+
+
+def test_an_action_naming_a_prop_without_its_description_is_warned(project, capsys):
+    _props_film(project)
+    _shots(project, [_shot("S01", action="The brass compass glows for 1 s.")])
+    assert len(build_prompts(project)) == 1  # a warning, never an error
+    (line,) = _unpasted(capsys)
+    assert line.startswith("warn  S01:") and "brass-compass" in line and "{BRASS_COMPASS}" in line
+    assert "02_references/props/brass-compass/prop.md#Locked description" in line
+
+
+def test_the_prop_warning_never_changes_the_exit_code(project, monkeypatch, capsys):
+    _props_film(project)
+    _shots(project, [_shot("S01", action="The brass compass glows.")])
+    monkeypatch.chdir(project)
+    assert main(["prompts"]) == 0
+    assert _unpasted(capsys)
+
+
+def test_a_prop_whose_description_is_pasted_by_variable_is_not_warned(project, capsys):
+    _props_film(project, {"BRASS_COMPASS": "@02_references/props/brass-compass/prop.md#Locked description"})
+    _shots(project, [_shot("S01", action="The brass compass glows. {BRASS_COMPASS}")])
+    build_prompts(project)
+    assert _unpasted(capsys) == []
+
+
+def test_the_warning_names_an_existing_variable(project, capsys):
+    _props_film(project, {"COMPASS_LOOK": "@02_references/props/brass-compass/prop.md#Locked description"})
+    _shots(project, [_shot("S01", action="The brass compass glows.")])
+    build_prompts(project)
+    (line,) = _unpasted(capsys)
+    assert "{COMPASS_LOOK}" in line and "define" not in line
+
+
+def test_a_description_pasted_in_another_field_counts(project, capsys):
+    _props_film(project, {"BRASS_COMPASS": "@02_references/props/brass-compass/prop.md#Locked description"})
+    _shots(project, [_shot("S01", action="The brass compass glows.", location="A shelf. {BRASS_COMPASS}")])
+    build_prompts(project)
+    assert _unpasted(capsys) == []
+
+
+def test_an_action_that_does_not_name_the_prop_or_a_placeholder_is_not_warned(project, capsys):
+    _props_film(project)
+    _prop(project, "lamp", "Lamp", UNFILLED)
+    _shots(project, [_shot("S01", action="Hero walks."), _shot("S02", action="The lamp glows.")])
+    build_prompts(project)
+    assert _unpasted(capsys) == []
+
+
+def test_a_prop_named_only_inside_another_props_pasted_text_is_warned(project, capsys):
+    _props_film(project)
+    _shots(project, [_shot("S01", action="{BOX} sits on the table. Its contents glow for 1 s.")])
+    build_prompts(project)
+    (line,) = _unpasted(capsys)
+    assert "S01" in line and "names the brass-compass" in line
+
+
+def test_the_advised_variable_name_is_one_word_for_a_folder_with_a_space(project, capsys):
+    _prop(project, "old trunk", "Old trunk", "A steamer trunk with brass corners and a leather strap.")
+    (project / "02_references/refs.json").write_text(json.dumps({"variables": {}}), encoding="utf-8")
+    _shots(project, [_shot("S01", action="Mira opens the old trunk.")])
+    build_prompts(project)
+    (line,) = _unpasted(capsys)
+    assert "{OLD_TRUNK}" in line and "{OLD TRUNK}" not in line

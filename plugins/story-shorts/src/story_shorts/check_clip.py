@@ -1,8 +1,8 @@
 """`story-shorts check-clip`: continuity check of generated takes, before one is kept.
 
 Two passes per take: free local measurements (length, 9:16 or 16:9, audio, frozen head or tail where the plan does
-not hold one, motion, sudden jumps, dissolves, how closely the first frame matches the previous shot), then a
-Gemini review of stills taken every half second, with close-ups around any jump or dissolve (about US$0.01 per
+not hold one, motion, sudden jumps, dissolves, things that appear or vanish in place, how closely the first frame matches the previous shot), then a
+Gemini review of stills taken every half second, with close-ups around any jump, dissolve or pop (about US$0.01 per
 clip; a high issue that sparse stills get wrong is checked once more on close-ups). Reports go to qc/clips/<shot>_<take>.json and .md,
 and the verdict is added to the take's row in 05_prompts/<shot>.md."""
 import json
@@ -15,6 +15,7 @@ from story_shorts import clay, folders, media, spend
 from story_shorts.characters import shot_model_sheets
 from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
+from story_shorts.props import HERO, named_props, prop_locked
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, write_report)
 from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
@@ -183,6 +184,24 @@ JUMP_FLOOR = 12.0
 JUMP_RATIO = 4.0
 JUMP_WINDOW_S = 0.375
 MAX_JUMP_FLAGS = 5
+# Pop check, advisory: something appears or vanishes in place between two frames, which the whole-frame jump rule and
+# the half-second stills can both miss. The frame is cut into 8x8 blocks of grey levels (at 180x320); a step is a
+# pop when at least POP_BLOCKS blocks each change by more than POP_STEP and by POP_RATIO times the same block's own
+# mean change in the POP_WINDOW frames either side (the step itself left out), and fewer than POP_HOT_MAX of all
+# blocks do (more is a cut or a flash, which the jump rule has). So something that moves in or out over several
+# frames, a pan and a steady walker are not pops. The flag is `medium`. It can be raised by a quick hand, a light
+# flicker on part of the frame or camera shake, and can miss a pop on a moving background, a fade-in over several
+# frames, or an entrance too small to fill POP_BLOCKS blocks. A clip with more than POP_BUSY such steps is busy all
+# over (a flickering light, a crowd, a screen), so none of them stands out and none is flagged. The numbers were set
+# on synthetic clips only.
+POP_STEP = 25.0
+POP_RATIO = 4.0
+POP_BLOCKS = 2
+POP_WINDOW = 3
+POP_HOT_MAX = 0.4
+POP_MERGE_S = 0.2
+POP_BUSY = 4
+MAX_POP_FLAGS = 3
 # Dissolve check, advisory.
 # The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
 # It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on a
@@ -234,6 +253,34 @@ def find_jumps(d, fps: float, *, floor: float = JUMP_FLOOR, ratio: float = JUMP_
         if x > ratio * (float(around.mean()) if len(around) else 0.0):
             out.append(round((i + 1) / fps, 2))
     return out
+
+
+def find_pops(blocks, fps: float) -> list:
+    """Times (s) of things that appear or vanish in place. `blocks`: for each step from one frame to the next, the
+    mean grey-level change in each 8x8 block (an array of shape steps x rows x columns). The first and last steps are
+    not judged; more than POP_BUSY steps in the clip is a busy clip, with no pop; hits within POP_MERGE_S are one pop;
+    at most MAX_POP_FLAGS are returned."""
+    import numpy as np
+
+    blocks = np.asarray(blocks, dtype=np.float32)
+    n = len(blocks)
+    hits = []
+    for i in range(1, n - 1):
+        step = blocks[i]
+        if not (step > POP_STEP).any():
+            continue
+        around = np.concatenate([blocks[max(0, i - POP_WINDOW):i], blocks[i + 1:i + 1 + POP_WINDOW]])
+        hot = (step > POP_STEP) & (step > POP_RATIO * around.max(axis=0))
+        if POP_BLOCKS <= int(hot.sum()) < POP_HOT_MAX * hot.size:
+            hits.append(i)
+    if len(hits) > POP_BUSY:
+        return []
+    out = []
+    for i in hits:
+        t = round((i + 1) / fps, 2)
+        if not out or t - out[-1] > POP_MERGE_S:
+            out.append(t)
+    return out[:MAX_POP_FLAGS]
 
 
 def jump_flags(times: list) -> list:
@@ -365,9 +412,10 @@ def find_dissolves(frames, fps: float, *, windows=DISSOLVE_WINDOWS_S) -> list:
     return [round((first + last) / 2 / fps, 2) for first, last in merged]
 
 
-def frame_series(clip, *, pictures: bool = False) -> tuple:
+def frame_series(clip, *, pictures: bool = False, blocks: "list | None" = None) -> tuple:
     """(d, fps, first, pictures): `d` is the mean grey-level change from each frame to the next (at 180x320), `fps`,
-    the first frame, and (when `pictures`) every frame as a small grey 2-D array for the dissolve check."""
+    the first frame, and (when `pictures`) every frame as a small grey 2-D array for the dissolve check. When
+    `blocks` is a list, the change of each 8x8 block from each frame to the next is appended to it (for `find_pops`)."""
     import cv2
     import numpy as np
 
@@ -381,7 +429,11 @@ def frame_series(clip, *, pictures: bool = False) -> tuple:
         if first is None:
             first = f
         if prev is not None:
-            diffs.append(float(np.abs(g - prev).mean()))
+            step = np.abs(g - prev)
+            diffs.append(float(step.mean()))
+            if blocks is not None:
+                h, w = step.shape[0] // 8 * 8, step.shape[1] // 8 * 8
+                blocks.append(step[:h, :w].reshape(h // 8, 8, w // 8, 8).mean(axis=(1, 3)).astype(np.float32))
         if pictures:
             small.append(cv2.resize(g.astype(np.float32), (45, 80), interpolation=cv2.INTER_AREA))
         prev = g
@@ -432,11 +484,13 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
                          errors="replace").stderr
     mean = re.search(r"mean_volume: ([-\d.]+) dB", vol)
 
-    d, fps, first, small = frame_series(clip, pictures=True)
+    block_steps = []
+    d, fps, first, small = frame_series(clip, pictures=True, blocks=block_steps)
     q = max(1, round(fps / 2))  # half a second
     median = float(np.median(d)) if len(d) else 0.0
     jumps = find_jumps(d, fps)
     dissolves = find_dissolves(small, fps)
+    pops = find_pops(block_steps, fps) if block_steps else []
     held = held_seconds(d, fps) if len(d) else (0.0, 0.0)
 
     match = None
@@ -468,13 +522,17 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     for t in dissolves[:MAX_DISSOLVE_FLAGS]:
         flags.append(Flag("dissolve", "medium", f"possible dissolve or double exposure around {t}s: "
                           "step through the frames around it", t))
+    for t in pops:
+        flags.append(Flag("pop", "medium", f"something appears or vanishes in place around {t}s (a region changes "
+                          "sharply in one frame): step through the frames around it; entering from a frame edge or "
+                          "from behind something along a path is normal", t))
     metrics = {
         "duration_s": round(dur, 2), "video_s": round(video_s, 2), "size": f"{v['width']}x{v['height']}",
         "mean_volume_db": float(mean.group(1)) if mean else None,
         "motion_head": round(float(d[:q].mean()), 2) if len(d) else None,
         "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
         "held_head_s": held[0], "held_tail_s": held[1],
-        "jumps_s": jumps, "dissolves_s": dissolves, "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
+        "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
         "first_frame_match_prev": match,
     }
     return flags, metrics
@@ -531,7 +589,7 @@ def previous_context(prev_id, have_prev: bool, prev_kind: str, prev_take: str, s
 
 
 def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
-                 prev_kind: str = PREV_KEPT, prev_take: str = "") -> str:
+                 prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None) -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
@@ -543,11 +601,20 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
               "frame can itself be off-model. Report it as high when a viewer would see a different character "
               "(for example a body much bigger or smaller against the head than on the sheet, or longer limbs)."
               if have_sheets else "")
+    prop_text = ""
+    if props:  # (name, locked description) of each prop the shot names; the paragraph is absent without one
+        prop_text = ("\n\nPROP DESIGNS. Each prop below has its own design: its described shape, parts, colours and "
+                     "the number of its parts are what it must look like. Where an image is labelled PROP DESIGN, that "
+                     "image and the text are the truth for the prop's design. A prop in the clip that differs from its "
+                     "design (for example a plain brass disc for a compass with an engraved lid) is a prop-design "
+                     "flaw: report it as medium, or high when the beat is about that prop. The design image is not "
+                     "evidence that the prop appears in the clip: report only what the CLIP stills show.\n"
+                     + "\n".join(f"- {name}: {text}" for name, text in props))
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
-Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a thing that moved far between two of them moved: it did not teleport. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired) show it, or where a thing is missing from two or more plain stills in a row. Otherwise compare each still with the one before it for things that change.
+Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a thing that moved far between two of them moved: it did not teleport. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
 
 What this shot must show (continuity line):
 {entry.get('state', '')}
@@ -562,7 +629,7 @@ Rules for the whole film:
 
 Check: object permanence (anything appearing, vanishing, duplicating or changing shape or colour without cause), identity drift (a character's look, colours, wardrobe or proportions changing), scale (sizes that contradict the rules or change during the clip), set continuity (the place changing during the clip or not following the previous shot), logic and physics (impossible actions, passing through solid things, floating, wrong direction of travel), anatomy (extra or missing ears, eyes, limbs, melting faces), prompt adherence (the asked action or camera move not happening, or something unasked happening) and the film's rules.
 
-The images labelled REFERENCES are what this shot was generated from (its start and end frames, or its ingredient images): they show the intended look, set and sizes. They are made by the same pipeline as the clip and can be wrong themselves, so a pose, proportion or action that breaks a character's model sheet or one of the film's rules is a flaw even when a reference shows it. Judge only the clip stills; never report something seen only in a reference.{sheets}
+The images labelled REFERENCES are what this shot was generated from (its start and end frames, or its ingredient images): they show the intended look, set and sizes. They are made by the same pipeline as the clip and can be wrong themselves, so a pose, proportion or action that breaks a character's model sheet or one of the film's rules is a flaw even when a reference shows it. Judge only the clip stills; never report something seen only in a reference.{sheets}{prop_text}
 
 This is {resolution} take watched on a phone. Ignore details too small to read at that size unless they are clearly wrong. Severity: "high" = a viewer notices it on the first watch and it breaks the story or the world (a character or object vanishes, appears or changes, the place changes, a wrong size that is obvious, a broken rule); "medium" = noticeable on a second look; "low" = a nitpick.
 
@@ -652,6 +719,7 @@ def print_rankings(reports: list) -> None:
 # more on close-up stills before it stands.
 SPARSE_WRONG = ("object_permanence", "set_continuity", "logic_physics")
 MAX_CLOSE_UPS = 12
+MAX_PROP_DESIGNS = 3  # prop hero images added to a review: more costs tokens and dilutes the check
 CONFIRM_SCHEMA = {
     "type": "object",
     "properties": {"results": {"type": "array", "items": {
@@ -787,7 +855,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         frames = stills(clip)
         images = [data for _, data in frames]
         layout = [f"CLIP frame at {t:.1f}s" for t, _ in frames]
-        close, cut = dense_times([f.at for f in flags if f.category in ("jump", "dissolve") and f.at is not None],
+        close, cut = dense_times([f.at for f in flags if f.category in ("jump", "dissolve", "pop") and f.at is not None],
                                  metrics["video_s"], exclude=[t for t, _ in frames], limit=MAX_CLOSE_UPS)
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
@@ -805,9 +873,22 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for r in sheets:
             images.append(jpeg(r, 768))
             layout.append(f"CHARACTER MODEL SHEETS (each character's true design): {r.parent.name}/{r.name}")
+        named = named_props(root, shot.prompt)
+        shown = {Path(r).resolve() for r in intended_images(root, shot)}
+        heroes = [d for d in named if (d / HERO).is_file() and (d / HERO).resolve() not in shown]
+        for d in heroes[:MAX_PROP_DESIGNS]:
+            images.append(jpeg(d / HERO, 512))
+            layout.append(f"PROP DESIGN: {d.name}/{HERO} (the true design of a prop this shot names)")
+        if heroes:
+            extra["notes"].append("prop design images added: " + ", ".join(d.name for d in heroes[:MAX_PROP_DESIGNS]))
+        if len(heroes) > MAX_PROP_DESIGNS:
+            extra["notes"].append(f"prop design images: {', '.join(d.name for d in heroes[MAX_PROP_DESIGNS:])} left out "
+                                  f"(at most {MAX_PROP_DESIGNS} are sent)")
+        prop_texts = [(d.name, t) for d in named for t in [prop_locked(root, d)] if t]
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
-                              bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "")
+                              bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
+                              prop_texts)
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:
@@ -842,6 +923,16 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             extra["adjusted_verdict"], extra["verdict_change_reason"] = verdict, why
             extra["summary"] = f"{verdict} {review.get('score', '?')}/10 - {review.get('summary', '')}"
             qc_note = f"{verdict} {review.get('score', '?')}/10, {len(flags)} issues ({high} high)"
+    if local_only:  # a free re-measure keeps the verdict a paid review gave this take (cut and export list it)
+        try:
+            old = json.loads((qc / f"{sid}_{take}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = None
+        if isinstance(old, dict) and isinstance(old.get("review"), dict):
+            for key in ("review", "adjusted_verdict", "verdict_change_reason", "confirmation", "summary"):
+                if key in old:
+                    extra[key] = old[key]
+            extra["notes"].append("the stored review verdict is kept; only the free measures were redone")
     md = write_report(root, KIND, f"{sid}_{take}", flags, extra)
     prev_text = f"{extra['previous']}, {extra['previous_kind']}" if extra["previous"] else "none"
     print(f"{clip.name}  (previous: {prev_text})")
