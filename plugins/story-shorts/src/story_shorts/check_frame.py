@@ -281,7 +281,7 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
         out = root / OUT / f"{name}_grid.png"
         draw_grid(path, out)
         result["grid"] = out.relative_to(root).as_posix()
-        notes.append(f"grid: {result['grid']} (a line every 10% of the width and height)")
+        notes.append(f"grid: {result['grid']} (a labelled line every 10% of the width and height, short ticks on the edges every 2%)")
     measured = [measure(b, size) for b in parsed]
     summary = []
     if measured:
@@ -297,8 +297,9 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
         summary += _table(["Pair", "Measured ratio", "Expected ratio", "Difference"],
                           [[p["pair"], p["measured"], p["expected"], f"{p['difference_pct']:+.1f}%"] for p in pairs])
         summary.append("")
-        notes.append("the ratios compare heights as drawn, so they hold only when both things stand at the same "
-                     "distance from the camera, upright and uncropped")
+        notes.append("the ratios compare sizes as drawn (box height; box width for a thing sized only by width_cm), "
+                     "so they hold only when both things stand at the same distance from the camera, upright and "
+                     "uncropped")
         for p in pairs:
             if p["flag"]:
                 flags.append(Flag("scale", "medium", f"{p['pair']}: measured {p['measured']}, expected {p['expected']} "
@@ -333,10 +334,12 @@ def register(sub) -> None:
     p = sub.add_parser("check-frame", help="Measure a frame's shape, box sizes and safe-zone overlap (free).")
     p.add_argument("frame", help=f"a job id in {folders.FRAMES}/frames.json, or an image path inside the film")
     p.add_argument("--grid", action="store_true",
-                   help="also write qc/frames/<name>_grid.png: the frame with a labelled line every 10%%")
+                   help="also write qc/frames/<name>_grid.png: the frame with a labelled line every 10%% and short "
+                        "ticks on the edges every 2%%")
     p.add_argument("--box", action="append", default=[], metavar="NAME=LEFT,TOP,RIGHT,BOTTOM",
                    help="a box in percentages of the frame (repeatable); names that match the scale line-up are "
-                        "compared with its height_cm")
+                        "compared with its height_cm (box height) or, for a thing sized only by width_cm, its "
+                        "width_cm (box width)")
 
 
 def run(args) -> int:
@@ -355,8 +358,8 @@ def run(args) -> int:
         print(f"  {p['pair']}: measured {p['measured']}, expected {p['expected']}, {p['difference_pct']:+.1f}%"
               f"{'  SCALE FLAG' if p['flag'] else ''}")
     if data["scale"]:
-        print("  (heights as drawn: valid only when both stand at the same distance from the camera, "
-              "upright and uncropped)")
+        print("  (sizes as drawn, box height or box width for a width_cm item: valid only when both stand at "
+              "the same distance from the camera, upright and uncropped)")
     for f in data["flags"]:
         print(f"  {f['severity'].upper()} [{f['category']}] {f['text']}")
     if data.get("grid"):

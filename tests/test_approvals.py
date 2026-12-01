@@ -138,8 +138,9 @@ def test_approving_a_frame_records_its_inputs(film):
     _character_frames(film)
     jobs = {j["id"]: j for j in json.loads((film / FRAMES).read_text(encoding="utf-8"))["jobs"]}
     inputs = jobs["S01_start"]["inputs"]
-    sections = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
+    sections = ("Locked description", "Proportions", "Moving", "Cannot", "User notes", "Never changes")
     assert {f"{MIRA_MD}#{s}" for s in sections} <= set(inputs)
+    assert inputs[f"{MIRA_MD}#Never changes"] != "absent"
     assert "04_frames/pose.png" in inputs
     assert not any("pip" in k for k in inputs)
     assert all("mira" not in k for k in jobs["S02_start"]["inputs"])
@@ -151,7 +152,9 @@ def test_editing_a_rule_flags_the_frames_that_name_the_character(film):
 
     _character_frames(film)
     edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
-    assert frame_review(film) == [f"S01_start frame: Moving in {MIRA_MD} changed since the approval"]
+    assert frame_review(film) == [f"S01_start frame: Moving in {MIRA_MD} changed since the approval"
+                                  "; have the reviewer check it against the change, then approve it again "
+                                  "(story-shorts approve S01_start)"]
     assert frame_states(film) == ([], [])  # not unapproved, not changed: its own image is the approved one
     problems = frame_problems(film, [film / "04_frames" / "S01_start.png", film / "04_frames" / "S02_start.png"])
     assert [p[0] for p in problems] == ["S01_start"] and "Moving in" in problems[0][2]
@@ -174,7 +177,9 @@ def test_a_changed_reference_image_flags_the_frame(film):
 
     _character_frames(film)
     Image.new("RGB", (30, 30), (200, 1, 1)).save(film / "04_frames" / "pose.png")
-    assert frame_review(film) == ["S01_start frame: 04_frames/pose.png changed since the approval"]
+    assert frame_review(film) == ["S01_start frame: 04_frames/pose.png changed since the approval; have the "
+                                  "reviewer check it against the change, then approve it again "
+                                  "(story-shorts approve S01_start)"]
 
 
 def test_a_crop_frames_source_is_an_input(film):
@@ -189,7 +194,9 @@ def test_a_crop_frames_source_is_an_input(film):
     job = json.loads((film / FRAMES).read_text(encoding="utf-8"))["jobs"][0]
     assert "04_frames/wide.png" in job["inputs"]
     Image.new("RGB", (90, 160), (200, 9, 9)).save(film / "04_frames" / "wide.png")
-    assert frame_review(film) == ["S03_end frame: 04_frames/wide.png changed since the approval"]
+    assert frame_review(film) == ["S03_end frame: 04_frames/wide.png changed since the approval; have the "
+                                  "reviewer check it against the change, then approve it again "
+                                  "(story-shorts approve S03_end)"]
 
 
 def test_a_frame_approved_without_a_record_is_left_alone(film):
@@ -230,3 +237,21 @@ def test_only_a_markdown_file_and_a_known_section_make_a_section_key(film):
     md.write_text("# Mira\n\n## Moving\n\nwalks\n", encoding="utf-8")
     assert approvals._input_hash(film, "character.md#Moving") == approvals.section_hash(md, "Moving")
     assert approvals._input_hash(film, "character.md#Chapter 2") == approvals.ABSENT  # a file that is not there
+
+
+def test_editing_never_changes_flags_the_frame_but_an_older_record_is_left_alone(film):
+    from cast import edit_rule
+    from story_shorts.approvals import frame_review
+
+    _character_frames(film)
+    edit_rule(film, "mira", "the ears stay short", "the ears grow long")
+    assert frame_review(film) == [f"S01_start frame: Never changes in {MIRA_MD} changed since the approval; have "
+                                  "the reviewer check it against the change, then approve it again "
+                                  "(story-shorts approve S01_start)"]
+    approve(film, "S01_start")
+    data = json.loads((film / FRAMES).read_text(encoding="utf-8"))
+    for j in data["jobs"]:  # a record made before the section was recorded holds no key for it
+        j["inputs"].pop(f"{MIRA_MD}#Never changes", None)
+    (film / FRAMES).write_text(json.dumps(data), encoding="utf-8")
+    edit_rule(film, "mira", "the ears grow long", "the ears are gone")
+    assert frame_review(film) == []

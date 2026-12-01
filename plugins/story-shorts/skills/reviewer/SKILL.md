@@ -29,7 +29,7 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 
 | Item | Stage | Run | Read |
 |---|---|---|---|
-| Pose sheet and state sheets | 6 | `story-shorts check-frame <sheet path>` for each figure (the section below) | your verdict, before the director asks the user |
+| Pose sheet and state sheets | 6 | `story-shorts check-frame <sheet path>`: one run per sheet, with a `--box` for each figure (the section below) | your verdict, before the director asks the user |
 | Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; renders and overlays in `qc/standins/<name>/` |
 | Clay | 9 | no command: the contact sheet against the camera plan | `03_blender/shots/<shot>/clay/` |
 | Start or end frame | 9, `frames` route | `story-shorts check-frame <job id> --grid`, then `--box`: the frame checklist | your verdict |
@@ -42,7 +42,7 @@ Run the commands from the film folder: `check-cuts` reads the cut path from wher
 
 The user is asked to approve the pose sheet, the acting poses and every alternate-state sheet, so measure them first, from the files, before they are shown.
 
-- **Measure every figure** on the pose sheet and on each state sheet with `story-shorts check-frame` on the sheet's path, as the frame checklist does, ignoring its shape and safe-zone flags, which only fit a film frame, against the blocks in the character's `## Proportions` (the block for that state) and the limits in `## Moving`. Put the numbers in a table:
+- **Measure every figure** on the pose sheet and on each state sheet with `story-shorts check-frame` on the sheet's path, as the frame checklist does: one run per sheet, with a `--box` for each figure (each run writes the sheet's one report, so a run per figure overwrites the last). Ignore its shape and safe-zone flags, which only fit a film frame. Compare the measures against the blocks in the character's `## Proportions` (the block for that state) and the limits in `## Moving`. Put the numbers in a table:
 
   | Sheet, figure | Part | Measured pixels | Measured ratio | Limit or expected ratio | Difference |
   |---|---|---|---|---|---|
@@ -192,14 +192,14 @@ Compare each frame with the image it was made from, the locked descriptions (`02
 - **Feet on the ground** in an end frame: standing, sitting or a foot landing, never mid-air.
 - **Identity:** the character beside its reference with the ratios measured (above), the locked description and every `## Never changes` item.
 - **Pose:** head and body agree: the head turns no further from its body than the character's `## Moving` allows (about 45 degrees by default, and you say you used the default); feet and body face the same way. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
-- **Possible:** every action in the frame is possible for the locked design. Read the character's `## Cannot` and its locked description: no mouth, nothing carried in the teeth; no hands, nothing held in them. A clash is a must-fix.
-- **Sizes and positions are measured, not judged by eye.** Run `story-shorts check-frame <job id> --grid` (free; a job id from `04_frames/frames.json`, or an image path in the film). It writes `qc/frames/<job id>_grid.png`, the frame with a labelled line every 10 % and a short tick every 2 % on its edges. Read the grid and give each sized thing (each character, and a key prop) a box of percentages, then run it again with `--box NAME=LEFT,TOP,RIGHT,BOTTOM` for each. A box named like an item of the scale line-up (the folder of its image, such as `mira` for `characters/mira/fullbody.png`) is compared with that item's `height_cm` in `refs.json` (an item sized only by `width_cm` is compared by its box width). Box a small prop tightly: a 1 % error at each edge of a prop 6 % of the frame high moves its size by a third, more than the 10 % limit. Reports of an image given by path are named by its path inside the film (`characters_mira_pose-sheet`), those of a job by its id. Copy the numbers table from `qc/frames/<job id>.md` into your report:
+- **Possible:** every action in the frame is possible for the locked design. Read the character's `## Cannot` and its locked description: no hands, nothing held in them (for example, cannot hold a cup). A clash is a must-fix.
+- **Sizes and positions are measured, not judged by eye.** Run `story-shorts check-frame <job id> --grid` (free; a job id from `04_frames/frames.json`, or an image path in the film). It writes `qc/frames/<job id>_grid.png`, the frame with a labelled line every 10 % and a short tick every 2 % on its edges. Read the grid and give each sized thing (each character, and a key prop) a box of percentages, then run it again with `--box NAME=LEFT,TOP,RIGHT,BOTTOM` for each. A box named like an item of the scale line-up (the folder of its image, such as `mira` for `characters/mira/fullbody.png`) is compared with that item's `height_cm` in `refs.json` (an item sized only by `width_cm` is compared by its box width). Box a small prop tightly: a 1 % error at each edge of a prop 6 % of the frame high moves its size by a third, more than the 10 % limit. Reports of an image given by path are named by its path inside the film (`02_references_characters_mira_pose-sheet`), those of a job by its id. Copy the numbers table from `qc/frames/<job id>.md` into your report:
 
   | Pair | Measured ratio | Expected ratio | Difference |
   |---|---|---|---|
   | prop to character | 0.33 | 0.35 | -6 % |
 
-  More than 10 % off is a `scale` flag and a fail, and the verdict follows from the numbers: a verdict must never contradict its own table. The ratio compares heights as drawn, so it holds only when both things stand at the same distance from the camera, upright and uncropped; say so when they do not. In a wide frame, the character is also large enough not to be enlarged by Omni mid-shot.
+  More than 10 % off is a `scale` flag and a fail, and the verdict follows from the numbers: a verdict must never contradict its own table. The ratio compares sizes as drawn (box height; box width for a thing sized only by `width_cm`), so it holds only when both things stand at the same distance from the camera, upright and uncropped; say so when they do not. In a wide frame, the character is also large enough not to be enlarged by Omni mid-shot.
 - **Safe zones:** the report lists how much of each box lies in each 9:16 zone. Box a key shape (a face, the hand or prop the beat is about, text), not a whole standing figure: a figure's feet in the bottom zone is not a finding. The zones are estimates ([story-structure.md](../director/references/story-structure.md)), so a `low` or `medium` flag is a should-fix. It is a must-fix only when a key shape (a face, the hand or prop the beat is about, on-screen text) is clearly inside a zone. Quote the report's percentages, never a position read by eye: that is never grounds for a must-fix.
 - **Props** in the state the story needs, from their state image.
 - **Shape and marks:** the film's shape (9:16 or 16:9; `check-frame` states it and accepts a size within 2 % of the ratio, such as the image model's own 572 x 1024), and no text, signature or watermark.
@@ -220,7 +220,7 @@ Fix: hair clip -> named edit with the character sheet attached (camera, paid edi
 ```
 
 - Verdict words: stand-ins `pass` or `rebuild`; clay `approve` or `fix`; frames `approve`, `fix` or `remake`; takes `keep`, `fix` or `reject`; cuts `pass` or `fix`, with one line per cut that needs work.
-- **A should-fix leaves the verdict at approve.** A finding the skill calls a should-fix (an estimated safe zone, a feet-in-the-bottom-zone box of a standing figure) goes to the user as a note and is not a reason for `fix` or `remake`; only a must-fix is. Everything below applies to the must-fixes and to every other confirmed finding.
+- **A should-fix leaves the verdict at approve.** A finding the skill calls a should-fix (an estimated safe zone that no key shape is clearly inside) goes to the user as a note and is not a reason for `fix` or `remake`; only a must-fix is. Everything below applies to the must-fixes and to every other confirmed finding.
 - **Every confirmed finding, medium as well as high, gets a fix:** what changes, who makes it, and what it costs. For example: reshape the stand-in at the ears (layout, free); a block or grey change and a new render (layout, free, then a new clay approval); a `trim N.NNs` or `head N.NNs` you checked on stills (camera); an edit instruction in positive wording (camera, a paid edit); a prompt change (camera, a new take); a reference to attach; or a retake.
-- A finding inside the hook (the film's first seconds) counts as high.
+- A finding inside the hook (the film's first seconds) counts one step higher, but a should-fix stays a should-fix.
 - Report the money the checks spent, from the command output.

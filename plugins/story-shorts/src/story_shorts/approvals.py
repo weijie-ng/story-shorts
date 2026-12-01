@@ -5,7 +5,7 @@ image is still the one that was approved (`is_approved`). `<shot>:clay` approves
 (clay.approve_clay records the sha256 of its mp4).
 
 An approval also records what the item was built from (`inputs`: a sha256 for each rule section of its
-characters' `character.md`, and for a clay its stand-ins and `.blend`, for a frame its reference images). When one
+characters' `character.md`, and for a clay its stand-ins, `.blend` and the scripts that built them, for a frame its reference images). When one
 of them changes the item "needs review": its own file is the one that was approved, but it was made under a
 rule or an input that has since changed. An approval with no record (made by an older story-shorts) is left alone.
 """
@@ -21,7 +21,7 @@ from story_shorts.project import ProjectError
 
 FRAMES = f"{folders.FRAMES}/frames.json"
 # the character.md sections a clay or a frame is built from, each hashed on its own so a report can name it
-SECTIONS = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
+SECTIONS = ("Locked description", "Proportions", "Moving", "Cannot", "User notes", "Never changes")
 ABSENT = "absent"  # recorded for a section or file that does not exist
 
 
@@ -131,14 +131,22 @@ def _describe(key: str) -> str:
     return f"{heading} in {path}" if heading else path
 
 
-def review_reasons(root: Path, record, overrides: dict | None = None) -> list[str]:
-    """What changed since `record` (an item's `inputs`), as "Moving in <file> changed since the approval".
-    `overrides` maps an input's key to the text that replaces its reason (an input whose fix is not "have it
-    reviewed"). A missing or malformed record (an approval from before inputs were recorded) is unchanged: no reasons."""
+def route(approve_id: str) -> str:
+    """What clears a changed rule or reference: the reviewer looks, then the item is approved again."""
+    return f"have the reviewer check it against the change, then approve it again (story-shorts approve {approve_id})"
+
+
+def review_reasons(root: Path, record, overrides: dict | None = None, approve_id: str | None = None) -> list[str]:
+    """What changed since `record` (an item's `inputs`), as "Moving in <file> changed since the approval". With
+    `approve_id` (what `story-shorts approve` takes for the item) each reason ends with the route that clears it
+    (`route`). `overrides` maps an input's key to the text that replaces its reason (an input whose fix is not
+    "have it reviewed"). A missing or malformed record (an approval from before inputs were recorded) is
+    unchanged: no reasons."""
     if not isinstance(record, dict):
         return []
     overrides = overrides or {}
-    return [overrides.get(k) or f"{_describe(k)} changed since the approval" for k, h in record.items()
+    tail = f"; {route(approve_id)}" if approve_id else ""
+    return [overrides.get(k) or f"{_describe(k)} changed since the approval{tail}" for k, h in record.items()
             if isinstance(k, str) and _input_hash(root, k) != h]
 
 
@@ -214,9 +222,10 @@ def frame_states(root: Path) -> tuple:
 
 def frame_review(root: Path) -> list[str]:
     """For `status`: why each approved frame needs review, one line per reason ("S02_start frame: Moving in ...
-    changed since the approval"). Not `frame_states`' changed frames: here the image is still the approved one."""
+    changed since the approval; have the reviewer check it ..., then approve it again (story-shorts approve
+    S02_start)"). Not `frame_states`' changed frames: here the image is still the approved one."""
     return [f"{j['id']} frame: {r}" for j in _frame_jobs(root) if _frame_state(j, root) == "review"
-            for r in review_reasons(root, j["inputs"])]
+            for r in review_reasons(root, j["inputs"], approve_id=j["id"])]
 
 
 def approve(root: Path, item_id: str) -> str:

@@ -83,24 +83,45 @@ def clay_state(root, sid: str) -> str:
     return "review" if review_reasons(root, data.get("inputs")) else "approved"
 
 
-def clay_review(root, sid: str) -> list[str]:
+SHARED_SCRIPTS = (f"{folders.STANDINS}/build_standin.py", f"{folders.BLENDER_LOCATIONS}/build_set.py")
+
+
+def build_script_keys(root, sid: str) -> list[str]:
+    """The scripts a clay is built from, as recorded inputs: every .py in the shot's own folder, and the shared
+    stand-in and set scripts (layout skill: each beside the .blend files it builds) where they exist."""
+    root = Path(root)
+    shot = clay_paths(root, sid).dir.parent
+    keys = [_rel(root, f) for f in sorted(shot.glob("*.py"))] if shot.is_dir() else []
+    return keys + [k for k in SHARED_SCRIPTS if (root / k).is_file()]
+
+
+def _is_build_file(root, sid: str, key: str) -> bool:
+    """True for the shot's .blend and the scripts that build it: the inputs a new render can settle."""
+    shot = _rel(root, clay_paths(root, sid).dir.parent)
+    return key == _rel(root, clay_paths(root, sid).blend) or key in SHARED_SCRIPTS or (
+        key.endswith(".py") and key.startswith(shot + "/") and "/" not in key[len(shot) + 1:])
+
+
+def clay_review(root, sid: str, route: bool = False) -> list[str]:
     """Why shot `sid`'s approved clay needs another look, in words a user can act on:
     "S04 clay: Moving in 02_references/characters/mira/character.md changed since the approval". Empty when the
-    clay has no input record (approved before inputs were recorded) or nothing changed."""
-    data = _load(root, clay_paths(root, sid))
-    blend = _rel(root, clay_paths(root, sid).blend)
-    own = {blend: f"{blend} changed since the approval; render the clay again with `story-shorts clay {sid}` "
-                  "(an identical render clears this, a different one needs approving again)"}
-    return [f"{sid} clay: {r}" for r in review_reasons(root, (data or {}).get("inputs"), own)]
+    clay has no input record (approved before inputs were recorded) or nothing changed. With `route` a changed rule
+    ends with what clears it (`status` prints these; `shot` and `clay` say it once, below the lines)."""
+    record = (_load(root, clay_paths(root, sid)) or {}).get("inputs")
+    own = {k: f"{k} changed since the approval; render the clay again with `story-shorts clay {sid}` "
+              "(an identical render clears this, a different one needs approving again)"
+           for k in (record if isinstance(record, dict) else {}) if isinstance(k, str) and _is_build_file(root, sid, k)}
+    return [f"{sid} clay: {r}" for r in
+            review_reasons(root, record, own, f"{sid}:clay" if route else None)]
 
 
 def blend_only_review(root, sid: str) -> bool:
-    """True when the shot's own .blend is the only input that changed, so a new render settles it."""
+    """True when only the shot's .blend and the scripts that build it changed, so a new render settles it."""
     record = (_load(root, clay_paths(root, sid)) or {}).get("inputs")
     if not isinstance(record, dict):
         return False
     changed = [k for k, h in record.items() if isinstance(k, str) and _input_hash(root, k) != h]
-    return changed == [_rel(root, clay_paths(root, sid).blend)]
+    return bool(changed) and all(_is_build_file(root, sid, k) for k in changed)
 
 
 def _shot_dirs(root) -> list[str]:
@@ -113,12 +134,14 @@ def _shot_dirs(root) -> list[str]:
 
 def review_clay(root) -> list[str]:
     """`clay_review` for every shot whose approved clay needs review, for `status`."""
-    return [line for sid in _shot_dirs(root) if clay_state(root, sid) == "review" for line in clay_review(root, sid)]
+    return [line for sid in _shot_dirs(root) if clay_state(root, sid) == "review"
+            for line in clay_review(root, sid, route=True)]
 
 
 def clay_inputs(root, sid: str) -> dict:
     """What shot `sid`'s clay is built from, with sha256s: the rule sections and the stand-in of each of the shot's
-    characters (found by characters.shot_characters, as check-clip finds them) and the shot's .blend."""
+    characters (found by characters.shot_characters, as check-clip finds them), the shot's .blend and the scripts
+    that built them (build_script_keys)."""
     from story_shorts import characters
     from story_shorts.check_clip import _spec
     from story_shorts.shotfile import parse_shot
@@ -129,7 +152,8 @@ def clay_inputs(root, sid: str) -> dict:
     except ProjectError:  # no prompt file: the shot's row in shots.json still lists its characters
         prompt = ""
     dirs = characters.shot_characters(root, _spec(root), sid, prompt)
-    keys = character_keys(root, dirs, standins=True) + [_rel(root, clay_paths(root, sid).blend)]
+    keys = (character_keys(root, dirs, standins=True) + [_rel(root, clay_paths(root, sid).blend)]
+            + build_script_keys(root, sid))
     return record_inputs(root, keys)
 
 
@@ -234,11 +258,12 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
         data["approved_hash"] = old["approved_hash"]
         if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
             data["inputs"] = old["inputs"]
-            blend = _rel(root, p.blend)
-            if data["sha256"] == old["approved_hash"] and blend in data["inputs"] and isinstance(data["inputs"], dict):
-                # The same clay came out of this .blend, frame for frame; Blender writes new bytes on every save,
-                # so record the file as it is now. Every other input still needs the reviewer.
-                data["inputs"] = {**data["inputs"], blend: _sha256(p.blend)}
+            if data["sha256"] == old["approved_hash"] and isinstance(data["inputs"], dict):
+                # The same clay came out of this .blend and these scripts, frame for frame; Blender writes new
+                # bytes on every save, so record those files as they are now. Every other input still needs the
+                # reviewer.
+                mine = [k for k in data["inputs"] if isinstance(k, str) and _is_build_file(root, sid, k)]
+                data["inputs"] = {**data["inputs"], **record_inputs(root, mine)}
     _write_json(p.json, data)
     return p.mp4
 

@@ -219,7 +219,7 @@ def _record(film, sid):
 def test_approving_clay_records_its_inputs(film):
     _approved_cast(film)
     inputs = _record(film, "S04")
-    sections = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
+    sections = ("Locked description", "Proportions", "Moving", "Cannot", "User notes", "Never changes")
     assert set(inputs) >= {f"{MD}#{s}" for s in sections}
     assert "03_blender/shots/S04/S04.blend" in inputs
     assert inputs["03_blender/standins/mira.blend"] == "absent"  # no stand-in yet: recorded as absent
@@ -235,7 +235,8 @@ def test_editing_a_rule_flags_only_the_shots_that_use_the_character(film):
     assert clay.clay_state(film, "S04") == "review"
     assert clay.clay_state(film, "S05") == "approved"
     assert clay.clay_review(film, "S04") == [f"S04 clay: Moving in {MD} changed since the approval"]
-    assert clay.review_clay(film) == clay.clay_review(film, "S04")
+    assert clay.review_clay(film) == [line + "; have the reviewer check it against the change, then approve it "
+                                      "again (story-shorts approve S04:clay)" for line in clay.clay_review(film, "S04")]
     assert clay.stale_clay(film) == []  # review is not stale: the mp4 is the approved one
 
 
@@ -709,3 +710,92 @@ def test_apply_clay_covers_keyed_visibility_and_particle_hair(film, late_rule):
         assert got["missing"] == [] and got["late_grey"] == pytest.approx([clay_values.linear(0.45)] * 3, abs=1e-4)
     else:
         assert got["missing"] == ["Late"]
+
+
+# ---------------------------------------------------------------- the scripts a clay was built from
+
+SHOT_SCRIPT = "03_blender/shots/S04/build_S04.py"
+SHARED = ("03_blender/standins/build_standin.py", "03_blender/locations/build_set.py")
+
+
+def _write_scripts(film):
+    for rel in (SHOT_SCRIPT, "03_blender/shots/S04/helper.py", *SHARED):
+        f = film / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("# v1\n", encoding="utf-8")
+
+
+def test_approving_clay_records_the_build_scripts_that_exist(film):
+    _approved_cast(film)
+    assert not any(k.endswith(".py") for k in _record(film, "S04"))  # none yet: nothing recorded
+    _write_scripts(film)
+    (film / "03_blender" / "shots" / "S04" / "notes.txt").write_text("not a script", encoding="utf-8")
+    approve(film, "S04:clay")
+    keys = [k for k in _record(film, "S04") if k.endswith(".py")]
+    assert sorted(keys) == sorted([SHOT_SCRIPT, "03_blender/shots/S04/helper.py", *SHARED])
+    assert not any("notes.txt" in k for k in _record(film, "S04"))
+    assert not any("S05" in k for k in _record(film, "S04"))
+
+
+@pytest.mark.parametrize("rel", [SHOT_SCRIPT, SHARED[0], SHARED[1]])
+def test_a_changed_build_script_flags_the_clay_and_says_render_again(film, rel):
+    _approved_cast(film)
+    _write_scripts(film)
+    approve(film, "S04:clay")
+    assert clay.clay_state(film, "S04") == "approved"
+    (film / rel).write_text("# v2\n", encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "review"
+    (line,) = clay.clay_review(film, "S04")
+    assert f"{rel} changed since the approval; render the clay again with `story-shorts clay S04`" in line
+    assert "reviewer" not in line and clay.blend_only_review(film, "S04")
+    assert clay.review_clay(film) == [line]  # status shows the same line, with no approve route to follow
+
+
+def test_a_script_changed_with_a_rule_is_not_settled_by_a_render(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    _write_scripts(film)
+    approve(film, "S04:clay")
+    (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert not clay.blend_only_review(film, "S04")
+
+
+def test_a_clay_approved_before_scripts_were_recorded_is_not_flagged_by_them(film):
+    _approved_cast(film)
+    assert clay.clay_state(film, "S04") == "approved"
+    _write_scripts(film)  # made after the approval: the record holds no key for them
+    (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
+
+
+def test_a_record_without_never_changes_is_not_flagged_when_it_changes(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    p = clay.clay_paths(film, "S04")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert f"{MD}#Never changes" in data["inputs"]
+    del data["inputs"][f"{MD}#Never changes"]  # approved before the section was recorded
+    p.json.write_text(json.dumps(data), encoding="utf-8")
+    edit_rule(film, "mira", "the ears stay short", "the ears grow long")
+    assert clay.clay_state(film, "S04") == "approved"
+
+
+@pytest.mark.ffmpeg
+def test_a_re_render_that_matches_the_approved_clay_clears_a_changed_script(film):
+    p = _approved_render(film)
+    _write_scripts(film)
+    clay.approve_clay(film, "S04")
+    for rel in (SHOT_SCRIPT, SHARED[0]):
+        (film / rel).write_text("# v2\n", encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "review"
+    clay.run_clay(film, "S04", runner=_fake_blender(27))  # the same drawings
+    assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
+    v2 = hashlib.sha256((film / SHOT_SCRIPT).read_bytes()).hexdigest()
+    assert _record(film, "S04")[SHOT_SCRIPT] == v2
+    (film / SHOT_SCRIPT).write_text("# v3\n", encoding="utf-8")
+    clay.run_clay(film, "S04", runner=_fake_blender(30, ground=200))  # different drawings: stale, record kept
+    assert clay.clay_state(film, "S04") == "stale"
+    assert _record(film, "S04")[SHOT_SCRIPT] == v2

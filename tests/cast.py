@@ -21,6 +21,9 @@ CHARACTER_MD = """# Character: {name}
 
 ## Cannot
 - has no mouth: never speaks.
+
+## Never changes
+- the ears stay short.
 """
 
 

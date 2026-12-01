@@ -98,7 +98,7 @@ def _check_clay_review(root: Path, sid: str, allow_unapproved: bool) -> None:
         print(f"warning: {sid}'s clay needs review: {what}")
         return
     if clay.blend_only_review(root, sid):
-        raise ProjectError(f"{sid}'s clay was approved before its .blend changed: {what}. (--allow-unapproved goes "
+        raise ProjectError(f"{sid}'s clay was approved before its .blend or a build script changed: {what}. (--allow-unapproved goes "
                            "on anyway)")
     raise ProjectError(f"{sid}'s clay was approved before an input changed: {what}. Have the reviewer check the clay "
                        f"against the change and, after the user's yes, run `story-shorts approve {sid}:clay`, which "
@@ -351,8 +351,10 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
     sends its character and prop references with it. A Frames shot on the Gemini API also sends its character and
     prop references after its frames. Flow's Frames mode can't take them, so the gflow backend never sends them.
     `refs=False` sends no references.
-    A Frames shot refuses a frame that `frames.json` lists and that is not approved or changed after its approval;
-    `allow_unapproved=True` only warns.
+    Refused before any call: a Frames shot's frame that `frames.json` lists and that is not approved, changed after
+    its approval, or was approved before an input it was built from changed (a character rule or a reference
+    image); a Blender shot whose clay was approved before an input changed (a rule, a stand-in, the .blend or a
+    build script). `allow_unapproved=True` only warns about all of these.
 
     Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
     root = Path(root)
@@ -513,7 +515,7 @@ def register(sub) -> None:
     p.add_argument("--allow-unapproved", action="store_true",
                    help="a shot refuses a frame that is not approved or was changed after its approval, and a "
                         "clay or frame whose recorded inputs changed since its approval; this only warns "
-                        "instead (meant for a film whose frames were made before the approval check)")
+                        "instead (for a film made before these checks, or when you have looked and accept the change)")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
     p.add_argument("--recover", metavar="INTERACTION_ID",
                    help="save the video of an earlier call that was billed but gave none, as a new take (no new spend)")

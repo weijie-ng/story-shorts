@@ -61,7 +61,9 @@ Go in this order, most common and cheapest first:
 6. Check the level against the sequence's neighbours.
 7. List flaws, each with a severity, and a fix route.
 
-Severity: **high** when the story or the focal subject is not readable (a subject that blends into its ground is high), or a key shape is clearly inside a bar, or clearly inside a UI zone (the zones are third-party estimates, so a shape only near or touching one is **low**); **medium** when the read is slow, or the intensity is off by a level; **low** when a polish detail (a tangent, a slightly noisy background).
+Severity: **high** when the story or the focal subject is not readable (a subject that blends into its ground is high), or any part of a key shape is outside the 2.39 band (the letterbox bars are cut off in the export, not estimated); **medium** when the read is slow, or the intensity is off by a level; **low** when a polish detail (a tangent, a slightly noisy background).
+
+The 9:16 UI zones are third-party estimates, unlike the bars: a key shape clearly inside a zone is **high**; one near or touching a zone is **low**.
 
 ## Report format
 

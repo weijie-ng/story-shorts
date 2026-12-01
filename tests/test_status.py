@@ -210,3 +210,16 @@ def test_status_names_clay_and_frames_that_need_review(film, monkeypatch, capsys
     assert f"S04 clay: Moving in {md} changed since the approval" in out
     assert f"S04_start frame: Moving in {md} changed since the approval" in out
     assert "S05" not in out and "Stale clay" not in out
+    # each line says what clears it: the rule lines name the route, with the id `approve` takes for that item
+    lines = [l.strip() for l in out.splitlines() if l.strip().startswith("S04")]
+    assert len(lines) == 2
+    assert lines[0].endswith("; have the reviewer check it against the change, then approve it again "
+                             "(story-shorts approve S04:clay)")
+    assert lines[1].endswith("; have the reviewer check it against the change, then approve it again "
+                             "(story-shorts approve S04_start)")
+    clay.clay_paths(film, "S04").blend.write_bytes(b"blocking moved")
+    assert clay.clay_state(film, "S04") == "review"
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "S04.blend changed since the approval; render the clay again with `story-shorts clay S04`" in out
+    assert all("story-shorts" in l for l in out.splitlines() if l.strip().startswith("S04"))

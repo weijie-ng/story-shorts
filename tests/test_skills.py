@@ -364,3 +364,51 @@ def test_camera_dry_run_paragraph_says_a_late_producer_fails():
     para = _bullet(skill_md("camera"), "`--only` takes one job id")
     assert "listed before it makes its input" in para and "makes later in this file: move" in para
     assert "planned when another job in the file" not in para
+
+
+def _bullet_block(text: str, start: str) -> str:
+    """The one bullet (to the next blank line or bullet) of `text` that opens with `start`."""
+    hits = [b for b in re.split(r"\n(?=- |\n)", text) if b.lstrip("\n").startswith(start)]
+    assert len(hits) == 1, start
+    return hits[0]
+
+
+def test_round2_look_rules_in_the_text_that_carries_them(tmp_path):
+    """The status route, the strict bars, the safe-zone rules and the example report name, each in its own bullet."""
+    from story_shorts import check_frame
+
+    reviewer, camera = skill_md("reviewer"), skill_md("camera")
+    checklist, verdict = section(reviewer, "The frame checklist"), section(reviewer, "The verdict for the director")
+    diag = (SKILLS / "composition" / "references" / "diagnosis.md").read_text(encoding="utf-8")
+    # the bars are strict and only the UI zones are estimates: two separate sentences
+    severity = diag[diag.index("Severity:"):diag.index("## Report format")]
+    sentences = re.split(r"(?<=\.)\s+", severity)
+    bars = next(s for s in sentences if "2.39 band" in s)
+    assert "**high**" in bars and "any part of a key shape is outside the 2.39 band" in bars
+    assert "estimate" not in bars.split("2.39 band")[0]
+    zones = next(s for s in sentences if "UI zones" in s)
+    assert "clearly inside a zone is **high**" in zones and "near or touching" in zones and "**low**" in zones
+    # the camera does not turn a zone flag into a remake
+    check = _bullet_block(camera, "- **The reviewer measures each frame**")
+    assert "shape and scale flags" in check and "never a reason to remake a frame on its own" in check
+    # the hook raises a finding one step but leaves a should-fix alone; feet are said once, the same way
+    assert "a should-fix stays a should-fix" in _bullet_block(verdict, "- A finding inside the hook")
+    assert "feet" not in _bullet_block(verdict, "- **A should-fix leaves the verdict at approve.**")
+    assert "a figure's feet in the bottom zone is not a finding" in _bullet_block(checklist, "- **Safe zones:**")
+    # the example report name is the one the code writes
+    assert "(`02_references_characters_mira_pose-sheet`)" in _bullet_block(checklist, "- **Sizes and positions are measured")
+    (tmp_path / "02_references" / "characters" / "mira").mkdir(parents=True)
+    sheet = tmp_path / "02_references" / "characters" / "mira" / "pose-sheet.png"
+    sheet.write_bytes(b"x")
+    assert check_frame._path_name(sheet.resolve(), tmp_path) == "02_references_characters_mira_pose-sheet"
+    # stage 6: one run per sheet, with a box for each figure
+    row = next(l for l in reviewer.splitlines() if l.startswith("| Pose sheet and state sheets"))
+    assert "one run per sheet, with a `--box` for each figure" in row
+    assert "one run per sheet, with a `--box` for each figure" in _bullet_block(section(reviewer, "References"), "- **Measure every figure**")
+    # the example of an action the body cannot do
+    assert "cannot hold a cup" in _bullet_block(camera, "- **Check the action against `## Cannot`**")
+    assert "cannot hold a cup" in _bullet_block(checklist, "- **Possible:**")
+    assert "teeth" not in _bullet_block(camera, "- **Check the action against `## Cannot`**") + _bullet_block(checklist, "- **Possible:**")
+    # the director's line on "Needs review" matches what status prints
+    needs = _bullet_block(skill_md("director"), "- **Needs review:**")
+    assert "Each line ends with what clears it" in needs and "Each line says what to do." not in needs

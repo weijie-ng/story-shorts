@@ -238,3 +238,29 @@ def test_cli_prints_and_returns_zero(film, monkeypatch, capsys):
     assert code == 0 and "has the film's shape" in out and "a: height 0.200" in out
     assert "[safe-zone]" in out and "Report: qc/frames/S01_start.md" in out
     assert main(["check-frame", "nope"]) == 2
+
+
+def test_grid_has_short_ticks_every_2_percent_between_the_10_percent_lines(film):
+    _frame(film, (540, 960))
+    cf.check_frame(film, "S01_start", grid=True)
+    with Image.open(film / "qc" / "frames" / "S01_start_grid.png") as im:
+        yellow = (255, 255, 0)
+        for pct in (2, 4, 6, 8, 12):  # none is a 10% line
+            x = round(540 * pct / 100)
+            assert im.getpixel((x, 1)) == yellow and im.getpixel((x, 958)) == yellow, pct  # top and bottom edge
+            y = round(960 * pct / 100)
+            assert im.getpixel((1, y)) == yellow and im.getpixel((538, y)) == yellow, pct  # left and right edge
+        assert im.getpixel((x + 3, 1)) != yellow  # between two ticks
+        assert im.getpixel((x, 40)) != yellow  # a tick is short: well inside the frame it is gone
+
+
+def test_the_grid_note_and_help_mention_the_ticks(film, capsys):
+    _frame(film, (540, 960))
+    md = cf.check_frame(film, "S01_start", grid=True)
+    assert "every 2%" in md.read_text(encoding="utf-8")
+    try:
+        main(["check-frame", "--help"])
+    except SystemExit:
+        pass
+    out = " ".join(capsys.readouterr().out.split())
+    assert "every 2%" in out and "width_cm" in out
