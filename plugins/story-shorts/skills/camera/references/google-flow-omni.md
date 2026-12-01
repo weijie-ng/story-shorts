@@ -25,7 +25,7 @@ What Omni can do, what a restyle of clay keeps and loses, and what to plan aroun
 | Modes | Text→Video · Frames→Video (a start frame, or start and end) · Ingredients→Video (reference images) · video edit (a source clip, an instruction and up to 6 reference images) · Extend (Flow, paid). There is no motion-reference input: reference videos copy appearance only, and only for new generations |
 | Reference images | up to 6 per call; `story-shorts` counts the frames toward the 6 and sends every image as an RGB JPEG (quality 92), every reference scaled to fit 1536 px (start and end frames go whole) |
 | Resolution | 360p tests · 720p keepers. 720p is Omni's top resolution; Flow's upscale for Omni also stops at 720p |
-| Aspect ratio | landscape (16:9) and portrait (9:16). The film's `aspect` sets every call |
+| Aspect ratio | landscape (16:9) and portrait (9:16). The film's `aspect` sets every generation; an edit takes the clip's shape, and a result that is not the film's shape is refused |
 | Audio | always generated, from the prompt |
 | Cost, Gemini API | a generation about US$0.023 per second at 360p and US$0.07 at 720p; an edit (a clay restyle or `story-shorts edit`) about US$0.036 at 360p and US$0.11 at 720p, the 720p figure provisional (the `[prices]` in `story-shorts.toml`). The bill comes from the API's token counts (about US$0.15–0.18 for a 5 s restyle at 360p), so check the spend after the first call |
 | Cost, Flow | about 1 credit per second at 360p; 720p about 3 times as much; 50 free credits a day |

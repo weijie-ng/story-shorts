@@ -118,7 +118,6 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
     except Exception as e:
         return Check(name, False, f"{e}; {_CHANGED}")
     out = tmp / "probe_edit.mp4"
-    base = f"{cfg.backend}, probe{shot.shape_note(video)}"
     try:
         with spend.reserve(root, cfg, spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES), item):
             try:
@@ -129,7 +128,7 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
             if cost is None:
                 shot.record_billed_failure(root, "doctor", item, video)
                 return Check(name, False, f"no video came back (the message above has the API's error); {_CHANGED}")
-            spend.record(root, "doctor", item, cost, base)
+            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:
@@ -155,12 +154,13 @@ def _tts_probe(root: Path, cfg, tts, tmp: Path) -> Check:
         return Check(name, False, f"{e}; {_CHANGED}")
     try:
         with spend.reserve(root, cfg, PROBE_TTS_SECONDS * cfg.prices["tts_per_s"], "tts-probe"):
-            cost = tts.speak(PROBE_LINE, DEFAULT_VOICE, "neutral", tmp / "probe.wav")
+            try:
+                cost = tts.speak(PROBE_LINE, DEFAULT_VOICE, "neutral", tmp / "probe.wav")
+            except Exception as e:  # the backend's own ProjectError too: the request may have changed
+                return Check(name, False, f"{e}; {_CHANGED}")
             spend.record(root, "doctor", "tts-probe", cost, f"{model}, one short line")
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
-    except Exception as e:
-        return Check(name, False, f"{e}; {_CHANGED}")
     return Check(name, True, "")
 
 
@@ -223,6 +223,7 @@ def run(args) -> int:
         why = _skip_reason(root, checks, basics=not dry)
         if why:
             print(f"live checks skipped: {why}")
+            return 1  # no probe ran, so it is not a pass
         elif dry:
             print(live_estimate(root))
             print("dry run: nothing sent")

@@ -182,9 +182,7 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
         with spend.reserve(root, cfg, _line_estimate(x, price), i):  # held until the spend line is written
             try:
                 usd = tts.speak(x["text"], voice, line_style(style, x), part)
-            except ProjectError:
-                raise
-            except Exception as e:
+            except Exception as e:  # the backend's ProjectError too: name the line
                 raise ProjectError(f"{i}: {e}") from None
             dur = wav_seconds(part)
             if dur <= 0:

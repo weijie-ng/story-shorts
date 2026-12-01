@@ -184,8 +184,9 @@ class _Files:
         self.polls += 1
         return _File(_State(self.states.pop(0) if len(self.states) > 1 else self.states[0]))
 
-    def delete(self, name):
+    def delete(self, name, config=None):
         self.deleted.append(name)
+        self.delete_config = config
 
 
 class _Client:
@@ -256,11 +257,19 @@ def test_delete_file_ignores_errors(monkeypatch):
     class _Boom:
         class files:
             @staticmethod
-            def delete(name):
+            def delete(name, config=None):
                 raise RuntimeError("x")
 
     monkeypatch.setattr(OmniAPI, "_client", lambda self: _Boom())
     OmniAPI("k", "m", PRICES)._delete_file("files/abc")  # no exception
+
+
+def test_delete_file_is_bounded_by_a_timeout(monkeypatch):
+    """The SDK has no default timeout, and the delete sits between the paid reply and the spend line."""
+    files = _Files(["ACTIVE"])
+    monkeypatch.setattr(OmniAPI, "_client", lambda self: _Client(files))
+    OmniAPI("k", "m", PRICES)._delete_file("files/abc")
+    assert files.delete_config == {"http_options": {"timeout": omni_api.DELETE_TIMEOUT_MS}}
 
 
 def test_edit_rejects_7_refs(bodies, uploads, tmp_path):

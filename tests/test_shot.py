@@ -224,6 +224,7 @@ def test_spend_recorded_and_row_notes(film_with_shots):
     assert t.notes.startswith("api US$0.138")
     assert "id fake-1" in t.notes and "6s" in t.notes
     assert not t.kept and t.trim is None and t.head is None
+    assert "generate, frames or references" in t.notes and "generate, frames or references" in line["detail"]
 
 
 @pytest.mark.ffmpeg
@@ -450,7 +451,7 @@ def test_usage_but_no_video_records_spend_and_no_row(film_with_shots, monkeypatc
     assert takes(film_with_shots, "S01") == []
     (line,) = spend_lines(film_with_shots)
     assert line["usd"] == pytest.approx(BILLED) and line["item"] == "S01_T01_360p"
-    assert line["detail"] == "billed, no video; interaction int-9"
+    assert line["detail"] == "billed, no video; interaction int-9, generate, frames or references"
     out = capsys.readouterr().out
     assert "int-9" in out and "story-shorts shot S01 --recover int-9 --res 360p" in out
 
@@ -568,7 +569,7 @@ def test_billed_failure_without_interaction_id(film_with_shots, monkeypatch, cap
     api = PatchedOmni(monkeypatch, {"steps": [], "usage": USAGE}).api
     assert run_shot(film_with_shots, "S01", video=api) == []
     (line,) = spend_lines(film_with_shots)
-    assert line["detail"] == "billed, no video; no interaction id"
+    assert line["detail"] == "billed, no video; no interaction id, generate, frames or references"
     out = capsys.readouterr().out
     assert "None" not in out and "no interaction id" in out
 

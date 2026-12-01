@@ -97,7 +97,7 @@ class GeminiTts:
         try:
             resp = request(text, voice, style)
         except Exception as e:  # the SDK's own message stays in ours
-            raise ProjectError(f"{self.model} refused the request ({path}): {e}. Check the model name, or set "
+            raise ProjectError(f"{self.model} could not complete the request ({path}): {e}. Check the model name, or set "
                                f"[models] tts in story-shorts.toml to one your key can use") from e
         data, in_args = read(resp)
         return self._write_wav(data, in_args, Path(out))

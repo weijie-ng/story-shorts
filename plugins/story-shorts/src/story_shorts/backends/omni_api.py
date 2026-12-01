@@ -14,6 +14,7 @@ API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files"
 GENERATE_TIMEOUT_S = 1800
 DOWNLOAD_TIMEOUT_S = 600
+DELETE_TIMEOUT_MS = 20_000  # the SDK sets no timeout of its own, and the delete runs before the caller writes the spend line
 EDIT_REF_MAX_SIDE = 1536
 UPLOAD_POLL_S = 2  # the Files API processes a video before it can be used: ask again this often ...
 UPLOAD_POLL_MAX = 150  # ... and give up after this many asks (about 5 minutes)
@@ -157,9 +158,10 @@ class OmniAPI:
         return None
 
     def _delete_file(self, name) -> None:
-        """Delete an uploaded file, best effort: it expires by itself, so any error is ignored."""
+        """Delete an uploaded file, best effort: it expires by itself, so any error is ignored. The delete is
+        bounded by DELETE_TIMEOUT_MS: it runs between the paid reply and the caller's spend line."""
         try:
-            self._client().files.delete(name=name)
+            self._client().files.delete(name=name, config={"http_options": {"timeout": DELETE_TIMEOUT_MS}})
         except Exception:
             pass
 

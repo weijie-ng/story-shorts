@@ -152,8 +152,8 @@ def record_billed_failure(root, command: str, item: str, video) -> None:
     billed = getattr(video, "billed", None)
     if billed:
         iid = getattr(video, "last_id", None)
-        spend.record(root, command, item, billed, f"billed, no video; interaction {iid}" if iid
-                     else "billed, no video; no interaction id")
+        spend.record(root, command, item, billed, f"billed, no video; interaction {iid}{shape_note(video)}" if iid
+                     else f"billed, no video; no interaction id{shape_note(video)}")
         if iid:
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
@@ -438,13 +438,13 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
             size = wrong_shape(target, cfg.aspect)
             # money first: the spend line is written before the take row, so a failure after the call never loses it
             spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
-                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s",
+                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}",
                                       size, cfg.aspect))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
-        notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{id_note(video)}"
+        notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{shape_note(video)}{id_note(video)}"
         append_take(root, sid, tid, res, notes)
         made.append(tid)
         print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)

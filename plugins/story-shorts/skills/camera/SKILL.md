@@ -266,6 +266,7 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
 - Chain only from the 720p keeper, never from a 360p test. If a keeper or its trim changes, every shot chained after it starts from a different frame: tell the director, because those shots need new takes.
 - Paid clips are never overwritten: take numbers keep counting past every file on disk, `_raw/` included.
 - `story-shorts shot` exits 1 when a take failed. Running several shots in a row, check each exit code. Never pipe the command into a filter: the pipe hides the failure, and the next shot runs anyway.
+- A wrong-shape refusal (the video came back in another shape and sits in `_raw/`) means the request has changed. Stop and do not retry: each retry is a paid take. Report to the director, who runs `story-shorts doctor --live` through the cost gate.
 - A call can be billed and still return no video. The command logs the spend and prints the recovery, for example `story-shorts shot S04 --recover <interaction id> --res 720p`. Run it before paying for a retake: it saves the video as the next take (trimmed to the clay for a `blender` shot) with no new spend. Put the interaction id in your report if it fails.
 
 ## Edits: fix a detail instead of rerolling

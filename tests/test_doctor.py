@@ -121,6 +121,22 @@ def test_live_tts_error_fails_the_tts_line_with_the_error(film):
     assert "400 bad speech_config" in checks[1].fix and "may have changed" in checks[1].fix
 
 
+def test_live_tts_backend_error_keeps_the_changed_hint(film):
+    from story_shorts.project import ProjectError
+
+    class Boom(FakeTts):
+        def speak(self, *a):
+            raise ProjectError("x could not complete the request (Interactions API): 400")
+
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=Boom())
+    assert not checks[1].ok and "may have changed" in checks[1].fix
+
+
+def test_live_omni_spend_line_carries_the_request_shape(film):
+    doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts())
+    assert "edit task, uploaded clip" in spend_lines(film)[0]["detail"]
+
+
 def test_live_gflow_skips_the_omni_probe(film):
     cfg = film / "story-shorts.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8").replace('backend = "api"', 'backend = "gflow"'), encoding="utf-8")
@@ -252,7 +268,7 @@ def test_live_missing_key_skips_the_probes(film, machine_ok, monkeypatch, capsys
 
 def test_live_outside_a_film_skips_the_probes(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    main(["doctor", "--live"])
+    assert main(["doctor", "--live"]) == 1  # no probe ran: not a pass
     assert "live checks skipped" in capsys.readouterr().out
 
 
