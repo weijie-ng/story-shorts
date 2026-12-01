@@ -17,7 +17,7 @@ from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, write_report)
-from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, newest_take, parse_shot, takes
+from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "logic_physics",
@@ -114,16 +114,26 @@ def _last_frame_of(clip: Path, take, qc: Path) -> Path:
     return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
 
 
-def previous_picture(root: Path, prev_id: str, qc: Path) -> "Previous | None":
+def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = None) -> "Previous | None":
     """The last picture of shot `prev_id`, best first: its kept take (at its trim); else its newest take that is on
     disk (at that row's trim when it has one); else its designed end frame (a frames-route shot with an end frame
-    that exists); else None. The kept take alone is not enough: while takes are being tested none is kept yet."""
+    that exists); else None. The kept take alone is not enough: while takes are being tested none is kept yet.
+    A take whose frame cannot be read (a file `story-shorts shot` could not probe) is skipped, with a line in
+    `notes`, and the next candidate is tried."""
+    candidates = []
     clip, take = kept_take(root, prev_id)
     if clip:
-        return Previous(_last_frame_of(clip, take, qc), clip.name, PREV_KEPT, take.take)
-    clip, take = newest_take(root, prev_id)
-    if clip:
-        return Previous(_last_frame_of(clip, take, qc), clip.name, PREV_NEWEST, take.take)
+        candidates.append((clip, take, PREV_KEPT))
+    for t in sorted(takes(root, prev_id), key=lambda t: int(t.take[1:]), reverse=True):
+        c = Path(root) / folders.GENERATIONS / f"{prev_id}_{t.take}_{t.res}.mp4"
+        if c.exists() and not (clip and c == clip):
+            candidates.append((c, t, PREV_NEWEST))
+    for clip, take, kind in candidates:
+        try:
+            return Previous(_last_frame_of(clip, take, qc), clip.name, kind, take.take)
+        except ProjectError as e:
+            if notes is not None:
+                notes.append(f"previous shot: {clip.name} is unreadable ({str(e)[:100]}), tried the next picture")
     try:
         prev = parse_shot(root, prev_id)
     except ProjectError:
@@ -165,6 +175,9 @@ MAX_JUMP_FLAGS = 5
 # blend either.
 # These numbers are untested on real clips (synthetic data only): do not trust them.
 DISSOLVE_S = 0.3
+DISSOLVE_LENGTHS = (1, 2, 4)  # window lengths tried, in multiples of DISSOLVE_S: 0.3, 0.6 and 1.2 s (slower fades move
+# less in a short window, so a longer one is needed to see them)
+DISSOLVE_EDGES = 0.3  # the ends' edges must agree less than this: a light change keeps the edges where they are
 DISSOLVE_ENDS = 20.0
 DISSOLVE_CORR = 0.8
 DISSOLVE_RESIDUAL = 0.2
@@ -216,6 +229,17 @@ def planned_holds(shot) -> tuple:
     return bool(shot.frames), len(shot.frames) > 1
 
 
+def _edge_agreement(a, b) -> float:
+    """Cosine of the brightness gradients of two pictures: near 1 where the same edges are in the same places (one
+    picture, lit differently), near 0 for two different pictures."""
+    import numpy as np
+
+    ay, ax = np.gradient(a)
+    by, bx = np.gradient(b)
+    norm = float(np.sqrt(((ax ** 2 + ay ** 2).sum()) * ((bx ** 2 + by ** 2).sum())))
+    return float((ax * bx + ay * by).sum()) / norm if norm else 1.0
+
+
 def _is_blend(seg) -> bool:
     """Whether the frames `seg` (first to last) are two different pictures cross-fading."""
     import numpy as np
@@ -226,6 +250,8 @@ def _is_blend(seg) -> bool:
         return False
     if float(np.corrcoef(a.ravel(), b.ravel())[0, 1]) > DISSOLVE_CORR:
         return False  # the same picture, dimmer or moved
+    if _edge_agreement(a, b) > DISSOLVE_EDGES:
+        return False  # the same picture lit differently (a lamp coming on, a window staying lit): edges stay put
     n = len(seg) - 1
     resid = np.mean([np.abs(seg[i] - (a + (b - a) * i / n)).mean() for i in range(1, n)])
     if float(resid) >= DISSOLVE_RESIDUAL * ends:
@@ -234,11 +260,8 @@ def _is_blend(seg) -> bool:
     return all(abs(float(((seg[i] - a) * (b - a)).sum()) / span - i / n) < DISSOLVE_RAMP for i in range(1, n))
 
 
-def find_dissolves(frames, fps: float, *, min_s: float = DISSOLVE_S) -> list:
-    """Times (s, the middle of each stretch) of possible dissolves or double exposures in `frames`, small grey
-    pictures (2-D arrays): stretches of `min_s` or more where the two ends differ strongly and every frame between
-    is close to a blend of them. No single step is big, so the jump rule cannot see these."""
-    n = max(3, round(min_s * fps))
+def _blend_stretches(frames, n: int) -> list:
+    """(first, last) frame numbers of each stretch of blends `n` frames long, overlapping ones joined."""
     out, i = [], 0
     while i + n < len(frames):
         if not _is_blend(frames[i:i + n + 1]):
@@ -247,9 +270,25 @@ def find_dissolves(frames, fps: float, *, min_s: float = DISSOLVE_S) -> list:
         j = i
         while j + 1 + n < len(frames) and _is_blend(frames[j + 1:j + n + 2]):
             j += 1
-        out.append(round((i + j + n) / 2 / fps, 2))
+        out.append((i, j + n))
         i = j + n + 1
     return out
+
+
+def find_dissolves(frames, fps: float, *, min_s: float = DISSOLVE_S) -> list:
+    """Times (s, the middle of each stretch) of possible dissolves or double exposures in `frames`, small grey
+    pictures (2-D arrays): stretches of `min_s` or more where the two ends differ strongly and every frame between
+    is close to a blend of them. Windows of `min_s`, twice and four times that are tried, so a fade of up to
+    about 1.5 s is seen as well as one of half a second; slower fades are not found. No single step is big, so the
+    jump rule cannot see these. A ghost that fades in and out again is not a straight blend and is not found."""
+    spans = sorted(s for k in DISSOLVE_LENGTHS for s in _blend_stretches(frames, max(3, round(k * min_s * fps))))
+    merged = []
+    for first, last in spans:
+        if merged and first <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], last)
+        else:
+            merged.append([first, last])
+    return [round((first + last) / 2 / fps, 2) for first, last in merged]
 
 
 def frame_series(clip, *, pictures: bool = False) -> tuple:
@@ -529,9 +568,20 @@ CONFIRM_SCHEMA = {
 }
 
 
-def confirm_prompt(shot_id: str, issues: list, layout: list) -> str:
+def previous_label(previous: Previous) -> str:
+    """How the legend names the PREVIOUS SHOT image."""
+    return {PREV_KEPT: "PREVIOUS SHOT, last frame of its kept take",
+            PREV_NEWEST: f"PREVIOUS SHOT, last frame of its newest take {previous.take} (not yet kept)",
+            PREV_END: "PREVIOUS SHOT, its designed end frame"}[previous.kind]
+
+
+def confirm_prompt(shot_id: str, issues: list, layout: list, have_prev: bool = False) -> str:
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
     listed = "\n".join(f"{n}. at {f.at:g}s, {f.category}: {f.text}" for n, f in enumerate(issues, 1))
+    prev = (" The image labelled PREVIOUS SHOT is the last picture of the shot before this one. A problem that is a "
+            "difference from the previous shot (the place, a prop, a colour or a costume that does not follow on) "
+            "cannot be seen between neighbouring frames of this clip: judge it against that image, and answer "
+            "confirmed = true when the clip's close-ups differ from it in the way described." if have_prev else "")
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
@@ -539,17 +589,19 @@ A first review of the generated clip for shot {shot_id} used stills half a secon
 
 {listed}
 
-For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason. Answer as JSON only:
+For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason.{prev} Answer as JSON only:
 {{"results": [{{"index": 1, "confirmed": true | false, "reason": "what the close-ups show"}}]}}"""
 
 
-def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, duration: float) -> "dict | None":
+def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, duration: float,
+                        previous: "Previous | None" = None) -> "dict | None":
     """One more review call, on close-up stills, for the high issues in `parsed` that sparse stills get wrong.
 
     Returns None when there is nothing to confirm; else {"status": "done" | "failed", "note", ...}.
     A withdrawn issue stays in `parsed` (replaced in place) with its severity lowered to low and its text marked, so
     it no longer counts as high. When the call fails the first review stands. Its cost goes in as soon as it is
-    known to be billed, before anything else is done with the answer."""
+    known to be billed, before anything else is done with the answer. `previous` is sent too, so an issue that is a
+    difference from the previous shot can be judged against it."""
     picked = [i for i, f in enumerate(parsed) if f.severity == "high" and f.at is not None
               and f.category in SPARSE_WRONG]
     if not picked:
@@ -560,11 +612,15 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
     try:  # taking the close-ups can fail too (ffmpeg); the first review is already paid for and stands
         close, cut = dense_times([f.at for f in issues], duration, limit=MAX_CLOSE_UPS)
         shots = stills_at(clip, close)
+        images = [data for _, data in shots]
         layout = [f"CLIP close-up frame at {t:.2f}s" for t, _ in shots]
+        if previous:
+            images.append(jpeg(previous.image))
+            layout.append(previous_label(previous))
         # a refusal by the budget cap lands in the except below too: the first review stands, nothing is paid
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} confirmation"):
             try:
-                out = reviewer.review([data for _, data in shots], confirm_prompt(sid, issues, layout), CONFIRM_SCHEMA)
+                out = reviewer.review(images, confirm_prompt(sid, issues, layout, bool(previous)), CONFIRM_SCHEMA)
                 billed = True
                 results = out.get("results")
                 if not isinstance(results, list):
@@ -599,7 +655,8 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     shot = parse_shot(root, sid)
     prev_id = _previous_id(sid, spec, shot)
     qc = Path(root) / "qc" / KIND
-    previous = previous_picture(root, prev_id, qc) if prev_id else None
+    notes = []
+    previous = previous_picture(root, prev_id, qc, notes) if prev_id else None
     prev_last = previous.image if previous else None
 
     row = next((t for t in takes(root, sid) if t.take == take), None)
@@ -611,7 +668,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
                                   hold_tail=hold_tail)
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
-             "previous_kind": previous.kind if previous else None, "local": metrics, "notes": []}
+             "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
     if prev_id and not previous:
         extra["notes"].append(f"previous-shot check skipped: {prev_id} has no take or end frame yet")
     elif previous and previous.kind != PREV_KEPT:
@@ -642,9 +699,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             extra["notes"].append(f"close-up stills: {cut} left out (at most {MAX_CLOSE_UPS} are sent)")
         if prev_last:
             images.append(jpeg(prev_last))
-            layout.append({PREV_KEPT: "PREVIOUS SHOT, last frame of its kept take",
-                           PREV_NEWEST: f"PREVIOUS SHOT, last frame of its newest take {previous.take} (not yet kept)",
-                           PREV_END: "PREVIOUS SHOT, its designed end frame"}[previous.kind])
+            layout.append(previous_label(previous))
         for r in intended_images(root, shot):
             images.append(jpeg(r, 512))
             layout.append(f"REFERENCES this shot was generated from: {r.name}")
@@ -677,7 +732,8 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                 spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "review call")
         if review_ok:
             extra["review"] = review
-            confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["duration_s"])
+            confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["duration_s"],
+                                                previous if prev_last else None)
             if confirmation:
                 extra["confirmation"] = confirmation
                 extra["notes"].append(confirmation["note"])

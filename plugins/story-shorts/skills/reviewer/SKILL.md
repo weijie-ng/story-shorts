@@ -98,7 +98,7 @@ Report each flaw in the diagnosis file's report shape. Its fix is a block or gre
 - the shape, sudden jumps and dissolves (all high); audio, a frozen head or tail, and motion (medium);
   - `frozen` is not raised for a hold the plan expects: a frames take that starts from a start frame or a chain, or ends on a designed end frame, and a `blender` take where the clay itself is still. A `frozen` flag is a real hold nobody planned;
   - `jump` is a step above 12 grey levels that is at least four times the steps around it (about 0.4 s either side), so it flags a cut in a busy clip and not fast motion on alternate frames;
-  - `dissolve` ("possible dissolve or double exposure") is a stretch of 0.3 s or more where two different pictures cross-fade, so no single step is big. A plain pan or a fade of one picture is not flagged;
+  - `dissolve` ("possible dissolve or double exposure") is a stretch of 0.3 s or more where two different pictures cross-fade, so no single step is big. Cross-fades of up to about 1.5 s are found; slower ones, and a ghost that fades in and out again, are not. A plain pan, a fade of one picture and a light change in one picture (the same edges lit differently) are not flagged, but a strong planned light change can still raise it: look at the close-ups before you call it a fault;
 - how closely the first frame matches the previous shot's last picture: about 0.9 or more is a clean chained cut;
 - on a `blender` take, drift from its clay: `layout` high when the edge match is under 0.20 (the take may have left the clay's layout), medium under 0.30 (drifted). Good and bad restyles overlap on this number, so it is a reason to compare the take with the clay, not a verdict; `timing` (medium) when its motion runs more than 0.3 s early or late against the clay.
 
@@ -151,7 +151,7 @@ Then sort every flag: **confirmed** (you can see it), **dismissed** (you can't; 
 - A prop reported as too big when it matches the scale line-up and the anchors. Check sizes against the line-up, not your impression.
 - A tiny picture, pattern or engraving read as text.
 - A small detail misread in motion, such as eyes open or closed.
-- A "frozen" head or tail where the plan holds a still frame: the clay holds a clean frame at each end, and a Frames→Video take holds its end frame (that means trim there, not reject).
+- A take that holds its start or end frame for a long time is not flagged "frozen" at all when the plan expects a hold there (however long), so read `motion_head` and `motion_tail` in the report's `local` metrics (under 0.6 is still). Trim a long hold, do not reject.
 - A low first-frame match against the previous shot on a hard cut. A `blender` shot never chains, so it is expected there.
 - A `timing` flag on a shot with a rack focus: the blur skews the motion measurement. Judge its beats on the pairs.
 - A sound reported in the whole-film listen that isn't there when the shot is heard alone; a breath or rustle reported as a voice.

@@ -631,6 +631,29 @@ def test_a_hard_cut_a_brightness_fade_and_a_fade_to_black_are_not_dissolves():
     assert find_dissolves(pan, 24) == []  # a pan of one picture
 
 
+@pytest.mark.parametrize("n", [22, 24, 36])
+def test_a_slow_cross_fade_of_up_to_one_and_a_half_seconds_is_a_dissolve(n):
+    from story_shorts.check_clip import find_dissolves
+
+    assert len(find_dissolves(_blend(_smooth(1), _smooth(2), n, hold=12), 24)) == 1
+
+
+def test_a_light_change_inside_one_picture_is_not_a_dissolve():
+    """A lamp pool coming on, lights going out with one window staying lit, and an additive glow are the same
+    picture lit differently (a planned light change), not two pictures."""
+    import numpy as np
+
+    from story_shorts.check_clip import find_dissolves
+
+    a = _smooth(1)
+    yy, xx = np.mgrid[0:80, 0:45]
+    pool = np.exp(-(((yy - 40) / 15) ** 2 + ((xx - 22) / 10) ** 2))
+    window = np.zeros_like(a)
+    window[10:25, 30:40] = 1
+    for b in (a * (1 + 2 * pool), a * (0.2 + 0.8 * window), a + 120 * pool):
+        assert find_dissolves(_blend(a, b, 18), 24) == []
+
+
 def test_a_short_blend_is_under_the_dissolve_length():
     from story_shorts.check_clip import find_dissolves
 
@@ -844,6 +867,29 @@ def test_a_withdrawn_high_issue_is_kept_but_lowered_and_no_longer_counts(film_wi
     assert "door pops open" in prompt and "hat blue" not in prompt and images
 
 
+def test_the_confirmation_call_sees_the_previous_shot(film_with_shots):
+    """A difference from the previous shot cannot be seen between neighbouring frames of this clip, so the
+    confirmation call gets the PREVIOUS SHOT image and is told to judge such an issue against it."""
+    _take(film_with_shots, "S01", seconds=2.0)
+    _take(film_with_shots, "S02", seconds=2.0)
+    reply = {"verdict": "keep", "score": 8, "summary": "s", "issues": [
+        {"t": 0.0, "category": "set_continuity", "severity": "high", "what": "window drawn differently"}]}
+    rev = _TwoStep(reply, [{"results": [{"index": 1, "confirmed": True, "reason": "it differs from the image"}]}])
+    check_clip(film_with_shots, "S02", reviewer=rev)
+    images, prompt = rev.calls[1]
+    assert "PREVIOUS SHOT" in prompt and "against that image" in prompt
+    assert len(images) == prompt.count("CLIP close-up frame at") + 1  # the legend and the images stay in step
+    assert "(1 high)" in _row(film_with_shots, "T01", "S02")
+
+
+def test_the_confirmation_call_has_no_previous_shot_when_there_is_none(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    reply = {"verdict": "keep", "score": 8, "summary": "s", "issues": [PERM["issues"][0]]}
+    rev = _TwoStep(reply, [{"results": [{"index": 1, "confirmed": False, "reason": "moved"}]}])
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert "PREVIOUS SHOT" not in rev.calls[1][1]
+
+
 def test_withdrawing_every_high_issue_lets_keep_stand(film_with_shots):
     _take(film_with_shots, seconds=6.0)
     one = {"verdict": "keep", "score": 8, "summary": "s", "issues": [PERM["issues"][0]]}
@@ -918,3 +964,17 @@ def test_the_dry_run_says_a_take_with_a_high_issue_costs_one_more(film_with_shot
     assert "Total US$0.01" in out and "one more review call" in out
     assert main(["check-clip", "S01", "--local-only", "--dry-run"]) == 0
     assert "one more review call" not in capsys.readouterr().out
+
+
+def test_an_unreadable_newest_take_of_the_previous_shot_does_not_stop_the_check(film_with_shots):
+    """shot keeps a take it could not probe, so a garbage file can be the newest take of the previous shot."""
+    _take(film_with_shots, "S01", take="T01", seconds=2.0)
+    bad = film_with_shots / "06_generations" / "S01_T02_360p.mp4"
+    bad.write_bytes(b"not a video")
+    f = film_with_shots / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip(chr(10)) + chr(10) + "| T02 | 360p |  | api |" + chr(10), encoding="utf-8")
+    _take(film_with_shots, "S02", seconds=2.0)
+    check_clip(film_with_shots, "S02", local_only=True)
+    data = _report(film_with_shots)
+    assert data["previous"] == "S01_T01_360p.mp4"
+    assert any("S01_T02_360p.mp4" in n and "unreadable" in n for n in data["notes"])
