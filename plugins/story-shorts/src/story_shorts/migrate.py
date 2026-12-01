@@ -184,7 +184,6 @@ SCAN_SUFFIXES = TEXT_SUFFIXES + (".sh", ".bat", ".cmd", ".ps1", ".toml", ".yml",
 # What the rewrite may have missed: an old numbered name, or "settings"/"sets" beside a path separator.
 _LEFT = re.compile("|".join([_NOT_NAME + re.escape(old) + _NOT_MORE for old, _ in RENAMES if "/" not in old]
                             + [r"(?<![\w-])(?:settings|sets)[/\\]", r"[/\\](?:settings|sets)(?![\w.-])"]))
-MAX_LEFT = 30
 # In a Python file a quoted "settings" or "sets" that the rewrite left in place: a bare word could be anything (a
 # folder part in os.path.join(ROOT, B, "sets"), Path(B, "sets"), or not a folder at all), so it is listed, not changed.
 _LEFT_PART = re.compile(f"{_Q}(?:settings|sets){_Q}")
@@ -207,25 +206,53 @@ def unresolved(root: Path, pairs=()) -> list[str]:
     return found
 
 
-LINE_WIDTH = 100  # characters kept of a changed line on each side of the change
+LINE_WIDTH = 100  # the stretch of a changed line that is kept around one change: half of it on each side
+CONTEXT = LINE_WIDTH // 2
+SHOWN_CHANGES = 2  # a line shows its first two changes with their surroundings, and counts the rest
+SEGMENT_MAX = 300  # the most one stretch shows, so a line has an upper length whatever it holds
+_DIFF_MAX = 20000  # a longer stretch is shown as one change: comparing it character by character would be slow
 
 
-def _excerpt(old: str, new: str) -> tuple[str, str]:
-    """`old` and `new` cut to the stretch around the change, so a very long line stays readable."""
-    old, new = old.strip(), new.strip()
+def _changes(old: str, new: str) -> list[tuple[int, int, int, int]]:
+    """(old start, old end, new start, new end) of each place where `old` and `new` differ."""
     head = 0
     while head < min(len(old), len(new)) and old[head] == new[head]:
         head += 1
     tail = 0
     while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
         tail += 1
-    start, room = max(0, head - LINE_WIDTH // 2), LINE_WIDTH // 2
+    if len(old) - tail - head > _DIFF_MAX or len(new) - tail - head > _DIFF_MAX:
+        return [(head, len(old) - tail, head, len(new) - tail)]
+    from difflib import SequenceMatcher
 
-    def cut(s: str) -> str:
-        end = min(len(s), len(s) - tail + room)
-        return ("..." if start else "") + s[start:end] + ("..." if end < len(s) else "")
+    ops = SequenceMatcher(None, old[head:len(old) - tail], new[head:len(new) - tail], autojunk=False).get_opcodes()
+    return [(i1 + head, i2 + head, j1 + head, j2 + head) for tag, i1, i2, j1, j2 in ops if tag != "equal"]
 
-    return cut(old), cut(new)
+
+def _excerpt(old: str, new: str) -> tuple[str, str]:
+    """`old` and `new` cut to the stretches around the first two changes (changes closer than the surroundings are
+    one stretch); the new text ends with how many more changes there are. A line of any length gives a short text."""
+    old, new = old.strip(), new.strip()
+    changes = _changes(old, new)
+    groups: list[list[tuple[int, int, int, int]]] = []
+    for change in changes[:SHOWN_CHANGES]:
+        if groups and change[0] - groups[-1][-1][1] <= 2 * CONTEXT:
+            groups[-1].append(change)
+        else:
+            groups.append([change])
+    if not groups:
+        return old, new
+
+    def cut(text: str, start: int, end: int) -> str:
+        part = text[max(0, start - CONTEXT):min(len(text), end + CONTEXT)]
+        if len(part) > SEGMENT_MAX:
+            part = part[:SEGMENT_MAX] + "..."
+        return ("..." if start - CONTEXT > 0 else "") + part + ("..." if end + CONTEXT < len(text) else "")
+
+    before = " ".join(cut(old, g[0][0], g[-1][1]) for g in groups)
+    after = " ".join(cut(new, g[0][2], g[-1][3]) for g in groups)
+    rest = len(changes) - SHOWN_CHANGES
+    return before, after + (f" [and {rest} more change{'s' if rest != 1 else ''} in this line]" if rest > 0 else "")
 
 
 def python_changes(root: Path, changes, pairs=()) -> list[str]:
@@ -244,23 +271,32 @@ def python_changes(root: Path, changes, pairs=()) -> list[str]:
     return shown
 
 
-def _say_python_changes(lines, out) -> None:
-    if lines:
+def _say_python_changes(lines, out, dry_run: bool = False) -> None:
+    if not lines:
+        return
+    if dry_run:
         out(f"Changed lines in Python files ({len(lines)}); read them before running the real thing, "
             "a path that is not the film's is changed too:")
-        for line in lines:
-            out(line)
+    else:
+        out("Changed lines in Python files:")
+    for line in lines:
+        out(line)
 
 
 def _say_unresolved(root: Path, pairs, out) -> None:
+    """Every line that may still name an old folder, the file once and its lines under it."""
     found = unresolved(root, pairs)
     if not found:
         return
     out(f"Check by hand: {len(found)} lines may still name an old folder (the rewrite only changes whole paths):")
-    for item in found[:MAX_LEFT]:
-        out(f"  {item}")
-    if len(found) > MAX_LEFT:
-        out(f"  ... and {len(found) - MAX_LEFT} more")
+    by_file: dict[str, list[str]] = {}
+    for item in found:
+        name, _, n = item.rpartition(":")
+        by_file.setdefault(name, []).append(n)
+    for name, numbers in by_file.items():
+        out(f"  {name}")
+        for n in numbers:
+            out(f"    line {n}")
 
 
 def _shown(root: Path, path: Path, pairs) -> str:
@@ -344,8 +380,9 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
         out(f"Files to rewrite ({len(changes)}):" if changes else "No file to rewrite.")
         for p, _ in changes:
             out(f"  {_shown(root, p, todo)}")
-        _say_python_changes(python_changes(root, changes, todo), out)
-        _say_unresolved(root, todo, out)
+        # no folder is renamed yet, so the lines name each file by the path it has on disk now
+        _say_python_changes(python_changes(root, changes), out, dry_run=True)
+        _say_unresolved(root, (), out)
         out("Nothing was changed. If this is right and the user agrees, run `story-shorts migrate`.")
         return [f"{o} -> {n}" for o, n in todo], [p for p, _ in changes]
     python_lines = python_changes(root, changes, todo)  # read before the folders move
@@ -362,8 +399,8 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
             raise ProjectError(
                 f"could not rewrite {target.relative_to(root).as_posix()} ({e}). "
                 f"Renamed: {', '.join(renamed) or 'nothing'}. Rewritten: {len(written)} of {len(changes)} files. "
-                "Close the programs that use the file (an editor, a sync client), then run "
-                "`story-shorts migrate` again: it carries on from here") from None
+                "Close the programs that use the file (an editor, a sync client), or clear the file's read-only flag, "
+                "then run `story-shorts migrate` again: it carries on from here") from None
         written.append(target)
     marker.unlink(missing_ok=True)
     out(f"Renamed {len(renamed)} folders; rewrote paths in {len(written)} files.")

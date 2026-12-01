@@ -276,17 +276,32 @@ def test_a_json_escape_or_a_relative_path_before_an_old_name_is_rewritten():
     assert migrate.rewrite_text("Mn03_frames and 03_frames.zip", ".md") == "Mn03_frames and 04_frames.zip"
 
 
+def _hand_lines(out: str) -> set[str]:
+    """`file:line` of every line in the "Check by hand" section of the output (printed as the file, then its lines)."""
+    found, name = set(), None
+    if "Check by hand" not in out:
+        return found
+    for line in out[out.index("Check by hand"):].splitlines()[1:]:
+        if line.startswith("    line ") and name:
+            found.add(f"{name}:{line.split()[1]}")
+        elif line.startswith("  ") and not line.startswith("   "):
+            name = line.strip()
+        else:
+            break
+    return found
+
+
 def test_lines_the_rewrite_cannot_decide_are_listed_in_the_dry_run_and_after_the_run(old_film, capsys):
     (old_film / "tools" / "odd.py").write_text(
         'a = f"{B}/sets/attic.blend"\nb = "02_references" + "/settings/x.png"\nc = 1\n', encoding="utf-8")
     (old_film / "tools" / "run.sh").write_text("cp 05_generations/a.mp4 .\n", encoding="utf-8")
     migrate.run_migrate(old_film, dry_run=True)
     out = capsys.readouterr().out
-    assert "Check by hand" in out and "tools/odd.py:1" in out and "tools/odd.py:2" in out and "tools/run.sh:1" in out
-    assert "tools/odd.py:3" not in out
+    assert {"tools/odd.py:1", "tools/odd.py:2", "tools/run.sh:1"} <= _hand_lines(out)
+    assert "tools/odd.py:3" not in _hand_lines(out)
     migrate.run_migrate(old_film)
     out = capsys.readouterr().out
-    assert "Check by hand" in out and "tools/odd.py:1" in out and "tools/run.sh:1" in out
+    assert {"tools/odd.py:1", "tools/run.sh:1"} <= _hand_lines(out)
     assert "tools/build.py" not in out.split("Check by hand")[1]
 
 
@@ -296,12 +311,11 @@ def test_a_quoted_bare_folder_part_the_rewrite_leaves_in_a_python_file_is_listed
         'c = os.path.join(BLENDER, sub, "settings")\nd = 1\ne = "locations"\n', encoding="utf-8")
     migrate.run_migrate(old_film, dry_run=True)
     out = capsys.readouterr().out
-    for n in (1, 2, 3):
-        assert f"tools/parts.py:{n}" in out, n
-    assert "tools/parts.py:4" not in out and "tools/parts.py:5" not in out
+    assert {f"tools/parts.py:{n}" for n in (1, 2, 3)} <= _hand_lines(out)
+    assert not {"tools/parts.py:4", "tools/parts.py:5"} & _hand_lines(out)
     migrate.run_migrate(old_film)
-    out = capsys.readouterr().out.split("Check by hand")[1]
-    assert all(f"tools/parts.py:{n}" in out for n in (1, 2, 3))
+    out = capsys.readouterr().out
+    assert {f"tools/parts.py:{n}" for n in (1, 2, 3)} <= _hand_lines(out)
     assert "sets" in (old_film / "tools" / "parts.py").read_text(encoding="utf-8").splitlines()[0]  # not rewritten
 
 
@@ -323,7 +337,7 @@ def test_the_dry_run_shows_each_changed_line_of_a_python_file_and_writes_nothing
         and "04_frames/y.png" in long_line[0]
     migrate.run_migrate(old_film)
     out = capsys.readouterr().out
-    assert "read them before" in out and 'tools/home.py:3: c = "03_frames.zip" -> c = "04_frames.zip"' in out
+    assert 'tools/home.py:3: c = "03_frames.zip" -> c = "04_frames.zip"' in out
 
 
 def test_a_gitignore_that_names_an_old_folder_is_rewritten(old_film):
@@ -606,3 +620,170 @@ def test_folder_names_are_string_literals_only_in_folders_py():
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and pattern.search(n.value):
                 bad.append(f"{p.name}:{n.lineno}: {n.value[:60]!r}")
     assert bad == []
+
+
+# ---------------------------------------------------------------- a film on the old names whose production.md cannot be read
+
+def test_status_in_a_film_on_the_old_names_gives_the_folder_message_whatever_production_md_holds(old_film, monkeypatch, capsys):
+    p = old_film / "production.md"
+    p.write_text(p.read_text(encoding="utf-8").replace("| 3 | Script | | todo |", "| 3 | Script | | done |"),
+                 encoding="utf-8")
+    monkeypatch.chdir(old_film)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "uses the folder names of story-shorts 0.2 (03_frames" in out and "`story-shorts migrate`" in out
+    assert "unknown status" not in out
+    p.unlink()  # a missing file as well
+    assert main(["status"]) == 0
+    assert "uses the folder names of story-shorts 0.2" in capsys.readouterr().out
+    migrate.run_migrate(old_film, out=lambda *_: None)  # after the migration the real error shows
+    assert main(["status"]) == 2 and "production.md not found" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- round 3: messages, long lists, excerpts, paths
+
+def _stop_bullet() -> str:
+    """The director's bullet about a migrate that stopped."""
+    from conftest import PLUGIN
+
+    text = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
+    section = text[text.index("### A film started with story-shorts 0.2"):]
+    start = section.index("   - It can stop in three ways")
+    return section[start:section.index("\n4. Tell the user what the command printed", start)]
+
+
+def _clear_readonly(root: Path) -> None:
+    for p in root.rglob("*"):
+        if p.is_file():
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="on Windows a read-only file cannot be replaced; elsewhere it can")
+def test_a_read_only_file_stops_migrate_with_the_read_only_cure_and_the_next_run_finishes_once_it_is_cleared(old_film):
+    target = old_film / "04_prompts" / "shots.json"
+    os.chmod(target, stat.S_IREAD)
+    try:
+        with pytest.raises(ProjectError) as e:
+            migrate.run_migrate(old_film, out=lambda *_: None)
+        msg = str(e.value)
+        assert "could not rewrite 05_prompts/shots.json" in msg
+        assert "clear the file's read-only flag" in msg and "Close the programs that use the file" in msg
+        assert "run `story-shorts migrate` again" in msg
+        assert migrate.unfinished(old_film) and not list(old_film.rglob("*.migrate-tmp"))
+        os.chmod(old_film / "05_prompts" / "shots.json", stat.S_IWRITE | stat.S_IREAD)
+        migrate.run_migrate(old_film, out=lambda *_: None)
+        assert not migrate.unfinished(old_film) and migrate.layout_problem(old_film) == ""
+        assert "04_prompts" not in (old_film / "05_prompts" / "shots.json").read_text(encoding="utf-8")
+    finally:
+        _clear_readonly(old_film)
+
+
+def test_the_could_not_rewrite_message_gives_both_cures(old_film, monkeypatch):
+    _lock_file(monkeypatch, "shots.json", 99)
+    with pytest.raises(ProjectError) as e:
+        migrate.run_migrate(old_film, out=lambda *_: None)
+    assert ("Close the programs that use the file (an editor, a sync client), or clear the file's read-only flag, "
+            "then run `story-shorts migrate` again") in str(e.value)
+
+
+def test_the_directors_stop_bullet_gives_both_cures_and_both_messages_as_the_code_prints_them(old_film):
+    bullet = _stop_bullet()
+    assert "read-only flag" in bullet and "close the program" in bullet.lower()
+    # the 0.2 message, up to its folder list
+    old_msg = migrate.old_layout_message([("03_frames", "04_frames")])
+    prefix = old_msg[:old_msg.index("(")].strip()
+    assert prefix == "this film uses the folder names of story-shorts 0.2" and f'"{prefix} (' in bullet
+    # the pending message, whole, as layout_problem gives it
+    migrate._pending_path(old_film).parent.mkdir(exist_ok=True)
+    migrate._pending_path(old_film).write_text("x", encoding="utf-8")
+    for old, new in migrate.RENAMES:
+        if (old_film / old).is_dir():
+            (old_film / old).rename(old_film / new)
+    pending = migrate.layout_problem(old_film)
+    assert pending.startswith("an earlier `story-shorts migrate` stopped") and f'"{pending}"' in bullet
+    # which stop gives which message: the rename stop and the stop from inside a folder, then the rewrite stop
+    assert bullet.index(prefix) < bullet.index(pending)
+    assert bullet.index("could not rewrite") < bullet.index(pending)
+
+
+def test_every_check_by_hand_line_is_printed_grouped_by_file(old_film, capsys):
+    many = "".join(f'a{i} = f"{{B}}/sets/x{i}.blend"\n' for i in range(1, 36))
+    (old_film / "tools" / "many.py").write_text(many, encoding="utf-8")
+    (old_film / "tools" / "other.py").write_text('p = f"{B}/sets/y.blend"\n', encoding="utf-8")
+    (old_film / "tools" / "run.bat").write_text("copy 05_generations\\a.mp4 .\r\n", encoding="utf-8")
+    (old_film / "tools" / "run.sh").write_text("cp 05_generations/a.mp4 .\n", encoding="utf-8")
+    migrate.run_migrate(old_film, dry_run=True)
+    out = capsys.readouterr().out
+    section = out[out.index("Check by hand"):out.index("Nothing was changed")]
+    lines = section.splitlines()
+    assert "more" not in section.replace("may still name", "")
+    for n in range(1, 36):
+        assert f"    line {n}" in lines, n
+    for name in ("many.py", "other.py", "run.bat", "run.sh"):
+        assert f"  tools/{name}" in lines, name
+    assert section.count("tools/many.py") == 1  # the file once, its lines under it
+    total = sum(1 for line in lines if line.startswith("    line "))
+    assert total > 30 and f"{total} lines" in lines[0]
+
+
+def test_a_line_with_two_far_apart_changes_prints_two_short_excerpts():
+    old = 'X = ["03_frames/a.png", ' + '"y", ' * 300 + '"03_frames/z.png"]'
+    before, after = migrate._excerpt(old, migrate.rewrite_text(old, ".py"))
+    assert len(old) > 1500 and len(before) < 400 and len(after) < 400
+    assert "03_frames/a.png" in before and "03_frames/z.png" in before
+    assert "04_frames/a.png" in after and "04_frames/z.png" in after
+
+
+def test_an_excerpt_has_an_upper_length_whatever_the_line_holds_and_counts_the_rest():
+    old = " ".join(f'"03_frames/{i}.png"' for i in range(400))
+    before, after = migrate._excerpt(old, migrate.rewrite_text(old, ".py"))
+    assert len(before) < 800 and len(after) < 800
+    assert "more" in after and "03_frames/0.png" in before and "04_frames/0.png" in after
+    one = 'a = "03_frames/a.png"'
+    assert migrate._excerpt(one, migrate.rewrite_text(one, ".py")) == (one, 'a = "04_frames/a.png"')
+    long_one = "x" * 400 + " 03_frames/y.png " + "x" * 400
+    b, a = migrate._excerpt(long_one, migrate.rewrite_text(long_one, ".py"))
+    assert len(b) < 200 and "03_frames/y.png" in b and "04_frames/y.png" in a
+
+
+def test_the_two_headings_of_the_changed_python_lines(old_film, capsys):
+    (old_film / "tools" / "home.py").write_text('a = os.path.join(HOME, "settings")\n', encoding="utf-8")
+    migrate.run_migrate(old_film, dry_run=True)
+    dry = capsys.readouterr().out
+    assert "Changed lines in Python files (" in dry and "read them before running the real thing" in dry
+    migrate.run_migrate(old_film)
+    real = capsys.readouterr().out
+    assert "Changed lines in Python files:\n" in real and "read them before" not in real
+
+
+def _printed_paths(out: str) -> list[str]:
+    """Every file path the changed-Python-lines and the Check-by-hand sections print."""
+    paths, section = [], None
+    for line in out.splitlines():
+        if line.startswith("Changed lines in Python files"):
+            section = "py"
+        elif line.startswith("Check by hand"):
+            section = "hand"
+        elif not line.startswith(" "):
+            section = None
+        elif section == "py":
+            paths.append(line.strip().split(":")[0])
+        elif section == "hand" and not line.startswith("    "):
+            paths.append(line.strip())
+    return paths
+
+
+def test_a_dry_run_names_files_by_the_path_they_have_on_disk_and_the_real_run_by_the_new_path(old_film, capsys):
+    (old_film / "04_prompts" / "gen.py").write_text('IN = "03_frames/a.png"\nB = f"{ROOT}/sets/x.blend"\n',
+                                                    encoding="utf-8")
+    (old_film / "03_blender" / "sets" / "build.py").write_text('IN = "05_generations/a.mp4"\nC = f"{R}/settings/y"\n',
+                                                              encoding="utf-8")
+    (old_film / "05_generations" / "run.sh").write_text("cp 07_exports/a.mp4 .\n", encoding="utf-8")
+    migrate.run_migrate(old_film, dry_run=True)
+    paths = _printed_paths(capsys.readouterr().out)
+    assert {"04_prompts/gen.py", "03_blender/sets/build.py", "05_generations/run.sh"} <= set(paths)
+    assert all((old_film / p).is_file() for p in paths), paths
+    migrate.run_migrate(old_film)
+    paths = _printed_paths(capsys.readouterr().out)
+    assert {"05_prompts/gen.py", "03_blender/locations/build.py", "06_generations/run.sh"} <= set(paths)
+    assert all((old_film / p).is_file() for p in paths), paths

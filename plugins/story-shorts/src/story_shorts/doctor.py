@@ -31,14 +31,23 @@ def _has_module(name: str) -> bool:
 
 
 def _stage_table_check(root: Path) -> Check:
+    """The table must have the current stages. A table of older stages gets the older-table message; a table of the
+    current stages with a row that cannot be read (an unknown status word) shows that row's own error."""
     from story_shorts.status import OLD_TABLE, parse_production, table_matches
 
-    ok = False
+    name = f"stage table matches story-shorts {__version__}"
     try:
-        ok = table_matches(parse_production((root / "production.md").read_text(encoding="utf-8")))
-    except (ProjectError, OSError):
-        pass
-    return Check(f"stage table matches story-shorts {__version__}", ok, OLD_TABLE)
+        text = (root / "production.md").read_text(encoding="utf-8")
+    except OSError:
+        return Check(name, False, OLD_TABLE)
+    try:
+        return Check(name, table_matches(parse_production(text)), OLD_TABLE)
+    except ProjectError as e:
+        try:
+            current = table_matches(parse_production(text, check_status=False))
+        except ProjectError:
+            current = False  # the table itself cannot be read
+        return Check(name, False, str(e) if current else OLD_TABLE)
 
 
 def _layout_check(root: Path) -> Check:
@@ -104,8 +113,9 @@ def _probe_clip(aspect: str, out: Path) -> Path:
 
 
 def _billed_note(video) -> str:
-    """" The call was billed (US$x, interaction <id>); the probe's video cannot be recovered." or "": what the
-    probe says when a paid call gave no video. The spend line is written by record_billed_failure."""
+    """". The call was billed (US$x, interaction <id>)" (or "no interaction id" in place of the id) to append to a
+    probe's failure text when a paid call gave no video, or "" when nothing was billed. The spend line is written by
+    record_billed_failure."""
     billed = getattr(video, "billed", None)
     if not billed:
         return ""

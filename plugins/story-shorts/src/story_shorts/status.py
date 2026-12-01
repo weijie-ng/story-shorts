@@ -49,7 +49,9 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def parse_production(text: str) -> Production:
+def parse_production(text: str, *, check_status: bool = True) -> Production:
+    """The stage table of production.md. `check_status=False` accepts any status word, so `doctor` can tell a
+    table of the current stages with one bad word from a table of older stages."""
     lines = text.splitlines()
     header = next((i for i, ln in enumerate(lines) if ln.strip() == _HEADER), None)
     if header is None:
@@ -68,7 +70,7 @@ def parse_production(text: str) -> Production:
         except ValueError:
             raise ProjectError(_TABLE_ERROR) from None
         row = StageRow(stage, *cells[1:])
-        if row.status not in STATUSES:
+        if check_status and row.status not in STATUSES:
             raise ProjectError(
                 f"production.md: stage {stage} {row.name} has unknown status "
                 f"'{row.status}'; use one of: {', '.join(STATUSES)}"
@@ -134,12 +136,25 @@ def register(sub) -> None:
     sub.add_parser("status", help="Show the film title, the next stage and progress.")
 
 
-def run(args) -> int:
-    root = find_root(layout=False)
+def _read_production(root) -> Production:
     path = root / "production.md"
     if not path.is_file():
         raise ProjectError("production.md not found")
-    prod = parse_production(path.read_text(encoding="utf-8"))
+    return parse_production(path.read_text(encoding="utf-8"))
+
+
+def run(args) -> int:
+    root = find_root(layout=False)
+    try:
+        prod = _read_production(root)
+    except ProjectError:
+        # The folder names come first: a film on the 0.2 names is told to migrate whatever state production.md is
+        # in (an unreadable file is then read again after the migration).
+        problem = migrate.layout_problem(root)
+        if not problem:
+            raise
+        print(problem)
+        return 0
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
     for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):

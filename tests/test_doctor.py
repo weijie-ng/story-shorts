@@ -226,14 +226,17 @@ def test_live_dry_run_without_a_cap_shows_no_cap_line(film, machine_ok, monkeypa
     assert "cap" not in capsys.readouterr().out.lower().split("total", 1)[1]
 
 
-def test_live_an_edit_that_raises_after_it_was_billed_records_the_billed_failure(film):
+def test_live_an_edit_that_raises_after_it_was_billed_records_the_billed_failure(film, capsys):
     class Raises(FakeVideo):
         def edit(self, *a, **k):
             self.billed, self.last_id = 0.108, "int-9"
             raise RuntimeError("connection dropped")
 
     checks = doctor.live_probes(film, video=Raises(), tts=FakeTts())
+    out = capsys.readouterr().out
     assert not checks[0].ok and "connection dropped" in checks[0].fix
+    assert "--recover" not in out and "story-shorts shot omni-edit-probe" not in out
+    assert "billed" in checks[0].fix and "int-9" in checks[0].fix
     first = spend_lines(film)[0]
     assert round(first["usd"], 3) == 0.108 and "int-9" in str(first)
 
@@ -283,11 +286,13 @@ def test_live_missing_key_skips_the_probes(film, machine_ok, monkeypatch, capsys
 
 
 def test_live_outside_a_film_skips_the_probes(tmp_path, monkeypatch, capsys):
+    # Every machine check passes, so exit 1 can only come from the skipped probes, on any machine.
+    monkeypatch.setattr(doctor, "run_checks", lambda root: [doctor.Check("ffmpeg", True, "")])
     monkeypatch.chdir(tmp_path)
     assert main(["doctor", "--live"]) == 1  # no probe ran: not a pass
     out = capsys.readouterr().out
     assert "live checks skipped: this is not a film folder" in out
-    assert "ffmpeg" in out  # the machine checks are still printed
+    assert "✓ ffmpeg" in out  # the machine checks are still printed
 
 
 def test_live_missing_ffmpeg_skips_the_probes(film, monkeypatch, capsys):
@@ -295,3 +300,34 @@ def test_live_missing_ffmpeg_skips_the_probes(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["doctor", "--live"]) == 1
     assert "live checks skipped" in capsys.readouterr().out
+
+
+def _stage_check(film):
+    (c,) = [c for c in doctor.run_checks(film) if c.name.startswith("stage table matches")]
+    return c
+
+
+def test_a_current_table_with_one_unreadable_status_shows_the_real_error_not_the_older_table_message(film):
+    p = film / "production.md"
+    text = p.read_text(encoding="utf-8")
+    assert "| 3 | Script | | todo |" in text
+    p.write_text(text.replace("| 3 | Script | | todo |", "| 3 | Script | | done |"), encoding="utf-8")
+    c = _stage_check(film)
+    assert not c.ok
+    assert "stage 3 Script has unknown status 'done'; use one of: todo, doing, approved" in c.fix
+    assert "older story-shorts" not in c.fix
+
+
+def test_a_really_older_table_still_gets_the_older_table_message(film):
+    from story_shorts.status import OLD_TABLE
+
+    old = ["Setup", "Brief", "Look and voice lock", "Script", "Shot list", "References",
+           "Locations and floor plans", "Storyboard panels", "Start and end frames", "Prompts", "Takes",
+           "Rough cut", "Assemble and export"]
+    rows = "\n".join(f"| {i} | {n} | | {'done' if i == 2 else 'todo'} | | |" for i, n in enumerate(old))
+    p = film / "production.md"
+    head = p.read_text(encoding="utf-8").split("| # | Stage")[0]
+    p.write_text(head + "| # | Stage | Location | Status | Date | Notes |\n|---|---|---|---|---|---|\n" + rows + "\n",
+                 encoding="utf-8")
+    c = _stage_check(film)
+    assert not c.ok and c.fix == OLD_TABLE  # also with a bad word in an older table
