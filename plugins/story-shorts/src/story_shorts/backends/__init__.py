@@ -39,7 +39,7 @@ class VideoBackend(Protocol):
         ...
 
     def edit(self, clip: Path, instruction: str, res: str, out: Path, refs: Sequence[Path] = (),
-             duration_s: "int | None" = None, task: "str | None" = None) -> "float | None":
+             ) -> "float | None":
         """The clip restyled per `instruction`, with up to MAX_IMAGES reference images, written to `out`."""
         ...
 

@@ -7,7 +7,8 @@ from story_shorts import media, spend
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import next_free_take, id_note, record_billed_failure
+from story_shorts.shot import (id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_detail,
+                               shape_note, wrong_shape)
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes
 
 KEEP = "Keep everything else the same."
@@ -105,7 +106,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         text = f"{text} {KEEP}"
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
-    whole = media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+    media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
     seconds = media.clip_frames(src) / media.FPS
     est = spend.estimate_edit(cfg, seconds, res)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {cfg.models['video']}: {text}")
@@ -120,12 +121,18 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     tid = next_free_take(root, sid)
     target = root / "05_generations" / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-    cost = video.edit(src, text, res, target, ref_paths, whole)
+    cost = video.edit(src, text, res, target, ref_paths)
     item = f"{sid}_{tid}_{res}"
     if cost is None:
         record_billed_failure(root, "edit", item, video)
         raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
-    spend.record(root, "edit", item, cost, f"{cfg.backend}, edit of {take}")  # money before the row
+    size = wrong_shape(target, cfg.aspect)
+    spend.record(root, "edit", item, cost,  # money before the row
+                 shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect))
+    if size:
+        keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
+        raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "
+                           "no take was logged")
     # The source's cut points go first and the snippet is defused ("trim 3s" -> "trim: 3s"), so the first
     # trim/head match in the notes is always the carried one and the edit can replace the source safely.
     extra = ""
@@ -139,7 +146,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if ref_paths:
         extra += ", refs " + ", ".join(_ref_name(root, p) for p in ref_paths)
     snippet = re.sub(r"\b(trim|head)\b(?=\s+(?:at\s+)?\d)", r"\1:", text, flags=re.I)[:60]
-    notes = f"edit of {take}{extra}: {snippet}, {cfg.backend} US${cost:.3f}{id_note(video)}"
+    notes = f"edit of {take}{extra}: {snippet}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
     return tid

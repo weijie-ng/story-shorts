@@ -51,6 +51,13 @@ def clip_size(clip) -> tuple:
     return w, h
 
 
+def matches_aspect(clip, aspect: str) -> bool:
+    """Whether the clip has the film's aspect ("9:16"): the cross-multiplied test check-clip uses."""
+    w, h = clip_size(clip)
+    aw, ah = (int(n) for n in aspect.split(":"))
+    return w * ah == h * aw
+
+
 def has_audio(clip) -> bool:
     require_ffmpeg()
     return "audio" in _probe(["-show_entries", "stream=codec_type", "-of", "csv=p=0", str(clip)])

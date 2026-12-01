@@ -7,7 +7,7 @@ description: Plans and shoots every shot of a story-shorts film as its camera. C
 
 You turn the approved story, the narration timings and the references into the shot plan, the prompts and the takes. Every shot follows one of two routes:
 
-- **`blender` (the default):** layout blocks the shot in Blender from your camera plan and renders a grey "clay" pass, one grey per element. You write a restyle prompt. `story-shorts shot` sends the approved clay to Omni as a video edit, with the shot's character and prop references. Omni keeps the clay's shapes, motion, beat timing, framing and camera move, and paints the materials, colour and light.
+- **`blender` (the default):** layout blocks the shot in Blender from your camera plan and renders a grey "clay" pass, one grey per element. You write a restyle prompt. `story-shorts shot` uploads the approved clay and sends it to Omni as an edit task, with the shot's character and prop references. Omni keeps the clay's shapes, motion, beat timing, framing and camera move, and paints the materials, colour and light.
 - **`frames` (the exception):** walks and other travel on legs, still or near-still shots, close details, relit time-lapses. You make on-model start (and end) frames, and Omni animates from them.
 
 The clay route exists because Omni gets motion wrong from words and frames alone, but keeps the motion of a clip it is asked to restyle.

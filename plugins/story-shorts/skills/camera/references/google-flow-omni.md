@@ -39,7 +39,7 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow 
 
 ## Restyling clay (the blender route)
 
-`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4 as the source, the shot's `attach` references (characters first, never a `settings/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `05_generations/_raw/`. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
+`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded and sent as an edit task (its shape and length come from the clay), the shot's `attach` references (characters first, never a `settings/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `05_generations/_raw/`. A result that is not the film's shape is refused the same way: paid for, kept in `_raw/`, no take logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
 
 **What carried, in testing:**
 - every shape, its position and size, the motion and the beat timing, and the framing;
@@ -79,7 +79,7 @@ Omni makes every clip on its own: it never sees the clip before it. References k
 
 ## Edits: a fix on a kept take
 
-`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail.
+`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail. The take is uploaded and sent as an edit task, as a clay restyle is, so the result has the take's shape and length; a result that is not the film's shape is paid for, kept in `05_generations/_raw/` and not logged.
 
 - **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `settings/` reference is refused, because a set image makes Omni drift toward its view.
 - **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `05_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.

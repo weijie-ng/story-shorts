@@ -32,6 +32,20 @@ def bodies(monkeypatch):
     return sent
 
 
+@pytest.fixture
+def uploads(monkeypatch):
+    """Replace the Files API upload and delete: records the clips uploaded and the files deleted."""
+    log = {"uploaded": [], "deleted": []}
+
+    def fake_upload(self, path):
+        log["uploaded"].append(path)
+        return "https://example.test/files/abc", "files/abc"
+
+    monkeypatch.setattr(OmniAPI, "_upload_clip", fake_upload)
+    monkeypatch.setattr(OmniAPI, "_delete_file", lambda self, name: log["deleted"].append(name))
+    return log
+
+
 def test_generate_body_uses_aspect(bodies, tmp_path):
     img = tmp_path / "a.png"
     Image.new("RGB", (8, 8)).save(img)
@@ -39,12 +53,23 @@ def test_generate_body_uses_aspect(bodies, tmp_path):
     assert bodies[0]["response_format"]["aspect_ratio"] == "16:9"
 
 
-def test_edit_body_uses_aspect_and_default_is_vertical(bodies, tmp_path):
+def test_edit_body_has_no_aspect_and_no_duration(bodies, uploads, tmp_path):
+    """The API answers 400 to a duration or an aspect ratio on an edit task: the clip sets both."""
     clip = tmp_path / "c.mp4"
     clip.write_bytes(b"x")
     OmniAPI("k", "m", PRICES, aspect="16:9").edit(clip, "i", "720p", tmp_path / "o.mp4")
-    OmniAPI("k", "m", PRICES).edit(clip, "i", "720p", tmp_path / "o.mp4")
-    assert [b["response_format"]["aspect_ratio"] for b in bodies] == ["16:9", "9:16"]
+    OmniAPI("k", "m", PRICES).edit(clip, "i", "360p", tmp_path / "o.mp4")
+    assert [b["response_format"] for b in bodies] == [{"type": "video", "resolution": "720p"},
+                                                      {"type": "video", "resolution": "360p"}]
+
+
+def test_generate_keeps_aspect_and_duration(bodies, tmp_path):
+    img = tmp_path / "a.png"
+    Image.new("RGB", (8, 8)).save(img)
+    OmniAPI("k", "m", PRICES, aspect="9:16").generate("p", [img], "", "360p", 5, tmp_path / "o.mp4")
+    assert bodies[0]["response_format"] == {"type": "video", "aspect_ratio": "9:16", "resolution": "360p",
+                                            "duration": "5s"}
+    assert "generation_config" not in bodies[0]
 
 
 def _refs(tmp_path, n, size=(8, 8)):
@@ -56,18 +81,20 @@ def _refs(tmp_path, n, size=(8, 8)):
     return paths
 
 
-def test_edit_body_order(bodies, tmp_path):
+def test_edit_body_order(bodies, uploads, tmp_path):
     clip = tmp_path / "c.mp4"
     clip.write_bytes(b"x")
     OmniAPI("k", "m", PRICES).edit(clip, "restyle", "360p", tmp_path / "o.mp4", refs=_refs(tmp_path, 2))
     items = bodies[0]["input"]
     assert [i["type"] for i in items] == ["video", "image", "image", "text"]
-    assert items[0]["mime_type"] == "video/mp4" and items[1]["mime_type"] == "image/jpeg"
+    assert items[0] == {"type": "video", "uri": "https://example.test/files/abc", "mime_type": "video/mp4"}
+    assert items[1]["mime_type"] == "image/jpeg"
     assert items[3]["text"] == "restyle"
-    assert "generation_config" not in bodies[0] and "duration" not in bodies[0]["response_format"]
+    assert bodies[0]["generation_config"] == {"video_config": {"task": "edit"}}
+    assert uploads["uploaded"] == [clip]
 
 
-def test_edit_refs_downscaled(bodies, tmp_path):
+def test_edit_refs_downscaled(bodies, uploads, tmp_path):
     import base64
     import io
 
@@ -78,22 +105,172 @@ def test_edit_refs_downscaled(bodies, tmp_path):
         assert im.format == "JPEG" and max(im.size) <= 1536
 
 
-def test_edit_duration_and_task(bodies, tmp_path):
+def test_edit_sends_the_clip_by_uri_not_inline(bodies, uploads, tmp_path):
     clip = tmp_path / "c.mp4"
     clip.write_bytes(b"x")
-    OmniAPI("k", "m", PRICES).edit(clip, "i", "360p", tmp_path / "o.mp4", duration_s=5, task="edit")
-    assert bodies[0]["response_format"]["duration"] == "5s"
-    assert bodies[0]["generation_config"] == {"video_config": {"task": "edit"}}
+    OmniAPI("k", "m", PRICES).edit(clip, "i", "360p", tmp_path / "o.mp4")
+    video = bodies[0]["input"][0]
+    assert "data" not in video and video["uri"].endswith("/files/abc")
 
 
-def test_edit_rejects_7_refs(bodies, tmp_path):
+def test_edit_deletes_the_uploaded_file(bodies, uploads, tmp_path):
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    OmniAPI("k", "m", PRICES).edit(clip, "i", "360p", tmp_path / "o.mp4")
+    assert uploads["deleted"] == ["files/abc"]
+
+
+def test_edit_deletes_the_file_when_the_request_fails(monkeypatch, uploads, tmp_path):
+    def boom(req, timeout=None):
+        raise omni_api.urllib.error.URLError("down")
+
+    monkeypatch.setattr(omni_api.urllib.request, "urlopen", boom)
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    api = OmniAPI("k", "m", PRICES)
+    assert api.edit(clip, "i", "360p", tmp_path / "o.mp4") is None
+    assert uploads["deleted"] == ["files/abc"] and api.billed is None
+
+
+def test_shape_is_recorded(bodies, uploads, tmp_path):
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    img = tmp_path / "a.png"
+    Image.new("RGB", (8, 8)).save(img)
+    api = OmniAPI("k", "m", PRICES)
+    api.edit(clip, "i", "360p", tmp_path / "o.mp4")
+    assert api.last_shape == "edit task, uploaded clip"
+    edit_shape = api.last_shape
+    api.generate("p", [img], "", "360p", 5, tmp_path / "o.mp4")
+    assert api.last_shape and api.last_shape != edit_shape
+    for shape in (edit_shape, api.last_shape):
+        for word in ("trim", "head"):  # shotfile.py parses the notes for these
+            assert word not in shape
+
+
+def test_edit_signature_has_one_shape():
+    import inspect
+
+    assert list(inspect.signature(OmniAPI.edit).parameters) == ["self", "clip", "instruction", "res", "out", "refs"]
+
+
+# -- the upload ------------------------------------------------------------------------------
+
+class _File:
+    def __init__(self, state, name="files/abc", uri="https://example.test/files/abc"):
+        self.state, self.name, self.uri = state, name, uri
+
+
+class _State:
+    def __init__(self, name):
+        self.name = name
+
+
+class _Files:
+    def __init__(self, states, upload_error=None):
+        self.states = list(states)
+        self.upload_error = upload_error
+        self.polls = 0
+        self.deleted = []
+        self.config = None
+
+    def upload(self, file, config):
+        if self.upload_error:
+            raise self.upload_error
+        self.config = config
+        return _File(_State(self.states.pop(0) if len(self.states) > 1 else self.states[0]))
+
+    def get(self, name):
+        self.polls += 1
+        return _File(_State(self.states.pop(0) if len(self.states) > 1 else self.states[0]))
+
+    def delete(self, name):
+        self.deleted.append(name)
+
+
+class _Client:
+    def __init__(self, files):
+        self.files = files
+
+
+@pytest.fixture
+def sdk(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(omni_api.time, "sleep", sleeps.append)
+
+    def make(states, upload_error=None):
+        files = _Files(states, upload_error)
+        monkeypatch.setattr(OmniAPI, "_client", lambda self: _Client(files))
+        return files
+
+    make.sleeps = sleeps
+    return make
+
+
+def test_upload_waits_for_active(sdk, tmp_path):
+    files = sdk(["PROCESSING", "PROCESSING", "ACTIVE"])
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    assert OmniAPI("k", "m", PRICES)._upload_clip(clip) == ("https://example.test/files/abc", "files/abc")
+    assert files.config == {"mime_type": "video/mp4"} and files.polls == 2
+    assert sdk.sleeps == [2, 2]
+
+
+def test_upload_failed_state_gives_none(sdk, tmp_path, capsys):
+    files = sdk(["PROCESSING", "FAILED"])
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    assert OmniAPI("k", "m", PRICES)._upload_clip(clip) is None
+    assert "could not process" in capsys.readouterr().out
+    assert files.deleted == ["files/abc"]
+
+
+def test_upload_timeout_gives_none(sdk, tmp_path, capsys):
+    files = sdk(["PROCESSING"])
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    assert OmniAPI("k", "m", PRICES)._upload_clip(clip) is None
+    assert "did not finish" in capsys.readouterr().out
+    assert 140 <= files.polls <= 160 and files.deleted == ["files/abc"]
+
+
+def test_upload_error_is_printed_without_the_key(sdk, tmp_path, capsys):
+    sdk([], upload_error=RuntimeError("401 for key secret-key-1"))
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    assert OmniAPI("secret-key-1", "m", PRICES)._upload_clip(clip) is None
+    out = capsys.readouterr().out
+    assert "Files API" in out and "secret-key-1" not in out
+
+
+def test_edit_returns_none_when_the_upload_fails(sdk, bodies, tmp_path):
+    sdk([], upload_error=RuntimeError("network down"))
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    api = OmniAPI("k", "m", PRICES)
+    assert api.edit(clip, "i", "360p", tmp_path / "o.mp4") is None
+    assert bodies == [] and api.billed is None and api.last_id is None
+
+
+def test_delete_file_ignores_errors(monkeypatch):
+    class _Boom:
+        class files:
+            @staticmethod
+            def delete(name):
+                raise RuntimeError("x")
+
+    monkeypatch.setattr(OmniAPI, "_client", lambda self: _Boom())
+    OmniAPI("k", "m", PRICES)._delete_file("files/abc")  # no exception
+
+
+def test_edit_rejects_7_refs(bodies, uploads, tmp_path):
     from story_shorts.project import ProjectError
 
     clip = tmp_path / "c.mp4"
     clip.write_bytes(b"x")
     with pytest.raises(ProjectError):
         OmniAPI("k", "m", PRICES).edit(clip, "i", "360p", tmp_path / "o.mp4", refs=_refs(tmp_path, 7))
-    assert bodies == []
+    assert bodies == [] and uploads["uploaded"] == []
 
 
 def test_generate_rejects_7_images(bodies, tmp_path):

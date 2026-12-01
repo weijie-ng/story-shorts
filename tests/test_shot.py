@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from fakes import FakeVideo
 from helpers import make_clip
 from story_shorts import check_clip as cc
 from story_shorts import clay, media
+from story_shorts import shot as shot_mod
 from story_shorts.backends import video_backend_for
 from story_shorts.backends.omni_api import OmniAPI
 from story_shorts.check_clip import check_clip as real_check_clip  # bound before the autouse fixture stubs it
@@ -526,18 +528,22 @@ def test_recover_failure_logs_nothing(film_with_shots):
     assert not list((film_with_shots / "05_generations").glob("S01_*.mp4"))
 
 
-def test_recover_cli_with_the_real_backend(film_with_shots, monkeypatch, capsys):
+@pytest.mark.ffmpeg
+def test_recover_cli_with_the_real_backend(film_with_shots, monkeypatch, capsys, tmp_path):
     calls = []
+    video = make_clip(tmp_path / "real.mp4").read_bytes()  # a paid take is shape-checked, so it must be a real clip
+    reply = _reply()
+    reply["steps"][0]["content"][0]["data"] = base64.b64encode(video).decode()
 
     def urlopen(req, timeout=None):
         calls.append((req.get_method(), req.full_url))
-        return FakeResponse(_reply())
+        return FakeResponse(reply)
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     monkeypatch.chdir(film_with_shots)
     assert main(["shot", "S01", "--recover", "int-123", "--res", "720p", "--no-check"]) == 0
     assert calls == [("GET", "https://generativelanguage.googleapis.com/v1beta/interactions/int-123")]
-    assert (film_with_shots / "05_generations" / "S01_T01_720p.mp4").read_bytes() == VIDEO
+    assert (film_with_shots / "05_generations" / "S01_T01_720p.mp4").read_bytes() == video
     (t,) = takes(film_with_shots, "S01")
     assert "recovered from int-123" in t.notes and spend_lines(film_with_shots) == []
 
@@ -797,8 +803,8 @@ def test_blender_shot_sends_clay_and_refs(film, capsys):
     assert run_shot(film, "S04", video=fake) == ["T01"]
     (call,) = fake.calls
     r = film / "02_references"
-    assert call["clip"] == p.mp4 and call["task"] == "edit" and call["res"] == "360p"
-    assert call["duration_s"] == 5  # padded_s: Omni takes whole seconds
+    assert call["clip"] == p.mp4 and call["res"] == "360p"
+    assert set(call) == {"edit", "clip", "res", "out", "refs"}  # one request shape: no task, no duration
     assert call["edit"] == parse_shot(film, "S04").prompt  # the prompt file's words, nothing added
     assert call["refs"] == [r / "characters/hero/character-sheet.png", r / "characters/fox/character-sheet.png",
                             r / "props/key/hero.png", r / "props/hat/hero.png", r / "props/cup/hero.png",
@@ -813,9 +819,11 @@ def test_blender_shot_sends_clay_and_refs(film, capsys):
     assert ("clay restyle, refs characters/hero/character-sheet, characters/fox/character-sheet, props/key/hero, "
             "props/hat/hero, props/cup/hero, props/lamp/hero, trim to 4.5s") in t.notes
     assert t.notes.startswith("api US$0.138, gemini-omni-1.2-flash, 5s, ") and t.notes.endswith(", id iid-4")
+    assert "trim to 4.5s, edit task, uploaded clip, id iid-4" in t.notes  # the shape sits before the id
     assert t.trim is None  # "trim to" is the clay's length, not a cut point for the editor
     (line,) = spend_lines(film)
     assert line["command"] == "shot" and line["item"] == "S04_T01_360p" and line["usd"] == pytest.approx(0.138)
+    assert line["detail"] == "api, clay restyle 5s, edit task, uploaded clip"
 
 
 def test_blender_shot_needs_approved_clay(film):
@@ -966,7 +974,7 @@ def test_clay_of_3_seconds_is_sent(film):
     _fake_clay(film, real_s=2.5, padded_s=3)
     fake = FakeVideo(seconds=3.0)
     assert run_shot(film, "S04", video=fake, check=False) == ["T01"]
-    assert fake.calls[0]["duration_s"] == 3
+    assert fake.calls[0]["clip"] == clay.clay_paths(film, "S04").mp4
 
 
 @pytest.mark.ffmpeg
@@ -1059,3 +1067,128 @@ def test_prompt_with_a_leftover_variable_is_refused(film_with_shots):
         with pytest.raises(ProjectError, match=r"S01.*\{MIRA\}.*story-shorts prompts"):
             run_shot(film_with_shots, "S01", video=fake, dry_run=dry_run)
     assert fake.calls == []
+
+
+# --- a paid take of the wrong shape is kept in _raw/, never logged -----------------------------------
+
+WIDE = (320, 180)  # 16:9, from a 9:16 film
+
+
+def _raw_names(root):
+    raw = root / "05_generations" / "_raw"
+    return sorted(p.name for p in raw.glob("*.mp4")) if raw.is_dir() else []
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_restyle_is_paid_kept_and_not_logged(film, capsys):
+    _blender_film(film)
+    _fake_clay(film)
+    fake = FakeVideo(seconds=5.0, size=WIDE)
+    assert run_shot(film, "S04", count=2, video=fake) == []
+    assert len(fake.calls) == 1  # the loop stopped, so the exit code is non-zero
+    assert takes(film, "S04") == []
+    (line,) = spend_lines(film)  # money first
+    assert line["usd"] == pytest.approx(0.138)
+    assert "320x180" in line["detail"] and "wrong shape" in line["detail"] and "no take logged" in line["detail"]
+    assert _raw_names(film) == ["S04_T01_360p.mp4"]
+    assert not (film / "05_generations" / "S04_T01_360p.mp4").exists()  # no trim
+    out = capsys.readouterr().out
+    assert "320x180" in out and "9:16" in out and "05_generations/_raw/S04_T01_360p.mp4" in out
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_restyle_exits_non_zero(film, monkeypatch):
+    _blender_film(film)
+    _fake_clay(film)
+    monkeypatch.chdir(film)
+    monkeypatch.setattr(shot_mod, "video_backend_for", lambda cfg, root: FakeVideo(seconds=5.0, size=WIDE))
+    assert main(["shot", "S04"]) == 1
+
+
+@pytest.mark.ffmpeg
+def test_right_shape_restyle_is_still_logged(film):
+    _blender_film(film)
+    _fake_clay(film)
+    assert run_shot(film, "S04", video=FakeVideo(seconds=5.0), check=False) == ["T01"]
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_frames_take_moves_to_raw(film_with_shots, capsys):
+    fake = FakeVideo(size=WIDE)
+    assert run_shot(film_with_shots, "S01", count=2, video=fake) == []
+    assert len(fake.calls) == 1 and takes(film_with_shots, "S01") == []
+    (line,) = spend_lines(film_with_shots)
+    assert "wrong shape" in line["detail"] and line["usd"] == pytest.approx(0.138)
+    assert _raw_names(film_with_shots) == ["S01_T01_360p.mp4"]
+    assert not (film_with_shots / "05_generations" / "S01_T01_360p.mp4").exists()  # check-clip --all finds nothing
+    assert "320x180" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_recovery_keeps_the_video_and_logs_no_take(film_with_shots):
+    from story_shorts.shot import recover_take
+
+    before = len(spend_lines(film_with_shots))
+    fake = FakeVideo(size=WIDE)
+    with pytest.raises(ProjectError, match="320x180.*9:16"):
+        recover_take(film_with_shots, "S01", "int-7", res="720p", video=fake)
+    assert len(takes(film_with_shots, "S01")) == 0 and len(spend_lines(film_with_shots)) == before
+    assert _raw_names(film_with_shots) == ["S01_T01_720p.mp4"]
+    assert not (film_with_shots / "05_generations" / "S01_T01_720p.mp4").exists()
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_blender_recovery_stays_in_raw(film):
+    from story_shorts.shot import recover_take
+
+    _blender_film(film)
+    _fake_clay(film)
+    with pytest.raises(ProjectError, match="320x180"):
+        recover_take(film, "S04", "int-1", res="360p", video=FakeVideo(size=WIDE))
+    assert takes(film, "S04") == [] and _raw_names(film) == ["S04_T01_360p.mp4"]
+
+
+@pytest.mark.ffmpeg
+def test_shape_text_has_no_cut_words():
+    from story_shorts.shot import shape_note
+
+    for shape in ("edit task, uploaded clip", "generate, frames or references"):
+        assert not re.search(r"trim|head", shape)
+    v = FakeVideo()
+    v.last_shape = "edit task, uploaded clip"
+    assert shape_note(v) == ", edit task, uploaded clip" and shape_note(object()) == ""
+
+
+def _unreadable(monkeypatch):
+    def boom(clip):
+        raise ProjectError("no video stream in clip")
+
+    monkeypatch.setattr(shot_mod.media, "clip_size", boom)
+
+
+def test_unreadable_paid_take_is_refused_not_logged(film_with_shots, monkeypatch, capsys):
+    _unreadable(monkeypatch)
+    assert run_shot(film_with_shots, "S01", count=2, video=FakeVideo()) == []
+    assert takes(film_with_shots, "S01") == []
+    (line,) = spend_lines(film_with_shots)  # money first
+    assert "unreadable" in line["detail"] and "no take logged" in line["detail"]
+    assert "unreadable" in capsys.readouterr().out
+
+
+def test_unreadable_recovery_without_ffmpeg_warns_and_logs(film_with_shots, monkeypatch, capsys):
+    from story_shorts.shot import recover_take
+
+    _unreadable(monkeypatch)
+    monkeypatch.setattr(shot_mod.shutil, "which", lambda name: None)
+    recover_take(film_with_shots, "S01", "int-7", res="720p", video=FakeVideo(), check=False)
+    assert len(takes(film_with_shots, "S01")) == 1
+    assert "could not check the shape" in capsys.readouterr().out
+
+
+def test_unreadable_recovery_with_ffmpeg_is_refused(film_with_shots, monkeypatch):
+    from story_shorts.shot import recover_take
+
+    _unreadable(monkeypatch)
+    monkeypatch.setattr(shot_mod.shutil, "which", lambda name: "/bin/x")
+    with pytest.raises(ProjectError, match="unreadable"):
+        recover_take(film_with_shots, "S01", "int-7", res="720p", video=FakeVideo())

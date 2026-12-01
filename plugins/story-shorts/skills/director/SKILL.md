@@ -158,7 +158,7 @@ Hand to `story-shorts:camera`. For `blender` shots it writes restyle prompts fro
 Hand to `story-shorts:camera`, one location at a time, after the cost gate for that location's 360p tests and 720p keepers.
 - **Test at 360p, keep at 720p:** `story-shorts shot S03 --dry-run`, then `story-shorts shot S03` (360p is the default and costs a third of 720p) until a take shows the prompt works. Then the keeper: `story-shorts shot S03 --res 720p`. 720p is Omni's top resolution. There is no upscale and no second "finals" pass.
 - **Chaining:** a `frames` shot that chains starts from the 720p keeper's trimmed last frame, never from a 360p test, so a trim is final before the next shot is made. A `blender` shot never chains: its clay fixes where it starts.
-- **A `blender` take** sends the approved clay, the shot's character and prop references (up to 6, never a set) and the restyle prompt, and is cut back to the clay's real length. `story-shorts shot` refuses, before any call:
+- **A `blender` take** uploads the approved clay and sends it as an edit task with the shot's character and prop references (up to 6, never a set) and the restyle prompt. The result takes its shape and length from the clay, and is cut back to the clay's real length. A take that comes back in the wrong shape is paid for but refused: it is kept in `05_generations/_raw/`, no take is logged and the command stops. `story-shorts shot` refuses, before any call:
   - a shot whose clay is missing, unapproved or stale;
   - clay outside 3–15 s (layout changes the length in Blender);
   - the gflow backend. The ways out are `"route": "frames"` for that shot, or `backend = "api"`.

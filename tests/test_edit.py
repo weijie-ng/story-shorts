@@ -213,7 +213,7 @@ def test_edit_with_src_and_refs(kept):
     tid = run_edit(kept, "S01", "B01", instruction="Restyle.", video=v, src=src,
                    refs=["characters/lead/fullbody", str(ref)])
     c = v.calls[0]
-    assert c["clip"] == src and c["duration_s"] == 3 and c["res"] == "360p"
+    assert c["clip"] == src and c["res"] == "360p"
     assert c["refs"] == [ref, ref]
     t = takes(kept, "S01")[-1]
     assert t.take == tid and "edit of B01" in t.notes and "src animatic.mp4" in t.notes
@@ -286,3 +286,25 @@ def test_edit_of_blender_take_keeps_planned_length(film):
     row = takes(film, "S04")[-1]
     assert row.take == tid and "trim to 4.5s" in row.notes
     assert cc.planned_length(film, parse_shot(film, "S04"), row) == (4.5, True)
+
+
+def test_notes_and_spend_record_the_request_shape(kept):
+    v = FakeVideo()
+    v.last_id = "iid-3"
+    run_edit(kept, "S01", "T04", instruction="x", video=v)
+    t = takes(kept, "S01")[-1]
+    assert t.notes.endswith(", api US$0.138, edit task, uploaded clip, id iid-3")
+    assert t.trim == 1.5  # the shape text is not read as a cut point
+    assert spend_lines(kept)[-1]["detail"] == "api, edit of T04, edit task, uploaded clip"
+
+
+def test_wrong_shape_edit_is_paid_kept_in_raw_and_not_logged(kept, capsys):
+    v = FakeVideo(size=(320, 180))
+    with pytest.raises(ProjectError, match="320x180.*9:16.*no take was logged"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v)
+    assert len(takes(kept, "S01")) == 1  # only the kept T04
+    line = spend_lines(kept)[-1]
+    assert line["command"] == "edit" and line["usd"] == pytest.approx(0.138) and "wrong shape" in line["detail"]
+    assert (kept / "05_generations" / "_raw" / "S01_T05_360p.mp4").exists()
+    assert not (kept / "05_generations" / "S01_T05_360p.mp4").exists()
+    assert "05_generations/_raw/S01_T05_360p.mp4" in capsys.readouterr().out

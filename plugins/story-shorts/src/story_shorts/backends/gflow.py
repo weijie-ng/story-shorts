@@ -101,7 +101,7 @@ class GflowBackend:
             return None
         return 0.0
 
-    def edit(self, clip, instruction, res, out, refs=(), duration_s=None, task=None):
+    def edit(self, clip, instruction, res, out, refs=()):
         raise ProjectError("video edits need the api backend")
 
     # -- internals --------------------------------------------------------------------------

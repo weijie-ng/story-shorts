@@ -114,3 +114,13 @@ def test_frame_size():
     assert media.frame_size("9:16", "720p") == (720, 1280)
     assert media.frame_size("16:9", "360p") == (640, 360)
     assert media.frame_size("16:9", "720p") == (1280, 720)
+
+
+@pytest.mark.ffmpeg
+def test_matches_aspect(tmp_path):
+    from helpers import make_clip
+
+    tall = make_clip(tmp_path / "t.mp4", size=(180, 320))
+    wide = make_clip(tmp_path / "w.mp4", size=(320, 180))
+    assert media.matches_aspect(tall, "9:16") and not media.matches_aspect(wide, "9:16")
+    assert media.matches_aspect(wide, "16:9") and not media.matches_aspect(tall, "16:9")

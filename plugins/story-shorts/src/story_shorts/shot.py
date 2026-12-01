@@ -6,6 +6,7 @@ real length, and the untrimmed result, as paid for, stays in 05_generations/_raw
 import dataclasses
 import json
 import re
+import shutil
 from pathlib import Path
 
 from story_shorts import check_clip, clay, media, spend
@@ -129,6 +130,45 @@ def id_note(video) -> str:
     return f", id {iid}" if iid else ""
 
 
+def shape_note(video) -> str:
+    """", <request shape>" for a take's notes and the spend detail, or "" when the backend records none. It goes
+    before the id note, and holds no "trim" or "head": shotfile.py parses the notes for those."""
+    shape = getattr(video, "last_shape", "")
+    return f", {shape}" if shape else ""
+
+
+def wrong_shape(clip: Path, aspect: str, lenient: bool = False) -> "str | None":
+    """None when `clip` has the film's aspect, else the size that came back ("640x360"). A paid clip whose size
+    cannot be read is refused ("unreadable"), since nothing shows its shape is right. `lenient` is for recovering
+    a take with no ffmpeg on the machine: it prints a warning and lets the take through."""
+    try:
+        if media.matches_aspect(clip, aspect):
+            return None
+        return "x".join(str(n) for n in media.clip_size(clip))
+    except ProjectError as e:
+        if lenient:
+            print(f"warning: could not check the shape of {Path(clip).name} ({e}); run check-clip on it")
+            return None
+        return "unreadable"
+
+
+def shape_detail(base: str, size: "str | None", aspect: str) -> str:
+    """The spend line's detail: `base`, plus a note when the video came back the wrong shape."""
+    return base if size is None else f"{base}; video was {size}, not {aspect}: wrong shape, no take logged"
+
+
+def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str) -> Path:
+    """Move a wrong-shape video to _raw/ (so check-clip --all finds no clip without a row), say so, and return
+    where it is. `label` is what the message starts with, e.g. "S04 T01"."""
+    keep = Path(root) / "05_generations" / RAW / Path(clip).name
+    if Path(clip).resolve() != keep.resolve():
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        Path(clip).replace(keep)
+    print(f"{label}: the video came back {size}, not the film's {aspect}; no take was logged. "
+          f"It is kept at {_rel(Path(root), keep)}")
+    return keep
+
+
 def _check_take(root: Path, sid: str, tid: str) -> None:
     """Check a new take (check-clip). The take is paid for and kept: a failed check must not lose it or the rest."""
     try:
@@ -239,16 +279,22 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         raw, target = dest / RAW / f"{item}.mp4", dest / f"{item}.mp4"
         print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
               flush=True)
-        cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, duration_s=padded_s, task="edit")
+        cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
         if cost is None:
             record_billed_failure(root, "shot", item, video)
             print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
             break
+        size = wrong_shape(raw, cfg.aspect)  # the raw restyle, before the trim
         # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
-        spend.record(root, "shot", item, cost, f"{cfg.backend}, clay restyle {padded_s}s")
+        spend.record(root, "shot", item, cost,
+                     shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect))
+        if size:
+            keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
+            print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
+            break
         _trim_to_clay(root, sid, tid, raw, target, real_s)
         notes = (f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {padded_s}s, clay restyle, refs {ref_note}, "
-                 f"trim to {real_s:g}s{id_note(video)}")
+                 f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
         made.append(tid)
         print(f"saved  {_rel(root, target)}  (US${cost:.3f}; trimmed to {real_s:g}s, untrimmed in {_rel(root, raw)})",
@@ -347,8 +393,15 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
             record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
             print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
             break
+        size = wrong_shape(target, cfg.aspect)
         # money first: the spend line is written before the take row, so a failure after the call never loses it
-        spend.record(root, "shot", f"{sid}_{tid}_{res}", cost, "flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s")
+        spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
+                     shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s",
+                                  size, cfg.aspect))
+        if size:
+            keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
+            print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
+            break
         notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{id_note(video)}"
         append_take(root, sid, tid, res, notes)
         made.append(tid)
@@ -389,6 +442,10 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     out.parent.mkdir(parents=True, exist_ok=True)
     if not video.recover(interaction_id, out):
         raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
+    size = wrong_shape(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe")))  # already billed: no spend line, but the shape is checked all the same
+    if size:
+        keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)
+        raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     notes = f"recovered from {interaction_id}"
     if real_s:
         _trim_to_clay(root, sid, tid, out, target, real_s)
