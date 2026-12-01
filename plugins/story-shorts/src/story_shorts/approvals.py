@@ -85,9 +85,18 @@ def section_hash(md: Path, heading: str) -> str:
     return hashlib.sha256(" ".join(" ".join(body).split()).encode("utf-8")).hexdigest()
 
 
+def _split_key(key: str) -> tuple[str, str]:
+    """(file, section) of a recorded key. It is `<file>#<Section>` only when the part before the last `#` ends in
+    `.md` and the part after it is one of SECTIONS; anything else is a file (whose name may hold a `#`)."""
+    path, sep, heading = key.rpartition("#")
+    if sep and path.lower().endswith(".md") and heading in SECTIONS:
+        return path, heading
+    return key, ""
+
+
 def _input_hash(root: Path, key: str) -> str:
     """The current hash of one recorded input: `<file>#<Section>` is a section of a markdown file, else a file."""
-    path, _, heading = key.partition("#")
+    path, heading = _split_key(key)
     if heading:
         return section_hash(Path(root) / path, heading)
     return _sha256(Path(root) / path) or ABSENT
@@ -117,16 +126,18 @@ def character_keys(root: Path, folders, *, standins: bool = False) -> list[str]:
 
 
 def _describe(key: str) -> str:
-    path, _, heading = key.partition("#")
+    path, heading = _split_key(key)
     return f"{heading} in {path}" if heading else path
 
 
-def review_reasons(root: Path, record) -> list[str]:
+def review_reasons(root: Path, record, overrides: dict | None = None) -> list[str]:
     """What changed since `record` (an item's `inputs`), as "Moving in <file> changed since the approval".
-    A missing or malformed record (an approval from before inputs were recorded) is unchanged: no reasons."""
+    `overrides` maps an input's key to the text that replaces its reason (an input whose fix is not "have it
+    reviewed"). A missing or malformed record (an approval from before inputs were recorded) is unchanged: no reasons."""
     if not isinstance(record, dict):
         return []
-    return [f"{_describe(k)} changed since the approval" for k, h in record.items()
+    overrides = overrides or {}
+    return [overrides.get(k) or f"{_describe(k)} changed since the approval" for k, h in record.items()
             if isinstance(k, str) and _input_hash(root, k) != h]
 
 

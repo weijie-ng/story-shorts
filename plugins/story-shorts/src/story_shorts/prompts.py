@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from story_shorts import clay
-from story_shorts.characters import _NOT_TEXT, character_dirs
+from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import CLAY_MODE, SHOT_ID, TAKES_HEADER
@@ -195,7 +195,7 @@ def _pasted_rule_warnings(root: Path, spec: dict) -> list[str]:
     out = []
     for raw in spec["shots"]:
         shot = {**defaults, **raw}
-        fields = {k: re.sub(r"\s+", " ", v) for k, v in shot.items() if k not in _NOT_TEXT and isinstance(v, str)}
+        fields = {k: re.sub(r"\s+", " ", v) for k, v in shot.items() if k not in NOT_TEXT_KEYS and isinstance(v, str)}
         for name, sections in folders.items():
             for sec, units in sections.items():
                 hit = next(((k, u[i:i + PASTE_MIN]) for k, text in fields.items() for u in units

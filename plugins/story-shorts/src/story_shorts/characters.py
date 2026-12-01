@@ -14,7 +14,7 @@ POSE_SHEET = "pose-sheet.png"  # the poses the character uses in motion; the des
 FALLBACK_SHEET = "character-sheet.png"
 MAX_SHEETS = 4  # model sheets sent to one review: more costs tokens and dilutes the check
 # shots.json keys that are not text about the shot (style is the pasted style lock, which is not about a character)
-_NOT_TEXT = {"id", "dur", "route", "mode", "style", "scene", "characters", "sheets", "variables"}
+NOT_TEXT_KEYS = {"id", "dur", "route", "mode", "style", "scene", "characters", "sheets", "variables"}
 
 
 def character_dirs(root: Path) -> list:
@@ -112,7 +112,7 @@ def _entry_text(spec: dict, entry: dict) -> str:
     """The shot's own unexpanded text fields (its row over `defaults`), without the style lock."""
     defaults = spec.get("defaults") if isinstance(spec.get("defaults"), dict) else {}
     merged = {**defaults, **entry}
-    return "\n".join(v for k, v in merged.items() if k not in _NOT_TEXT and isinstance(v, str))
+    return "\n".join(v for k, v in merged.items() if k not in NOT_TEXT_KEYS and isinstance(v, str))
 
 
 def _mentioned(root: Path, text: str, variables: dict) -> list:

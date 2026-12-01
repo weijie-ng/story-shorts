@@ -257,3 +257,14 @@ def test_one_file_name_for_a_state_sheet():
         assert "pose-sheet-coat-off.png" in text
     assert "pose-sheet-<state>.png" in standards and "pose-sheet-<state>.png" in designer
     assert "hat-off-sheet" not in template and "pose-sheet-bare" not in camera
+
+
+def test_gitignore_keeps_the_cap_reservations_out_of_git_and_the_folder_maps_name_them(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    lines = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".story-shorts/reservations.json" in lines and ".story-shorts/reservations.json.tmp" in lines
+    claude = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    readme = (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    for text in (claude, readme):
+        assert "reservations" in text and "by hand" in text

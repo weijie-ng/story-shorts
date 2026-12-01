@@ -97,6 +97,9 @@ def _check_clay_review(root: Path, sid: str, allow_unapproved: bool) -> None:
     if allow_unapproved:
         print(f"warning: {sid}'s clay needs review: {what}")
         return
+    if clay.blend_only_review(root, sid):
+        raise ProjectError(f"{sid}'s clay was approved before its .blend changed: {what}. (--allow-unapproved goes "
+                           "on anyway)")
     raise ProjectError(f"{sid}'s clay was approved before an input changed: {what}. Have the reviewer check the clay "
                        f"against the change and, after the user's yes, run `story-shorts approve {sid}:clay`, which "
                        "records the new inputs (--allow-unapproved goes on anyway)")

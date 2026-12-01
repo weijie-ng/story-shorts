@@ -1291,6 +1291,19 @@ def test_a_changed_rule_stops_a_blender_shot_before_any_call(film):
     assert run_shot(film, "S04", video=fake, dry_run=True) == []
 
 
+def test_a_changed_blend_stops_a_blender_shot_and_says_to_render_again(film):
+    _hero_clay_film(film)
+    clay.clay_paths(film, "S04").blend.parent.mkdir(parents=True, exist_ok=True)
+    clay.clay_paths(film, "S04").blend.write_bytes(b"saved again")
+    fake = FakeVideo()
+    with pytest.raises(ProjectError) as e:
+        run_shot(film, "S04", video=fake, dry_run=True)
+    msg = str(e.value)
+    assert "render the clay again with `story-shorts clay S04`" in msg and "--allow-unapproved" in msg
+    assert "reviewer" not in msg
+    assert fake.calls == []
+
+
 def test_allow_unapproved_lets_a_review_clay_through_with_a_warning(film, capsys):
     from cast import edit_rule
 

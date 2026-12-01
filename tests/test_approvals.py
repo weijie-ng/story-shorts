@@ -189,3 +189,29 @@ def test_a_frame_approved_without_a_record_is_left_alone(film):
     edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
     assert frame_review(film) == []
     assert frame_problems(film, [film / "03_frames" / "S01_start.png"]) == []
+
+
+# ---------------------------------------------------------------- a '#' in an input key
+
+def test_a_file_name_with_a_hash_is_a_file_not_a_section(film):
+    from story_shorts import approvals
+
+    ref = film / "02_references" / "mira #2.png"
+    ref.write_bytes(b"first")
+    rec = approvals.record_inputs(film, ["02_references/mira #2.png"])
+    assert rec["02_references/mira #2.png"] == hashlib.sha256(b"first").hexdigest()  # not "absent"
+    assert approvals.review_reasons(film, rec) == []
+    ref.write_bytes(b"second")
+    assert approvals.review_reasons(film, rec) == ["02_references/mira #2.png changed since the approval"]
+
+
+def test_only_a_markdown_file_and_a_known_section_make_a_section_key(film):
+    from story_shorts import approvals
+
+    assert approvals._describe("a/character.md#Moving") == "Moving in a/character.md"
+    assert approvals._describe("a/notes.md#Chapter 2") == "a/notes.md#Chapter 2"  # not one of SECTIONS: a file
+    assert approvals._describe("a/pic.png#Moving") == "a/pic.png#Moving"  # not markdown: a file
+    md = film / "character.md"
+    md.write_text("# Mira\n\n## Moving\n\nwalks\n", encoding="utf-8")
+    assert approvals._input_hash(film, "character.md#Moving") == approvals.section_hash(md, "Moving")
+    assert approvals._input_hash(film, "character.md#Chapter 2") == approvals.ABSENT  # a file that is not there

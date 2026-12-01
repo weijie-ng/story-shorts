@@ -7,7 +7,7 @@ Claude loads this file in every session in this folder. It says where each file 
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
 | `.env` | 0 | you | `GEMINI_API_KEY`, never committed | the paid commands, from this folder only |
-| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call | the cost gate; never delete it |
+| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md`, `narration.json`, `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
 | `02_references/` | 2, 6, 7 | art designer | `style/`, `voice/`, `characters/<name>/`, `props/<name>/`, `settings/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
@@ -34,7 +34,7 @@ Stage 7 is called Locations. Its folders are `02_references/settings/<location>/
 
 - `04_prompts/prompt-template.md`: the layout of every prompt; `story-shorts prompts` reads it.
 - `01_story/brief.md`: `check-cuts` reads its first paragraph.
-- `.story-shorts/`: the spend log.
+- `.story-shorts/`: the spend log, and the budget cap's reservations while a paid command runs. Neither file is edited by hand.
 - `07_exports/` and `qc/cuts/`: empty until stages 12 and 13 write into them.
 - `_template` folders in `02_references/`: copy one to start a character, prop, location, style or voice. Every command skips them.
 - `.gitignore`: keeps `.env` and the spend log's lock file out of git. Everything else is yours to commit or ignore.

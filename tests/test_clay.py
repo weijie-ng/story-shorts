@@ -329,6 +329,62 @@ def _setup_shot(film, sid, *, aspect="9:16", letterbox=False, exe="blender-fake.
     return p
 
 
+BLEND_KEY = "03_blender/shots/S04/S04.blend"
+
+
+def _approved_render(film):
+    """S04 rendered by a fake Blender and approved, on the record of its inputs (mira, and the .blend)."""
+    from cast import write_cast
+
+    write_cast(film, {"S04": ["mira"]})
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    clay.approve_clay(film, "S04")
+    return p
+
+
+def test_a_changed_blend_names_the_right_action(film):
+    _approved_cast(film)
+    clay.clay_paths(film, "S04").blend.write_bytes(b"saved again")
+    assert clay.clay_state(film, "S04") == "review"
+    (line,) = clay.clay_review(film, "S04")
+    assert f"{BLEND_KEY} changed since the approval; render the clay again with `story-shorts clay S04`" in line
+    assert "identical render clears this" in line and "reviewer" not in line
+    assert clay.blend_only_review(film, "S04")
+
+
+@pytest.mark.ffmpeg
+def test_a_re_render_that_matches_the_approved_clay_clears_a_changed_blend(film):
+    p = _approved_render(film)
+    p.blend.write_bytes(b"BLENDER saved again, other bytes")
+    assert clay.clay_state(film, "S04") == "review"
+    clay.run_clay(film, "S04", runner=_fake_blender(27))  # the same drawings
+    assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
+    assert _record(film, "S04")[BLEND_KEY] == hashlib.sha256(p.blend.read_bytes()).hexdigest()
+
+
+@pytest.mark.ffmpeg
+def test_a_re_render_clears_only_the_blend_not_a_changed_rule(film):
+    from cast import edit_rule
+
+    p = _approved_render(film)
+    p.blend.write_bytes(b"BLENDER saved again, other bytes")
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    assert clay.clay_state(film, "S04") == "review"
+    (line,) = clay.clay_review(film, "S04")
+    assert f"Moving in {MD} changed" in line and not clay.blend_only_review(film, "S04")
+
+
+@pytest.mark.ffmpeg
+def test_a_re_render_that_differs_is_stale_and_keeps_the_blend_record(film):
+    p = _approved_render(film)
+    before = _record(film, "S04")
+    p.blend.write_bytes(b"BLENDER saved again, other bytes")
+    clay.run_clay(film, "S04", runner=_fake_blender(30, ground=200))
+    assert clay.clay_state(film, "S04") == "stale" and _record(film, "S04") == before
+
+
 def _tail(argv):
     tail = argv[argv.index("--") + 1:]
     return tail, lambda flag: tail[tail.index(flag) + 1]

@@ -106,15 +106,23 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
     try:
         video = video or video_backend_for(cfg, root)
         clip = _probe_clip(cfg.aspect, tmp / "probe.mp4")
-        out = tmp / "probe_edit.mp4"
-        cost = video.edit(clip, "Restyle as a flat paper cut-out; keep the shape and the motion.", PROBE_RES, out)
     except Exception as e:
         return Check(name, False, f"{e}; {_CHANGED}")
-    if cost is None:
-        shot.record_billed_failure(root, "doctor", item, video)
-        return Check(name, False, f"no video came back (the message above has the API's error); {_CHANGED}")
+    out = tmp / "probe_edit.mp4"
     base = f"{cfg.backend}, probe{shot.shape_note(video)}"
-    spend.record(root, "doctor", item, cost, base)
+    try:
+        with spend.reserve(root, cfg, spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES), item):
+            try:
+                cost = video.edit(clip, "Restyle as a flat paper cut-out; keep the shape and the motion.", PROBE_RES, out)
+            except Exception as e:  # a call can raise after it was billed
+                shot.record_billed_failure(root, "doctor", item, video)
+                return Check(name, False, f"{e}; {_CHANGED}")
+            if cost is None:
+                shot.record_billed_failure(root, "doctor", item, video)
+                return Check(name, False, f"no video came back (the message above has the API's error); {_CHANGED}")
+            spend.record(root, "doctor", item, cost, base)
+    except ProjectError as e:  # the cap refused the call: nothing was paid
+        return Check(name, False, str(e))
     try:
         size = shot.wrong_shape(out, cfg.aspect)
     except Exception:
@@ -134,10 +142,16 @@ def _tts_probe(root: Path, cfg, tts, tmp: Path) -> Check:
     name = f"tts ({model}, voice {DEFAULT_VOICE})"
     try:
         tts = tts or tts_backend_for(cfg, root)
-        cost = tts.speak(PROBE_LINE, DEFAULT_VOICE, "neutral", tmp / "probe.wav")
     except Exception as e:
         return Check(name, False, f"{e}; {_CHANGED}")
-    spend.record(root, "doctor", "tts-probe", cost, f"{model}, one short line")
+    try:
+        with spend.reserve(root, cfg, PROBE_TTS_SECONDS * cfg.prices["tts_per_s"], "tts-probe"):
+            cost = tts.speak(PROBE_LINE, DEFAULT_VOICE, "neutral", tmp / "probe.wav")
+            spend.record(root, "doctor", "tts-probe", cost, f"{model}, one short line")
+    except ProjectError as e:  # the cap refused the call: nothing was paid
+        return Check(name, False, str(e))
+    except Exception as e:
+        return Check(name, False, f"{e}; {_CHANGED}")
     return Check(name, True, "")
 
 
@@ -166,7 +180,7 @@ def live_estimate(root: Path) -> str:
         lines.append((f"omni edit probe, {PROBE_SECONDS} s at {PROBE_RES} ({cfg.models['video']})",
                       spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES)))
     lines.append((f"tts probe, one short line ({cfg.models['tts']})", PROBE_TTS_SECONDS * cfg.prices["tts_per_s"]))
-    return spend.format_estimate(lines)
+    return spend.format_estimate(lines, root, cfg)
 
 
 def register(sub) -> None:

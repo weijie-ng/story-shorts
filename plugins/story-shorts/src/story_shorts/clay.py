@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from story_shorts import blender, clay_values
-from story_shorts.approvals import _read_json, _sha256, _write_json, character_keys, record_inputs, review_reasons
+from story_shorts.approvals import _input_hash, _read_json, _sha256, _write_json, character_keys, record_inputs, review_reasons
 from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -88,7 +88,19 @@ def clay_review(root, sid: str) -> list[str]:
     "S04 clay: Moving in 02_references/characters/mira/character.md changed since the approval". Empty when the
     clay has no input record (approved before inputs were recorded) or nothing changed."""
     data = _load(root, clay_paths(root, sid))
-    return [f"{sid} clay: {r}" for r in review_reasons(root, (data or {}).get("inputs"))]
+    blend = _rel(root, clay_paths(root, sid).blend)
+    own = {blend: f"{blend} changed since the approval; render the clay again with `story-shorts clay {sid}` "
+                  "(an identical render clears this, a different one needs approving again)"}
+    return [f"{sid} clay: {r}" for r in review_reasons(root, (data or {}).get("inputs"), own)]
+
+
+def blend_only_review(root, sid: str) -> bool:
+    """True when the shot's own .blend is the only input that changed, so a new render settles it."""
+    record = (_load(root, clay_paths(root, sid)) or {}).get("inputs")
+    if not isinstance(record, dict):
+        return False
+    changed = [k for k, h in record.items() if isinstance(k, str) and _input_hash(root, k) != h]
+    return changed == [_rel(root, clay_paths(root, sid).blend)]
 
 
 def _shot_dirs(root) -> list[str]:
@@ -222,6 +234,11 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
         data["approved_hash"] = old["approved_hash"]
         if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
             data["inputs"] = old["inputs"]
+            blend = _rel(root, p.blend)
+            if data["sha256"] == old["approved_hash"] and blend in data["inputs"] and isinstance(data["inputs"], dict):
+                # The same clay came out of this .blend, frame for frame; Blender writes new bytes on every save,
+                # so record the file as it is now. Every other input still needs the reviewer.
+                data["inputs"] = {**data["inputs"], blend: _sha256(p.blend)}
     _write_json(p.json, data)
     return p.mp4
 

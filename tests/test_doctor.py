@@ -160,6 +160,68 @@ def test_live_unexpected_shape_check_error_keeps_the_spend_line(film, monkeypatc
     assert len(spend_lines(film)) == 2
 
 
+# ---------------------------------------------------------------- doctor --live keeps to the budget cap
+
+def _cap(film, usd):
+    from test_budget import set_cap
+
+    set_cap(film, usd)
+
+
+def test_live_under_a_cap_both_probes_run_and_write_spend_lines(film):
+    _cap(film, 5)
+    video, tts = FakeVideo(size=(360, 640)), FakeTts()
+    checks = doctor.live_probes(film, video=video, tts=tts)
+    assert all(c.ok for c in checks), [(c.name, c.fix) for c in checks]
+    assert len(video.calls) == 1 and len(tts.calls) == 1
+    assert len(spend_lines(film)) == 2
+
+
+def test_live_a_cap_the_omni_probe_does_not_fit_under_refuses_it_and_the_tts_probe_still_runs(film):
+    _cap(film, 0.05)  # the Omni probe is estimated at US$0.108, the TTS line at US$0.003
+    video, tts = FakeVideo(size=(360, 640)), FakeTts()
+    checks = doctor.live_probes(film, video=video, tts=tts)
+    assert video.calls == []
+    assert not checks[0].ok and "budget cap is US$0.05" in checks[0].fix and "Nothing was paid" in checks[0].fix
+    assert checks[1].ok and len(tts.calls) == 1
+    assert len(spend_lines(film)) == 1
+
+
+def test_live_a_cap_neither_probe_fits_under_fails_both_lines(film):
+    _cap(film, 0.001)
+    video, tts = FakeVideo(), FakeTts()
+    checks = doctor.live_probes(film, video=video, tts=tts)
+    assert video.calls == [] and tts.calls == []
+    assert [c.ok for c in checks] == [False, False]
+    assert all("budget cap" in c.fix for c in checks)
+    assert spend_lines(film) == []
+
+
+def test_live_dry_run_shows_the_cap_line(film, machine_ok, monkeypatch, capsys):
+    _cap(film, 5)
+    monkeypatch.chdir(film)
+    main(["doctor", "--live", "--dry-run"])
+    assert "cap" in capsys.readouterr().out.lower().split("total", 1)[1]
+
+
+def test_live_dry_run_without_a_cap_shows_no_cap_line(film, machine_ok, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    main(["doctor", "--live", "--dry-run"])
+    assert "cap" not in capsys.readouterr().out.lower().split("total", 1)[1]
+
+
+def test_live_an_edit_that_raises_after_it_was_billed_records_the_billed_failure(film):
+    class Raises(FakeVideo):
+        def edit(self, *a, **k):
+            self.billed, self.last_id = 0.108, "int-9"
+            raise RuntimeError("connection dropped")
+
+    checks = doctor.live_probes(film, video=Raises(), tts=FakeTts())
+    assert not checks[0].ok and "connection dropped" in checks[0].fix
+    first = spend_lines(film)[0]
+    assert round(first["usd"], 3) == 0.108 and "int-9" in str(first)
+
+
 def test_dry_run_without_live_is_an_error(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["doctor", "--dry-run"]) != 0
