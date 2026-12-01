@@ -39,9 +39,10 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow 
 
 ## Restyling clay (the blender route)
 
-`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded and sent as an edit task (its shape and length come from the clay), the shot's `attach` references (characters first, never a `settings/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `05_generations/_raw/`. A result that is not the film's shape is refused the same way: paid for, kept in `_raw/`, no take logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
+`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded with the Files API and sent as an edit task with only the type and the resolution in the response format (its shape and length come from the clay), the shot's `attach` references (characters first, never a `settings/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `05_generations/_raw/`. A result that is not the film's shape is paid for and kept in `_raw/`, and no take is logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
 
-**What carried, in testing:**
+**What carried, in testing:** this rests on a few early test clips, sent with the older inline edit call that the API has since stopped accepting. No record was kept of how many shots. Read it as a first impression, not a measurement; see the field results below.
+
 - every shape, its position and size, the motion and the beat timing, and the framing;
 - the camera move, but only when the prompt named it: a swing from behind a character to front-on came back static until the move was named with its beats;
 - the characters on-model through the clip, with their sheets attached and a "looks exactly like the reference" line each; a face's expression, with the expressions sheet attached and the expression named;
@@ -61,6 +62,11 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow 
 - **Clay without a named camera move:** the camera stayed still while the character turned on the spot.
 
 References trade restyle for fidelity: on a finished render they held the old look, while on flat clay, which has no look to hold, they are what keeps the characters on-model.
+
+**Field results (December 2026, one 16-shot film):**
+- 35 restyle takes, nearly all sent without the edit task. The mean edge match with the clay was about 0.26, a medium layout flag. Sets and framing were often redrawn, and one restyle was kept in the film.
+- One take sent as an edit task, with the clay uploaded, came back the right shape with an edge match of 0.28.
+- How well a correct edit call keeps the clay is therefore not yet measured. That is why the director pilots the route on one shot before building the rest (director skill, after stage 6), and leaves it for the `frames` route when restyles keep getting layout flags.
 
 ## Frames and continuity between clips (the frames route)
 

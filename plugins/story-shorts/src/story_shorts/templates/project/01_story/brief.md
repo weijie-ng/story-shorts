@@ -14,7 +14,6 @@ Stage 1: fill it in one section at a time. The guides are in the director skill'
 - **Target length:** (seconds, and number of shots)
 - **Rough budget:** (US$, from the prices in `story-shorts.toml`)
 - **Audience:** (age range, and anything that must stay gentle)
-- **Publish date:**
 
 ## Characters
 One row per character or important prop.

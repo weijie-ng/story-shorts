@@ -131,10 +131,18 @@ Hand to `story-shorts:art-designer`, through the cost gate (`story-shorts refs`)
 - Then the sheets, the prop state images and the scale line-up. The line-up is built by a script, never generated. Each character's `character.md` gets measured ratios under `## Proportions`: the stand-in check and every hand-off about the character's look use them.
 - A user's own 3D model of a character goes in `02_references/characters/<name>/3d/`; layout uses it instead of a stand-in.
 
+**Route pilot, before the full build of stages 7 to 9.** Every `blender` shot depends on one thing nobody has measured on this film: that Omni keeps the clay's framing, set and motion. Test it on one shot before the other sets, stand-ins and clay are built. A film with no `blender` shot has no pilot.
+- Pick the hardest `blender` shot: the most motion, a camera move, the character that is hardest to keep on model.
+- Take only what that shot needs through stages 7 to 10: its location's blockout, its stand-ins, its clay (the user approves it as in stage 9) and its restyle prompt. A restyle needs the stage 6 references, so they come first. Note the pilot in the notes of that location's rows in `production.md` ("pilot S04"); it has no row of its own.
+- Run one 360p restyle through the cost gate (about US$0.20 for a 5 s shot, with the clip check), then `story-shorts check-clip` and the reviewer's read of its report. This is the film's first 360p take, so it also tests the prompt format (see the camera skill).
+- Show the user the take beside the clay and log the result under `## Decisions`.
+- **A pass** means the take kept the clay's framing, set and motion: the check raised no layout flag and the reviewer agrees. Then build the other sets, stand-ins and clay.
+- **A fail** goes to the route-change rule in stage 11 before anything else is built.
+
 ### 7 Locations
 One location at a time.
 - `story-shorts:art-designer` makes the look: the establishing key image, the light and colour keys, the floor plan and the views. These are paid images, through the cost gate.
-- Then `story-shorts:layout` builds the set blockout, `03_blender/sets/<location>.blend`, from the floor plan, and renders the plan's cameras beside the views. This is free. A location with only `frames` shots needs no blockout.
+- Then `story-shorts:layout` builds the set blockout, `03_blender/sets/<location>.blend`, from the floor plan, and renders the plan's cameras beside the views. This is free. Build a blockout only for a location that a `blender` shot uses, and build and render only the plan cameras that `blender` shots use. A `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
 - The user approves the look and the blockout.
 
 ### 8 Stand-ins
@@ -165,6 +173,9 @@ Hand to `story-shorts:camera`, one location at a time, after the cost gate for t
   - the gflow backend. The ways out are `"route": "frames"` for that shot, or `backend = "api"`.
 - **A `frames` take** sends its start and end frames. `story-shorts shot` refuses, before any call, a frame that `03_frames/frames.json` lists and that is not approved or changed after its approval. The way out is to check the frame and, after the user's yes, run `story-shorts approve <frame id>`. `--allow-unapproved` only warns: use it for a film whose frames were made before this check, and tell the user.
 - **Every take is checked:** `story-shorts check-clip` runs after each one (about US$0.01). For a `blender` take it also compares the take with its clay, for free, and flags layout drift (the take left the clay's shapes or framing) and timing shifts (beats early or late). The reviewer confirms the flags. Drift is fixed in the prompt, or in the clay (back to layout, then a new approval).
+- **When to leave the route:** if two restyles of one shot both get a layout flag (medium or high) from the clip check, or a first round of restyles fails for every shot, the camera stops and reports. Offer the user the `frames` route for those shots before any more retakes or budget:
+  - the camera sets `"route": "frames"` on the shot in `shots.json` and runs `story-shorts prompts`; stage 9 then makes and approves the shot's start (and end) frames, and the shot's clay render can guide the composition of the start frame;
+  - log the decision under `## Decisions`, and update the rows it changes: a location left with no `blender` shot needs no blockout, and stand-ins nobody uses are skipped.
 - **The user picks the keeper and its trim;** the camera records them. A small fix to a keeper is `story-shorts edit` (paid, its own estimate), not a new take.
 
 ### 12 Rough cut

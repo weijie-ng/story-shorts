@@ -52,7 +52,7 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 
 ## Stage 7: set blockouts
 
-One blockout per location: `03_blender/sets/<location>.blend`, built by `03_blender/sets/build_set.py` (template in the scripts reference).
+One blockout per location that a `blender` shot uses: `03_blender/sets/<location>.blend`, built by `03_blender/sets/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the plan cameras that `blender` shots use: a `frames` shot's camera is a composition note for its start frame, not a Blender camera to build and review.
 
 - **Build from `floor-plan.json`**, in metres: Blender X = x / 100 and Y = −y / 100, so the far wall sits at Y = 0, the room runs toward −Y and floor-plan cameras with aim 0 look along +Y. Heights come from `location.md`; the plan has none.
 - **Simple solid boxes**, one object per piece the story or the camera needs. Merge clutter into one mass or leave it out: a small detail in clay comes back as something else. Openings are cut with hidden boolean cutters, which never render and need no grey.

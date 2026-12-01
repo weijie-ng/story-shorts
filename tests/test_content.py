@@ -37,6 +37,14 @@ def test_template_json_files_load(tmp_path):
         assert (root / "02_references" / kind / "_template").is_dir()
 
 
+def test_brief_has_no_publish_date(tmp_path):
+    """Nothing reads a publish date, so the brief must not ask the user for one (#3)."""
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    brief = (root / "01_story" / "brief.md").read_text(encoding="utf-8")
+    assert "publish date" not in brief.lower()
+
+
 def test_with_example(tmp_path):
     root = tmp_path / "film"
     init_project(root, title="Demo", with_example=True)

@@ -152,3 +152,28 @@ def test_no_upscale_past_720p():
     # SKILL.md files; award-winning-shorts.md describes another film's Veo pipeline, not Omni
     for name in NAMES:
         assert "1080p" not in skill_md(name) and "upscale to" not in skill_md(name), name
+
+
+def test_director_has_route_pilot_and_route_change_rule():
+    text = skill_md("director")
+    assert "Route pilot" in text and "hardest `blender` shot" in text
+    assert "A film with no `blender` shot has no pilot" in text
+    assert "When to leave the route" in text and '"route": "frames"' in text
+    assert "(medium or high)" in text
+    assert "Leave the route when it does not hold" in skill_md("camera")
+    assert "route pilot" in skill_md("camera")
+    assert "only the cameras that `blender` shots use" in skill_md("art-designer")
+    assert len(STAGES) == 14  # the pilot is a sub-step: the stage table keeps its rows
+
+
+def test_layout_blockouts_only_where_a_blender_shot_uses_them():
+    text = skill_md("layout")
+    assert "One blockout per location that a `blender` shot uses" in text
+    assert "One blockout per location:" not in text
+    assert "only the plan cameras that `blender` shots use" in text
+
+
+def test_omni_guide_states_its_basis():
+    text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "Field results (December 2026" in text
+    assert "not yet measured" in text and "Files API" in text
