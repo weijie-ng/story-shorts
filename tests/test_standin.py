@@ -146,7 +146,7 @@ def test_check_keeps_other_files_in_its_folder_and_replaces_its_own(film):
     runner, _ = _setup(film, render_w=50, sheet_w=50)
     out = film / "qc" / "standins" / "lead"
     out.mkdir(parents=True)
-    keep = [out / "lead_front.png", out / "lead_ear_L.png", out / "notes.txt"]
+    keep = [out / "lead_front.png", out / "lead_arm_L.png", out / "notes.txt"]
     for f in keep:
         f.write_bytes(b"mine")
     for stale in ("side.png", "side_overlay.png"):

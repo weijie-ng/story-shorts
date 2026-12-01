@@ -440,7 +440,7 @@ def test_refusal_asks_for_the_reference_first(project, capsys):
 @pytest.mark.parametrize("prompt", [
     "An empty hill. Remove Pip from the scene.",
     "A hill, without Pip.",
-    "Pip is hidden behind the post.",
+    "Pip is hidden behind the tree.",
     "A hill and a post, Pip is gone.",
     "A hill with no Pip in frame.",
 ])
@@ -454,7 +454,7 @@ def test_a_character_only_removed_or_hidden_is_not_checked(project, prompt):
     "Remove the hat from Pip.",
     "Pip stands without a hat.",
     "Remove Pip's hat.",
-    "Pip is hidden behind the post, then Pip steps out.",
+    "Pip is hidden behind the tree, then Pip steps out.",
     "Remove Pip's hat without Pip noticing.",
     "Pip walks with no Pip shadow.",
     "Pip walks, with no Pip shadow.",

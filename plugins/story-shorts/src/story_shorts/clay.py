@@ -80,26 +80,46 @@ def clay_state(root, sid: str) -> str:
         return "unapproved"
     if digest != data["approved_hash"]:
         return "stale"
-    return "review" if review_reasons(root, data.get("inputs")) else "approved"
+    return "review" if review_reasons(root, _inputs_of(data)) else "approved"
 
 
+# Recorded by an earlier version, no longer: their effect reaches a clay only through the stand-in .blend and the
+# shot's .blend, which are recorded. A record that still holds one of these keys is read without it.
 SHARED_SCRIPTS = (f"{folders.STANDINS}/build_standin.py", f"{folders.BLENDER_LOCATIONS}/build_set.py")
 
 
+def _inputs_of(data) -> object:
+    """The `inputs` record of a clay.json, without the keys that are no longer recorded (SHARED_SCRIPTS)."""
+    record = (data or {}).get("inputs")
+    if not isinstance(record, dict):
+        return record
+    return {k: h for k, h in record.items() if k not in SHARED_SCRIPTS}
+
+
 def build_script_keys(root, sid: str) -> list[str]:
-    """The scripts a clay is built from, as recorded inputs: every .py in the shot's own folder, and the shared
-    stand-in and set scripts (layout skill: each beside the .blend files it builds) where they exist."""
+    """The scripts a clay is built from, as recorded inputs: every .py in the shot's own folder (each is the source
+    of that folder's .blend). The shared stand-in and set scripts are not: see SHARED_SCRIPTS."""
     root = Path(root)
     shot = clay_paths(root, sid).dir.parent
-    keys = [_rel(root, f) for f in sorted(shot.glob("*.py"))] if shot.is_dir() else []
-    return keys + [k for k in SHARED_SCRIPTS if (root / k).is_file()]
+    return [_rel(root, f) for f in sorted(shot.glob("*.py"))] if shot.is_dir() else []
+
+
+def _is_script(root, sid: str, key: str) -> bool:
+    """True for a .py in the shot's own folder."""
+    shot = _rel(root, clay_paths(root, sid).dir.parent)
+    return key.endswith(".py") and key.startswith(shot + "/") and "/" not in key[len(shot) + 1:]
 
 
 def _is_build_file(root, sid: str, key: str) -> bool:
     """True for the shot's .blend and the scripts that build it: the inputs a new render can settle."""
-    shot = _rel(root, clay_paths(root, sid).dir.parent)
-    return key == _rel(root, clay_paths(root, sid).blend) or key in SHARED_SCRIPTS or (
-        key.endswith(".py") and key.startswith(shot + "/") and "/" not in key[len(shot) + 1:])
+    return key == _rel(root, clay_paths(root, sid).blend) or _is_script(root, sid, key)
+
+
+def unbuilt_scripts(root, sid: str) -> list[str]:
+    """The shot's scripts that changed since the approval, in the record's order."""
+    record = _inputs_of(_load(root, clay_paths(root, sid)))
+    return [k for k, h in (record.items() if isinstance(record, dict) else [])
+            if isinstance(k, str) and _is_script(root, sid, k) and _input_hash(root, k) != h]
 
 
 def clay_review(root, sid: str, route: bool = False) -> list[str]:
@@ -107,17 +127,23 @@ def clay_review(root, sid: str, route: bool = False) -> list[str]:
     "S04 clay: Moving in 02_references/characters/mira/character.md changed since the approval". Empty when the
     clay has no input record (approved before inputs were recorded) or nothing changed. With `route` a changed rule
     ends with what clears it (`status` prints these; `shot` and `clay` say it once, below the lines)."""
-    record = (_load(root, clay_paths(root, sid)) or {}).get("inputs")
-    own = {k: f"{k} changed since the approval; render the clay again with `story-shorts clay {sid}` "
-              "(an identical render clears this, a different one needs approving again)"
-           for k in (record if isinstance(record, dict) else {}) if isinstance(k, str) and _is_build_file(root, sid, k)}
+    record = _inputs_of(_load(root, clay_paths(root, sid)))
+    own = {}
+    for k in (record if isinstance(record, dict) else {}):
+        if isinstance(k, str) and _is_script(root, sid, k):
+            own[k] = (f"{k} changed since the approval; run the script again to rebuild the shot's .blend "
+                      f"(`story-shorts blender run <script>`), then render the clay again with `story-shorts clay "
+                      f"{sid}`; an identical render clears it, a different one needs approving again")
+        elif isinstance(k, str) and _is_build_file(root, sid, k):
+            own[k] = (f"{k} changed since the approval; render the clay again with `story-shorts clay {sid}` "
+                      "(an identical render clears this, a different one needs approving again)")
     return [f"{sid} clay: {r}" for r in
             review_reasons(root, record, own, f"{sid}:clay" if route else None)]
 
 
 def blend_only_review(root, sid: str) -> bool:
     """True when only the shot's .blend and the scripts that build it changed, so a new render settles it."""
-    record = (_load(root, clay_paths(root, sid)) or {}).get("inputs")
+    record = _inputs_of(_load(root, clay_paths(root, sid)))
     if not isinstance(record, dict):
         return False
     changed = [k for k, h in record.items() if isinstance(k, str) and _input_hash(root, k) != h]
@@ -259,10 +285,14 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
         if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
             data["inputs"] = old["inputs"]
             if data["sha256"] == old["approved_hash"] and isinstance(data["inputs"], dict):
-                # The same clay came out of this .blend and these scripts, frame for frame; Blender writes new
-                # bytes on every save, so record those files as they are now. Every other input still needs the
-                # reviewer.
-                mine = [k for k in data["inputs"] if isinstance(k, str) and _is_build_file(root, sid, k)]
+                # The same clay came out of this .blend, frame for frame; Blender writes new bytes on every save,
+                # so record the .blend as it is now. A script is recorded as it is now only when the .blend changed
+                # too (the script was run): this render never runs a script, so with the .blend as it was, the
+                # script's change has not reached the clay. Every other input still needs the reviewer.
+                blend = _rel(root, p.blend)
+                rebuilt = blend in data["inputs"] and _input_hash(root, blend) != data["inputs"][blend]
+                mine = [k for k in data["inputs"] if isinstance(k, str) and (
+                    k == blend or (rebuilt and _is_script(root, sid, k)))]
                 data["inputs"] = {**data["inputs"], **record_inputs(root, mine)}
     _write_json(p.json, data)
     return p.mp4
@@ -291,7 +321,13 @@ def run(args) -> int:
         print("Identical to the approved clay, but it was built from inputs that changed:")
         for line in clay_review(root, args.shot):
             print(f"  {line}")
-        print(f"Have the reviewer check it against the change; after the user's yes: story-shorts approve {args.shot}:clay")
+        scripts = unbuilt_scripts(root, args.shot)
+        if scripts:
+            print(f"The .blend was not rebuilt from the changed script ({', '.join(scripts)}), so this render "
+                  "shows nothing of the change: run the script (`story-shorts blender run <script>`), then render "
+                  f"the clay again with `story-shorts clay {args.shot}`.")
+        if not blend_only_review(root, args.shot):
+            print(f"Have the reviewer check it against the change; after the user's yes: story-shorts approve {args.shot}:clay")
     else:
         if state == "stale":
             print("This replaces approved clay; it needs approving again.")

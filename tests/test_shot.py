@@ -1305,6 +1305,26 @@ def test_a_changed_blend_stops_a_blender_shot_and_says_to_render_again(film):
     assert fake.calls == []
 
 
+def test_a_changed_shot_script_stops_a_blender_shot_and_says_to_run_it_but_a_shared_script_does_not(film):
+    _hero_clay_film(film)
+    script = film / "03_blender" / "shots" / "S04" / "build_S04.py"
+    shared = film / "03_blender" / "standins" / "build_standin.py"
+    for f in (script, shared):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("# v1\n", encoding="utf-8")
+    clay.approve_clay(film, "S04")
+    shared.write_text("# v2\n", encoding="utf-8")
+    fake = FakeVideo()
+    assert run_shot(film, "S04", video=fake, dry_run=True) == []  # a shared script is not an input
+    script.write_text("# v2\n", encoding="utf-8")
+    with pytest.raises(ProjectError) as e:
+        run_shot(film, "S04", video=fake, dry_run=True)
+    msg = str(e.value)
+    assert "run the script again to rebuild the shot's .blend (`story-shorts blender run <script>`)" in msg
+    assert "then render the clay again with `story-shorts clay S04`" in msg and "build_standin" not in msg
+    assert fake.calls == []
+
+
 def test_allow_unapproved_lets_a_review_clay_through_with_a_warning(film, capsys):
     from cast import edit_rule
 

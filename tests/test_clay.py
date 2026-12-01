@@ -235,7 +235,7 @@ def test_editing_a_rule_flags_only_the_shots_that_use_the_character(film):
     assert clay.clay_state(film, "S04") == "review"
     assert clay.clay_state(film, "S05") == "approved"
     assert clay.clay_review(film, "S04") == [f"S04 clay: Moving in {MD} changed since the approval"]
-    assert clay.review_clay(film) == [line + "; have the reviewer check it against the change, then approve it "
+    assert clay.review_clay(film) == [line + "; have the reviewer check it against the change, then, after the user's yes, approve it "
                                       "again (story-shorts approve S04:clay)" for line in clay.clay_review(film, "S04")]
     assert clay.stale_clay(film) == []  # review is not stale: the mp4 is the approved one
 
@@ -725,30 +725,57 @@ def _write_scripts(film):
         f.write_text("# v1\n", encoding="utf-8")
 
 
-def test_approving_clay_records_the_build_scripts_that_exist(film):
+def test_approving_clay_records_the_shots_own_scripts_not_the_shared_ones(film):
     _approved_cast(film)
     assert not any(k.endswith(".py") for k in _record(film, "S04"))  # none yet: nothing recorded
     _write_scripts(film)
     (film / "03_blender" / "shots" / "S04" / "notes.txt").write_text("not a script", encoding="utf-8")
     approve(film, "S04:clay")
     keys = [k for k in _record(film, "S04") if k.endswith(".py")]
-    assert sorted(keys) == sorted([SHOT_SCRIPT, "03_blender/shots/S04/helper.py", *SHARED])
+    assert sorted(keys) == sorted([SHOT_SCRIPT, "03_blender/shots/S04/helper.py"])  # their effect is in the .blends
     assert not any("notes.txt" in k for k in _record(film, "S04"))
     assert not any("S05" in k for k in _record(film, "S04"))
 
 
-@pytest.mark.parametrize("rel", [SHOT_SCRIPT, SHARED[0], SHARED[1]])
-def test_a_changed_build_script_flags_the_clay_and_says_render_again(film, rel):
+def test_a_changed_shot_script_flags_the_clay_and_says_run_it_then_render(film):
     _approved_cast(film)
     _write_scripts(film)
     approve(film, "S04:clay")
     assert clay.clay_state(film, "S04") == "approved"
-    (film / rel).write_text("# v2\n", encoding="utf-8")
+    (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")
     assert clay.clay_state(film, "S04") == "review"
     (line,) = clay.clay_review(film, "S04")
-    assert f"{rel} changed since the approval; render the clay again with `story-shorts clay S04`" in line
+    assert (f"{SHOT_SCRIPT} changed since the approval; run the script again to rebuild the shot's .blend "
+            "(`story-shorts blender run <script>`), then render the clay again with `story-shorts clay S04`; "
+            "an identical render clears it, a different one needs approving again") in line
     assert "reviewer" not in line and clay.blend_only_review(film, "S04")
     assert clay.review_clay(film) == [line]  # status shows the same line, with no approve route to follow
+
+
+@pytest.mark.parametrize("rel", SHARED)
+def test_a_changed_shared_script_raises_nothing_for_a_clay_approved_now(film, rel):
+    _approved_cast(film)
+    _write_scripts(film)
+    approve(film, "S04:clay")
+    (film / rel).write_text("# v2\n", encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
+    assert clay.review_clay(film) == []
+
+
+@pytest.mark.parametrize("rel", SHARED)
+def test_an_old_record_that_holds_a_shared_script_key_is_not_flagged_for_it(film, rel):
+    _approved_cast(film)
+    _write_scripts(film)
+    approve(film, "S04:clay")  # records the shot's scripts
+    p = clay.clay_paths(film, "S04")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    data["inputs"][rel] = hashlib.sha256((film / rel).read_bytes()).hexdigest()  # as 0.3.0-dev recorded it
+    p.json.write_text(json.dumps(data), encoding="utf-8")
+    (film / rel).write_text("# v2\n", encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
+    assert not clay.blend_only_review(film, "S04")
+    (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")  # a shot's own script still counts
+    assert clay.clay_state(film, "S04") == "review" and len(clay.clay_review(film, "S04")) == 1
 
 
 def test_a_script_changed_with_a_rule_is_not_settled_by_a_render(film):
@@ -779,23 +806,56 @@ def test_a_record_without_never_changes_is_not_flagged_when_it_changes(film):
     assert f"{MD}#Never changes" in data["inputs"]
     del data["inputs"][f"{MD}#Never changes"]  # approved before the section was recorded
     p.json.write_text(json.dumps(data), encoding="utf-8")
-    edit_rule(film, "mira", "the ears stay short", "the ears grow long")
+    edit_rule(film, "mira", "the scarf stays red", "the scarf turns blue")
     assert clay.clay_state(film, "S04") == "approved"
 
 
 @pytest.mark.ffmpeg
-def test_a_re_render_that_matches_the_approved_clay_clears_a_changed_script(film):
+def test_a_re_render_does_not_clear_a_changed_script_while_the_blend_is_untouched(film, capsys, monkeypatch):
     p = _approved_render(film)
     _write_scripts(film)
     clay.approve_clay(film, "S04")
-    for rel in (SHOT_SCRIPT, SHARED[0]):
-        (film / rel).write_text("# v2\n", encoding="utf-8")
+    (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")  # edited, but never run: the .blend is as it was
+    before = _record(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))  # the same drawings, by construction
     assert clay.clay_state(film, "S04") == "review"
+    (line,) = clay.clay_review(film, "S04")
+    assert SHOT_SCRIPT in line
+    assert _record(film, "S04")[SHOT_SCRIPT] == before[SHOT_SCRIPT]  # the old hash is kept
+    capsys.readouterr()
+    real = clay.run_clay
+    monkeypatch.setattr(clay, "run_clay", lambda root, sid, **kw: real(root, sid, runner=_fake_blender(27), **kw))
+    monkeypatch.chdir(film)
+    assert main(["clay", "S04"]) == 0
+    out = capsys.readouterr().out
+    assert "not rebuilt from the changed script" in out and SHOT_SCRIPT in out
+    assert "reviewer" not in out.split("not rebuilt")[1]
+
+
+@pytest.mark.ffmpeg
+def test_a_re_render_clears_a_changed_script_once_the_blend_was_saved_again(film):
+    p = _approved_render(film)
+    _write_scripts(film)
+    clay.approve_clay(film, "S04")
+    (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")
+    p.blend.write_bytes(b"BLENDER rebuilt by the script")  # the script was run
+    assert len(clay.clay_review(film, "S04")) == 2
     clay.run_clay(film, "S04", runner=_fake_blender(27))  # the same drawings
     assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
     v2 = hashlib.sha256((film / SHOT_SCRIPT).read_bytes()).hexdigest()
     assert _record(film, "S04")[SHOT_SCRIPT] == v2
     (film / SHOT_SCRIPT).write_text("# v3\n", encoding="utf-8")
+    p.blend.write_bytes(b"BLENDER rebuilt again")
     clay.run_clay(film, "S04", runner=_fake_blender(30, ground=200))  # different drawings: stale, record kept
     assert clay.clay_state(film, "S04") == "stale"
     assert _record(film, "S04")[SHOT_SCRIPT] == v2
+
+
+def test_the_directors_needs_review_bullet_matches_the_script_rule():
+    """Cut the stage 9 bullet out of the director skill: it says a script is run first, and which scripts count."""
+    from conftest import PLUGIN
+    text = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
+    bullet = next(l for l in text.splitlines() if l.startswith("- **Needs review:**"))
+    assert "the build scripts in the shot's folder" in bullet
+    assert "`story-shorts blender run <script>`" in bullet and "a render alone does not clear it" in bullet
+    assert "after the user's yes" in bullet or "ask the user, then approve it again" in bullet

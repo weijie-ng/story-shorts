@@ -133,7 +133,8 @@ def _describe(key: str) -> str:
 
 def route(approve_id: str) -> str:
     """What clears a changed rule or reference: the reviewer looks, then the item is approved again."""
-    return f"have the reviewer check it against the change, then approve it again (story-shorts approve {approve_id})"
+    return ("have the reviewer check it against the change, then, after the user's yes, approve it again "
+            f"(story-shorts approve {approve_id})")
 
 
 def review_reasons(root: Path, record, overrides: dict | None = None, approve_id: str | None = None) -> list[str]:
@@ -222,8 +223,8 @@ def frame_states(root: Path) -> tuple:
 
 def frame_review(root: Path) -> list[str]:
     """For `status`: why each approved frame needs review, one line per reason ("S02_start frame: Moving in ...
-    changed since the approval; have the reviewer check it ..., then approve it again (story-shorts approve
-    S02_start)"). Not `frame_states`' changed frames: here the image is still the approved one."""
+    changed since the approval; have the reviewer check it ..., then, after the user's yes, approve it again
+    (story-shorts approve S02_start)"). Not `frame_states`' changed frames: here the image is still the approved one."""
     return [f"{j['id']} frame: {r}" for j in _frame_jobs(root) if _frame_state(j, root) == "review"
             for r in review_reasons(root, j["inputs"], approve_id=j["id"])]
 

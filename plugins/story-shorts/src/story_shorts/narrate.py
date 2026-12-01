@@ -178,7 +178,11 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             print(f"{i}: skipped, up to date{note}")
             continue
         if wav.exists() and not old and not force:
-            raise ProjectError(f"{i}: {VO_DIR}/{i}.wav exists with no takes.json entry; use --force to replace it")
+            raise ProjectError(
+                f"{i}: {VO_DIR}/{i}.wav exists with no takes.json entry. If `story-shorts narrate` made it and a "
+                f"takes.json save failed, it is paid for: add the entry that the failed run printed to "
+                f"{VO_DIR}/takes.json by hand. If it was made elsewhere, --force records the line again, which pays "
+                "again")
         part = wav.with_name(wav.name + ".part.wav")
         with spend.reserve(root, cfg, _line_estimate(x, price), i):  # held until the spend line is written
             try:
@@ -229,8 +233,8 @@ def _takes_unsaved(i: str, err: OSError, entry: dict) -> str:
     """The failure when the recording is in place but takes.json could not be written. Not `--force`: that would
     record, and pay for, the line again."""
     return (f"{i}: the recording is paid for and saved at {VO_DIR}/{i}.wav, but {VO_DIR}/takes.json was not updated "
-            f"({err}). Add this entry to {VO_DIR}/takes.json by hand: {json.dumps({i: entry})}. Do not use "
-            "--force: it records, and pays for, the line again")
+            f"({err}). Add this entry to {VO_DIR}/takes.json by hand, or replace the entry the line already has: "
+            f"{json.dumps({i: entry})}. Do not use --force: it records, and pays for, the line again")
 
 
 def _line_estimate(x: dict, price: float) -> float:

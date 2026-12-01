@@ -196,7 +196,8 @@ def check_standin(root, name: str, *, runner=None) -> Path:
     views, notes = sheet_views(folder)
     out = (root / "qc" / "standins" / name).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    # only the files this check writes: the folder also holds the layout skill's own renders (front still, ear views)
+    # only the files this check writes: the folder may hold other files than the check's own (the layout skill's
+    # renders now live beside it, in qc/standins/<name>_front.png), so only these four are deleted
     for view in ("front", "side"):
         for old in (out / f"{view}.png", out / f"{view}_overlay.png"):
             old.unlink(missing_ok=True)

@@ -153,7 +153,7 @@ def test_editing_a_rule_flags_the_frames_that_name_the_character(film):
     _character_frames(film)
     edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
     assert frame_review(film) == [f"S01_start frame: Moving in {MIRA_MD} changed since the approval"
-                                  "; have the reviewer check it against the change, then approve it again "
+                                  "; have the reviewer check it against the change, then, after the user's yes, approve it again "
                                   "(story-shorts approve S01_start)"]
     assert frame_states(film) == ([], [])  # not unapproved, not changed: its own image is the approved one
     problems = frame_problems(film, [film / "04_frames" / "S01_start.png", film / "04_frames" / "S02_start.png"])
@@ -178,7 +178,7 @@ def test_a_changed_reference_image_flags_the_frame(film):
     _character_frames(film)
     Image.new("RGB", (30, 30), (200, 1, 1)).save(film / "04_frames" / "pose.png")
     assert frame_review(film) == ["S01_start frame: 04_frames/pose.png changed since the approval; have the "
-                                  "reviewer check it against the change, then approve it again "
+                                  "reviewer check it against the change, then, after the user's yes, approve it again "
                                   "(story-shorts approve S01_start)"]
 
 
@@ -195,7 +195,7 @@ def test_a_crop_frames_source_is_an_input(film):
     assert "04_frames/wide.png" in job["inputs"]
     Image.new("RGB", (90, 160), (200, 9, 9)).save(film / "04_frames" / "wide.png")
     assert frame_review(film) == ["S03_end frame: 04_frames/wide.png changed since the approval; have the "
-                                  "reviewer check it against the change, then approve it again "
+                                  "reviewer check it against the change, then, after the user's yes, approve it again "
                                   "(story-shorts approve S03_end)"]
 
 
@@ -244,14 +244,14 @@ def test_editing_never_changes_flags_the_frame_but_an_older_record_is_left_alone
     from story_shorts.approvals import frame_review
 
     _character_frames(film)
-    edit_rule(film, "mira", "the ears stay short", "the ears grow long")
+    edit_rule(film, "mira", "the scarf stays red", "the scarf turns blue")
     assert frame_review(film) == [f"S01_start frame: Never changes in {MIRA_MD} changed since the approval; have "
-                                  "the reviewer check it against the change, then approve it again "
+                                  "the reviewer check it against the change, then, after the user's yes, approve it again "
                                   "(story-shorts approve S01_start)"]
     approve(film, "S01_start")
     data = json.loads((film / FRAMES).read_text(encoding="utf-8"))
     for j in data["jobs"]:  # a record made before the section was recorded holds no key for it
         j["inputs"].pop(f"{MIRA_MD}#Never changes", None)
     (film / FRAMES).write_text(json.dumps(data), encoding="utf-8")
-    edit_rule(film, "mira", "the ears grow long", "the ears are gone")
+    edit_rule(film, "mira", "the scarf turns blue", "the scarf is gone")
     assert frame_review(film) == []

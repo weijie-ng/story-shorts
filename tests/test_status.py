@@ -213,9 +213,9 @@ def test_status_names_clay_and_frames_that_need_review(film, monkeypatch, capsys
     # each line says what clears it: the rule lines name the route, with the id `approve` takes for that item
     lines = [l.strip() for l in out.splitlines() if l.strip().startswith("S04")]
     assert len(lines) == 2
-    assert lines[0].endswith("; have the reviewer check it against the change, then approve it again "
+    assert lines[0].endswith("; have the reviewer check it against the change, then, after the user's yes, approve it again "
                              "(story-shorts approve S04:clay)")
-    assert lines[1].endswith("; have the reviewer check it against the change, then approve it again "
+    assert lines[1].endswith("; have the reviewer check it against the change, then, after the user's yes, approve it again "
                              "(story-shorts approve S04_start)")
     clay.clay_paths(film, "S04").blend.write_bytes(b"blocking moved")
     assert clay.clay_state(film, "S04") == "review"

@@ -23,7 +23,7 @@ CHARACTER_MD = """# Character: {name}
 - has no mouth: never speaks.
 
 ## Never changes
-- the ears stay short.
+- the scarf stays red.
 """
 
 

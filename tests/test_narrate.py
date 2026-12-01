@@ -193,6 +193,58 @@ def test_takes_json_that_cannot_be_saved_says_the_recording_is_in_place(narr, mo
     assert [(s["command"], s["item"]) for s in spend_lines(narr)] == [("narrate", "N01")]
 
 
+def _locked_takes(monkeypatch):
+    import os
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("takes.json"):
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+
+
+def test_a_forced_line_whose_save_fails_says_to_replace_the_old_entry(narr, monkeypatch):
+    """The old entry stays in takes.json and would read as up to date: the message says to replace it."""
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    _locked_takes(monkeypatch)
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
+    assert "add this entry" in str(e.value).lower()
+    assert "replace the entry the line already has" in str(e.value)
+
+
+def _no_entry_stop(narr):
+    vo = narr / "07_edit" / "vo"
+    vo.mkdir(parents=True, exist_ok=True)
+    (vo / "N01.wav").write_bytes(b"x")
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=FakeTts(), only=["N01"])
+    return str(e.value)
+
+
+def test_a_wav_with_no_takes_entry_names_both_cases_and_that_force_pays_again(narr):
+    msg = _no_entry_stop(narr)
+    assert msg.startswith("N01: 07_edit/vo/N01.wav exists with no takes.json entry")
+    assert "paid for" in msg and "save failed" in msg and "by hand" in msg  # case 1: narrate made it
+    assert "made elsewhere" in msg  # case 2
+    after_force = msg[msg.index("--force"):]
+    assert "pays" in after_force or "costs money" in after_force
+    assert msg.index("by hand") < msg.index("--force")  # the first advice is not --force
+
+
+def test_editor_skill_bullet_matches_the_narrate_stop():
+    """The editor skill's bullet about the stop says the same two cases as the code."""
+    from conftest import PLUGIN
+    text = (PLUGIN / "skills" / "editor" / "SKILL.md").read_text(encoding="utf-8")
+    bullet = next(l for l in text.splitlines() if "exists with no takes.json entry" in l)
+    assert "paid for" in bullet and "save failed" in bullet and "by hand" in bullet
+    assert "made elsewhere" in bullet and "--force" in bullet and "pays again" in bullet
+    assert bullet.index("by hand") < bullet.index("--force")
+
+
 def test_takes_json_save_succeeds_on_a_later_try(narr, monkeypatch):
     import os
     real = os.replace
