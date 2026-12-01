@@ -210,23 +210,23 @@ LINE_WIDTH = 100  # the stretch of a changed line that is kept around one change
 CONTEXT = LINE_WIDTH // 2
 SHOWN_CHANGES = 2  # a line shows its first two changes with their surroundings, and counts the rest
 SEGMENT_MAX = 300  # the most one stretch shows, so a line has an upper length whatever it holds
-_DIFF_MAX = 20000  # a longer stretch is shown as one change: comparing it character by character would be slow
+_WORD = re.compile(r"[\w-]+|\s+|[^\w\s-]")  # a name, a run of blanks, or one other character
 
 
 def _changes(old: str, new: str) -> list[tuple[int, int, int, int]]:
-    """(old start, old end, new start, new end) of each place where `old` and `new` differ."""
-    head = 0
-    while head < min(len(old), len(new)) and old[head] == new[head]:
-        head += 1
-    tail = 0
-    while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
-        tail += 1
-    if len(old) - tail - head > _DIFF_MAX or len(new) - tail - head > _DIFF_MAX:
-        return [(head, len(old) - tail, head, len(new) - tail)]
-    from difflib import SequenceMatcher
-
-    ops = SequenceMatcher(None, old[head:len(old) - tail], new[head:len(new) - tail], autojunk=False).get_opcodes()
-    return [(i1 + head, i2 + head, j1 + head, j2 + head) for tag, i1, i2, j1, j2 in ops if tag != "equal"]
+    """(old start, old end, new start, new end) of each rewritten name: one change per path, however many letters
+    differ. The rewrite only swaps one name for another, so `old` and `new` split into the same number of words and
+    the words that differ are the changes. A line the rewrite changed some other way is one change."""
+    a, b = list(_WORD.finditer(old)), list(_WORD.finditer(new))
+    if len(a) != len(b):
+        head = 0
+        while head < min(len(old), len(new)) and old[head] == new[head]:
+            head += 1
+        tail = 0
+        while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
+            tail += 1
+        return [(head, len(old) - tail, head, len(new) - tail)] if old != new else []
+    return [(x.start(), x.end(), y.start(), y.end()) for x, y in zip(a, b) if x.group() != y.group()]
 
 
 def _excerpt(old: str, new: str) -> tuple[str, str]:

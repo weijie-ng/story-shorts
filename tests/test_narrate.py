@@ -214,6 +214,8 @@ def test_a_forced_line_whose_save_fails_says_to_replace_the_old_entry(narr, monk
         run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
     assert "add this entry" in str(e.value).lower()
     assert "replace the entry the line already has" in str(e.value)
+    assert ("Do not run the line again, with or without --force, until the entry is in 07_edit/vo/takes.json: "
+            "a run before that records it, and pays for it, again") in str(e.value)
 
 
 def _no_entry_stop(narr):

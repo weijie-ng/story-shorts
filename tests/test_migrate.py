@@ -747,6 +747,68 @@ def test_an_excerpt_has_an_upper_length_whatever_the_line_holds_and_counts_the_r
     assert len(b) < 200 and "03_frames/y.png" in b and "04_frames/y.png" in a
 
 
+def _excerpt_of(line: str) -> tuple[str, str]:
+    return migrate._excerpt(line, migrate.rewrite_text(line, ".py"))
+
+
+def test_one_rewritten_path_is_one_change_whatever_its_letters():
+    """`settings` to `locations` differs in several letters; it is still one change, with no count."""
+    tex = 'TEX = "02_references/settings/glade/view.png"'
+    plan = 'PLAN = os.path.join(ROOT, "02_references", "settings", LOC, "floor-plan.json")'
+    for line in (tex, plan):
+        before, after = _excerpt_of(line)
+        assert "[and" not in after and "locations" in after and "settings" in before, line
+        assert len(migrate._changes(line, migrate.rewrite_text(line, ".py"))) == 1, line
+
+
+def test_two_rewritten_paths_are_two_changes_both_shown_and_no_note():
+    line = 'X = ["02_references/settings/a.png", "03_frames/b.png"]'
+    assert len(migrate._changes(line, migrate.rewrite_text(line, ".py"))) == 2
+    before, after = _excerpt_of(line)
+    assert "[and" not in after
+    assert "settings/a.png" in before and "03_frames/b.png" in before
+    assert "locations/a.png" in after and "04_frames/b.png" in after
+
+
+def test_two_far_apart_settings_paths_show_two_excerpts():
+    line = 'X = ["02_references/settings/a.png", ' + '"y", ' * 300 + '"02_references/settings/z.png"]'
+    before, after = _excerpt_of(line)
+    assert len(line) > 1500 and len(before) < 400 and len(after) < 400 and "[and" not in after
+    assert "settings/a.png" in before and "settings/z.png" in before
+    assert "locations/a.png" in after and "locations/z.png" in after
+
+
+def test_three_changes_show_two_and_count_the_third_rightly():
+    line = 'X = ["02_references/settings/a.png", "03_frames/b.png", "05_generations/c.png"]'
+    before, after = _excerpt_of(line)
+    assert after.endswith("[and 1 more change in this line]")
+    line = line[:-1] + ', "06_edit/d.png", "07_exports/e.png"]'
+    assert _excerpt_of(line)[1].endswith("[and 3 more changes in this line]")
+
+
+def test_a_line_of_200_paths_is_cut_in_under_a_second_and_400_changes_are_counted():
+    import time
+
+    line = " ".join(f'"02_references/settings/{i}.png"' for i in range(200))
+    start = time.monotonic()
+    before, after = _excerpt_of(line)
+    assert time.monotonic() - start < 1
+    assert after.endswith("[and 198 more changes in this line]") and len(before) < 800
+    line = " ".join(f'"03_frames/{i}.png"' for i in range(400))
+    start = time.monotonic()
+    assert _excerpt_of(line)[1].endswith("[and 398 more changes in this line]")
+    assert time.monotonic() - start < 1
+
+
+def test_the_cli_prints_a_settings_line_without_a_false_count(old_film, capsys):
+    (old_film / "tools" / "tex.py").write_text('TEX = "02_references/settings/glade/view.png"\n', encoding="utf-8")
+    for dry in (True, False):
+        migrate.run_migrate(old_film, dry_run=dry)
+        out = capsys.readouterr().out
+        line = [x for x in out.splitlines() if "tools/tex.py:1:" in x]
+        assert len(line) == 1 and "locations/glade/view.png" in line[0] and "[and" not in line[0]
+
+
 def test_the_two_headings_of_the_changed_python_lines(old_film, capsys):
     (old_film / "tools" / "home.py").write_text('a = os.path.join(HOME, "settings")\n', encoding="utf-8")
     migrate.run_migrate(old_film, dry_run=True)

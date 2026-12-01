@@ -446,15 +446,15 @@ def test_reviewer_takes_section_says_what_the_dissolve_hold_sheet_and_ranking_ch
                  "It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures",
                  "at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s",
                  "It can miss a cross-fade between similar pictures (the same palette or the same set)",
-                 "a cross-fade in which nearly every pixel gets brighter or nearly every pixel gets darker "
-                 "(from a dark picture to a much brighter one, or the reverse)",
-                 "a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot",
+                 "a cross-fade slower than about half a second between a darker and a brighter picture",
+                 "a slower fade, a ghost that fades in and out again, and a fade on a moving shot",
                  "It can be raised when there is no dissolve by a pan over a high-contrast picture",
                  "a fade or a brightness change on a moving shot, and a strong light change in one picture",
                  "the window lengths were checked on one film's 62 real takes",
                  "no window flagged any of the other 61"):
         assert need in dissolve, need
     assert "have not been checked against real takes" not in dissolve
+    assert "are not flagged" not in dissolve and "fast-moving" not in dissolve
     assert "the shape and sudden jumps (high); dissolves, audio" in takes
     frozen = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `frozen`"))
     assert "`held_head_s` and `held_tail_s`" in frozen and "1.5 s or less is not flagged" in frozen

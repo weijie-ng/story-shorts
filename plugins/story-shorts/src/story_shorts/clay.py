@@ -111,7 +111,9 @@ def _is_script(root, sid: str, key: str) -> bool:
 
 
 def _is_build_file(root, sid: str, key: str) -> bool:
-    """True for the shot's .blend and the scripts that build it: the inputs a new render can settle."""
+    """True for the shot's .blend and the scripts in the shot's folder: the inputs whose change a clay render may
+    clear. The .blend settles with an identical render; a script only once the .blend was rebuilt (`unbuilt_scripts`
+    keeps it until then)."""
     return key == _rel(root, clay_paths(root, sid).blend) or _is_script(root, sid, key)
 
 
@@ -131,9 +133,10 @@ def clay_review(root, sid: str, route: bool = False) -> list[str]:
     own = {}
     for k in (record if isinstance(record, dict) else {}):
         if isinstance(k, str) and _is_script(root, sid, k):
-            own[k] = (f"{k} changed since the approval; run the script again to rebuild the shot's .blend "
-                      f"(`story-shorts blender run <script>`), then render the clay again with `story-shorts clay "
-                      f"{sid}`; an identical render clears it, a different one needs approving again")
+            own[k] = (f"{k} changed since the approval; run the shot's build script again to rebuild the shot's "
+                      f".blend, the way layout runs it (`story-shorts blender run <the build script> -- {sid}`), "
+                      f"then render the clay again with `story-shorts clay {sid}`; an identical render clears it, "
+                      "a different one needs approving again")
         elif isinstance(k, str) and _is_build_file(root, sid, k):
             own[k] = (f"{k} changed since the approval; render the clay again with `story-shorts clay {sid}` "
                       "(an identical render clears this, a different one needs approving again)")
@@ -142,7 +145,8 @@ def clay_review(root, sid: str, route: bool = False) -> list[str]:
 
 
 def blend_only_review(root, sid: str) -> bool:
-    """True when only the shot's .blend and the scripts that build it changed, so a new render settles it."""
+    """True when only the shot's .blend and the scripts in its folder changed, so no rule or reference needs the
+    reviewer: an identical render settles the .blend, and a script once the .blend was rebuilt from it."""
     record = _inputs_of(_load(root, clay_paths(root, sid)))
     if not isinstance(record, dict):
         return False
@@ -166,8 +170,9 @@ def review_clay(root) -> list[str]:
 
 def clay_inputs(root, sid: str) -> dict:
     """What shot `sid`'s clay is built from, with sha256s: the rule sections and the stand-in of each of the shot's
-    characters (found by characters.shot_characters, as check-clip finds them), the shot's .blend and the scripts
-    that built them (build_script_keys)."""
+    characters (found by characters.shot_characters, as check-clip finds them), the shot's .blend and the scripts in
+    the shot's folder (build_script_keys). The two shared scripts (build_standin.py, build_set.py) are not recorded:
+    their effect is in the stand-in .blend and the shot's .blend."""
     from story_shorts import characters
     from story_shorts.check_clip import _spec
     from story_shorts.shotfile import parse_shot
@@ -324,8 +329,9 @@ def run(args) -> int:
         scripts = unbuilt_scripts(root, args.shot)
         if scripts:
             print(f"The .blend was not rebuilt from the changed script ({', '.join(scripts)}), so this render "
-                  "shows nothing of the change: run the script (`story-shorts blender run <script>`), then render "
-                  f"the clay again with `story-shorts clay {args.shot}`.")
+                  "shows nothing of the change: run the shot's build script again to rebuild the .blend, the way "
+                  f"layout runs it (`story-shorts blender run <the build script> -- {args.shot}`), then render the "
+                  f"clay again with `story-shorts clay {args.shot}`.")
         if not blend_only_review(root, args.shot):
             print(f"Have the reviewer check it against the change; after the user's yes: story-shorts approve {args.shot}:clay")
     else:

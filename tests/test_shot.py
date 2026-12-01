@@ -1320,7 +1320,8 @@ def test_a_changed_shot_script_stops_a_blender_shot_and_says_to_run_it_but_a_sha
     with pytest.raises(ProjectError) as e:
         run_shot(film, "S04", video=fake, dry_run=True)
     msg = str(e.value)
-    assert "run the script again to rebuild the shot's .blend (`story-shorts blender run <script>`)" in msg
+    assert ("run the shot's build script again to rebuild the shot's .blend, the way layout runs it "
+            "(`story-shorts blender run <the build script> -- S04`)") in msg
     assert "then render the clay again with `story-shorts clay S04`" in msg and "build_standin" not in msg
     assert fake.calls == []
 

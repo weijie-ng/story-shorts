@@ -13,7 +13,7 @@
 
 ## Why values matter here
 
-The clay pass gives each element one flat grey. Omni restyles from it and keeps shapes and positions. Two consequences:
+The clay pass gives each element one flat grey. Omni restyles from it and is asked to keep the shapes and positions. Two consequences:
 - **Edges come from grey differences.** Where two touching elements share a grey, there is no edge to keep, and the result is a merged or wobbling shape.
 - **The focal hierarchy that survives is the one in the greys.** Colour, light and texture are invented by Omni from the prompt and references, and the clay offers no colour. A hierarchy that depends on colour alone is a gamble.
 

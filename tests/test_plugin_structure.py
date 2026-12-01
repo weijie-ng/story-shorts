@@ -153,11 +153,48 @@ def test_no_personal_content_in_root_readme():
 SKIP_SUFFIXES = {".png", ".jpg", ".mp4", ".wav", ".blend", ".pyc", ".ttf", ".otf", ".woff2"}
 
 
-def _text_files(base):
+def _git_files(base, repo):
+    """The files under `base` that git knows (tracked) or would take (not ignored), or None when git cannot be run
+    in `repo`. Git-ignored local output (evals/, tests/skill-evals/) is not in it; a tracked hidden file is."""
+    import subprocess
+
+    try:
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", str(base)],
+                           cwd=repo, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return sorted({Path(repo) / name for name in r.stdout.decode("utf-8").split("\0") if name})
+
+
+def _text_files(base, repo=None):
+    """The text files under `base` that the repository holds: what git knows and would take, run from the
+    repository root. When git cannot be run, the files on disk, except the dot folders and __pycache__."""
+    found = _git_files(base, repo or PLUGIN.parents[1])
+    if found is not None:
+        yield from (p for p in found if p.is_file() and p.suffix not in SKIP_SUFFIXES and "__pycache__" not in p.parts)
+        return
     for path in sorted(base.rglob("*")):
         if (path.is_file() and path.suffix not in SKIP_SUFFIXES
                 and not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(base).parts)):
             yield path
+
+
+def test_the_file_walk_reads_what_git_knows_and_not_what_it_ignores(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("evals/\n", encoding="utf-8")
+    for name in ("plugin/.claude-plugin/plugin.json", "plugin/evals/run.log", "plugin/a.md", "plugin/pic.png"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"x")
+    git("add", ".gitignore", "plugin/.claude-plugin/plugin.json")  # tracked; a.md is not added but not ignored either
+    seen = {p.relative_to(tmp_path).as_posix() for p in _text_files(tmp_path / "plugin", repo=tmp_path)}
+    assert seen == {"plugin/.claude-plugin/plugin.json", "plugin/a.md"}
+    (tmp_path / "plugin" / "evals" / "run.log").unlink()
+    assert _git_files(tmp_path / "plugin", tmp_path / "nowhere") is None  # git cannot run there: the disk is walked
 
 
 def test_no_text_file_holds_a_control_byte():

@@ -331,3 +331,21 @@ def test_a_really_older_table_still_gets_the_older_table_message(film):
                  encoding="utf-8")
     c = _stage_check(film)
     assert not c.ok and c.fix == OLD_TABLE  # also with a bad word in an older table
+
+
+def test_a_current_table_with_a_row_of_seven_cells_shows_the_real_error(film):
+    p = film / "production.md"
+    text = p.read_text(encoding="utf-8")
+    row = "| 3 | Script | | todo |"
+    assert row in text
+    p.write_text(text.replace(row, row + " | extra |"), encoding="utf-8")
+    c = _stage_check(film)
+    assert not c.ok
+    assert c.fix == "production.md: could not read the stage table"
+    assert "older story-shorts" not in c.fix
+
+
+def test_a_missing_production_md_shows_the_real_error_not_the_older_table_message(film):
+    (film / "production.md").unlink()
+    c = _stage_check(film)
+    assert not c.ok and c.fix == "production.md not found"

@@ -745,9 +745,10 @@ def test_a_changed_shot_script_flags_the_clay_and_says_run_it_then_render(film):
     (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")
     assert clay.clay_state(film, "S04") == "review"
     (line,) = clay.clay_review(film, "S04")
-    assert (f"{SHOT_SCRIPT} changed since the approval; run the script again to rebuild the shot's .blend "
-            "(`story-shorts blender run <script>`), then render the clay again with `story-shorts clay S04`; "
-            "an identical render clears it, a different one needs approving again") in line
+    assert (f"{SHOT_SCRIPT} changed since the approval; run the shot's build script again to rebuild the shot's "
+            ".blend, the way layout runs it (`story-shorts blender run <the build script> -- S04`), then render "
+            "the clay again with `story-shorts clay S04`; an identical render clears it, a different one needs "
+            "approving again") in line
     assert "reviewer" not in line and clay.blend_only_review(film, "S04")
     assert clay.review_clay(film) == [line]  # status shows the same line, with no approve route to follow
 
@@ -830,6 +831,10 @@ def test_a_re_render_does_not_clear_a_changed_script_while_the_blend_is_untouche
     out = capsys.readouterr().out
     assert "not rebuilt from the changed script" in out and SHOT_SCRIPT in out
     assert "reviewer" not in out.split("not rebuilt")[1]
+    sentence = out[out.index("The .blend was not rebuilt"):].splitlines()[0]
+    assert ("run the shot's build script again to rebuild the .blend, the way layout runs it "
+            "(`story-shorts blender run <the build script> -- S04`), then render the clay again with "
+            "`story-shorts clay S04`") in sentence
 
 
 @pytest.mark.ffmpeg
@@ -857,5 +862,7 @@ def test_the_directors_needs_review_bullet_matches_the_script_rule():
     text = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
     bullet = next(l for l in text.splitlines() if l.startswith("- **Needs review:**"))
     assert "the build scripts in the shot's folder" in bullet
-    assert "`story-shorts blender run <script>`" in bullet and "a render alone does not clear it" in bullet
+    assert ("running the shot's build script again to rebuild the `.blend`, the way layout runs it "
+            "(`story-shorts blender run <the build script> -- <shot>`), then rendering the clay again") in bullet
+    assert "it may be a helper" in bullet and "a render alone does not clear it" in bullet
     assert "after the user's yes" in bullet or "ask the user, then approve it again" in bullet

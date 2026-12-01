@@ -187,9 +187,9 @@ MAX_JUMP_FLAGS = 5
 # The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
 # It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on a
 # still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.
-# It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade in which nearly
-# every pixel gets brighter or nearly every pixel gets darker (from a dark picture to a much brighter one, or the
-# reverse), a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot.
+# It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade slower than
+# about half a second between a darker and a brighter picture, a slower fade, a ghost that fades in and out again,
+# and a fade on a moving shot.
 # It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on a
 # moving shot, and a strong light change in one picture.
 # The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real
@@ -198,21 +198,25 @@ MAX_JUMP_FLAGS = 5
 # How it decides: over each window of DISSOLVE_WINDOWS_S the frames at the two ends differ by at least DISSOLVE_ENDS
 # grey levels and are different pictures (correlation under DISSOLVE_CORR), and every frame between is close to the
 # straight blend of the two (the residual under DISSOLVE_RESIDUAL of the ends' difference) in a steady ramp
-# (DISSOLVE_RAMP). A change in which nearly every pixel moves the same way (DISSOLVE_LIGHT) is a fade or a light change
-# of one picture, which a long window sees on a moving shot as two pictures, so it is not a blend. A stretch found by any window is a candidate; candidates that overlap or touch are one dissolve.
+# (DISSOLVE_RAMP). On the 0.5 s and longer windows a change in which nearly every pixel moves the same
+# way (the "light" limit of DISSOLVE_TIGHT, DISSOLVE_LIGHT) is a fade or a light change of one picture, which a long
+# window sees on a moving shot as two pictures, so it is not a blend; the 0.3 s window has no such rule. A stretch
+# found by any window is a candidate; candidates that overlap or touch are one dissolve.
 # A hard cut is not a blend. There is no test of the ends' edges: over 0.3 s a half-finished fade still holds most of
 # its first picture's edges, so such a test clears every real fade slower than about 0.35 s (it was tried, and
 # removed). The longer windows take stricter limits (DISSOLVE_TIGHT) because a slow pan of a high-contrast picture is
 # close to a blend over a longer stretch: on the test pictures a pan of 1 or 2 px a frame is flagged by no window, and
 # one of 3 or 4 px a frame by the 0.3 s window alone (a known false flag, as before).
 DISSOLVE_WINDOWS_S = (0.3, 0.5, 0.75, 1.0)
-DISSOLVE_TIGHT = {0.5: {"residual": 0.15}, 0.75: {"residual": 0.16, "ramp": 0.12}, 1.0: {"residual": 0.16, "ramp": 0.10}}
+DISSOLVE_LIGHT = 0.85  # the ends' mean shift over their mean difference: above this, nearly every pixel moved the same way
+DISSOLVE_TIGHT = {0.5: {"residual": 0.15, "light": DISSOLVE_LIGHT},
+                  0.75: {"residual": 0.16, "ramp": 0.12, "light": DISSOLVE_LIGHT},
+                  1.0: {"residual": 0.16, "ramp": 0.10, "light": DISSOLVE_LIGHT}}
 DISSOLVE_ENDS = 20.0
 DISSOLVE_CORR = 0.8
 DISSOLVE_RESIDUAL = 0.2
 DISSOLVE_RAMP = 0.15  # no frame's blend weight may be further than this from a steady ramp
 DISSOLVE_MIN_STD = 8.0
-DISSOLVE_LIGHT = 0.85  # the ends' mean shift over their mean difference: above this, nearly every pixel moved the same way
 MAX_DISSOLVE_FLAGS = 3
 
 
@@ -248,7 +252,8 @@ def held_seconds(d, fps: float) -> tuple:
     frame in `d` stays under STILL. 0.0 where the clip moves from the first (or to the last) frame.
 
     A keyframe re-encodes a still picture and gives one change of 0.6 to 0.9 in the middle of a hold, so a single
-    change of STILL or more with two still frames on each side does not end the run; two or more in a row do."""
+    change of STILL or more with two still frames on each side does not end the run; two or more in a row do. A single
+    changed frame within two frames of either end of the clip counts as motion, so a keyframe there ends the hold."""
     import numpy as np
 
     d = np.asarray(d)
@@ -297,7 +302,7 @@ def planned_holds(shot) -> tuple:
     return bool(shot.frames), len(shot.frames) > 1
 
 
-def _is_blend(seg, residual: float = DISSOLVE_RESIDUAL, ramp: float = DISSOLVE_RAMP) -> bool:
+def _is_blend(seg, residual: float = DISSOLVE_RESIDUAL, ramp: float = DISSOLVE_RAMP, light: "float | None" = None) -> bool:
     """Whether the frames `seg` (first to last) are two different pictures cross-fading."""
     import numpy as np
 
@@ -307,8 +312,8 @@ def _is_blend(seg, residual: float = DISSOLVE_RESIDUAL, ramp: float = DISSOLVE_R
         return False
     if float(np.corrcoef(a.ravel(), b.ravel())[0, 1]) > DISSOLVE_CORR:
         return False  # the same picture, dimmer or moved
-    if abs(float((a - b).mean())) >= DISSOLVE_LIGHT * ends:
-        return False  # nearly every pixel got darker, or every one lighter: a fade or a light change, not a second picture
+    if light is not None and abs(float((a - b).mean())) >= light * ends:
+        return False  # (the longer windows only) nearly every pixel got darker, or every one lighter: a fade or a light change, not a second picture
     n = len(seg) - 1
     resid = np.mean([np.abs(seg[i] - (a + (b - a) * i / n)).mean() for i in range(1, n)])
     if float(resid) >= residual * ends:
@@ -341,9 +346,9 @@ def find_dissolves(frames, fps: float, *, windows=DISSOLVE_WINDOWS_S) -> list:
     The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
     It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on
     a still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.
-    It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade in which nearly
-    every pixel gets brighter or nearly every pixel gets darker (from a dark picture to a much brighter one, or the
-    reverse), a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot.
+    It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade slower than
+    about half a second between a darker and a brighter picture, a slower fade, a ghost that fades in and out again,
+    and a fade on a moving shot.
     It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on
     a moving shot, and a strong light change in one picture.
     The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real

@@ -1358,18 +1358,44 @@ def test_a_pan_at_3_px_a_frame_over_a_high_contrast_picture_is_a_known_false_dis
     assert dis and {f.severity for f in dis} == {"medium"} and not any(f.severity == "high" for f in flags)
 
 
+def _dark_and_bright(seed_dark=1, seed_bright=2):
+    """Two pictures of different content, one dark and one much brighter: a dark room and a bright street."""
+    return _world(seed_dark) * 0.3, 90 + _world(seed_bright) * 0.6
+
+
 @pytest.mark.ffmpeg
 @pytest.mark.parametrize("pair", [(1, 2), (2, 1)])
-def test_a_cross_fade_from_a_dark_picture_to_a_bright_one_is_a_known_miss(tmp_path, pair):
-    """KNOWN MISS, named in the three dissolve texts: nearly every pixel gets brighter (or darker), so DISSOLVE_LIGHT
-    reads the fade as a light change of one picture and clears it. If this starts being flagged, the check got
-    better: update this test and the three texts."""
-    dark_seed, bright_seed = pair
-    dark, bright = _world(dark_seed) * 0.3, 90 + _world(bright_seed) * 0.6
-    ramp = [min(max((i - 36) / 12, 0.0), 1.0) for i in range(96)]
-    frames = [_view(dark, 0, 0) * (1 - w) + _view(bright, 0, 0) * w for w in ramp]
+def test_a_short_cross_fade_from_a_dark_picture_to_a_bright_one_is_flagged(tmp_path, pair):
+    """The light rule belongs to the longer windows only: the 0.3 s window flagged this before round 3, and a rule
+    that clears it loses a real cross-fade (a dark interior to a bright exterior)."""
+    dark, bright = _dark_and_bright(*pair)
+    frames = _fade_frames(dark, bright, 0.3)
     dis, _, _ = _dissolve_flags(_encode(tmp_path / "db.mp4", frames))
+    assert [f.severity for f in dis] == ["medium"] and 1.4 <= dis[0].at <= 2.2
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("direction", ["dark to bright", "bright to dark"])
+def test_a_one_second_cross_fade_between_a_darker_and_a_brighter_picture_is_a_known_miss(tmp_path, direction):
+    """KNOWN MISS of the longer windows (0.5, 0.75 and 1.0 s), named in the three dissolve texts: nearly every pixel
+    gets brighter (or darker), so DISSOLVE_LIGHT reads the fade as a light change of one picture and clears it. The
+    0.3 s window has no such rule (see the test above). If this starts being flagged, the check got better: update
+    this test and the three texts."""
+    dark, bright = _dark_and_bright()
+    a, b = (dark, bright) if direction == "dark to bright" else (bright, dark)
+    dis, _, _ = _dissolve_flags(_encode(tmp_path / "db.mp4", _fade_frames(a, b, 1.0)))
     assert dis == []
+
+
+def test_two_stretches_that_touch_without_overlapping_are_one_dissolve(monkeypatch):
+    from story_shorts import check_clip as cc
+
+    def stretches(windows_found):
+        monkeypatch.setattr(cc, "_blend_stretches", lambda frames, n, **limits: windows_found.get(n, []))
+        return cc.find_dissolves([None] * 100, 24, windows=(0.3, 0.5))
+
+    assert stretches({7: [(10, 20)], 12: [(21, 40)]}) == [round(25 / 24, 2)]  # frame 21 follows frame 20: one
+    assert len(stretches({7: [(10, 20)], 12: [(22, 40)]})) == 2  # one frame apart: two
 
 
 # ---- what the three texts say about the dissolve flag ----
@@ -1378,9 +1404,9 @@ DISSOLVE_SENTENCES = [
     "The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.",
     "It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) "
     "on a still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.",
-    "It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade in which "
-    "nearly every pixel gets brighter or nearly every pixel gets darker (from a dark picture to a much brighter "
-    "one, or the reverse), a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot.",
+    "It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade slower than "
+    "about half a second between a darker and a brighter picture, a slower fade, a ghost that fades in and out "
+    "again, and a fade on a moving shot.",
     "It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change "
     "on a moving shot, and a strong light change in one picture.",
     "The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one "

@@ -132,10 +132,11 @@ def stills(clip, step: float = 0.5) -> list:
 
 
 def _same_picture(a: float, b: float, fps: float) -> bool:
-    """Whether the times `a` and `b` (s) show one frame of a clip at `fps`: the same frame number, or within half
-    a frame (and never closer than 0.01 s, as before)."""
+    """Whether the times `a` and `b` (s) show one frame of a clip at `fps`: `media.frame_at` seeks with `-ss` before
+    `-i`, which returns the first frame at or after the time, so the frame of time t is number ceil(t * fps); or
+    within half a frame (and never closer than 0.01 s, as before)."""
     return (abs(a - b) < max(0.01, 0.5 / fps)
-            or math.floor(a * fps + 1e-6) == math.floor(b * fps + 1e-6))
+            or math.ceil(a * fps - 1e-6) == math.ceil(b * fps - 1e-6))
 
 
 def dense_times(times, duration: float, *, count: int = 5, gap_frames: int = 2, fps: int = media.FPS,

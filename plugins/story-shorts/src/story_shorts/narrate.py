@@ -231,10 +231,13 @@ def _save_takes(path: Path, takes: dict, i: str, tries: int = 4, wait: float = 0
 
 def _takes_unsaved(i: str, err: OSError, entry: dict) -> str:
     """The failure when the recording is in place but takes.json could not be written. Not `--force`: that would
-    record, and pay for, the line again."""
+    record, and pay for, the line again. Nor a plain run: until the entry is in takes.json a run of the line (a
+    changed line has an old entry, so the stop for a recording without one does not hold it) records it again."""
     return (f"{i}: the recording is paid for and saved at {VO_DIR}/{i}.wav, but {VO_DIR}/takes.json was not updated "
             f"({err}). Add this entry to {VO_DIR}/takes.json by hand, or replace the entry the line already has: "
-            f"{json.dumps({i: entry})}. Do not use --force: it records, and pays for, the line again")
+            f"{json.dumps({i: entry})}. Do not use --force: it records, and pays for, the line again. Do not run the line "
+            f"again, with or without --force, until the entry is in {VO_DIR}/takes.json: a run before that records it, "
+            "and pays for it, again")
 
 
 def _line_estimate(x: dict, price: float) -> float:

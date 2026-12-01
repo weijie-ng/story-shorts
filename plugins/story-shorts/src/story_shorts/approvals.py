@@ -5,8 +5,8 @@ image is still the one that was approved (`is_approved`). `<shot>:clay` approves
 (clay.approve_clay records the sha256 of its mp4).
 
 An approval also records what the item was built from (`inputs`: a sha256 for each rule section of its
-characters' `character.md`, and for a clay its stand-ins, `.blend` and the scripts that built them, for a frame its reference images). When one
-of them changes the item "needs review": its own file is the one that was approved, but it was made under a
+characters' `character.md`, and for a clay its stand-ins, the shot's `.blend` and the scripts in the shot's folder
+(not the two shared scripts), for a frame its reference images). When one of them changes the item "needs review": its own file is the one that was approved, but it was made under a
 rule or an input that has since changed. An approval with no record (made by an older story-shorts) is left alone.
 """
 import hashlib

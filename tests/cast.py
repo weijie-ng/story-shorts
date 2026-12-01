@@ -20,7 +20,7 @@ CHARACTER_MD = """# Character: {name}
 - the head turns at most 45 degrees from the body.
 
 ## Cannot
-- has no mouth: never speaks.
+- has no tail: never wags one.
 
 ## Never changes
 - the scarf stays red.

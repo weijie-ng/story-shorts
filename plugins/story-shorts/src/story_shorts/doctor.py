@@ -31,23 +31,21 @@ def _has_module(name: str) -> bool:
 
 
 def _stage_table_check(root: Path) -> Check:
-    """The table must have the current stages. A table of older stages gets the older-table message; a table of the
-    current stages with a row that cannot be read (an unknown status word) shows that row's own error."""
-    from story_shorts.status import OLD_TABLE, parse_production, table_matches
+    """The table must have the current stages. The older-table message is for a table that can be read and whose
+    rows are not the current stages. Any other fault (no file, a row that cannot be read, an unknown status word in
+    a current table) shows the error `status` prints."""
+    from story_shorts.status import OLD_TABLE, _read_production, parse_production, table_matches
 
     name = f"stage table matches story-shorts {__version__}"
     try:
-        text = (root / "production.md").read_text(encoding="utf-8")
-    except OSError:
-        return Check(name, False, OLD_TABLE)
-    try:
-        return Check(name, table_matches(parse_production(text)), OLD_TABLE)
+        return Check(name, table_matches(_read_production(root)), OLD_TABLE)
     except ProjectError as e:
         try:
-            current = table_matches(parse_production(text, check_status=False))
-        except ProjectError:
-            current = False  # the table itself cannot be read
-        return Check(name, False, str(e) if current else OLD_TABLE)
+            older = not table_matches(parse_production((root / "production.md").read_text(encoding="utf-8"),
+                                                       check_status=False))
+        except (ProjectError, OSError):
+            older = False  # the file is missing or the table itself cannot be read
+        return Check(name, False, OLD_TABLE if older else str(e))
 
 
 def _layout_check(root: Path) -> Check:
