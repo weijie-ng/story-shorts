@@ -1358,14 +1358,29 @@ def test_a_pan_at_3_px_a_frame_over_a_high_contrast_picture_is_a_known_false_dis
     assert dis and {f.severity for f in dis} == {"medium"} and not any(f.severity == "high" for f in flags)
 
 
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("pair", [(1, 2), (2, 1)])
+def test_a_cross_fade_from_a_dark_picture_to_a_bright_one_is_a_known_miss(tmp_path, pair):
+    """KNOWN MISS, named in the three dissolve texts: nearly every pixel gets brighter (or darker), so DISSOLVE_LIGHT
+    reads the fade as a light change of one picture and clears it. If this starts being flagged, the check got
+    better: update this test and the three texts."""
+    dark_seed, bright_seed = pair
+    dark, bright = _world(dark_seed) * 0.3, 90 + _world(bright_seed) * 0.6
+    ramp = [min(max((i - 36) / 12, 0.0), 1.0) for i in range(96)]
+    frames = [_view(dark, 0, 0) * (1 - w) + _view(bright, 0, 0) * w for w in ramp]
+    dis, _, _ = _dissolve_flags(_encode(tmp_path / "db.mp4", frames))
+    assert dis == []
+
+
 # ---- what the three texts say about the dissolve flag ----
 
 DISSOLVE_SENTENCES = [
     "The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.",
     "It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) "
     "on a still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.",
-    "It can miss a cross-fade between similar pictures (the same palette or the same set), a slower fade, a ghost "
-    "that fades in and out again, and a fade on a fast-moving shot.",
+    "It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade in which "
+    "nearly every pixel gets brighter or nearly every pixel gets darker (from a dark picture to a much brighter "
+    "one, or the reverse), a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot.",
     "It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change "
     "on a moving shot, and a strong light change in one picture.",
     "The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one "
@@ -1513,6 +1528,21 @@ def test_the_tail_flags_count_back_from_the_end_of_the_video_not_of_the_audio(tm
 
 # ---- the long-hold limit comes from one film's takes ----
 
+def test_the_hold_comment_gives_the_numbers_measured_with_the_merged_hold_measure():
+    import inspect
+
+    from story_shorts import check_clip as cc
+
+    src = inspect.getsource(cc)
+    comment = _plain(src[src.index("# A planned hold longer than this"):src.index("HOLD_LONG_S = ")])
+    for need in ("26 planned holds, the longest 2.6 s, 4 of them longer than 1.5 s",
+                 "68, the longest 4.0 s, 16 of them longer than 1.5 s", "kept and rejected takes alike",
+                 "does not tell a good take from a bad one", "a reason to look and trim, not to reject"):
+        assert need in comment, need
+    assert "1.4 s" not in comment and "2.7 s" not in comment and "quarter" not in comment
+
+
+
 def test_the_long_hold_limit_is_one_and_a_half_seconds_and_the_flag_is_built_from_it():
     import numpy as np
 
@@ -1532,7 +1562,10 @@ def test_the_reviewer_frozen_bullet_and_the_camera_sentence_give_the_same_limit(
     bullet = _plain(_reviewer_bullet("frozen"))
     assert "A planned hold of 1.5 s or less is not flagged" in bullet and "over 1.5s is long" in bullet
     assert "One second is a first setting" not in bullet
-    assert "one film's takes" in bullet and "a reason to look and trim, not to reject" in bullet
+    assert "one film's 62 takes" in bullet and "a reason to look and trim, not to reject" in bullet
+    assert "26 planned holds, the longest 2.6 s, 4 of them longer than 1.5 s" in bullet
+    assert "68 planned holds" not in bullet and "the rejected ones had 68, the longest 4.0 s, 16 of them longer than 1.5 s" in bullet
+    assert "found in kept and rejected takes alike" in bullet and "1.4 s" not in bullet and "2.7 s" not in bullet
     camera = (PLUGIN / "skills" / "camera" / "SKILL.md").read_text(encoding="utf-8")
     review = next(ln for ln in camera.splitlines() if ln.startswith("3. **Review:**"))
     assert "a hold of more than 1.5 s gets a flag that gives its length" in review

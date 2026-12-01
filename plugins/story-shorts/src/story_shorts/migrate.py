@@ -378,9 +378,9 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
         out("No folder to rename.")
     if dry_run:
         out(f"Files to rewrite ({len(changes)}):" if changes else "No file to rewrite.")
+        # no folder is renamed yet, so every list names each file by the path it has on disk now
         for p, _ in changes:
-            out(f"  {_shown(root, p, todo)}")
-        # no folder is renamed yet, so the lines name each file by the path it has on disk now
+            out(f"  {_shown(root, p, ())}")
         _say_python_changes(python_changes(root, changes), out, dry_run=True)
         _say_unresolved(root, (), out)
         out("Nothing was changed. If this is right and the user agrees, run `story-shorts migrate`.")

@@ -169,7 +169,8 @@ def test_the_dry_run_lists_everything_and_changes_nothing(old_film, capsys):
     assert "Nothing was changed" in out
     names = {p.relative_to(old_film).as_posix() for p in files}
     assert {"03_frames/frames.json", "04_prompts/shots.json", "04_prompts/S04.md", "tools/build.py", "notes.md"} <= names
-    assert "  04_frames/frames.json" in out and "  05_prompts/S04.md" in out  # as they will be called
+    assert "  03_frames/frames.json" in out and "  04_prompts/S04.md" in out  # as they are called on disk now
+    assert "  04_frames/frames.json" not in out and "  05_prompts/S04.md" not in out
     assert not any(n.startswith((".story-shorts", ".git", "raw/")) or n in ("latin.txt", ".env") for n in names)
 
 
@@ -757,15 +758,19 @@ def test_the_two_headings_of_the_changed_python_lines(old_film, capsys):
 
 
 def _printed_paths(out: str) -> list[str]:
-    """Every file path the changed-Python-lines and the Check-by-hand sections print."""
+    """Every file path the Files-to-rewrite, changed-Python-lines and Check-by-hand lists print."""
     paths, section = [], None
     for line in out.splitlines():
-        if line.startswith("Changed lines in Python files"):
+        if line.startswith("Files to rewrite"):
+            section = "files"
+        elif line.startswith("Changed lines in Python files"):
             section = "py"
         elif line.startswith("Check by hand"):
             section = "hand"
         elif not line.startswith(" "):
             section = None
+        elif section == "files":
+            paths.append(line.strip())
         elif section == "py":
             paths.append(line.strip().split(":")[0])
         elif section == "hand" and not line.startswith("    "):
@@ -780,8 +785,12 @@ def test_a_dry_run_names_files_by_the_path_they_have_on_disk_and_the_real_run_by
                                                               encoding="utf-8")
     (old_film / "05_generations" / "run.sh").write_text("cp 07_exports/a.mp4 .\n", encoding="utf-8")
     migrate.run_migrate(old_film, dry_run=True)
-    paths = _printed_paths(capsys.readouterr().out)
+    out = capsys.readouterr().out
+    assert "Files to rewrite (" in out and "Changed lines in Python files (" in out and "Check by hand:" in out
+    paths = _printed_paths(out)
+    # all three lists: "Files to rewrite" names the same files as the other two, by their path on disk
     assert {"04_prompts/gen.py", "03_blender/sets/build.py", "05_generations/run.sh"} <= set(paths)
+    assert paths.count("04_prompts/gen.py") == 3 and paths.count("03_blender/sets/build.py") == 3, paths
     assert all((old_film / p).is_file() for p in paths), paths
     migrate.run_migrate(old_film)
     paths = _printed_paths(capsys.readouterr().out)

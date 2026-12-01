@@ -187,8 +187,9 @@ MAX_JUMP_FLAGS = 5
 # The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
 # It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on a
 # still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.
-# It can miss a cross-fade between similar pictures (the same palette or the same set), a slower fade, a ghost that
-# fades in and out again, and a fade on a fast-moving shot.
+# It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade in which nearly
+# every pixel gets brighter or nearly every pixel gets darker (from a dark picture to a much brighter one, or the
+# reverse), a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot.
 # It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on a
 # moving shot, and a strong light change in one picture.
 # The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real
@@ -235,9 +236,10 @@ def jump_flags(times: list) -> list:
     return [Flag("jump", "high", f"sudden jump at {t}s", t) for t in times[:MAX_JUMP_FLAGS]]
 
 
-# A planned hold longer than this is flagged with its length. From one film's 62 takes: the kept takes held still for at
-# most 1.4 s at a planned start or end and the rejected ones for up to 2.7 s; at 1.0 s a quarter of the kept takes
-# were flagged. So the flag is a reason to look and trim, not to reject.
+# A planned hold longer than this is flagged with its length. From one film's 62 takes: the kept takes had 26 planned
+# holds, the longest 2.6 s, 4 of them longer than 1.5 s; the rejected takes had 68, the longest 4.0 s, 16 of them
+# longer than 1.5 s. So a hold over 1.5 s is found in kept and rejected takes alike: its length does not tell a good
+# take from a bad one, and the flag is a reason to look and trim, not to reject.
 HOLD_LONG_S = 1.5
 
 
@@ -339,8 +341,9 @@ def find_dissolves(frames, fps: float, *, windows=DISSOLVE_WINDOWS_S) -> list:
     The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
     It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on
     a still camera; at 40 grey levels it finds one up to about 1.5 s, and at 60 up to about 2.5 s.
-    It can miss a cross-fade between similar pictures (the same palette or the same set), a slower fade, a ghost that
-    fades in and out again, and a fade on a fast-moving shot.
+    It can miss a cross-fade between similar pictures (the same palette or the same set), a cross-fade in which nearly
+    every pixel gets brighter or nearly every pixel gets darker (from a dark picture to a much brighter one, or the
+    reverse), a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot.
     It can be raised when there is no dissolve by a pan over a high-contrast picture, a fade or a brightness change on
     a moving shot, and a strong light change in one picture.
     The thresholds were set on synthetic clips; the window lengths were checked on one film's 62 real takes (one real
