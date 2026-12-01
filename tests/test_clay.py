@@ -140,6 +140,8 @@ def _fake_render(root, sid, payload: bytes):
             "sha256": hashlib.sha256(payload).hexdigest()}
     if old.get("approved_hash"):
         data["approved_hash"] = old["approved_hash"]
+        if "inputs" in old:  # as run_clay: the record goes with the approval
+            data["inputs"] = old["inputs"]
     p.json.write_text(json.dumps(data), encoding="utf-8")
     return p
 
@@ -190,6 +192,124 @@ def test_stale_clay_lists_shots(film):
     _fake_render(film, "S07", b"b")
     _fake_render(film, "S02", b"b")
     assert clay.stale_clay(film) == ["S02", "S07"]
+
+
+# ---------------------------------------------------------------- inputs: a changed rule marks clay for review
+
+MD = "02_references/characters/mira/character.md"
+
+
+def _approved_cast(film):
+    """S04 uses mira, S05 uses pip; both have a blend, a render and an approval."""
+    from cast import write_cast
+
+    write_cast(film, {"S04": ["mira"], "S05": ["pip"]})
+    for sid in ("S04", "S05"):
+        blend = clay.clay_paths(film, sid).blend
+        blend.parent.mkdir(parents=True, exist_ok=True)
+        blend.write_bytes(b"blend " + sid.encode())
+        _fake_render(film, sid, b"clay " + sid.encode())
+        approve(film, f"{sid}:clay")
+
+
+def _record(film, sid):
+    return json.loads(clay.clay_paths(film, sid).json.read_text(encoding="utf-8"))["inputs"]
+
+
+def test_approving_clay_records_its_inputs(film):
+    _approved_cast(film)
+    inputs = _record(film, "S04")
+    sections = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
+    assert set(inputs) >= {f"{MD}#{s}" for s in sections}
+    assert "03_blender/shots/S04/S04.blend" in inputs
+    assert inputs["03_blender/standins/mira.blend"] == "absent"  # no stand-in yet: recorded as absent
+    assert not any("pip" in k for k in inputs)  # the shot does not use pip
+    assert clay.clay_state(film, "S04") == "approved" and clay.clay_review(film, "S04") == []
+
+
+def test_editing_a_rule_flags_only_the_shots_that_use_the_character(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert clay.clay_state(film, "S04") == "review"
+    assert clay.clay_state(film, "S05") == "approved"
+    assert clay.clay_review(film, "S04") == [f"S04 clay: Moving in {MD} changed since the approval"]
+    assert clay.review_clay(film) == clay.clay_review(film, "S04")
+    assert clay.stale_clay(film) == []  # review is not stale: the mp4 is the approved one
+
+
+def test_rewrapping_a_rule_flags_nothing(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    edit_rule(film, "mira", "- the head turns at most 45 degrees from the body.",
+              "-   the head turns\n  at most 45 degrees   from the body.\n")
+    assert clay.clay_state(film, "S04") == "approved"
+
+
+def test_a_changed_blend_or_standin_flags_the_clay(film):
+    _approved_cast(film)
+    clay.clay_paths(film, "S04").blend.write_bytes(b"blocking moved")
+    assert "S04.blend changed since the approval" in clay.clay_review(film, "S04")[0]
+    approve(film, "S04:clay")
+    assert clay.clay_state(film, "S04") == "approved"  # approving again records the new inputs
+    standin = film / "03_blender" / "standins" / "mira.blend"
+    standin.parent.mkdir(parents=True, exist_ok=True)
+    standin.write_bytes(b"new rig")
+    assert "03_blender/standins/mira.blend changed" in clay.clay_review(film, "S04")[0]
+
+
+def test_a_section_that_goes_missing_is_a_change(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    edit_rule(film, "mira", "## Cannot", "## Limits")
+    assert f"Cannot in {MD}" in clay.clay_review(film, "S04")[0]
+
+
+def test_approval_without_a_record_is_left_alone(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    p = clay.clay_paths(film, "S04")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    del data["inputs"]  # approved by an older story-shorts
+    p.json.write_text(json.dumps(data), encoding="utf-8")
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert clay.clay_state(film, "S04") == "approved" and clay.review_clay(film) == []
+
+
+def test_a_re_render_keeps_the_record_with_the_approval(film):
+    from cast import edit_rule
+
+    _approved_cast(film)
+    before = _record(film, "S04")
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    _fake_render(film, "S04", b"clay S04")  # identical pixels: still approved, still on the old record
+    assert _record(film, "S04") == before and clay.clay_state(film, "S04") == "review"
+    approve(film, "S04:clay")
+    assert clay.clay_state(film, "S04") == "approved"
+
+
+@pytest.mark.ffmpeg
+def test_run_clay_carries_the_record_as_it_carries_the_approval(film):
+    """`inputs` travels with `approved_hash` across a render, and an unapproved clay has neither."""
+    from cast import edit_rule, write_cast
+
+    write_cast(film, {"S04": ["mira"]})
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    assert "inputs" not in json.loads(p.json.read_text(encoding="utf-8"))
+    clay.approve_clay(film, "S04")
+    before = _record(film, "S04")
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))  # same pixels
+    assert _record(film, "S04") == before and clay.clay_state(film, "S04") == "review"
+    clay.run_clay(film, "S04", runner=_fake_blender(30, ground=200))  # new pixels: stale, still the old record
+    assert _record(film, "S04") == before and clay.clay_state(film, "S04") == "stale"
+    clay.approve_clay(film, "S04")
+    assert clay.clay_state(film, "S04") == "approved"
 
 
 # ---------------------------------------------------------------- run_clay with a fake Blender

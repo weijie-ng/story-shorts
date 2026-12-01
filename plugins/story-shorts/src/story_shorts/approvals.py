@@ -3,16 +3,25 @@
 `approve` marks a frame in 03_frames/frames.json approved. A frame counts as approved only while its
 image is still the one that was approved (`is_approved`). `<shot>:clay` approves a shot's clay instead
 (clay.approve_clay records the sha256 of its mp4).
+
+An approval also records what the item was built from (`inputs`: a sha256 for each rule section of its
+characters' `character.md`, and for a clay its stand-ins and `.blend`, for a frame its reference images). When one
+of them changes the item "needs review": its own file is the one that was approved, but it was made under a
+rule or an input that has since changed. An approval with no record (made by an older story-shorts) is left alone.
 """
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
 from story_shorts.project import ProjectError
 
 FRAMES = "03_frames/frames.json"
+# the character.md sections a clay or a frame is built from, each hashed on its own so a report can name it
+SECTIONS = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
+ABSENT = "absent"  # recorded for a section or file that does not exist
 
 
 def _sha256(path: Path) -> str | None:
@@ -47,6 +56,99 @@ def _write_json(path: Path, data: dict) -> None:
             time.sleep(attempt)
 
 
+# ---------------------------------------------------------------- inputs: what an approved item was built from
+
+def _rel(root: Path, path: Path) -> str:
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
+def section_hash(md: Path, heading: str) -> str:
+    """sha256 of the text under `## <heading>` in a markdown file (to the next heading of level 1 or 2), with
+    whitespace normalised so re-wrapping a line is no change; ABSENT when the file or the heading is missing."""
+    try:
+        lines = Path(md).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return ABSENT
+    body, inside = [], False
+    for line in lines:
+        if re.match(r"#{1,2}\s", line):
+            if inside:
+                break
+            inside = line.lstrip("#").strip().lower() == heading.lower()
+        elif inside:
+            body.append(line)
+    if not inside:
+        return ABSENT
+    return hashlib.sha256(" ".join(" ".join(body).split()).encode("utf-8")).hexdigest()
+
+
+def _input_hash(root: Path, key: str) -> str:
+    """The current hash of one recorded input: `<file>#<Section>` is a section of a markdown file, else a file."""
+    path, _, heading = key.partition("#")
+    if heading:
+        return section_hash(Path(root) / path, heading)
+    return _sha256(Path(root) / path) or ABSENT
+
+
+def record_inputs(root: Path, keys) -> dict:
+    """{key: sha256} for the inputs `keys`, as they are now."""
+    return {k: _input_hash(root, k) for k in keys}
+
+
+def character_keys(root: Path, folders, *, standins: bool = False) -> list[str]:
+    """The inputs that come from characters: each rule section of `<folder>/character.md` and, with `standins`,
+    the stand-in (or the user's own model) of each."""
+    keys = []
+    for d in folders:
+        md = _rel(root, Path(d) / "character.md")
+        keys += [f"{md}#{s}" for s in SECTIONS]
+        if standins:
+            from story_shorts import standin  # lazy: it pulls in numpy and PIL
+
+            try:
+                blend = standin._blend_for(Path(root), Path(d).name)[0]
+            except ProjectError:  # none yet: record the place a stand-in would go, as absent
+                blend = Path(root) / standin.STANDINS / f"{Path(d).name}.blend"
+            keys.append(_rel(root, blend))
+    return keys
+
+
+def _describe(key: str) -> str:
+    path, _, heading = key.partition("#")
+    return f"{heading} in {path}" if heading else path
+
+
+def review_reasons(root: Path, record) -> list[str]:
+    """What changed since `record` (an item's `inputs`), as "Moving in <file> changed since the approval".
+    A missing or malformed record (an approval from before inputs were recorded) is unchanged: no reasons."""
+    if not isinstance(record, dict):
+        return []
+    return [f"{_describe(k)} changed since the approval" for k, h in record.items()
+            if isinstance(k, str) and _input_hash(root, k) != h]
+
+
+def frame_inputs(root: Path, job: dict) -> dict:
+    """What a frame job is built from: the rule sections of each character its prompt names, and each reference
+    image it lists. The characters are found as the frame command's reference check finds them."""
+    from story_shorts import characters, jobs
+
+    root = Path(root)
+    prompt = str(job.get("prompt", ""))
+    try:
+        data = _read_json(root / FRAMES) or {}
+        prompt = jobs.expand(prompt, jobs.resolve_spec(root, data, read_style=False)["variables"])
+    except ProjectError:  # an unresolvable {VARIABLE}: the words as written still name the characters
+        pass
+    keys = character_keys(root, characters.named_characters(root, prompt))
+    keys += [r.replace("\\", "/") for r in job.get("refs", []) if isinstance(r, str)]
+    return record_inputs(root, keys)
+
+
+# ---------------------------------------------------------------- state
+
 def is_approved(job: dict, root: Path) -> bool:
     """Approved, and its image is still the one that was approved."""
     return (job.get("status") == "approved" and bool(job.get("approved_hash"))
@@ -54,11 +156,12 @@ def is_approved(job: dict, root: Path) -> bool:
 
 
 def _frame_state(job: dict, root: Path) -> str | None:
-    """"ok", "unapproved" or "changed" for a frame job whose image exists; None when there is no image yet."""
+    """"ok", "review" (approved, but an input changed since), "unapproved" or "changed" for a frame job whose
+    image exists; None when there is no image yet."""
     if _sha256(Path(root) / job["out"]) is None:
         return None
     if is_approved(job, root):
-        return "ok"
+        return "review" if review_reasons(root, job.get("inputs")) else "ok"
     return "changed" if job.get("status") == "approved" and job.get("approved_hash") else "unapproved"
 
 
@@ -77,9 +180,12 @@ def frame_problems(root: Path, paths) -> list[tuple]:
     for p in paths:
         job = by_out.get(Path(p).resolve())
         state = _frame_state(job, root) if job else None
-        if state in ("unapproved", "changed"):
-            found.append((job["id"], job["out"].replace("\\", "/"),
-                          "not approved" if state == "unapproved" else "changed after it was approved"))
+        if state in ("unapproved", "changed", "review"):
+            if state == "review":
+                why = "built from inputs that changed (" + "; ".join(review_reasons(root, job["inputs"])) + ")"
+            else:
+                why = "not approved" if state == "unapproved" else "changed after it was approved"
+            found.append((job["id"], job["out"].replace("\\", "/"), why))
     return found
 
 
@@ -88,6 +194,13 @@ def frame_states(root: Path) -> tuple:
     whose image changed after their approval."""
     states = [(j["id"], _frame_state(j, root)) for j in _frame_jobs(root)]
     return [i for i, s in states if s == "unapproved"], [i for i, s in states if s == "changed"]
+
+
+def frame_review(root: Path) -> list[str]:
+    """For `status`: why each approved frame needs review, one line per reason ("S02_start frame: Moving in ...
+    changed since the approval"). Not `frame_states`' changed frames: here the image is still the approved one."""
+    return [f"{j['id']} frame: {r}" for j in _frame_jobs(root) if _frame_state(j, root) == "review"
+            for r in review_reasons(root, j["inputs"])]
 
 
 def approve(root: Path, item_id: str) -> str:
@@ -105,6 +218,6 @@ def approve(root: Path, item_id: str) -> str:
     digest = _sha256(root / job["out"])
     if digest is None:
         raise ProjectError(f"{item_id} has no image yet ({job['out']}); make it before approving")
-    job.update(status="approved", approved_hash=digest)
+    job.update(status="approved", approved_hash=digest, inputs=frame_inputs(root, job))
     _write_json(root / FRAMES, data)
     return f"approved {item_id}: {job['out']}"

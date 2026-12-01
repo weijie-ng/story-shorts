@@ -80,9 +80,26 @@ def _check_frames_approved(root: Path, sid: str, files, allow_unapproved: bool) 
     if allow_unapproved:
         print(f"warning: {sid} sends frames that are not approved: {what}")
         return
+    review = ("; have the reviewer check a frame built from changed inputs against the change first, since the "
+              "approval records what it was built from" if any(why.startswith("built from") for _, _, why in problems)
+              else "")
     raise ProjectError(f"{sid} would send frames that are not approved: {what}. Look at each one and, after the "
-                       "user's yes, run `story-shorts approve <id>` (--allow-unapproved goes on anyway, for a film "
-                       "whose frames were made before this check)")
+                       f"user's yes, run `story-shorts approve <id>`{review} (--allow-unapproved goes on anyway, for "
+                       "a film whose frames were made before this check)")
+
+
+def _check_clay_review(root: Path, sid: str, allow_unapproved: bool) -> None:
+    """Refuse, before any key is read or call made, a Blender shot whose approved clay was built from a rule or file
+    that changed since (clay.clay_review). `allow_unapproved` prints a warning instead."""
+    if clay.clay_state(root, sid) != "review":
+        return
+    what = "; ".join(clay.clay_review(root, sid))
+    if allow_unapproved:
+        print(f"warning: {sid}'s clay needs review: {what}")
+        return
+    raise ProjectError(f"{sid}'s clay was approved before an input changed: {what}. Have the reviewer check the clay "
+                       f"against the change and, after the user's yes, run `story-shorts approve {sid}:clay`, which "
+                       "records the new inputs (--allow-unapproved goes on anyway)")
 
 
 def _frame_refs(root: Path, shot, n_frames: int) -> tuple:
@@ -346,6 +363,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
                            "variable to 02_references/refs.json (the art designer's), then run `story-shorts prompts`")
     if shot.route == "blender":
+        _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
                              refs=refs)
     est = spend.estimate_video(cfg, shot.duration * count, res)  # also rejects an unsupported res

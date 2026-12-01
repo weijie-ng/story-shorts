@@ -169,3 +169,44 @@ def test_status_reports_frames_through_the_cli(film, monkeypatch, capsys):
     assert main(["status"]) == 0
     out = capsys.readouterr().out
     assert "Unapproved frames" not in out and "Changed frames" not in out
+
+
+def test_format_status_lists_what_needs_review():
+    from story_shorts.status import format_status
+
+    prod = parse_production(_text("| 0 | Setup | | approved | | |"))
+    lines = format_status("T", prod, [], [], [], ["S04 clay: Moving in a/character.md changed since the approval"])
+    assert any(l.startswith("Needs review") for l in lines)
+    assert "  S04 clay: Moving in a/character.md changed since the approval" in lines
+    assert not any("Needs review" in line for line in format_status("T", prod))
+
+
+def test_status_names_clay_and_frames_that_need_review(film, monkeypatch, capsys):
+    import hashlib
+    import json
+
+    from cast import edit_rule, write_cast
+    from story_shorts import clay
+    from story_shorts.approvals import FRAMES, approve
+
+    write_cast(film, {"S04": ["mira"], "S05": ["pip"]})
+    for sid in ("S04", "S05"):
+        p = clay.clay_paths(film, sid)
+        p.dir.mkdir(parents=True)
+        p.mp4.write_bytes(b"clay")
+        p.json.write_text(json.dumps({"shot": sid, "sha256": hashlib.sha256(b"clay").hexdigest()}), encoding="utf-8")
+        approve(film, f"{sid}:clay")
+    (film / "03_frames" / "S04_start.png").write_bytes(b"png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [
+        {"id": "S04_start", "out": "03_frames/S04_start.png", "prompt": "mira at the door"}]}), encoding="utf-8")
+    approve(film, "S04_start")
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Needs review" not in capsys.readouterr().out  # nothing changed
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    md = "02_references/characters/mira/character.md"
+    assert f"S04 clay: Moving in {md} changed since the approval" in out
+    assert f"S04_start frame: Moving in {md} changed since the approval" in out
+    assert "S05" not in out and "Stale clay" not in out

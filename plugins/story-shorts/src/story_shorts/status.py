@@ -102,15 +102,21 @@ def table_matches(prod: Production) -> bool:
 
 
 def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
-                  unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = ()) -> list[str]:
+                  unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = (),
+                  needs_review: Sequence[str] = ()) -> list[str]:
     """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay).
     `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
-    (approvals.frame_states)."""
+    (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
+    something that changed since (clay.review_clay, approvals.frame_review)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
         lines.append(f"Stale clay: {', '.join(stale_clay)} (changed after approval; check it, then "
                      "story-shorts approve <shot>:clay)")
+    if needs_review:
+        lines.append("Needs review (built from something that changed since the approval; have the reviewer check "
+                     "each against the change, then approve it again):")
+        lines += [f"  {r}" for r in needs_review]
     if unapproved_frames:
         lines.append(f"Unapproved frames: {', '.join(unapproved_frames)} (a take will not start from them; look at "
                      "each and, after the user's yes, story-shorts approve <id>)")
@@ -135,6 +141,7 @@ def run(args) -> int:
         raise ProjectError("production.md not found")
     prod = parse_production(path.read_text(encoding="utf-8"))
     unapproved, changed = approvals.frame_states(root)
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed):
+    review = clay.review_clay(root) + approvals.frame_review(root)
+    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):
         print(line)
     return 0

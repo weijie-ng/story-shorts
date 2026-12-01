@@ -22,7 +22,8 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 1. Put it **side by side** with the matching pose in the character's reference (`pose-sheet.png`, else `fullbody.png` or `character-sheet.png`), cropped to the same part (head to feet) and shown at the same height. Save the pair in `qc/`.
 2. **Measure ratios** on both, the same ones in each image: head height to full height, head width to torso width, ear to head, leg length to full height, and every ratio in the character's `## Proportions`. Read pixels off the images; don't estimate by eye.
 3. A ratio more than the user's limits (or about 10 % where they gave none) from the reference is a confirmed identity flag, whichever way it differs. Report both images' numbers.
-4. **Check upstream, before anything paid is made from it.** An off-model stand-in makes off-model clay, and Omni keeps the clay's shapes; an off-model start frame makes a take that matches it. Either way the take's own checks then see nothing wrong.
+4. **A flagged item** (`story-shorts status` lists it under "Needs review" because a rule it was built from changed): measure it against the changed rule and say whether it still holds or must be made again.
+5. **Check upstream, before anything paid is made from it.** An off-model stand-in makes off-model clay, and Omni keeps the clay's shapes; an off-model start frame makes a take that matches it. Either way the take's own checks then see nothing wrong.
 
 ## Which check to run
 

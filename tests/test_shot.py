@@ -1257,3 +1257,77 @@ def test_shot_cli_has_allow_unapproved(film_with_shots, monkeypatch, capsys):
     assert main(["shot", "S02", "--dry-run"]) == 2
     assert "story-shorts approve" in capsys.readouterr().err
     assert main(["shot", "S02", "--dry-run", "--allow-unapproved"]) == 0
+
+
+# --- an approval remembers what it was built from (issue #2) ---
+
+def _hero_clay_film(root):
+    """A Blender shot S04 that uses hero, with its clay approved on the record of hero's character.md."""
+    from cast import write_character
+
+    write_character(root, "hero")
+    _blender_film(root, attach=["characters/hero/character-sheet"], characters=["hero"])
+    _fake_clay(root, approved=False, clip=False)
+    clay.approve_clay(root, "S04")
+    return root
+
+
+def test_a_changed_rule_stops_a_blender_shot_before_any_call(film):
+    from cast import edit_rule
+
+    _hero_clay_film(film)
+    fake = FakeVideo()
+    assert run_shot(film, "S04", video=fake, dry_run=True) == []  # nothing changed: goes through
+    edit_rule(film, "hero", "at most 45 degrees", "at most 30 degrees")
+    (film / ".env").unlink()  # refused before a key is read
+    for dry_run in (True, False):
+        with pytest.raises(ProjectError) as e:
+            run_shot(film, "S04", video=fake, dry_run=dry_run)
+        msg = str(e.value)
+        assert "Moving in 02_references/characters/hero/character.md changed since the approval" in msg
+        assert "reviewer" in msg and "story-shorts approve S04:clay" in msg and "--allow-unapproved" in msg
+    assert fake.calls == [] and spend_lines(film) == []
+    clay.approve_clay(film, "S04")  # approving again records the new inputs
+    assert run_shot(film, "S04", video=fake, dry_run=True) == []
+
+
+def test_allow_unapproved_lets_a_review_clay_through_with_a_warning(film, capsys):
+    from cast import edit_rule
+
+    _hero_clay_film(film)
+    edit_rule(film, "hero", "at most 45 degrees", "at most 30 degrees")
+    assert run_shot(film, "S04", video=FakeVideo(), dry_run=True, allow_unapproved=True) == []
+    out = capsys.readouterr().out
+    assert "warning" in out and "needs review" in out and "Moving in" in out
+
+
+def test_a_clay_approved_without_a_record_is_not_refused(film):
+    from cast import edit_rule
+
+    _hero_clay_film(film)
+    p = clay.clay_paths(film, "S04")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    del data["inputs"]
+    p.json.write_text(json.dumps(data), encoding="utf-8")
+    edit_rule(film, "hero", "at most 45 degrees", "at most 30 degrees")
+    assert run_shot(film, "S04", video=FakeVideo(), dry_run=True) == []
+
+
+def test_a_changed_rule_stops_a_shot_from_a_frame_built_under_it(film_with_shots):
+    from cast import edit_rule, write_character
+    from story_shorts.approvals import FRAMES, approve
+
+    write_character(film_with_shots, "hero")
+    (film_with_shots / FRAMES).write_text(json.dumps({"jobs": [
+        {"id": n, "out": f"03_frames/{n}.png", "prompt": "hero stands"} for n in ("S02_start", "S02_end")]}),
+        encoding="utf-8")
+    approve(film_with_shots, "S02_start")
+    approve(film_with_shots, "S02_end")
+    edit_rule(film_with_shots, "hero", "at most 45 degrees", "at most 30 degrees")
+    fake = FakeVideo()
+    with pytest.raises(ProjectError) as e:
+        run_shot(film_with_shots, "S02", video=fake)
+    msg = str(e.value)
+    assert "S02_start" in msg and "S02_end" in msg and "Moving in" in msg and "reviewer" in msg
+    assert fake.calls == []
+    run_shot(film_with_shots, "S02", video=fake, dry_run=True, allow_unapproved=True)

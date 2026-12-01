@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from story_shorts import blender, clay_values
-from story_shorts.approvals import _read_json, _sha256, _write_json
+from story_shorts.approvals import _read_json, _sha256, _write_json, character_keys, record_inputs, review_reasons
 from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -69,7 +69,8 @@ def _load(root, p: ClayPaths) -> dict | None:
 # ---------------------------------------------------------------- state and approval
 
 def clay_state(root, sid: str) -> str:
-    """"missing" (no clay yet), "unapproved", "stale" (the mp4 changed since approval) or "approved"."""
+    """"missing" (no clay yet), "unapproved", "stale" (the mp4 changed since approval), "review" (the mp4 is the
+    approved one, but a rule or file it was built from changed since) or "approved"."""
     p = clay_paths(root, sid)
     data = _load(root, p)
     digest = _sha256(p.mp4)
@@ -77,17 +78,52 @@ def clay_state(root, sid: str) -> str:
         return "missing"
     if not data.get("approved_hash"):
         return "unapproved"
-    return "approved" if digest == data["approved_hash"] else "stale"
+    if digest != data["approved_hash"]:
+        return "stale"
+    return "review" if review_reasons(root, data.get("inputs")) else "approved"
 
 
-def stale_clay(root) -> list[str]:
-    """Shots whose clay changed after it was approved, sorted."""
+def clay_review(root, sid: str) -> list[str]:
+    """Why shot `sid`'s approved clay needs another look, in words a user can act on:
+    "S04 clay: Moving in 02_references/characters/mira/character.md changed since the approval". Empty when the
+    clay has no input record (approved before inputs were recorded) or nothing changed."""
+    data = _load(root, clay_paths(root, sid))
+    return [f"{sid} clay: {r}" for r in review_reasons(root, (data or {}).get("inputs"))]
+
+
+def _shot_dirs(root) -> list[str]:
     shots = Path(root) / SHOTS
     if not shots.is_dir():
         return []
     return sorted(d.name for d in shots.iterdir()
-                  if d.is_dir() and _SID.match(d.name) and (d / "clay" / "clay.json").is_file()
-                  and clay_state(root, d.name) == "stale")
+                  if d.is_dir() and _SID.match(d.name) and (d / "clay" / "clay.json").is_file())
+
+
+def review_clay(root) -> list[str]:
+    """`clay_review` for every shot whose approved clay needs review, for `status`."""
+    return [line for sid in _shot_dirs(root) if clay_state(root, sid) == "review" for line in clay_review(root, sid)]
+
+
+def clay_inputs(root, sid: str) -> dict:
+    """What shot `sid`'s clay is built from, with sha256s: the rule sections and the stand-in of each of the shot's
+    characters (found by characters.shot_characters, as check-clip finds them) and the shot's .blend."""
+    from story_shorts import characters
+    from story_shorts.check_clip import _spec
+    from story_shorts.shotfile import parse_shot
+
+    root = Path(root)
+    try:
+        prompt = parse_shot(root, sid).prompt
+    except ProjectError:  # no prompt file: the shot's row in shots.json still lists its characters
+        prompt = ""
+    folders = characters.shot_characters(root, _spec(root), sid, prompt)
+    keys = character_keys(root, folders, standins=True) + [_rel(root, clay_paths(root, sid).blend)]
+    return record_inputs(root, keys)
+
+
+def stale_clay(root) -> list[str]:
+    """Shots whose clay changed after it was approved, sorted."""
+    return [sid for sid in _shot_dirs(root) if clay_state(root, sid) == "stale"]
 
 
 def approve_clay(root, sid: str) -> str:
@@ -101,6 +137,7 @@ def approve_clay(root, sid: str) -> str:
         raise ProjectError(f"{_rel(root, p.mp4)} changed after the clay render, so clay.json no longer describes it; "
                            f"run story-shorts clay {sid} again")
     data["approved_hash"] = digest
+    data["inputs"] = clay_inputs(root, sid)
     _write_json(p.json, data)
     return f"approved {sid}:clay: {_rel(root, p.mp4)}"
 
@@ -183,6 +220,8 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
             "renderer": info["renderer"], "lighting": info.get("lighting", "studio"), "sha256": _sha256(p.mp4)}
     if old.get("approved_hash"):
         data["approved_hash"] = old["approved_hash"]
+        if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
+            data["inputs"] = old["inputs"]
     _write_json(p.json, data)
     return p.mp4
 
@@ -206,6 +245,11 @@ def run(args) -> int:
     state = clay_state(root, args.shot)
     if state == "approved":
         print("Identical to the approved clay: still approved.")
+    elif state == "review":
+        print("Identical to the approved clay, but it was built from inputs that changed:")
+        for line in clay_review(root, args.shot):
+            print(f"  {line}")
+        print(f"Have the reviewer check it against the change; after the user's yes: story-shorts approve {args.shot}:clay")
     else:
         if state == "stale":
             print("This replaces approved clay; it needs approving again.")

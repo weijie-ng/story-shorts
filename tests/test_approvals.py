@@ -110,3 +110,82 @@ def test_frame_states_ignores_a_job_with_no_image_yet(film):
     (film / FRAMES).write_text(json.dumps({"jobs": [{"id": "a", "out": "03_frames/a.png", "prompt": "p"}]}),
                                encoding="utf-8")
     assert frame_states(film) == ([], [])
+
+
+# --- inputs: an approval records what the frame was built from ---
+
+MIRA_MD = "02_references/characters/mira/character.md"
+
+
+def _character_frames(film):
+    """S01_start names mira and attaches a reference image; S02_start names pip. Both approved."""
+    from cast import write_character
+
+    write_character(film, "mira")
+    write_character(film, "pip")
+    Image.new("RGB", (30, 30), (1, 1, 1)).save(film / "03_frames" / "pose.png")
+    for n in ("S01_start", "S02_start"):
+        Image.new("RGB", (90, 160), (5, 6, 7)).save(film / "03_frames" / f"{n}.png")
+    (film / FRAMES).write_text(json.dumps({"jobs": [
+        {"id": "S01_start", "out": "03_frames/S01_start.png", "prompt": "mira on the porch",
+         "refs": ["03_frames/pose.png"]},
+        {"id": "S02_start", "out": "03_frames/S02_start.png", "prompt": "pip at the gate"}]}), encoding="utf-8")
+    approve(film, "S01_start")
+    approve(film, "S02_start")
+
+
+def test_approving_a_frame_records_its_inputs(film):
+    _character_frames(film)
+    jobs = {j["id"]: j for j in json.loads((film / FRAMES).read_text(encoding="utf-8"))["jobs"]}
+    inputs = jobs["S01_start"]["inputs"]
+    sections = ("Locked description", "Proportions", "Moving", "Cannot", "User notes")
+    assert {f"{MIRA_MD}#{s}" for s in sections} <= set(inputs)
+    assert "03_frames/pose.png" in inputs
+    assert not any("pip" in k for k in inputs)
+    assert all("mira" not in k for k in jobs["S02_start"]["inputs"])
+
+
+def test_editing_a_rule_flags_the_frames_that_name_the_character(film):
+    from cast import edit_rule
+    from story_shorts.approvals import frame_problems, frame_review, frame_states
+
+    _character_frames(film)
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert frame_review(film) == [f"S01_start frame: Moving in {MIRA_MD} changed since the approval"]
+    assert frame_states(film) == ([], [])  # not unapproved, not changed: its own image is the approved one
+    problems = frame_problems(film, [film / "03_frames" / "S01_start.png", film / "03_frames" / "S02_start.png"])
+    assert [p[0] for p in problems] == ["S01_start"] and "Moving in" in problems[0][2]
+    approve(film, "S01_start")  # approving again records the new inputs
+    assert frame_review(film) == [] and frame_problems(film, [film / "03_frames" / "S01_start.png"]) == []
+
+
+def test_rewrapping_a_rule_flags_no_frame(film):
+    from cast import edit_rule
+    from story_shorts.approvals import frame_review
+
+    _character_frames(film)
+    edit_rule(film, "mira", "- the head turns at most 45 degrees from the body.",
+              "- the head turns\n   at most 45 degrees\nfrom the body.")
+    assert frame_review(film) == []
+
+
+def test_a_changed_reference_image_flags_the_frame(film):
+    from story_shorts.approvals import frame_review
+
+    _character_frames(film)
+    Image.new("RGB", (30, 30), (200, 1, 1)).save(film / "03_frames" / "pose.png")
+    assert frame_review(film) == ["S01_start frame: 03_frames/pose.png changed since the approval"]
+
+
+def test_a_frame_approved_without_a_record_is_left_alone(film):
+    from cast import edit_rule
+    from story_shorts.approvals import frame_problems, frame_review
+
+    _character_frames(film)
+    data = json.loads((film / FRAMES).read_text(encoding="utf-8"))
+    for j in data["jobs"]:
+        del j["inputs"]  # approved by an older story-shorts
+    (film / FRAMES).write_text(json.dumps(data), encoding="utf-8")
+    edit_rule(film, "mira", "at most 45 degrees", "at most 30 degrees")
+    assert frame_review(film) == []
+    assert frame_problems(film, [film / "03_frames" / "S01_start.png"]) == []
