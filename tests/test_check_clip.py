@@ -393,7 +393,7 @@ def test_previous_shot_check_skipped_is_printed_noted_and_told_to_the_model(film
     _take(film_with_shots, "S02", seconds=2.0)  # S01 has no take, and no end frame
     rev = FakeReviewer(REPLY)
     check_clip(film_with_shots, "S02", reviewer=rev)
-    msg = "previous-shot check skipped: S01 has no take or end frame yet"
+    msg = "previous-shot check skipped: S01 has no readable take or end frame"
     assert msg in capsys.readouterr().out and msg in _report(film_with_shots)["notes"]
     assert _report(film_with_shots)["previous"] is None
     prompt = rev.calls[0][1]
@@ -631,13 +631,6 @@ def test_a_hard_cut_a_brightness_fade_and_a_fade_to_black_are_not_dissolves():
     assert find_dissolves(pan, 24) == []  # a pan of one picture
 
 
-@pytest.mark.parametrize("n", [22, 24, 36])
-def test_a_slow_cross_fade_of_up_to_one_and_a_half_seconds_is_a_dissolve(n):
-    from story_shorts.check_clip import find_dissolves
-
-    assert len(find_dissolves(_blend(_smooth(1), _smooth(2), n, hold=12), 24)) == 1
-
-
 def test_a_light_change_inside_one_picture_is_not_a_dissolve():
     """A lamp pool coming on, lights going out with one window staying lit, and an additive glow are the same
     picture lit differently (a planned light change), not two pictures."""
@@ -658,20 +651,6 @@ def test_a_short_blend_is_under_the_dissolve_length():
     from story_shorts.check_clip import find_dissolves
 
     assert find_dissolves(_blend(_smooth(1), _smooth(2), 4), 24) == []
-
-
-@pytest.mark.ffmpeg
-def test_a_cross_fade_clip_gets_a_high_dissolve_flag_and_a_pan_or_fade_does_not(tmp_path):
-    from helpers import make_dissolve_clip, make_pan_clip
-    from story_shorts.check_clip import local_checks
-
-    flags, metrics = local_checks(make_dissolve_clip(tmp_path / "d.mp4"), 3.0)
-    dis = [f for f in flags if f.category == "dissolve"]
-    assert [f.severity for f in dis] == ["high"] and "possible dissolve or double exposure" in dis[0].text
-    assert 1.0 <= dis[0].at <= 1.6 and metrics["dissolves_s"] == [dis[0].at]
-    for name, kw in (("pan", {}), ("fade", {"fade": True})):
-        flags, _ = local_checks(make_pan_clip(tmp_path / f"{name}.mp4", **kw), 3.0)
-        assert [f for f in flags if f.category == "dissolve"] == []
 
 
 # ---- planned holds ----
@@ -843,7 +822,7 @@ class _TwoStep(FakeReviewer):
 
 
 PERM = {"verdict": "reject", "score": 4, "summary": "pop",
-        "issues": [{"t": 1.0, "category": "object_permanence", "severity": "high", "what": "door pops open"},
+        "issues": [{"t": 1.0, "category": "object_permanence", "severity": "high", "what": "lamp flickers"},
                    {"t": 1.5, "category": "logic_physics", "severity": "high", "what": "cup floats"},
                    {"t": 0.5, "category": "identity", "severity": "high", "what": "hat blue"}]}
 
@@ -855,7 +834,7 @@ def test_a_withdrawn_high_issue_is_kept_but_lowered_and_no_longer_counts(film_wi
     check_clip(film_with_shots, "S01", reviewer=rev)
     assert len(rev.calls) == 2  # at most one extra call
     data = _report(film_with_shots, "S01_T01")
-    door = next(f for f in data["flags"] if "door pops open" in f["text"])
+    door = next(f for f in data["flags"] if "lamp flickers" in f["text"])
     assert door["severity"] == "low" and "withdrawn" in door["text"]
     cup = next(f for f in data["flags"] if "cup floats" in f["text"])
     assert cup["severity"] == "high" and "withdrawn" not in cup["text"]
@@ -864,7 +843,7 @@ def test_a_withdrawn_high_issue_is_kept_but_lowered_and_no_longer_counts(film_wi
     assert [r["confirmed"] for r in data["confirmation"]["issues"]] == [False, True]
     assert [s["usd"] for s in spend_lines(film_with_shots)] == [0.01, 0.01]
     images, prompt = rev.calls[1]
-    assert "door pops open" in prompt and "hat blue" not in prompt and images
+    assert "lamp flickers" in prompt and "hat blue" not in prompt and images
 
 
 def test_the_confirmation_call_sees_the_previous_shot(film_with_shots):
@@ -978,3 +957,354 @@ def test_an_unreadable_newest_take_of_the_previous_shot_does_not_stop_the_check(
     data = _report(film_with_shots)
     assert data["previous"] == "S01_T01_360p.mp4"
     assert any("S01_T02_360p.mp4" in n and "unreadable" in n for n in data["notes"])
+
+
+# ======== round 2 ========
+
+# ---- the dissolve check is advisory, one short window, on encoded clips ----
+
+W, H, FPS = 360, 640, 24
+
+
+def _world(seed, width=1600):
+    """A wide smooth, high-contrast picture: blurred noise and hard-edged shapes (contrast x2.2), like a set."""
+    import cv2
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    base = cv2.GaussianBlur(rs.rand(H // 16, width // 16).astype(np.float32), (0, 0), 1.5)
+    base = cv2.resize(base, (width, H), interpolation=cv2.INTER_CUBIC)
+    img = 60 + 100 * (base - base.min()) / (base.max() - base.min() + 1e-6)
+    for _ in range(40):
+        x, y, w, h, g = rs.randint(0, width), rs.randint(0, H), rs.randint(20, 160), rs.randint(20, 160), rs.randint(30, 220)
+        if rs.rand() < 0.5:
+            cv2.rectangle(img, (x, y), (x + w, y + h), float(g), -1)
+        else:
+            cv2.circle(img, (x, y), w // 2, float(g), -1)
+    return np.clip((img - 110) * 2.2 + 128, 0, 255).astype(np.float32)
+
+
+def _view(world, i, speed):
+    x = int(round(i * speed)) % (world.shape[1] - W)
+    return world[:, x:x + W]
+
+
+def _encode(path, frames, audio=True):
+    """Write grey frames through ffmpeg the way a take is written: H.264, yuv420p, with a sine track."""
+    import subprocess
+
+    import numpy as np
+
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={len(frames) / FPS}"]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20"] + (["-c:a", "aac", "-shortest"] if audio else []) + [str(path)]
+    data = b"".join(np.clip(f, 0, 255).astype(np.uint8).tobytes() for f in frames)
+    r = subprocess.run(cmd, input=data, capture_output=True)
+    assert r.returncode == 0, r.stderr.decode()[-300:]
+    return path
+
+
+def _dissolve_flags(clip):
+    from story_shorts.check_clip import local_checks
+
+    flags, metrics = local_checks(clip, 4.0)
+    return [f for f in flags if f.category == "dissolve"], flags, metrics
+
+
+@pytest.mark.ffmpeg
+def test_a_half_second_cross_fade_clip_gets_a_medium_dissolve_flag_and_no_high_one(tmp_path):
+    from helpers import make_dissolve_clip
+
+    dis, flags, metrics = _dissolve_flags(make_dissolve_clip(tmp_path / "d.mp4"))
+    assert [f.severity for f in dis] == ["medium"]
+    assert dis[0].text == f"possible dissolve or double exposure around {dis[0].at}s: step through the frames around it"
+    assert 1.0 <= dis[0].at <= 1.6 and metrics["dissolves_s"] == [dis[0].at]
+    assert not any(f.severity == "high" for f in flags if f.category == "dissolve")
+
+
+@pytest.mark.ffmpeg
+def test_a_half_second_cross_fade_of_two_pictures_on_a_still_camera_is_flagged_medium(tmp_path):
+    a, b = _world(1), _world(2)
+    frames = [_view(a, 0, 0) * (1 - w) + _view(b, 0, 0) * w
+              for w in (min(max((i - 36) / 12, 0.0), 1.0) for i in range(96))]
+    dis, _, _ = _dissolve_flags(_encode(tmp_path / "x.mp4", frames))
+    assert [f.severity for f in dis] == ["medium"] and 1.5 <= dis[0].at <= 2.0
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("speed", [1.0, 2.0])
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_a_pan_of_one_smooth_high_contrast_picture_has_no_dissolve_flag(tmp_path, seed, speed):
+    wld = _world(seed)
+    dis, _, _ = _dissolve_flags(_encode(tmp_path / "p.mp4", [_view(wld, i, speed) for i in range(96)]))
+    assert dis == []
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("seed", [1, 2, 4])
+def test_a_uniform_fade_and_a_fade_to_black_on_a_moving_shot_have_no_dissolve_flag(tmp_path, seed):
+    wld = _world(seed)
+
+    def ramp(i):  # one second, from 1.5 s
+        return min(max((i - 36) / 24, 0.0), 1.0)
+
+    dim = [_view(wld, i, 2.0) * (1 - 0.6 * ramp(i)) for i in range(96)]
+    black = [_view(wld, i, 2.0) * (1 - ramp(i)) for i in range(96)]
+    assert _dissolve_flags(_encode(tmp_path / "dim.mp4", dim))[0] == []
+    assert _dissolve_flags(_encode(tmp_path / "black.mp4", black))[0] == []
+
+
+def test_the_dissolve_check_has_one_window():
+    from story_shorts import check_clip as cc
+
+    assert not hasattr(cc, "DISSOLVE_LENGTHS") and cc.DISSOLVE_S == 0.3
+
+
+def test_a_medium_dissolve_flag_never_turns_keep_into_fix(film_with_shots, monkeypatch):
+    """The only local flag is a dissolve flag: adjusted_verdict counts high flags only, so keep stands."""
+    from story_shorts import check_clip as cc
+    from story_shorts.review import Flag
+
+    _take(film_with_shots, seconds=6.0)
+    real = cc.local_checks
+    monkeypatch.setattr(cc, "local_checks", lambda *a, **k: (
+        [Flag("dissolve", "medium", "possible dissolve or double exposure around 1.0s: step through the frames around it", 1.0)],
+        real(*a, **k)[1]))
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer({"verdict": "keep", "score": 8, "summary": "ok", "issues": []}))
+    assert "QC: keep 8/10, 1 issues (0 high)" in _row(film_with_shots, "T01")
+    assert _report(film_with_shots, "S01_T01")["verdict_change_reason"] is None
+    assert cc.adjusted_verdict("keep", 0, 0) == ("keep", None)
+
+
+@pytest.mark.ffmpeg
+def test_a_real_cross_fade_take_keeps_its_keep_verdict(film_with_shots):
+    from helpers import make_dissolve_clip
+
+    make_dissolve_clip(film_with_shots / "06_generations" / "S01_T01_360p.mp4", seconds=6.0)
+    f = film_with_shots / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer({"verdict": "keep", "score": 8, "summary": "ok", "issues": []}))
+    data = _report(film_with_shots, "S01_T01")
+    assert any(f["category"] == "dissolve" and f["severity"] == "medium" for f in data["flags"])
+    assert data["adjusted_verdict"] == "keep"
+
+
+# ---- a planned hold of any length: how long is it ----
+
+def _held_clip(path, head_s=0.0, tail_s=0.0, seconds=6.0):
+    """An encoded 6 s pan whose first `head_s` and last `tail_s` seconds are one frame held."""
+    wld = _world(3)
+    n, nh, nt = int(seconds * FPS), round(head_s * FPS), round(tail_s * FPS)
+    return _encode(path, [_view(wld, min(max(i, nh), n - 1 - nt), 3.0) for i in range(n)])
+
+
+def _frozen(flags):
+    return [f for f in flags if f.category == "frozen"]
+
+
+@pytest.mark.ffmpeg
+def test_the_report_has_the_still_run_at_each_end_for_every_take(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    _, m = local_checks(_held_clip(tmp_path / "a.mp4", head_s=0.5, tail_s=2.0), 6.0)
+    assert 0.4 <= m["held_head_s"] <= 0.6 and 1.9 <= m["held_tail_s"] <= 2.1
+    _, m = local_checks(_held_clip(tmp_path / "b.mp4"), 6.0)
+    assert m["held_head_s"] == 0.0 and m["held_tail_s"] == 0.0
+
+
+@pytest.mark.ffmpeg
+def test_a_planned_short_hold_is_clean_and_a_planned_3_second_hold_is_flagged_with_its_length(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    flags, _ = local_checks(_held_clip(tmp_path / "s.mp4", tail_s=0.6), 6.0, hold_tail=True)
+    assert _frozen(flags) == []
+    flags, m = local_checks(_held_clip(tmp_path / "l.mp4", tail_s=3.0), 6.0, hold_tail=True)
+    (f,) = _frozen(flags)
+    assert f.severity == "medium" and 2.9 <= m["held_tail_s"] <= 3.1
+    assert f.text == (f"holds still for the last {m['held_tail_s']:.1f}s (a hold is planned there; over 1s is long, "
+                      "check it is wanted)")
+    assert 2.9 <= f.at <= 3.1
+
+
+@pytest.mark.ffmpeg
+def test_a_planned_head_hold_is_measured_the_same_way(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    assert _frozen(local_checks(_held_clip(tmp_path / "s.mp4", head_s=0.6), 6.0, hold_head=True)[0]) == []
+    flags, m = local_checks(_held_clip(tmp_path / "l.mp4", head_s=2.0), 6.0, hold_head=True)
+    (f,) = _frozen(flags)
+    assert f.text.startswith(f"holds still for the first {m['held_head_s']:.1f}s (a hold is planned there") and f.at == 0.0
+
+
+@pytest.mark.ffmpeg
+def test_a_hold_that_is_not_planned_is_flagged_as_before(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    flags, _ = local_checks(_held_clip(tmp_path / "u.mp4", head_s=0.6, tail_s=3.0), 6.0)
+    assert [f.text for f in _frozen(flags)] == ["frozen first half second", "frozen last half second"]
+
+
+@pytest.mark.ffmpeg
+def test_the_still_run_lengths_reach_the_saved_report(film_with_shots):
+    _held_clip(film_with_shots / "06_generations" / "S01_T01_360p.mp4", tail_s=2.0)
+    check_clip(film_with_shots, "S01", local_only=True)
+    local = _report(film_with_shots, "S01_T01")["local"]
+    assert 1.9 <= local["held_tail_s"] <= 2.1 and local["held_head_s"] == 0.0
+
+
+# ---- the model sheets sent are in the report ----
+
+def test_the_report_lists_the_model_sheets_sent_with_the_review(film_with_shots):
+    _character(film_with_shots)
+    _edit_spec(film_with_shots, "S01", action="The pip_robot walks.")
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert _report(film_with_shots, "S01_T01")["model_sheets"] == ["02_references/characters/pip_robot/pose-sheet.png"]
+    assert "CHARACTER MODEL SHEETS (each character's true design): pip_robot/pose-sheet.png" in rev.calls[0][1]
+
+
+def test_a_review_with_no_character_has_an_empty_sheet_list(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
+    assert _report(film_with_shots, "S01_T01")["model_sheets"] == []
+
+
+# ---- close-ups never go past the end of the video ----
+
+def _long_audio_clip(path, video_s=2.0, audio_s=3.0):
+    import subprocess
+
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=180x320:rate=24:duration={video_s}",
+                        "-f", "lavfi", "-i", f"sine=frequency=440:duration={audio_s}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", str(path)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-300:]
+    return path
+
+
+def test_close_ups_of_a_clip_whose_audio_outlasts_its_video_are_all_different_frames(film_with_shots, monkeypatch):
+    _long_audio_clip(film_with_shots / "06_generations" / "S01_T01_360p.mp4")
+    f = film_with_shots / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
+    _with_jump_flags(monkeypatch, 1.95)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    data = _report(film_with_shots, "S01_T01")
+    assert data["local"]["duration_s"] == 3.0 and data["local"]["video_s"] == 2.0
+    images, prompt = rev.calls[0]
+    legend = [ln for ln in prompt.splitlines() if ln[:1].isdigit() and ". " in ln[:4]]
+    assert len(images) == len(legend)
+    close = [(float(ln.split(" at ")[1].split("s")[0]), img) for ln, img in zip(legend, images) if "close-up" in ln]
+    assert close and max(t for t, _ in close) < 2.0
+    assert len({img for _, img in close}) == len(close)  # no two close-ups are one frame under two times
+    plain = [(float(ln.split(" at ")[1].split("s")[0]), img) for ln, img in zip(legend, images) if "CLIP frame at" in ln]
+    assert max(t for t, _ in plain) < 2.0 and len({img for _, img in plain}) == len(plain)
+
+
+def test_the_plain_stills_stop_at_the_end_of_the_video(tmp_path):
+    from story_shorts.review import stills, video_seconds
+
+    clip = _long_audio_clip(tmp_path / "a.mp4")
+    assert 1.9 <= video_seconds(clip) <= 2.1
+    assert max(t for t, _ in stills(clip)) < 2.0
+
+
+# ---- an unreadable previous take ----
+
+def _bad_take(root, sid="S01", take="T02"):
+    (root / "06_generations" / f"{sid}_{take}_360p.mp4").write_bytes(b"not a video")
+    f = root / "05_prompts" / f"{sid}.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + f"\n| {take} | 360p |  | api |\n", encoding="utf-8")
+
+
+def test_a_note_about_an_unreadable_take_is_one_line(film_with_shots, monkeypatch):
+    from story_shorts import check_clip as cc
+
+    _bad_take(film_with_shots)
+    monkeypatch.setattr(cc, "_last_frame_of", lambda *a: (_ for _ in ()).throw(
+        ProjectError("moov atom not found\n[in#0 @ 0x1] Error opening input:\n   Invalid data")))
+    notes = []
+    cc.previous_picture(film_with_shots, "S01", film_with_shots / "qc" / "clips", notes)
+    assert notes and all("\n" not in n for n in notes)
+    assert "moov atom not found [in#0 @ 0x1] Error opening input: Invalid data" in notes[0]
+
+
+def test_the_notes_of_an_unreadable_take_stay_on_one_line_in_the_saved_report(film_with_shots):
+    _take(film_with_shots, "S01", take="T01", seconds=2.0)
+    _bad_take(film_with_shots)
+    _take(film_with_shots, "S02", seconds=2.0)
+    check_clip(film_with_shots, "S02", local_only=True)
+    md = (film_with_shots / "qc" / "clips" / "S02_T01.md").read_text(encoding="utf-8")
+    bullets = [ln for ln in md.splitlines() if "unreadable" in ln]
+    assert len(bullets) == 1 and bullets[0].startswith("- previous shot: S01_T02_360p.mp4 is unreadable")
+
+
+def test_when_no_take_of_the_previous_shot_can_be_read_it_says_no_readable_take(film_with_shots, capsys):
+    _bad_take(film_with_shots, take="T01")  # S01's only take is garbage, and it has no end frame
+    _take(film_with_shots, "S02", seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S02", reviewer=rev)
+    notes = _report(film_with_shots)["notes"]
+    assert any("S01_T01_360p.mp4 is unreadable" in n for n in notes)
+    assert "previous-shot check skipped: S01 has no readable take or end frame" in notes
+    assert "no readable take or end frame" in rev.calls[0][1] and "has no take or end frame" not in rev.calls[0][1]
+
+
+def test_an_older_take_used_because_the_newer_one_is_unreadable_is_called_older(film_with_shots):
+    _take(film_with_shots, "S01", take="T01", seconds=2.0)
+    _bad_take(film_with_shots)  # T02 is the newest and unreadable
+    _take(film_with_shots, "S02", seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S02", reviewer=rev)
+    data = _report(film_with_shots)
+    assert (data["previous"], data["previous_kind"]) == ("S01_T01_360p.mp4", "older take not yet kept")
+    prompt = rev.calls[0][1]
+    assert "an older take of shot S01" in prompt and "a newer take could not be read" in prompt
+    assert "the newest take of shot S01" not in prompt
+    assert "PREVIOUS SHOT, last frame of its older take T01 (not yet kept; a newer take was unreadable)" in prompt
+    assert any("older take not yet kept" in n and "provisional" in n for n in data["notes"])
+
+
+def test_the_newest_take_is_still_called_the_newest_when_it_is_readable(film_with_shots):
+    _take(film_with_shots, "S01", take="T01", seconds=2.0)
+    _take(film_with_shots, "S01", take="T02", seconds=2.0)
+    _take(film_with_shots, "S02", seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S02", reviewer=rev)
+    assert _report(film_with_shots)["previous_kind"] == "newest take not yet kept"
+    assert "the newest take of shot S01" in rev.calls[0][1]
+
+
+# ---- the ranking line prints when takes are checked one by one ----
+
+def test_two_takes_checked_in_two_calls_give_a_ranking_on_the_second(film_with_shots, capsys):
+    _take(film_with_shots, take="T01", seconds=6.0)
+    _take(film_with_shots, take="T02", seconds=6.0)
+    check_clip(film_with_shots, "S01", take="T01", reviewer=FakeReviewer(REPLY))
+    assert "ranking" not in capsys.readouterr().out  # one report: nothing to rank
+    check_clip(film_with_shots, "S01", take="T02",
+               reviewer=FakeReviewer({"verdict": "keep", "score": 9, "summary": "s", "issues": []}))
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "ranking" in ln]
+    assert len(lines) == 1 and lines[0].startswith("S01 ranking, best first: T02 (keep, 0 high, 9/10) > T01")
+    assert lines[0].endswith("T01 (fix, 1 high, 6/10)")
+
+
+def test_a_report_that_cannot_be_read_is_left_out_of_the_ranking(film_with_shots, capsys):
+    _take(film_with_shots, take="T01", seconds=6.0)
+    _take(film_with_shots, take="T02", seconds=6.0)
+    _take(film_with_shots, take="T03", seconds=6.0)
+    check_clip(film_with_shots, "S01", take="T01", reviewer=FakeReviewer(REPLY))
+    (film_with_shots / "qc" / "clips" / "S01_T02.json").write_text("{broken", encoding="utf-8")
+    capsys.readouterr()
+    check_clip(film_with_shots, "S01", take="T03", reviewer=FakeReviewer(REPLY))
+    (line,) = [ln for ln in capsys.readouterr().out.splitlines() if "ranking" in ln]
+    assert "T02" not in line and "T01" in line and "T03" in line
+
+
+def test_another_shots_reports_are_not_ranked_in(film_with_shots, capsys):
+    _take(film_with_shots, "S01", seconds=2.0)
+    _take(film_with_shots, "S02", seconds=2.0)
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
+    check_clip(film_with_shots, "S02", reviewer=FakeReviewer(REPLY))
+    assert "ranking" not in capsys.readouterr().out

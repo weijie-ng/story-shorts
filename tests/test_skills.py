@@ -321,3 +321,26 @@ def test_route_change_lists_every_step():
 
 def test_layout_standins_only_for_blender_shots():
     assert "One per character and key prop that appears in a `blender` shot" in skill_md("layout")
+
+
+def test_reviewer_takes_section_says_what_the_dissolve_hold_sheet_and_ranking_checks_do():
+    """Round 2 of check-clip: the dissolve flag is advisory and says what it misses, a long planned hold has a length,
+    the sheets sent are in the report, and the ranking reads the shot's other reports."""
+    reviewer = skill_md("reviewer")
+    takes = section(reviewer, "Takes (stage 11)")
+    dissolve = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `dissolve`"))
+    for need in ("medium", "a cross-fade of about 0.3 to 0.8 s between two clearly different pictures",
+                 "a slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot can be missed",
+                 "a strong light change in one picture can raise it",
+                 "set on synthetic clips and have not been checked against real takes",
+                 "a reason to look and not a verdict"):
+        assert need in dissolve, need
+    assert "1.5 s" not in dissolve and "are not flagged" not in dissolve
+    assert "the shape and sudden jumps (high); dissolves, audio" in takes
+    frozen = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `frozen`"))
+    assert "`held_head_s` and `held_tail_s`" in frozen and "1 s or less is not flagged" in frozen
+    assert "holds still for the last" in frozen and "long hold" not in section(reviewer, "Known false positives")
+    assert "motion_head" not in reviewer
+    assert "`model_sheets`" in takes and "the prompt's list of sheets" not in takes
+    assert "`older take not yet kept`" in takes and "has no readable take or end frame" in takes
+    assert "reports for more than one take in `qc/clips/`" in takes and "no take is reviewed again" in takes

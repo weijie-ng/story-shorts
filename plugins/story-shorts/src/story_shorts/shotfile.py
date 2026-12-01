@@ -104,16 +104,20 @@ def kept_take(root: Path, sid: str):
     return None, None
 
 
-def newest_take(root: Path, sid: str):
-    """The highest-numbered take whose clip exists, kept or not, as (clip path, Take); (None, None) otherwise.
+def takes_on_disk(root: Path, sid: str):
+    """Each take of shot `sid` whose clip exists, kept or not, newest (highest number) first, as (clip path, Take).
 
-    Not `kept_take`: that one is strict (the cut and chaining depend on a ticked row). This is for checks that
-    want any picture of the shot, such as the previous-shot comparison while takes are still being tested."""
+    Not `kept_take`: that one is strict (the cut and chaining depend on a ticked row). This is for checks that want
+    any picture of the shot, such as the previous-shot comparison while takes are still being tested."""
     for t in sorted(takes(root, sid), key=lambda t: int(t.take[1:]), reverse=True):
         clip = Path(root) / folders.GENERATIONS / f"{sid}_{t.take}_{t.res}.mp4"
         if clip.exists():
-            return clip, t
-    return None, None
+            yield clip, t
+
+
+def newest_take(root: Path, sid: str):
+    """The highest-numbered take whose clip exists, kept or not, as (clip path, Take); (None, None) otherwise."""
+    return next(takes_on_disk(root, sid), (None, None))
 
 
 def next_take_id(root: Path, sid: str) -> str:

@@ -17,7 +17,7 @@ from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, write_report)
-from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes
+from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "logic_physics",
@@ -96,6 +96,7 @@ def _previous_id(sid: str, spec: dict, shot) -> "str | None":
 
 PREV_KEPT = "kept take"
 PREV_NEWEST = "newest take not yet kept"
+PREV_OLDER = "older take not yet kept"  # a newer take was on disk but could not be read
 PREV_END = "designed end frame"
 
 
@@ -114,26 +115,32 @@ def _last_frame_of(clip: Path, take, qc: Path) -> Path:
     return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
 
 
+def _one_line(text, limit: int = 100) -> str:
+    """`text` on one line (ffmpeg's errors run over several), cut to `limit` characters."""
+    return " ".join(str(text).split())[:limit]
+
+
 def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = None) -> "Previous | None":
     """The last picture of shot `prev_id`, best first: its kept take (at its trim); else its newest take that is on
     disk (at that row's trim when it has one); else its designed end frame (a frames-route shot with an end frame
     that exists); else None. The kept take alone is not enough: while takes are being tested none is kept yet.
     A take whose frame cannot be read (a file `story-shorts shot` could not probe) is skipped, with a line in
-    `notes`, and the next candidate is tried."""
+    `notes`, and the next candidate is tried. A take used because a newer one could not be read is an older take
+    (PREV_OLDER), not the newest."""
     candidates = []
     clip, take = kept_take(root, prev_id)
     if clip:
         candidates.append((clip, take, PREV_KEPT))
-    for t in sorted(takes(root, prev_id), key=lambda t: int(t.take[1:]), reverse=True):
-        c = Path(root) / folders.GENERATIONS / f"{prev_id}_{t.take}_{t.res}.mp4"
-        if c.exists() and not (clip and c == clip):
-            candidates.append((c, t, PREV_NEWEST))
+    candidates += [(c, t, PREV_NEWEST) for c, t in takes_on_disk(root, prev_id) if not (clip and c == clip)]
+    newer_unreadable = False
     for clip, take, kind in candidates:
         try:
-            return Previous(_last_frame_of(clip, take, qc), clip.name, kind, take.take)
+            return Previous(_last_frame_of(clip, take, qc), clip.name,
+                            PREV_OLDER if kind == PREV_NEWEST and newer_unreadable else kind, take.take)
         except ProjectError as e:
+            newer_unreadable = newer_unreadable or kind == PREV_NEWEST
             if notes is not None:
-                notes.append(f"previous shot: {clip.name} is unreadable ({str(e)[:100]}), tried the next picture")
+                notes.append(f"previous shot: {clip.name} is unreadable ({_one_line(e)}), tried the next picture")
     try:
         prev = parse_shot(root, prev_id)
     except ProjectError:
@@ -168,16 +175,16 @@ JUMP_FLOOR = 12.0
 JUMP_RATIO = 4.0
 JUMP_WINDOW_S = 0.375
 MAX_JUMP_FLAGS = 5
-# A dissolve: over DISSOLVE_S or more, the frames at the two ends differ by at least DISSOLVE_ENDS grey levels and
-# are different pictures (correlation under DISSOLVE_CORR), and every frame between is close to the straight blend
-# of the two (the residual under DISSOLVE_RESIDUAL of the ends' difference) in a steady ramp (DISSOLVE_RAMP). One
-# picture fading in brightness, fading to black or panning is not a blend of two pictures; a hard cut is not a
-# blend either.
-# These numbers are untested on real clips (synthetic data only): do not trust them.
+# Dissolve check, advisory. It looks for a cross-fade of about 0.3 to 0.8 s between two clearly different pictures; a
+# slower fade, a ghost that fades in and out again, and a fade on a fast-moving shot can be missed; a strong light
+# change in one picture can raise it. The numbers were set on synthetic clips and have not been checked against real
+# takes, which is why the flag is `medium`, a reason to look and not a verdict.
+# How it decides: over DISSOLVE_S the frames at the two ends differ by at least DISSOLVE_ENDS grey levels and are
+# different pictures (correlation under DISSOLVE_CORR), and every frame between is close to the straight blend of
+# the two (the residual under DISSOLVE_RESIDUAL of the ends' difference) in a steady ramp (DISSOLVE_RAMP). A hard cut
+# is not a blend. There is no test of the ends' edges: over 0.3 s a half-finished fade still holds most of its first
+# picture's edges, so such a test clears every real fade slower than about 0.35 s (it was tried, and removed).
 DISSOLVE_S = 0.3
-DISSOLVE_LENGTHS = (1, 2, 4)  # window lengths tried, in multiples of DISSOLVE_S: 0.3, 0.6 and 1.2 s (slower fades move
-# less in a short window, so a longer one is needed to see them)
-DISSOLVE_EDGES = 0.3  # the ends' edges must agree less than this: a light change keeps the edges where they are
 DISSOLVE_ENDS = 20.0
 DISSOLVE_CORR = 0.8
 DISSOLVE_RESIDUAL = 0.2
@@ -206,14 +213,38 @@ def jump_flags(times: list) -> list:
     return [Flag("jump", "high", f"sudden jump at {t}s", t) for t in times[:MAX_JUMP_FLAGS]]
 
 
+HOLD_LONG_S = 1.0  # a planned hold longer than this is flagged with its length (a first setting, not a measured one)
+
+
+def held_seconds(d, fps: float) -> tuple:
+    """(head, tail): seconds from the first frame, and back from the last, over which the change from frame to
+    frame in `d` stays under STILL. 0.0 where the clip moves from the first (or to the last) frame."""
+    import numpy as np
+
+    moving = np.flatnonzero(np.asarray(d) >= STILL)
+    if not len(moving):
+        return round(len(d) / fps, 2), round(len(d) / fps, 2)
+    return round(int(moving[0]) / fps, 2), round((len(d) - 1 - int(moving[-1])) / fps, 2)
+
+
 def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tail: bool = False) -> list:
     """Flags for a frozen first or last half second of `d`. A hold the plan expects (`hold_head`, `hold_tail`: the
-    take starts from a designed frame, or ends on one, or the clay is still there) is not a flaw."""
+    take starts from a designed frame, or ends on one, or the clay is still there) is not a flaw, unless it runs
+    longer than HOLD_LONG_S: then a medium flag gives its length, so that a long hold can be trimmed."""
     q = max(1, round(fps / 2))  # half a second
+    head, tail = held_seconds(d, fps) if len(d) else (0.0, 0.0)
     flags = []
-    if len(d) > 2 * q and d[:q].mean() < STILL and not hold_head:
+    if hold_head:
+        if head > HOLD_LONG_S:
+            flags.append(Flag("frozen", "medium", f"holds still for the first {head:.1f}s (a hold is planned there; "
+                              "over 1s is long, check it is wanted)", 0.0))
+    elif len(d) > 2 * q and d[:q].mean() < STILL:
         flags.append(Flag("frozen", "medium", "frozen first half second", 0.0))
-    if len(d) > 2 * q and d[-q:].mean() < STILL and not hold_tail:
+    if hold_tail:
+        if tail > HOLD_LONG_S:
+            flags.append(Flag("frozen", "medium", f"holds still for the last {tail:.1f}s (a hold is planned there; "
+                              "over 1s is long, check it is wanted)", round(dur - tail, 2)))
+    elif len(d) > 2 * q and d[-q:].mean() < STILL:
         flags.append(Flag("frozen", "medium", "frozen last half second", round(dur - 0.5, 2)))
     return flags
 
@@ -229,17 +260,6 @@ def planned_holds(shot) -> tuple:
     return bool(shot.frames), len(shot.frames) > 1
 
 
-def _edge_agreement(a, b) -> float:
-    """Cosine of the brightness gradients of two pictures: near 1 where the same edges are in the same places (one
-    picture, lit differently), near 0 for two different pictures."""
-    import numpy as np
-
-    ay, ax = np.gradient(a)
-    by, bx = np.gradient(b)
-    norm = float(np.sqrt(((ax ** 2 + ay ** 2).sum()) * ((bx ** 2 + by ** 2).sum())))
-    return float((ax * bx + ay * by).sum()) / norm if norm else 1.0
-
-
 def _is_blend(seg) -> bool:
     """Whether the frames `seg` (first to last) are two different pictures cross-fading."""
     import numpy as np
@@ -250,8 +270,6 @@ def _is_blend(seg) -> bool:
         return False
     if float(np.corrcoef(a.ravel(), b.ravel())[0, 1]) > DISSOLVE_CORR:
         return False  # the same picture, dimmer or moved
-    if _edge_agreement(a, b) > DISSOLVE_EDGES:
-        return False  # the same picture lit differently (a lamp coming on, a window staying lit): edges stay put
     n = len(seg) - 1
     resid = np.mean([np.abs(seg[i] - (a + (b - a) * i / n)).mean() for i in range(1, n)])
     if float(resid) >= DISSOLVE_RESIDUAL * ends:
@@ -277,18 +295,14 @@ def _blend_stretches(frames, n: int) -> list:
 
 def find_dissolves(frames, fps: float, *, min_s: float = DISSOLVE_S) -> list:
     """Times (s, the middle of each stretch) of possible dissolves or double exposures in `frames`, small grey
-    pictures (2-D arrays): stretches of `min_s` or more where the two ends differ strongly and every frame between
-    is close to a blend of them. Windows of `min_s`, twice and four times that are tried, so a fade of up to
-    about 1.5 s is seen as well as one of half a second; slower fades are not found. No single step is big, so the
-    jump rule cannot see these. A ghost that fades in and out again is not a straight blend and is not found."""
-    spans = sorted(s for k in DISSOLVE_LENGTHS for s in _blend_stretches(frames, max(3, round(k * min_s * fps))))
-    merged = []
-    for first, last in spans:
-        if merged and first <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], last)
-        else:
-            merged.append([first, last])
-    return [round((first + last) / 2 / fps, 2) for first, last in merged]
+    pictures (2-D arrays): stretches of `min_s` where the two ends differ strongly and every frame between is close
+    to a blend of them. No single step is big, so the jump rule cannot see these.
+
+    It looks for a cross-fade of about 0.3 to 0.8 s between two clearly different pictures; a slower fade, a ghost
+    that fades in and out again, and a fade on a fast-moving shot can be missed; a strong light change in one
+    picture can raise it. The numbers were set on synthetic clips and have not been checked against real takes,
+    which is why the flag is a reason to look and not a verdict."""
+    return [round((first + last) / 2 / fps, 2) for first, last in _blend_stretches(frames, max(3, round(min_s * fps)))]
 
 
 def frame_series(clip, *, pictures: bool = False) -> tuple:
@@ -363,6 +377,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     median = float(np.median(d)) if len(d) else 0.0
     jumps = find_jumps(d, fps)
     dissolves = find_dissolves(small, fps)
+    held = held_seconds(d, fps) if len(d) else (0.0, 0.0)
 
     match = None
     if prev_last is not None and first is not None:
@@ -391,12 +406,14 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("motion", "medium", "almost no motion in the whole clip"))
     flags += jump_flags(jumps)
     for t in dissolves[:MAX_DISSOLVE_FLAGS]:
-        flags.append(Flag("dissolve", "high", f"possible dissolve or double exposure around {t}s", t))
+        flags.append(Flag("dissolve", "medium", f"possible dissolve or double exposure around {t}s: "
+                          "step through the frames around it", t))
     metrics = {
-        "duration_s": round(dur, 2), "size": f"{v['width']}x{v['height']}",
+        "duration_s": round(dur, 2), "video_s": round(video_s, 2), "size": f"{v['width']}x{v['height']}",
         "mean_volume_db": float(mean.group(1)) if mean else None,
         "motion_head": round(float(d[:q].mean()), 2) if len(d) else None,
         "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
+        "held_head_s": held[0], "held_tail_s": held[1],
         "jumps_s": jumps, "dissolves_s": dissolves, "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
         "first_frame_match_prev": match,
     }
@@ -430,13 +447,17 @@ def previous_context(prev_id, have_prev: bool, prev_kind: str, prev_take: str, s
     if not prev_id:
         return "There is no previous shot to compare with."
     if not have_prev:
-        return (f"Shot {prev_id} comes before this one, but it has no take or end frame yet, so this clip could not "
+        return (f"Shot {prev_id} comes before this one, but it has no readable take or end frame yet, so this clip could not "
                 "be compared with it. Do not report a difference from the previous shot.")
     if prev_kind == PREV_KEPT:
         what = f"the last frame of the kept take of shot {prev_id}."
     elif prev_kind == PREV_NEWEST:
         what = (f"the last frame of {prev_take}, the newest take of shot {prev_id}. That take has not been picked as the "
                 "keeper, so it is provisional: report a difference from it only when it is clearly a continuity error.")
+    elif prev_kind == PREV_OLDER:
+        what = (f"the last frame of {prev_take}, an older take of shot {prev_id}: a newer take could not be read. That take "
+                "has not been picked as the keeper, so it is provisional: report a difference from it only when it is "
+                "clearly a continuity error.")
     else:
         what = (f"the designed end frame of shot {prev_id}, the picture its clip was asked to finish on. Shot {prev_id} "
                 "has no take yet, so this is provisional: report a difference from it only when it is clearly a "
@@ -528,18 +549,32 @@ def _rank_key(report: dict) -> tuple:
     return order.get(report.get("adjusted_verdict"), 3), highs, -score
 
 
-def print_rankings(reports: list) -> None:
-    """One closing line per shot checked on more than one take in this run, best take first. `reports` are the
-    .md paths the run wrote; the numbers are read from the .json beside each."""
-    by_shot = {}
-    for md in reports:
+def _reports_of_shot(folder: Path, sid: str) -> list:
+    """(take, report) for every readable `<sid>_T<n>.json` in `folder`; one that cannot be read is skipped."""
+    out = []
+    for f in sorted(folder.glob(f"{sid}_T*.json")):
+        take = f.stem[len(sid) + 1:]
+        if not re.fullmatch(r"T\d+", take):
+            continue
         try:
-            data = json.loads(Path(md).with_suffix(".json").read_text(encoding="utf-8"))
+            data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        sid, take = Path(md).stem.split("_")[:2]
-        by_shot.setdefault(sid, []).append((take, data))
-    for sid, rows in by_shot.items():
+        if isinstance(data, dict):
+            out.append((take, data))
+    return out
+
+
+def print_rankings(reports: list) -> None:
+    """One closing line per shot a run checked, best take first, when the shot has reports for more than one take.
+    `reports` are the .md paths the run wrote. The other takes' reports are the ones already in the same folder
+    (`<shot>_T*.json`), so a take checked on its own is ranked among the takes checked before it: nothing is
+    reviewed again, and the numbers are read from the .json files."""
+    folder_of = {}
+    for md in reports:
+        folder_of.setdefault(Path(md).stem.split("_")[0], Path(md).parent)
+    for sid, folder in folder_of.items():
+        rows = _reports_of_shot(folder, sid)
         if len(rows) < 2:
             continue
         rows.sort(key=lambda r: _rank_key(r[1]))
@@ -572,6 +607,8 @@ def previous_label(previous: Previous) -> str:
     """How the legend names the PREVIOUS SHOT image."""
     return {PREV_KEPT: "PREVIOUS SHOT, last frame of its kept take",
             PREV_NEWEST: f"PREVIOUS SHOT, last frame of its newest take {previous.take} (not yet kept)",
+            PREV_OLDER: f"PREVIOUS SHOT, last frame of its older take {previous.take} (not yet kept; a newer take was "
+                        "unreadable)",
             PREV_END: "PREVIOUS SHOT, its designed end frame"}[previous.kind]
 
 
@@ -670,7 +707,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
     if prev_id and not previous:
-        extra["notes"].append(f"previous-shot check skipped: {prev_id} has no take or end frame yet")
+        extra["notes"].append(f"previous-shot check skipped: {prev_id} has no readable take or end frame")
     elif previous and previous.kind != PREV_KEPT:
         extra["notes"].append(f"previous shot compared with its {previous.kind} ({previous.name}): provisional")
     if clay_mp4:
@@ -691,7 +728,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         images = [data for _, data in frames]
         layout = [f"CLIP frame at {t:.1f}s" for t, _ in frames]
         close, cut = dense_times([f.at for f in flags if f.category in ("jump", "dissolve") and f.at is not None],
-                                 metrics["duration_s"], exclude=[t for t, _ in frames], limit=MAX_CLOSE_UPS)
+                                 metrics["video_s"], exclude=[t for t, _ in frames], limit=MAX_CLOSE_UPS)
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
             layout.append(f"CLIP close-up frame at {t:.2f}s (a few frames apart, around a flagged moment)")
@@ -704,6 +741,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             images.append(jpeg(r, 512))
             layout.append(f"REFERENCES this shot was generated from: {r.name}")
         sheets = shot_model_sheets(root, spec, sid, shot.prompt)
+        extra["model_sheets"] = [Path(r).relative_to(root).as_posix() for r in sheets]  # what the review was shown
         for r in sheets:
             images.append(jpeg(r, 768))
             layout.append(f"CHARACTER MODEL SHEETS (each character's true design): {r.parent.name}/{r.name}")
@@ -732,7 +770,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                 spend.record(root, "check-clip", f"{sid}_{take}", cfg.prices["review_call"], "review call")
         if review_ok:
             extra["review"] = review
-            confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["duration_s"],
+            confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["video_s"],
                                                 previous if prev_last else None)
             if confirmation:
                 extra["confirmation"] = confirmation

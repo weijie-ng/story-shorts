@@ -103,15 +103,23 @@ def jpeg(path, size: int = 768) -> bytes:
     return buf.getvalue()
 
 
-def stills(clip, step: float = 0.5) -> list:
-    """(time, JPEG bytes) every `step` seconds, plus the very last frame."""
+def video_seconds(clip) -> float:
+    """The length of the clip's video stream, in seconds; the container's length when the stream gives none. A clip
+    whose audio runs past its video has a container longer than anything there is to see."""
     media.require_ffmpeg()
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)],
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    try:
-        dur = float(r.stdout.strip())
-    except ValueError:
-        raise ProjectError(f"could not read the length of {Path(clip).name}") from None
+    for args in (["-select_streams", "v:0", "-show_entries", "stream=duration"], ["-show_entries", "format=duration"]):
+        r = subprocess.run(["ffprobe", "-v", "error", *args, "-of", "csv=p=0", str(clip)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        try:
+            return float(r.stdout.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            continue
+    raise ProjectError(f"could not read the length of {Path(clip).name}")
+
+
+def stills(clip, step: float = 0.5) -> list:
+    """(time, JPEG bytes) every `step` seconds, plus the very last frame (of the video, not of a longer audio)."""
+    dur = video_seconds(clip)
     times = [round(i * step, 2) for i in range(int(dur / step) + 1) if i * step < dur - 0.05]
     times.append(round(max(dur - 0.05, 0), 2))
     out = []

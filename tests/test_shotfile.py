@@ -1,7 +1,7 @@
 import pytest
 
 from story_shorts.project import ProjectError
-from story_shorts.shotfile import Take, append_take, head_of, kept_take, newest_take, next_take_id, parse_shot, takes
+from story_shorts.shotfile import Take, append_take, head_of, kept_take, newest_take, next_take_id, parse_shot, takes, takes_on_disk
 
 TAKES = "## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
 
@@ -124,3 +124,17 @@ def test_newest_take_is_the_highest_number_with_a_clip_kept_or_not(project):
     assert clip == gen / "S03_T02_720p.mp4" and take.take == "T02"
     assert kept_take(project, "S03")[1].take == "T01"  # kept_take stays strict
     assert newest_take(project, "S99") == (None, None)
+
+
+def test_takes_on_disk_yields_each_clip_that_exists_newest_first(project):
+    rows = TAKES + "| T01 | 360p | ✓ | a |\n| T02 | 720p | | b |\n| T10 | 360p | | c |\n| T11 | 360p | | d |\n"
+    _shot(project, "S03", "**Frames:** start `a.png`", rows)
+    assert list(takes_on_disk(project, "S03")) == [] and list(takes_on_disk(project, "S99")) == []
+    gen = project / "06_generations"
+    gen.mkdir()
+    for n in ("S03_T01_360p.mp4", "S03_T02_720p.mp4", "S03_T10_360p.mp4"):
+        (gen / n).write_bytes(b"x")
+    found = list(takes_on_disk(project, "S03"))  # T11 has no clip; T10 sorts above T02 by number, not as text
+    assert [(c.name, t.take) for c, t in found] == [("S03_T10_360p.mp4", "T10"), ("S03_T02_720p.mp4", "T02"),
+                                                   ("S03_T01_360p.mp4", "T01")]
+    assert newest_take(project, "S03") == found[0]
