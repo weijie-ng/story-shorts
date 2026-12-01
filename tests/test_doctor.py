@@ -44,3 +44,158 @@ def test_doctor_python_line_names_the_interpreter(capsys, tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     main(["doctor"])
     assert f"✓ python >= 3.10 ({sys.executable})" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- doctor --live
+
+import pytest
+
+from conftest import spend_lines
+from fakes import FakeTts, FakeVideo
+from story_shorts import doctor
+
+
+@pytest.fixture
+def machine_ok(monkeypatch):
+    """Every tool found, so the basics pass wherever the tests run."""
+    real = shutil.which
+    monkeypatch.setattr(doctor.shutil, "which", lambda n: real(n) or "/x/" + n)
+
+
+def _fake_backends(monkeypatch, video, tts):
+    monkeypatch.setattr("story_shorts.backends.video_backend_for", lambda cfg, root: video)
+    monkeypatch.setattr("story_shorts.backends.tts_backend_for", lambda cfg, root: tts)
+
+
+def test_plain_doctor_calls_no_backend(film, monkeypatch):
+    video, tts = FakeVideo(), FakeTts()
+    _fake_backends(monkeypatch, video, tts)
+    monkeypatch.chdir(film)
+    main(["doctor"])
+    run_checks(film)
+    assert video.calls == [] and tts.calls == []
+    assert spend_lines(film) == []
+
+
+def test_live_with_fakes_passes_and_writes_two_spend_lines(film):
+    video, tts = FakeVideo(size=(360, 640)), FakeTts()
+    checks = doctor.live_probes(film, video=video, tts=tts)
+    assert all(c.ok for c in checks), [(c.name, c.fix) for c in checks]
+    assert len(checks) == 2
+    assert "gemini-3.8-flash-tts" in checks[1].name
+    assert video.calls[0]["res"] == "360p" and "edit" in video.calls[0]
+    assert tts.calls[0]["voice"] == "Sulafat"
+    lines = spend_lines(film)
+    assert [l["command"] for l in lines] == ["doctor", "doctor"]
+    assert round(sum(l["usd"] for l in lines), 3) == 0.139
+
+
+def test_live_probe_files_stay_out_of_the_film(film):
+    before = {p for p in film.rglob("*") if p.is_file()}
+    video, tts = FakeVideo(size=(360, 640)), FakeTts()
+    doctor.live_probes(film, video=video, tts=tts)
+    new = {p.name for p in film.rglob("*") if p.is_file()} - {p.name for p in before}
+    assert new <= {"spend.jsonl", "spend.lock"}
+    assert not video.calls[0]["clip"].exists() and not tts.calls[0]["out"].exists()
+
+
+def test_live_wrong_shape_fails_the_omni_line_with_the_size(film):
+    checks = doctor.live_probes(film, video=FakeVideo(size=(640, 360)), tts=FakeTts())
+    assert not checks[0].ok and "640x360" in checks[0].fix and "9:16" in checks[0].fix
+    assert checks[1].ok
+    assert len(spend_lines(film)) == 2  # money first: the wrong-shape video was paid for
+
+
+def test_live_failed_edit_fails_the_omni_line(film):
+    checks = doctor.live_probes(film, video=FakeVideo(fail=True), tts=FakeTts())
+    assert not checks[0].ok and "may have changed" in checks[0].fix
+
+
+def test_live_tts_error_fails_the_tts_line_with_the_error(film):
+    class Boom(FakeTts):
+        def speak(self, *a):
+            raise RuntimeError("400 bad speech_config")
+
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=Boom())
+    assert checks[0].ok and not checks[1].ok
+    assert "400 bad speech_config" in checks[1].fix and "may have changed" in checks[1].fix
+
+
+def test_live_gflow_skips_the_omni_probe(film):
+    cfg = film / "story-shorts.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace('backend = "api"', 'backend = "gflow"'), encoding="utf-8")
+    video = FakeVideo()
+    checks = doctor.live_probes(film, video=video, tts=FakeTts())
+    assert video.calls == []
+    assert checks[0].ok and "does not apply" in checks[0].name
+    assert len(spend_lines(film)) == 1
+
+
+def test_live_dry_run_prints_the_estimate_and_calls_nothing(film, machine_ok, monkeypatch, capsys):
+    video, tts = FakeVideo(), FakeTts()
+    _fake_backends(monkeypatch, video, tts)
+    monkeypatch.chdir(film)
+    main(["doctor", "--live", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "Estimate (not a quote)" in out and "gemini-3.8-flash-tts" in out and "360p" in out
+    assert video.calls == [] and tts.calls == [] and spend_lines(film) == []
+
+
+def test_live_dry_run_with_a_missing_key_still_prints_the_estimate(film, machine_ok, monkeypatch, capsys):
+    (film / ".env").unlink()
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.chdir(film)
+    main(["doctor", "--live", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "Estimate (not a quote)" in out and "skipped" not in out
+
+
+def test_live_unexpected_shape_check_error_keeps_the_spend_line(film, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("probe vanished")
+
+    monkeypatch.setattr("story_shorts.shot.wrong_shape", boom)
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts())
+    assert not checks[0].ok and "unreadable" in checks[0].fix
+    assert len(spend_lines(film)) == 2
+
+
+def test_dry_run_without_live_is_an_error(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["doctor", "--dry-run"]) != 0
+    assert "--live" in capsys.readouterr().err
+
+
+def test_live_cli_runs_the_probes(film, machine_ok, monkeypatch, capsys):
+    video, tts = FakeVideo(size=(360, 640)), FakeTts()
+    _fake_backends(monkeypatch, video, tts)
+    monkeypatch.chdir(film)
+    main(["doctor", "--live"])
+    out = capsys.readouterr().out
+    assert "✓ omni edit" in out and "✓ tts" in out
+    assert len(video.calls) == 1 and len(tts.calls) == 1
+
+
+def test_live_missing_key_skips_the_probes(film, machine_ok, monkeypatch, capsys):
+    (film / ".env").unlink()
+    video, tts = FakeVideo(), FakeTts()
+    _fake_backends(monkeypatch, video, tts)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.chdir(film)
+    code = main(["doctor", "--live"])
+    out = capsys.readouterr().out
+    assert code == 1 and "live checks skipped" in out and "GEMINI_API_KEY" in out
+    assert video.calls == [] and tts.calls == []
+
+
+def test_live_outside_a_film_skips_the_probes(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    main(["doctor", "--live"])
+    assert "live checks skipped" in capsys.readouterr().out
+
+
+def test_live_missing_ffmpeg_skips_the_probes(film, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda n: None if n == "ffmpeg" else "/x/" + n)
+    monkeypatch.chdir(film)
+    assert main(["doctor", "--live"]) == 1
+    assert "live checks skipped" in capsys.readouterr().out

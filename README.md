@@ -60,7 +60,9 @@ GEMINI_API_KEY=your-key-here
 
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
-something on the machine changes), and each session starts with `story-shorts status` (shows the stage you are at).
+something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
+US$0.11, that show a changed Omni or TTS request before a film depends on it). Each session starts with
+`story-shorts status`, which shows the stage you are at.
 
 ## The stages
 
@@ -114,7 +116,7 @@ style or voice). A test image or review render goes under `qc/`, never beside th
 ## What it costs
 
 Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
-`check-cuts --listen`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
+`check-cuts --listen`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. Video tops out at 720p, so test shots at 360p
 and make the keeper at 720p. Blender work, clay renders and cuts are free.

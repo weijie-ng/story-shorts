@@ -75,16 +75,136 @@ def run_checks(root: Path | None) -> list[Check]:
     return checks
 
 
+PROBE_SECONDS = 3  # the shortest clip Omni takes
+PROBE_RES = "360p"  # the cheapest edit
+PROBE_LINE = "Ready."
+PROBE_TTS_SECONDS = 12  # a guess at how long the short line runs, for the estimate only
+_PROBE_SIZE = {"9:16": (360, 640), "16:9": (640, 360)}  # 360p in the film's shape, even sides for h264
+_CHANGED = "the request the API accepts may have changed; check for a story-shorts update"
+
+
+def _probe_clip(aspect: str, out: Path) -> Path:
+    """A 3 s clip in the film's shape at 360p: a bright square moving across a plain ground."""
+    from story_shorts import media
+
+    w, h = _PROBE_SIZE[aspect]
+    media._ffmpeg(["-f", "lavfi", "-i", f"color=c=0x303a44:s={w}x{h}:r=24:d={PROBE_SECONDS}",
+                   "-f", "lavfi", "-i", f"color=c=0xf0b030:s={w // 5}x{w // 5}:r=24:d={PROBE_SECONDS}",
+                   "-filter_complex", f"[0][1]overlay=x='t*{w // 4}':y='{h // 2}+{h // 6}*sin(3*t)'",
+                   "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out)])
+    return out
+
+
+def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
+    """One Omni edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
+    anything that can fail, since the call is paid either way."""
+    from story_shorts import shot, spend
+    from story_shorts.backends import video_backend_for
+
+    name = f"omni edit ({cfg.models['video']}, {PROBE_SECONDS} s at {PROBE_RES})"
+    item = f"omni-edit-probe_{PROBE_RES}"
+    try:
+        video = video or video_backend_for(cfg, root)
+        clip = _probe_clip(cfg.aspect, tmp / "probe.mp4")
+        out = tmp / "probe_edit.mp4"
+        cost = video.edit(clip, "Restyle as a flat paper cut-out; keep the shape and the motion.", PROBE_RES, out)
+    except Exception as e:
+        return Check(name, False, f"{e}; {_CHANGED}")
+    if cost is None:
+        shot.record_billed_failure(root, "doctor", item, video)
+        return Check(name, False, f"no video came back (the message above has the API's error); {_CHANGED}")
+    base = f"{cfg.backend}, probe{shot.shape_note(video)}"
+    spend.record(root, "doctor", item, cost, base)
+    try:
+        size = shot.wrong_shape(out, cfg.aspect)
+    except Exception:
+        size = "unreadable"
+    if size:
+        return Check(name, False, f"the video came back {size}, not {cfg.aspect}; {_CHANGED}")
+    return Check(name, True, "")
+
+
+def _tts_probe(root: Path, cfg, tts, tmp: Path) -> Check:
+    """One short line spoken in the film's TTS model and default voice."""
+    from story_shorts import spend
+    from story_shorts.backends import tts_backend_for
+    from story_shorts.narrate import DEFAULT_VOICE
+
+    model = cfg.models["tts"]
+    name = f"tts ({model}, voice {DEFAULT_VOICE})"
+    try:
+        tts = tts or tts_backend_for(cfg, root)
+        cost = tts.speak(PROBE_LINE, DEFAULT_VOICE, "neutral", tmp / "probe.wav")
+    except Exception as e:
+        return Check(name, False, f"{e}; {_CHANGED}")
+    spend.record(root, "doctor", "tts-probe", cost, f"{model}, one short line")
+    return Check(name, True, "")
+
+
+def live_probes(root: Path, *, video=None, tts=None) -> list[Check]:
+    """The paid probes: an Omni edit and a TTS line, each a Check. Backends are injectable so tests reach no API.
+    Files go in a temporary folder that is removed afterwards."""
+    import tempfile
+
+    cfg = load_config(root)
+    with tempfile.TemporaryDirectory(prefix="story-shorts-doctor-") as d:
+        tmp = Path(d)
+        if cfg.backend == "api":
+            first = _omni_probe(root, cfg, video, tmp)
+        else:
+            first = Check(f"omni edit probe does not apply to the {cfg.backend} backend", True, "")
+        return [first, _tts_probe(root, cfg, tts, tmp)]
+
+
+def live_estimate(root: Path) -> str:
+    """The cost gate's text for `doctor --live --dry-run`."""
+    from story_shorts import spend
+
+    cfg = load_config(root)
+    lines = []
+    if cfg.backend == "api":
+        lines.append((f"omni edit probe, {PROBE_SECONDS} s at {PROBE_RES} ({cfg.models['video']})",
+                      spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES)))
+    lines.append((f"tts probe, one short line ({cfg.models['tts']})", PROBE_TTS_SECONDS * cfg.prices["tts_per_s"]))
+    return spend.format_estimate(lines)
+
+
 def register(sub) -> None:
-    sub.add_parser("doctor", help="Check uv, ffmpeg, Blender, Python packages, API key and project files.")
+    p = sub.add_parser("doctor", help="Check uv, ffmpeg, Blender, Python packages, API key and project files.")
+    p.add_argument("--live", action="store_true",
+                   help="also make two small paid calls (an Omni edit, one TTS line) to check the requests still work")
+    p.add_argument("--dry-run", action="store_true", help="with --live: print the planned calls and the estimate; send nothing")
+
+
+def _skip_reason(root: Path | None, checks: list[Check], basics: bool = True) -> str:
+    """Why the probes cannot run ("" when they can): no film folder, or a failed key, ffmpeg or ffprobe check.
+    A dry run sends nothing, so it needs only the film folder (`basics=False`)."""
+    if root is None:
+        return "this is not a film folder"
+    if not basics:
+        return ""
+    failed = [c.name for c in checks if not c.ok and c.name in ("GEMINI_API_KEY", "ffmpeg", "ffprobe")]
+    return "fix " + ", ".join(failed) + " first" if failed else ""
 
 
 def run(args) -> int:
+    live, dry = getattr(args, "live", False), getattr(args, "dry_run", False)
+    if dry and not live:
+        raise ProjectError("--dry-run belongs to the paid probes; use `story-shorts doctor --live --dry-run`")
     try:
         root = find_root()
     except ProjectError:
         root = None
     checks = run_checks(root)
+    if live:
+        why = _skip_reason(root, checks, basics=not dry)
+        if why:
+            print(f"live checks skipped: {why}")
+        elif dry:
+            print(live_estimate(root))
+            print("dry run: nothing sent")
+        else:
+            checks += live_probes(root)
     for c in checks:
         print(f"✓ {c.name}" if c.ok else f"✗ {c.name}: {c.fix}")
     return 0 if all(c.ok for c in checks) else 1
