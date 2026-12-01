@@ -131,18 +131,25 @@ def _files(root: Path, suffixes=TEXT_SUFFIXES):
         for name in sorted(names):
             path = Path(base) / name
             if (name.lower().endswith(suffixes) or (name == ".gitignore" and rel == Path("."))) \
-                    and not path.is_symlink() and _inside(path, real_root):
+                    and not _is_link(path) and _inside(path, real_root):
                 yield path
 
 
-def _is_reparse_point(path: Path) -> bool:
-    """A Windows junction or symlink, seen without `Path.is_junction` (it exists only from Python 3.12, and the
-    plugin runs on 3.10): its file attributes carry the reparse-point bit. Other systems have no such bit."""
+def _is_link(path: Path) -> bool:
+    """True for a symlink or a Windows junction, and for nothing else. Seen without `Path.is_junction` (it exists
+    only from Python 3.12, and the plugin runs on 3.10): a junction is a reparse point whose tag is
+    `IO_REPARSE_TAG_MOUNT_POINT`, a symlink one whose tag is `IO_REPARSE_TAG_SYMLINK`. Any other reparse point (a
+    folder kept by a cloud-sync drive, some system folders) is an ordinary folder, and so is a path on a system
+    that reports no tag."""
     try:
-        attributes = os.lstat(path).st_file_attributes
-    except (OSError, AttributeError):
+        info = os.lstat(path)
+    except OSError:
         return False
-    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return False
+    return getattr(info, "st_reparse_tag", None) in (stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK)
 
 
 def _inside(path: Path, real_root: str) -> bool:
@@ -156,8 +163,9 @@ def _inside(path: Path, real_root: str) -> bool:
 
 def _leads_out(folder: Path, real_root: str) -> bool:
     """A folder `os.walk` must not enter: a symlink or junction (a replace would turn a link into a file), or any
-    folder whose real path is not inside the film."""
-    return folder.is_symlink() or _is_reparse_point(folder) or not _inside(folder, real_root)
+    folder whose real path is not inside the film, whatever its reparse tag. A folder that is only some other kind of
+    reparse point (cloud-synced) is walked."""
+    return _is_link(folder) or not _inside(folder, real_root)
 
 
 def _new_bytes(path: Path) -> bytes | None:

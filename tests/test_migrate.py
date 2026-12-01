@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 
 import pytest
@@ -356,10 +357,71 @@ def test_a_junction_out_of_the_film_is_not_followed_on_python_3_10(old_film, tmp
 def test_a_folder_whose_real_path_is_outside_the_film_is_not_followed(old_film, tmp_path, monkeypatch):
     """The second guard: even when the link is not recognised, a folder that leads out of the film is skipped."""
     monkeypatch.delattr(Path, "is_junction", raising=False)
-    monkeypatch.setattr(migrate, "_is_reparse_point", lambda path: False)
+    monkeypatch.setattr(migrate, "_is_link", lambda path: False)
     linked = _junction_film(old_film, tmp_path)
     migrate.run_migrate(old_film)
     assert linked.read_text(encoding="utf-8") == "see 03_frames/\n"
+
+
+def _reparse_tag(monkeypatch, folder, tag):
+    """`os.lstat` reports `folder` (and only it) as a reparse point with this tag, as Windows does for a cloud-synced
+    folder (0x9000001A) or a junction."""
+    real_lstat = os.lstat
+    target = os.path.normcase(os.fspath(folder))
+
+    class Reported:
+        def __init__(self, result):
+            self._result = result
+            self.st_file_attributes = getattr(result, "st_file_attributes", 0) | stat.FILE_ATTRIBUTE_REPARSE_POINT
+            self.st_reparse_tag = tag
+
+        def __getattr__(self, name):
+            return getattr(self._result, name)
+
+    def lstat(path, *args, **kwargs):
+        result = real_lstat(path, *args, **kwargs)
+        if os.path.normcase(os.fspath(path)) == target:
+            return Reported(result)
+        return result
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def _folder_with_old_path(old_film):
+    folder = old_film / "02_references" / "synced"
+    folder.mkdir()
+    (folder / "note.md").write_text("see 03_frames/\n", encoding="utf-8")
+    return folder / "note.md"
+
+
+def test_a_reparse_point_that_is_not_a_link_is_walked(old_film, monkeypatch):
+    """A cloud-synced folder is a reparse point with another tag: it is an ordinary folder, its files are rewritten."""
+    note = _folder_with_old_path(old_film)
+    _reparse_tag(monkeypatch, note.parent, 0x9000001A)
+    migrate.run_migrate(old_film)
+    assert note.read_text(encoding="utf-8") == "see 04_frames/\n"
+
+
+@pytest.mark.parametrize("tag", [stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK])
+def test_a_reparse_point_tagged_junction_or_symlink_is_left_alone(old_film, monkeypatch, tag):
+    note = _folder_with_old_path(old_film)
+    _reparse_tag(monkeypatch, note.parent, tag)
+    migrate.run_migrate(old_film)
+    assert note.read_text(encoding="utf-8") == "see 03_frames/\n"
+
+
+def test_a_reparse_point_without_a_tag_attribute_is_not_a_link(tmp_path, monkeypatch):
+    """Another system or an older Python gives no `st_reparse_tag`: not a link."""
+    folder = tmp_path / "f"
+    folder.mkdir()
+    real_lstat = os.lstat
+
+    class NoTag:
+        st_mode = stat.S_IFDIR
+        st_file_attributes = stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+    monkeypatch.setattr(os, "lstat", lambda path, *a, **k: NoTag() if Path(path) == folder else real_lstat(path, *a, **k))
+    assert migrate._is_link(folder) is False
 
 
 def test_status_and_doctor_report_a_pair_whose_old_and_new_folder_both_exist(film, monkeypatch, capsys):
