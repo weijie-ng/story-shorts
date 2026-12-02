@@ -1897,3 +1897,17 @@ def test_a_local_only_rerun_keeps_the_stored_review_verdict(film_with_shots):
     data = _report(film_with_shots, "S01_T01")
     assert data["review"]["verdict"] == "reject" and data["local"]
     assert [(x["id"], x["take"], x["score"]) for x in known_flaws(film_with_shots, rows)] == [("S01", "T01", 3)]
+
+
+def test_a_prop_word_only_in_the_camera_line_adds_no_design(film_with_shots):
+    _props(film_with_shots, "compass")
+    _name_props(film_with_shots, "compass")
+    _edit_spec(film_with_shots, "S01", action="Hero stands still.", camera="Push in on the compass")
+    from story_shorts.prompts import build_prompts
+
+    build_prompts(film_with_shots)
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    _, prompt = rev.calls[0]
+    assert "PROP DESIGN" not in prompt and COMPASS_DESIGN not in prompt

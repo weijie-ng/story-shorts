@@ -12,7 +12,7 @@ from pathlib import Path
 from story_shorts import approvals, check_clip, clay, folders, media, spend
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
-from story_shorts.props import described_in, named_props, prop_dirs
+from story_shorts.props import described_in, prop_dirs, shot_props
 from story_shorts.shotfile import SHOT_ID, append_take, kept_take, next_take_id, parse_shot
 
 RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
@@ -262,7 +262,7 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
 
 def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
     """After the cap note: a warning for each dropped image of a prop that the prompt names. Advice only."""
-    named = {d.name for d in named_props(root, shot.prompt)}
+    named = {d.name for d in shot_props(root, shot)}
     folders_ = {d.name: d for d in prop_dirs(root)}
     for n in dropped:
         parts = n.replace("\\", "/").removeprefix(f"{folders.REFERENCES}/").split("/")

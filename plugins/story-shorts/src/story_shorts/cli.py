@@ -21,6 +21,7 @@ SUBCOMMANDS: dict[str, str] = {
     "check-clip": "story_shorts.check_clip",
     "cut": "story_shorts.cut",
     "check-cuts": "story_shorts.check_cuts",
+    "flaw": "story_shorts.flaw_cmd",
     "narrate": "story_shorts.narrate",
     "export": "story_shorts.export",
     "timing": "story_shorts.timing",

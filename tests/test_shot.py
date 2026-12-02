@@ -1423,3 +1423,18 @@ def test_no_warning_when_the_named_prop_is_sent(film, capsys):
     _compass_film(film, "Hero walks.")
     run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=True)
     assert _warnings(capsys)[1] == []
+
+
+def test_a_prop_word_in_the_camera_line_is_not_a_named_prop(film, capsys):
+    _compass_film(film, "The lamp glows for 1 s.")
+    from story_shorts.prompts import build_prompts
+
+    spec_path = film / "05_prompts" / "shots.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    spec["shots"][0]["camera"] = "Slow push-in on the compass"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    build_prompts(film)
+    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=True)
+    _, lines = _warnings(capsys)
+    assert not any("props/compass" in ln for ln in lines)  # the action names the lamp only
+    assert any("props/lamp" in ln for ln in lines)
