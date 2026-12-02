@@ -4,7 +4,6 @@ Captions burned in (phrases of at most five words timed over each narration line
 MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it."""
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -13,22 +12,13 @@ from pathlib import Path
 from story_shorts import folders
 from story_shorts.captions import phrases, render_caption, timed
 from story_shorts.cut import _tail, duck_envelope, read_audio
+from story_shorts.known_flaws import cut_flaw_lines, latest_cut
 from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DB = -18.0
 EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
-
-
-def latest_cut(root: Path) -> Path | None:
-    """The highest-numbered 07_edit/roughcut_vN.mp4, or None."""
-    found = []
-    for p in (Path(root) / folders.EDIT).glob("roughcut_v*.mp4"):
-        m = re.fullmatch(r"roughcut_v(\d+)\.mp4", p.name)
-        if m:
-            found.append((int(m.group(1)), p))
-    return max(found)[1] if found else None
 
 
 def _next_export(root: Path, slug: str) -> Path:
@@ -156,6 +146,12 @@ def register(sub) -> None:
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
 
 
+def _print_known_flaws(root, cut) -> None:
+    """After the export: the known flaws in the cut, from its edit list. No edit list, nothing printed."""
+    for line in cut_flaw_lines(root, cut or latest_cut(root)):
+        print(line)
+
+
 def run(args) -> int:
     root = find_root()
     out = run_export(root, cut=Path(args.cut) if args.cut else None,
@@ -165,4 +161,5 @@ def run(args) -> int:
     except ValueError:
         shown = str(out)
     print(f"saved {shown}")
+    _print_known_flaws(root, Path(args.cut) if args.cut else None)
     return 0

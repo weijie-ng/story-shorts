@@ -173,3 +173,586 @@ def test_dry_run(film, monkeypatch, capsys):
     assert main(["check-cuts", str(out), "--dry-run"]) == 0
     assert "nothing paid" in capsys.readouterr().out
     assert not (film / "qc" / "cuts" / "t").exists() and spend_lines(film) == []
+
+
+# --- check-cuts --blind -----------------------------------------------------------------------------
+
+MARKER = "Mira finds an old brass compass in the attic."
+BLIND_REPLY = {"retelling": "A girl opens a trunk and a cat jumps out.",
+               "confusing": [{"time_s": 1.5, "kind": "who", "what": "who is the cat"},
+                             {"time_s": 3.0, "kind": "sound", "what": "a click with no visible cause"}],
+               "ending_understood": "partly"}
+
+
+def _export(film, seconds=4.0, name="film_v1.mp4"):
+    return make_clip(film / "08_exports" / name, seconds=seconds)
+
+
+def test_mime_types():
+    from story_shorts.review import _mime
+
+    assert _mime(b"\x00\x00\x00\x18ftypmp42rest") == "video/mp4"
+    assert _mime(b"\xff\xd8\xff\xe0abcdefgh") == "image/jpeg"
+    assert _mime(b"ID3\x04\x00\x00\x00\x00\x00\x00") == "audio/mp3"
+    assert _mime(b"\xff\xfb\x90\x00abcdefgh") == "audio/mp3"
+
+
+def test_blind_sends_video_with_no_script(film, tmp_path):
+    import subprocess
+
+    from story_shorts.check_cuts import check_cuts
+
+    (film / "01_story").mkdir(exist_ok=True)
+    (film / "01_story" / "brief.md").write_text(BRIEF, encoding="utf-8")
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": [{"id": "S77", "scene": "A"}]}), encoding="utf-8")
+    (film / "production.md").write_text("Intended sound: PRODUCTION-MARKER\n", encoding="utf-8")
+    out = _export(film)
+    assert not out.with_suffix(".edl.json").exists()
+    rev = FakeReviewer(BLIND_REPLY)
+    folder = check_cuts(film, out, blind=True, reviewer=rev)
+    assert folder == film / "qc" / "cuts" / "film_v1_blind"
+    assert len(rev.calls) == 1
+    images, prompt = rev.calls[0]
+    assert len(images) == 1 and images[0][4:8] == b"ftyp"
+    for banned in ("Mira", "compass", "S77", "S01", "Intended sound", "PRODUCTION-MARKER", "Not part of the summary", "brief"):
+        assert banned not in prompt
+    assert "4 seconds" in prompt
+    sent = tmp_path / "sent.mp4"
+    sent.write_bytes(images[0])
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,height", "-of", "csv=p=0", str(sent)],
+                           capture_output=True, text=True).stdout
+    assert "audio" in probe
+    size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of",
+                           "csv=p=0", str(sent)], capture_output=True, text=True).stdout.strip().split(",")
+    assert min(int(size[0]), int(size[1])) == 360  # the short side, whatever the shape
+    lines = spend_lines(film)
+    assert len(lines) == 1 and lines[0]["command"] == "check-cuts" and lines[0]["usd"] == pytest.approx(0.01)  # BLIND_CALLS_PER_MINUTE per started minute
+
+
+def test_blind_flags_and_report(film):
+    from story_shorts.check_cuts import check_cuts
+
+    folder = check_cuts(film, _export(film), blind=True, reviewer=FakeReviewer(BLIND_REPLY))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert data["blind"]["retelling"].startswith("A girl opens a trunk")
+    assert [(f["category"], f["severity"], f["at"]) for f in data["flags"]] == [("story", "medium", 1.5), ("story", "medium", 3.0)]
+    assert all("unconfirmed" in f["text"] for f in data["flags"])
+    md = (folder / "report.md").read_text(encoding="utf-8")
+    assert "A girl opens a trunk" in md and "Unconfirmed" in md
+
+
+def test_blind_failure_and_limits(film, capsys):
+    from story_shorts import check_cuts as cc
+    from story_shorts.review import ReviewFailed
+
+    out = _export(film)
+    folder = cc.check_cuts(film, out, blind=True, reviewer=FakeReviewer(RuntimeError("boom")))
+    assert "boom" in json.loads((folder / "report.json").read_text(encoding="utf-8"))["blind_error"]
+    assert capsys.readouterr().out.count("blind watch failed") == 1
+    assert spend_lines(film) == []
+    cc.check_cuts(film, out, blind=True, reviewer=FakeReviewer(ReviewFailed("bad json", billed=True)))
+    assert len(spend_lines(film)) == 1
+    rev = FakeReviewer(BLIND_REPLY)
+    long = _export(film, seconds=3.0, name="long.mp4")
+    cc.BLIND_MAX_SECONDS = 2
+    try:
+        with pytest.raises(ProjectError, match="at most 2 s"):
+            cc.check_cuts(film, long, blind=True, reviewer=rev)
+    finally:
+        cc.BLIND_MAX_SECONDS = 180
+    cc.BLIND_MAX_BYTES = 100
+    try:
+        with pytest.raises(ProjectError, match="Nothing was paid"):
+            cc.check_cuts(film, long, blind=True, reviewer=rev)
+    finally:
+        cc.BLIND_MAX_BYTES = 15 * 1024 * 1024
+    assert rev.calls == [] and len(spend_lines(film)) == 1
+
+
+def test_blind_cli(film, monkeypatch, capsys):
+    from story_shorts.cli import main
+
+    monkeypatch.chdir(film)
+    out = _export(film)
+    with pytest.raises(SystemExit):
+        main(["check-cuts", str(out), "--blind", "--listen"])
+    assert main(["check-cuts", "08_exports/missing.mp4", "--blind"]) != 0
+    assert "no such cut" in capsys.readouterr().err
+    assert main(["check-cuts", str(out), "--blind", "--dry-run"]) == 0
+    assert "Estimate (not a quote)" in capsys.readouterr().out
+    assert main(["check-cuts", str(out)]) != 0
+    assert "no edit list" in capsys.readouterr().err
+
+
+# ---- sound onsets (#16) ----
+
+def _thumps(seconds, times, base_db=-50.0, level_db=-20.0, length=0.1):
+    import numpy as np
+
+    sr = 48000
+    t = np.arange(int(seconds * sr)) / sr
+    x = 10 ** (base_db / 20) * np.sin(2 * np.pi * 200 * t)
+    for at in times:
+        m = (t >= at) & (t < at + length)
+        x[m] += 10 ** (level_db / 20) * np.sin(2 * np.pi * 300 * t[m])
+    return x.astype(np.float32)
+
+
+def test_sound_onsets_finds_thumps_at_their_times():
+    from story_shorts.check_cuts import sound_onsets
+
+    found, left_out, left_under = sound_onsets(_thumps(6.0, [2.0, 4.0]), [])
+    assert left_out == 0 and left_under == 0 and len(found) == 2
+    assert [round(o["time_s"], 1) for o in found] == [2.0, 4.0]
+    assert all(o["rise_db"] >= 12 and not o["under_narration"] for o in found)
+    assert {"time_s", "level_db", "rise_db", "under_narration"} <= set(found[0])
+
+
+def test_sound_onsets_ignores_steady_sound_slow_swells_and_start():
+    import numpy as np
+    from story_shorts.check_cuts import sound_onsets
+
+    t = np.arange(48000 * 4) / 48000
+    steady = (0.125 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)  # about -18 dBFS from t=0
+    swell = (np.minimum(t / 2.0, 1.0) * 0.125 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    assert sound_onsets(steady, []) == ([], 0, 0)
+    assert sound_onsets(swell, []) == ([], 0, 0)
+
+
+def test_sound_onsets_under_narration_marked():
+    from story_shorts.check_cuts import sound_onsets
+
+    found, _, _ = sound_onsets(_thumps(6.0, [2.0, 4.5]), [(4.0, 5.0)])
+    assert [(round(o["time_s"], 1), o["under_narration"]) for o in found] == [(2.0, False), (4.5, True)]
+
+
+def test_sound_onsets_cap_and_spacing():
+    from story_shorts.check_cuts import ONSET_LIMIT, sound_onsets
+
+    crowded, _, _ = sound_onsets(_thumps(6.0, [1.0 + 0.1 * i for i in range(40)], length=0.03), [])
+    assert all(b["time_s"] - a["time_s"] >= 0.25 for a, b in zip(crowded, crowded[1:]))
+    many = [1.0 + 0.4 * i for i in range(20)]
+    found, left_out, left_under = sound_onsets(_thumps(10.0, many), [])
+    assert ONSET_LIMIT == 16 and len(found) == 16 and left_out == 4 and left_under == 0
+    assert [o["time_s"] for o in found] == sorted(o["time_s"] for o in found)
+
+
+def test_narration_onsets_do_not_crowd_out_a_thump_outside_it():
+    from story_shorts.check_cuts import sound_onsets
+
+    lines = [1.0 + 2.0 * i for i in range(20)]  # 20 loud phrase starts, each inside its own span
+    spans = [(t - 0.1, t + 1.0) for t in lines]
+    thumps = [lines[3] + 1.4, lines[9] + 1.4]  # two weaker hits between the lines
+    audio = _thumps(45.0, lines, level_db=-10.0)
+    audio += (_thumps(45.0, thumps, level_db=-25.0) - _thumps(45.0, [])).astype(audio.dtype)
+    found, left_out, left_under = sound_onsets(audio, spans)
+    outside = [o["time_s"] for o in found if not o["under_narration"]]
+    assert [round(t, 1) for t in outside] == [round(t, 1) for t in thumps]
+    assert len(found) == 16 and left_out == 0 and left_under == 20 - 14
+
+
+def test_an_onset_at_the_start_of_a_narration_line_is_under_it():
+    from story_shorts.check_cuts import sound_onsets
+
+    found, _, _ = sound_onsets(_thumps(6.0, [2.0], level_db=-10.0), [(2.004, 4.0)])  # the line starts inside the 20 ms window
+    assert [o["under_narration"] for o in found] == [True]
+
+
+def test_the_report_says_how_many_onsets_were_left_out(film, monkeypatch, capsys):
+    from story_shorts import check_cuts as mod
+
+    monkeypatch.setattr(mod, "ONSET_LIMIT", 0)
+    folder = mod.check_cuts(film, _burst_cut(film))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert data["sound_onsets"] == []
+    assert any("1 more onset(s) left out (1 not under narration, 0 under narration)" in n for n in data["notes"])
+
+
+def test_the_report_names_onsets_left_out_that_were_under_narration(film, monkeypatch):
+    from story_shorts import check_cuts as mod
+
+    monkeypatch.setattr(mod, "sound_onsets", lambda audio, spans: ([], 0, 3))
+    folder = mod.check_cuts(film, _burst_cut(film))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert any("3 more onset(s) left out (0 not under narration, 3 under narration)" in n for n in data["notes"])
+    assert "3 more onset(s) left out" in (folder / "report.md").read_text(encoding="utf-8")
+
+
+def _burst_cut(film):
+    from story_shorts.cut import build_cut
+
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(
+        json.dumps({"shots": [{"id": "S01", "scene": "A"}, {"id": "S02", "scene": "B"}]}), encoding="utf-8")
+    quiet = "0.001*sin(2*PI*200*t)"
+    burst = "0.001*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)"
+    for sid, expr in (("S01", quiet), ("S02", burst)):
+        (film / "05_prompts" / f"{sid}.md").write_text(
+            f"# {sid} · 1s · x\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ | |\n",
+            encoding="utf-8")
+        make_clip(film / "06_generations" / f"{sid}_T01_360p.mp4", seconds=2.0, audio_expr=expr)
+    return build_cut(film, film / "07_edit" / "t.mp4", smooth=False)
+
+
+def test_report_lists_onsets_with_stills(film):
+    from story_shorts.check_cuts import check_cuts
+
+    folder = check_cuts(film, _burst_cut(film))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    on = data["sound_onsets"]
+    assert len(on) == 1 and on[0]["shot"] == "S02" and abs(on[0]["time_s"] - 3.0) < 0.05
+    assert on[0]["under_narration"] is False and on[0]["still"].endswith(".png")
+    assert (film / on[0]["still"]).is_file() and (folder / "report.md").read_text(encoding="utf-8").count("onset") >= 1
+    assert data.get("flags", []) == [] or all(f["category"] != "sound" for f in data["flags"])
+    assert spend_lines(film) == []
+
+
+def test_no_onsets_on_quiet_cut(film):
+    from story_shorts.check_cuts import check_cuts
+
+    folder = check_cuts(film, _build(film))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert data["sound_onsets"] == [] and not list(folder.glob("onset_*.png"))
+
+
+# ---- the blind watch at 4 frames a second, token counts, the estimate ----
+
+def test_blind_asks_for_four_frames_a_second_and_stores_tokens(film, capsys):
+    from story_shorts.check_cuts import BLIND_FPS, check_cuts
+
+    usage = {"prompt_tokens": 7295, "reply_tokens": 90, "total_tokens": 7385}
+    rev = FakeReviewer(BLIND_REPLY, usage=usage)
+    folder = check_cuts(film, _export(film), blind=True, reviewer=rev)
+    assert BLIND_FPS == 4 and rev.video_fps == [4]
+    assert json.loads((folder / "report.json").read_text(encoding="utf-8"))["tokens"] == usage
+    assert "tokens sent: 7295" in capsys.readouterr().out
+    folder = check_cuts(film, _export(film), blind=True, reviewer=FakeReviewer(BLIND_REPLY))
+    assert json.loads((folder / "report.json").read_text(encoding="utf-8"))["tokens"] is None
+
+
+def test_blind_estimate_uses_one_constant(film, monkeypatch, capsys):
+    from story_shorts import check_cuts as cc
+
+    monkeypatch.setattr(cc, "BLIND_CALLS_PER_MINUTE", 5)
+    out = _export(film)
+    cc.check_cuts(film, out, blind=True, dry_run=True)
+    text = capsys.readouterr().out
+    assert "5 review calls per started minute (4 s = 5)" in text and "Total US$0.05" in text
+    cc.check_cuts(film, out, blind=True, reviewer=FakeReviewer(BLIND_REPLY))
+    assert spend_lines(film)[-1]["usd"] == pytest.approx(0.05)
+
+
+class _Usage:
+    prompt_token_count = 7295
+    candidates_token_count = 90
+    total_token_count = None
+
+
+class _Resp:
+    text = '{"a": 1}'
+
+    def __init__(self, usage):
+        self.usage_metadata = usage
+
+
+def _gemini(monkeypatch, usage):
+    seen = []
+
+    class Models:
+        def generate_content(self, **kw):
+            seen.append(kw)
+            return _Resp(usage)
+
+    class Client:
+        def __init__(self, **kw):
+            self.models = Models()
+
+    monkeypatch.setattr("google.genai.Client", Client)
+    return seen
+
+
+def test_gemini_reviewer_sets_video_metadata_on_the_mp4_part_only(monkeypatch):
+    from story_shorts.review import GeminiReviewer
+
+    seen = _gemini(monkeypatch, _Usage())
+    mp4, jpg = b"\x00\x00\x00\x18ftypmp42rest", b"\xff\xd8\xff\xe0abcdefgh"
+    rev = GeminiReviewer("k", "m")
+    assert rev.last_usage is None
+    assert rev.review([mp4, jpg], "p", {}, video_fps=4) == {"a": 1}
+    parts = seen[-1]["contents"][0].parts
+    assert parts[0].video_metadata.fps == 4 and parts[0].inline_data.mime_type == "video/mp4"
+    assert parts[1].video_metadata is None and parts[2].video_metadata is None
+    assert rev.last_usage == {"prompt_tokens": 7295, "reply_tokens": 90, "total_tokens": None}
+    rev.review([mp4], "p", {})
+    assert seen[-1]["contents"][0].parts[0].video_metadata is None
+
+
+def test_gemini_reviewer_last_usage_is_none_without_usage_metadata(monkeypatch):
+    from story_shorts.review import GeminiReviewer
+
+    _gemini(monkeypatch, _Usage())
+    rev = GeminiReviewer("k", "m")
+    rev.review([], "p", {})
+    assert rev.last_usage is not None
+    _gemini(monkeypatch, None)
+    rev.review([], "p", {})
+    assert rev.last_usage is None
+
+
+# ---- check-cuts --added-to ----
+
+def _pair(film, mix_expr, base_expr="0.1*sin(2*PI*200*t)", seconds=4.0):
+    base = make_clip(film / "08_exports" / "base.mp4", seconds=seconds, audio_expr=base_expr)
+    mix = make_clip(film / "08_exports" / "mix.mp4", seconds=seconds, audio_expr=mix_expr)
+    return mix, base
+
+
+def test_added_to_lists_a_laid_sound_with_a_strip(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)")
+    folder = check_cuts(film, mix, added_to=base)
+    assert folder == film / "qc" / "cuts" / "mix_added"
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert len(data["added_sounds"]) == 1 and data["lowered_sounds"] == []
+    a = data["added_sounds"][0]
+    assert abs(a["start_s"] - 1.0) < 0.1 and a["gain_db"] >= 6 and a["level_db"] > -40
+    assert (film / a["still"]).is_file() and a["still"].endswith(".png")
+    assert data["flags"] == [] and data["notes"] and data["summary"]
+    assert "added sound" in (folder / "report.md").read_text(encoding="utf-8")
+    assert spend_lines(film) == []
+
+
+def test_added_to_lists_a_quieter_stretch_but_adds_nothing(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)*(1-0.7*between(t,2.0,3.0))")
+    data = json.loads((check_cuts(film, mix, added_to=base) / "report.json").read_text(encoding="utf-8"))
+    assert data["added_sounds"] == []
+    (lo,) = data["lowered_sounds"]
+    assert abs(lo["start_s"] - 2.0) < 0.1 and abs(lo["end_s"] - 3.0) < 0.1 and lo["drop_db"] >= 6
+
+
+def test_added_to_joins_windows_of_one_sound_and_keeps_two_apart():
+    import numpy as np
+    from story_shorts.check_cuts import added_sounds
+
+    base = _thumps(5.0, [], base_db=-50.0)
+    mix = _thumps(5.0, [1.0, 1.05, 3.0], base_db=-50.0, length=0.04)  # 1.0 and 1.05 are one sound
+    added, lowered = added_sounds(mix, base)
+    assert [round(a["start_s"]) for a in added] == [1, 3] and lowered == []
+    assert added_sounds(np.zeros(10, np.float32), base) == ([], [])
+
+
+def test_added_to_needs_the_same_number_of_frames(film):
+    from story_shorts.check_cuts import check_cuts
+
+    base = make_clip(film / "08_exports" / "base.mp4", seconds=2.0)
+    mix = make_clip(film / "08_exports" / "mix.mp4", seconds=3.0)
+    with pytest.raises(ProjectError, match=r"72 video frames.*48.*before any dissolve or fade that changes the length"):
+        check_cuts(film, mix, added_to=base)
+    with pytest.raises(ProjectError, match="no such file"):
+        check_cuts(film, mix, added_to=film / "08_exports" / "gone.mp4")
+
+
+def test_added_to_cli_modes_and_dry_run(film, monkeypatch, capsys):
+    from story_shorts.cli import main
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)")
+    monkeypatch.chdir(film)
+    for other in ("--blind", "--listen"):
+        with pytest.raises(SystemExit):
+            main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4", other])
+    assert main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4", "--dry-run"]) == 0
+    text = capsys.readouterr().out
+    assert "mix.mp4 against base.mp4" in text and "US$0" in text and "dry run: nothing sent" in text
+    assert not (film / "qc" / "cuts" / "mix_added").exists() and spend_lines(film) == []
+    assert main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4"]) == 0
+    assert "added sound" in capsys.readouterr().out
+    assert (film / "qc" / "cuts" / "mix_added" / "report.json").is_file()
+
+
+def _loud_base(seconds=5.0):
+    import numpy as np
+
+    sr = 48000
+    t = np.arange(int(seconds * sr)) / sr
+    return (0.12 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)  # about -19 dBFS everywhere, like narration
+
+
+def test_added_to_finds_a_sound_laid_under_loud_narration():
+    import numpy as np
+    from story_shorts.check_cuts import added_sounds
+
+    base = _loud_base()
+    sr = 48000
+    t = np.arange(len(base)) / sr
+    mix = base.copy()
+    m = (t >= 2.0) & (t < 2.08)
+    mix[m] += (0.08 * np.sin(2 * np.pi * 900 * t[m])).astype(np.float32)  # about -22 dBFS: under the base, not 6 dB over it
+    added, lowered = added_sounds(mix, base)
+    assert len(added) == 1 and abs(added[0]["start_s"] - 2.0) < 0.05 and lowered == []
+    assert added[0]["gain_db"] < 0 and added[0]["level_db"] > -40  # quieter than the base, and still found
+
+
+def test_added_to_does_not_list_a_sound_under_the_floor_or_a_duck_as_added():
+    from story_shorts.check_cuts import added_sounds
+
+    base = _thumps(4.0, [], base_db=-50.0)
+    quiet = _thumps(4.0, [1.0], base_db=-50.0, level_db=-46.0)  # under -40 dBFS
+    assert added_sounds(quiet, base) == ([], [])
+    loud = _loud_base(4.0)
+    ducked = loud.copy()
+    ducked[48000:96000] *= 0.2
+    added, lowered = added_sounds(ducked, loud)
+    assert added == [] and len(lowered) == 1
+
+
+def test_added_to_joins_sounds_0_06_apart_and_keeps_0_14_apart():
+    from story_shorts.check_cuts import added_sounds
+
+    base = _thumps(5.0, [], base_db=-50.0)
+    close = _thumps(5.0, [1.0, 1.10], base_db=-50.0, length=0.04)  # gap of 0.06 s between them
+    far = _thumps(5.0, [1.0, 1.18], base_db=-50.0, length=0.04)    # gap of 0.14 s
+    assert len(added_sounds(close, base)[0]) == 1
+    assert len(added_sounds(far, base)[0]) == 2
+
+
+def test_added_to_refuses_listen_and_blind_through_the_api(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)")
+    for kw in ({"blind": True}, {"listen": True}):
+        with pytest.raises(ProjectError, match="on its own"):
+            check_cuts(film, mix, added_to=base, **kw)
+
+
+def test_added_to_cli_resolves_the_base_from_the_current_folder_and_clears_old_strips(film, monkeypatch, capsys):
+    from story_shorts.cli import main
+
+    _pair(film, "0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)")
+    folder = film / "qc" / "cuts" / "mix_added"
+    folder.mkdir(parents=True)
+    (folder / "added_09.99.png").write_bytes(b"old")
+    monkeypatch.chdir(film / "08_exports")
+    assert main(["check-cuts", "mix.mp4", "--added-to", "base.mp4"]) == 0
+    assert "added sound" in capsys.readouterr().out
+    assert not (folder / "added_09.99.png").exists() and list(folder.glob("added_*.png"))
+
+
+def test_added_to_ignores_a_difference_above_4_khz_like_re_encode_noise():
+    import numpy as np
+    from story_shorts.check_cuts import ADDED_LOWPASS_HZ, added_sounds
+
+    base = _loud_base(4.0)
+    sr = 48000
+    t = np.arange(len(base)) / sr
+    hiss = base.copy()
+    m = (t >= 1.0) & (t < 1.06)
+    hiss[m] += (0.06 * np.sin(2 * np.pi * (ADDED_LOWPASS_HZ + 2000) * t[m])).astype(np.float32)  # about -27 dBFS, all high
+    assert added_sounds(hiss, base)[0] == []
+    thump = base.copy()
+    thump[m] += (0.06 * np.sin(2 * np.pi * 300 * t[m])).astype(np.float32)  # the same level, low: found
+    added = added_sounds(thump, base)[0]
+    assert len(added) == 1 and abs(added[0]["start_s"] - 1.0) < 0.05
+
+
+def _laid_at(mix_gain, at=2.0, hz=300.0, length=0.1, seconds=4.0):
+    """(base, mix): a 200 Hz bed and the same bed with a low burst whose own level is `mix_gain` dBFS RMS."""
+    import numpy as np
+
+    base = _loud_base(seconds)
+    t = np.arange(len(base)) / 48000
+    mix = base.copy()
+    m = (t >= at) & (t < at + length)
+    mix[m] += (10 ** (mix_gain / 20) * np.sqrt(2) * np.sin(2 * np.pi * hz * t[m])).astype(np.float32)
+    return base, mix
+
+
+def test_added_to_floor_a_low_burst_at_minus_38_is_not_listed_and_at_minus_34_is():
+    from story_shorts.check_cuts import added_sounds
+
+    assert added_sounds(*_laid_at(-38.0)[::-1])[0] == []
+    added = added_sounds(*_laid_at(-34.0)[::-1])[0]
+    assert len(added) == 1 and abs(added[0]["start_s"] - 2.0) < 0.05
+
+
+def test_added_to_lists_16_of_20_and_says_4_more_were_left_out(film, capsys):
+    from story_shorts.check_cuts import ADDED_LIMIT, check_cuts
+
+    knocks = "+".join(f"between(t,{0.5 + 0.5 * k},{0.6 + 0.5 * k})" for k in range(20))
+    mix, base = _pair(film, f"0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*({knocks})", seconds=12.0)
+    data = json.loads((check_cuts(film, mix, added_to=base) / "report.json").read_text(encoding="utf-8"))
+    assert ADDED_LIMIT == 16 and len(data["added_sounds"]) == 16
+    assert "4 more added sound(s) left out: at most 16 are listed" in data["notes"]
+    assert "4 more added sound(s) left out" in capsys.readouterr().out
+
+
+def test_added_to_says_a_base_that_differs_over_most_of_the_length(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*500*t)")  # base is a 200 Hz bed: different audio throughout
+    notes = json.loads((check_cuts(film, mix, added_to=base) / "report.json").read_text(encoding="utf-8"))["notes"]
+    assert any("differ over most of their length" in n and "the base is probably not the file" in n for n in notes)
+
+
+def _burst_base_wav(path, seconds=12.0, seed=3):
+    """A stereo base of sharp 4 to 10 kHz noise bursts at about -20 dBFS with short voiced tones between them."""
+    import wave
+
+    import numpy as np
+
+    sr = 48000
+    rs = np.random.RandomState(seed)
+    n = int(sr * seconds)
+    x = np.zeros(n)
+    t = np.arange(n) / sr
+    pos = 0.5
+    while pos < seconds - 1:
+        a = int(pos * sr)
+        b = a + int(rs.uniform(0.04, 0.12) * sr)
+        burst = rs.normal(0, 1, b - a)
+        spec = np.fft.rfft(burst)
+        spec[(np.fft.rfftfreq(b - a, 1 / sr) < 4000) | (np.fft.rfftfreq(b - a, 1 / sr) > 10000)] = 0
+        burst = np.fft.irfft(spec, b - a)
+        burst *= 10 ** (-20 / 20) / np.sqrt((burst ** 2).mean())
+        x[a:b] += burst * np.exp(-np.arange(b - a) / (0.05 * sr))
+        v1 = b + int(rs.uniform(0.15, 0.3) * sr)
+        tt = t[b:v1]
+        x[b:v1] += 0.15 * (np.sin(2 * np.pi * 180 * tt) + 0.5 * np.sin(2 * np.pi * 360 * tt)
+                           + 0.3 * np.sin(2 * np.pi * 540 * tt)) / 1.8
+        pos = v1 / sr + rs.choice([0.08, 0.2, 0.45])
+    st = np.stack([x + rs.normal(0, 1e-3, n), x + rs.normal(0, 1e-3, n)], axis=1)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(st, -1, 1) * 32767).astype(np.int16).tobytes())
+    return path
+
+
+def _ff(*cmd):
+    import subprocess
+
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, cmd)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-500:]
+
+
+def test_added_to_a_plain_aac_re_encode_adds_nothing_and_one_laid_knock_is_the_only_sound(tmp_path):
+    from story_shorts.check_cuts import added_sounds, decode_audio
+
+    wav = _burst_base_wav(tmp_path / "base.wav")
+    base = tmp_path / "base.mp4"  # as the plugin's exports are: H.264 and AAC 192k stereo 48 kHz
+    _ff("-f", "lavfi", "-i", "testsrc2=size=180x320:rate=24:duration=12", "-i", wav, "-c:v", "libx264", "-pix_fmt",
+        "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", base)
+    again = tmp_path / "again.mp4"  # audio re-encoded, video copied, nothing added
+    _ff("-i", base, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", again)
+    assert added_sounds(decode_audio(again), decode_audio(base))[0] == []
+    laid = tmp_path / "laid.mp4"  # one 300 Hz knock at 6.0 s, laid with the ffmpeg.md recipe
+    _ff("-i", base, "-f", "lavfi", "-i", "sine=frequency=300:duration=0.12:sample_rate=48000",
+        "-filter_complex", "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=6000|6000,volume=-2dB[s];"
+        "[0:a][s]amix=inputs=2:duration=first:normalize=0[a]",
+        "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", laid)
+    added = added_sounds(decode_audio(laid), decode_audio(base))[0]
+    assert len(added) == 1 and abs(added[0]["start_s"] - 6.0) < 0.1

@@ -33,6 +33,7 @@ from pathlib import Path
 
 from story_shorts import folders
 from story_shorts.check_cuts import camera_move
+from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
 from story_shorts.media import FPS, SR, clip_frames, clip_size, frame_size, has_audio, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import kept_take
@@ -588,4 +589,6 @@ def run(args) -> int:
         print(f"  narration {x['id']:<5} at {x['at_s']:6.2f}s, {x['dur_s']:.2f}s")
     if edl["smooth"]:
         print(f"  peak {edl['peak_dbfs_before']} dBFS, gain {edl['gain_db']} dB to keep it under -1 dBFS")
+    for line in format_known_flaws(known_flaws(root, rows)) + unreadable_notice(root):
+        print(line)
     return 0

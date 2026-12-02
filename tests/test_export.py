@@ -123,3 +123,24 @@ def test_failed_export_leaves_no_partial_file(film, monkeypatch):
     with pytest.raises(ProjectError, match="disk full"):
         export.run_export(film, cut=cut)
     assert list((film / "08_exports").glob("*")) == []
+
+
+def test_export_prints_known_flaws(film, monkeypatch, capsys):
+    _cut(film, (360, 640))
+    cut = film / "07_edit" / "roughcut_v1.mp4"
+    cut.with_suffix(".edl.json").write_text(json.dumps(
+        {"narration": [], "shots": [{"id": "S01", "start": 1.5, "clip": "06_generations/S01_T01_360p.mp4"}]}),
+        encoding="utf-8")
+    report = film / "qc" / "clips" / "S01_T01.json"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps({"adjusted_verdict": "reject", "review": {"score": 4, "summary": "the cat jumps"}}),
+                      encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["export", "--no-captions"]) == 0
+    out = capsys.readouterr().out
+    assert out.index("saved") < out.index("Known flaws")
+    assert "S01 T01 reject 4/10 at 1.50s: the cat jumps" in out
+    assert (film / "08_exports" / "test-film_v1.mp4").is_file()
+    cut.with_suffix(".edl.json").unlink()
+    assert main(["export", "--no-captions"]) == 0
+    assert "Known flaws" not in capsys.readouterr().out

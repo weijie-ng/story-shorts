@@ -110,16 +110,16 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 Some files look unused and are needed: `05_prompts/prompt-template.md` (read by `story-shorts prompts`),
 `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
-style or voice). A test image or review render goes under `qc/`, never beside the work. `story-shorts refs --force` and
+style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`; `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). `story-shorts refs --force` and
 `frames --force` move the image they replace to `_old/` in its folder.
 
 ## What it costs
 
 Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
-`check-cuts --listen`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
+`check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. Video tops out at 720p, so test shots at 360p
-and make the keeper at 720p. Blender work, clay renders and cuts are free.
+and make the keeper at 720p. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`

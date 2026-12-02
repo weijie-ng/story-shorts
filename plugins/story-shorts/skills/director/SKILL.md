@@ -41,8 +41,8 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
 | 9 | Blocking and clay | layout (clay), camera (frames) | approved clay per `blender` shot; approved start (and end) frames per `frames` shot | reviewer, then user; `story-shorts approve` | frames only |
 | 10 | Prompts | camera | restyle prompts, and frames prompts | user | no |
 | 11 | Takes | camera | a 720p keeper and its trim per shot | `story-shorts check-clip` on every take, reviewer, then the user picks keeper and trim | yes |
-| 12 | Rough cut | editor | the cut, with narration and the planned transitions | `story-shorts check-cuts`, reviewer, then user | partly (`check-cuts --listen`) |
-| 13 | Assemble and export | editor | captions, music, letterbox; the file in `08_exports/` | user | no |
+| 12 | Rough cut | editor | the cut, with narration and the planned transitions | `story-shorts check-cuts`, blind watch (`--blind`), reviewer, then user | partly (`check-cuts --listen`, `--blind`) |
+| 13 | Assemble and export | editor | captions, music, letterbox; the file in `08_exports/` | blind watch (`check-cuts --blind`), reviewer, then user | partly (`check-cuts --blind`) |
 
 Image and video stages run one location at a time; the narration is recorded for the whole film at once. Stages 2 and 3 are text only, so a change there is cheap; from stage 6 on, every change costs images, clay or takes, so settle the story first.
 
@@ -94,6 +94,7 @@ Write `01_story/script.md` from storycraft's beat sheet: one row per shot, each 
 - A line must fit one clip of at most 15 s with a short tail. A longer line means two shots, now.
 - Check each action against the Body column of the brief's Characters table (no mouth, no hands, how many limbs): a row must not ask for what the body cannot do.
 - Run storycraft's setup and payoff audit before you ask for the yes. A fix here is a retyped row.
+- A narration line cut at this stage, for length or any other reason, moves its setups from words to picture. Run the audit again after the cut, not before it (the rule is in stage 4).
 
 ### 4 Narration
 Only for a narrated film. A film with no narrator skips it once the user has agreed in stage 1 (see `production.md` below: "skipped: wordless" or "skipped: dialogue only").
@@ -115,6 +116,8 @@ Only for a narrated film. A film with no narrator skips it once the user has agr
 
 Lock the narration before stage 5: lengths, blocking and clay all hang on its timing. A line changed later means `narrate`, `timing`, and new clay for every shot whose timing moved.
 
+When a narration line is cut, merged or moved, at any stage, run storycraft's setup and payoff audit again on the changed rows before you ask for the user's yes. List each setup that moved from words to picture, and the shot that must now carry it. Write one **Must read** sentence per shot in the shot's row of `01_story/script.md` and as a dated line under `## Decisions`, for example "the trunk must read as locked before mira tries the key". Show the list to the user with the narration change. The cheap fix is a short new line; a new or retaken shot is paid and goes through the cost gate. If takes already exist, name the takes the cut affects before any paid retake.
+
 ### 5 Shot list, routes and transitions
 Write `01_story/shot-list.md`, one row per shot, with these columns: Shot, Dur, Route, Location, Action, Voice (line ids or type), Camera (size, angle and move in plain words), Transition (into the next shot), Sound.
 
@@ -130,7 +133,7 @@ Write `01_story/shot-list.md`, one row per shot, with these columns: Shot, Dur, 
   A `frames` shot needs no stand-in or clay; it gets start (and end) frames in stage 9. The gflow backend can't restyle clay, so a film on `backend = "gflow"` runs `frames` shots only.
 - **Transitions:** plan every join with `story-shorts:transitions`. A hard cut is the default. Any other transition names its reason, where it is built and who builds it (the camera plan, layout inside the clip, the editor in the cut). Decide them now: layout blocks the shots to them. A dissolve or dip of D seconds needs D clear of narration on each side of the join: the camera lengthens the outgoing shot, or you move the incoming line (`offset_s`, then `story-shorts timing`).
 - **Feasibility:** check each Action cell against the Body column of the brief's Characters table, as in stage 3. The design is locked only at stage 6, so stage 6 checks again.
-- **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films) and the brief's shape. It writes `05_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `05_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Once `shots.json` exists it is the source: change a shot there, then bring the list into step. `story-shorts prompts` warns for each id, the order, length, route or location (`scene`) where the two differ; fix every warning.
+- **Hand to `story-shorts:camera`** with the list, `01_story/timing.json` (narrated films), the **Must read** lines from stage 4 and the brief's shape. It writes `05_prompts/shots.json` (`id`, `dur`, `route`, `scene` and the rest) and the camera plan, `05_prompts/camera-plan.md`: per shot, the size, angle, lens feel, the move with its keys per beat, and the transition. Once `shots.json` exists it is the source: change a shot there, then bring the list into step. `story-shorts prompts` warns for each id, the order, length, route or location (`scene`) where the two differ; fix every warning.
 - Show the user the list and the camera plan, with the film's length and estimates for stages 6, 7, 9 and 11. Their yes to both ends the stage.
 
 ### 6 References
@@ -191,22 +194,29 @@ Hand to `story-shorts:camera`, one location at a time, after the cost gate for t
 - **When to leave the route:** if two restyles of one shot both get a layout flag (medium or high) from the clip check that the reviewer confirms, or a first round fails for every shot (each shot's take has a confirmed layout flag or a reviewer reject), the camera stops and reports. Offer the user the `frames` route for those shots before any more retakes or budget:
   - the camera changes the route as its skill lists: `"route": "frames"` plus `"mode"` and `"frames"` on the shot, the frame jobs in `04_frames/frames.json`, the prompt fields rewritten as a frames prompt (no `{RESTYLE}`, no clay-materials variable, no grey-shape lines in the action), `story-shorts prompts`, and the camera's report of the new prompt, which you show to the user for the user's yes; stage 9 then makes and approves the start (and end) frames;
   - log the decision under `## Decisions`, and update the rows it changes: a location left with no `blender` shot needs no blockout, and stand-ins nobody uses are skipped.
+- **No retake fits the budget:** the best rejected take may stay in the cut, but it is a known flaw. Note it in the Notes cell of that location's stage 11 row in `production.md` and under `## Decisions`. Stage 12 lists it for the user.
 - **The user picks the keeper and its trim;** the camera records them. A small fix to a keeper is `story-shorts edit` (paid, its own estimate), not a new take.
 
 ### 12 Rough cut
 Hand to `story-shorts:editor`. `story-shorts cut` (free) cuts the 720p keepers at their trims in `shots.json` order, smooth by default (`--plain` only to compare). It lays each narration line over its shot at its `offset_s` and lowers the shot's own sound under it (8 dB, with 0.15 s ramps; narration at −4 dB). A shot whose own sound should go, or sit lower all through, gets `"audio": {"mute": true}` or `"audio": {"duck": 6}` (dB) in `shots.json`: the editor asks you, and you pass it to the camera, who owns that file. The editor also builds the planned transitions that belong in the cut.
 
-Then `story-shorts:reviewer` runs `story-shorts check-cuts 07_edit/roughcut_vN.mp4` (free; `--listen` adds a paid listen to the soundtrack). Show the user the cut and the confirmed problems. The cut is the film at final quality, not a draft to redo. Retakes go back to the camera, with a new cost gate.
+Then `story-shorts:reviewer` runs `story-shorts check-cuts 07_edit/roughcut_vN.mp4` (free; `--listen` adds a paid listen to the soundtrack). Before you show the user the cut, quote the dry-run estimate of `story-shorts check-cuts 07_edit/roughcut_vN.mp4 --blind` (a rough figure: one review call per started minute of film, billed by tokens, so the real price can differ), get the user's yes, and have the reviewer run it. The hand-off for this watch gives the file path, the user's yes and the cap, and nothing about the story: no script, shot list or prompts. The logline stays with the reviewer for the comparison. After a re-cut that moves an action from one shot into another, the reviewer runs `story-shorts check-cuts` again and reads the onsets and the level jump on both sides of the join. After the two checks below, show the user the cut and the confirmed problems. The cut is the film at final quality, not a draft to redo. Retakes go back to the camera, with a new cost gate.
+
+**Setup and payoff, on the cut.** The reviewer runs the audit on the cut against the **Must read** lines and what the takes show, not against the script. A setup the picture does not carry goes to the user before stage 13, with the shot named. Offer the cheap fix first (a short new narration line); a retake goes behind the cost gate.
+
+**Known flaws, before the user watches.** A kept take with a `reject` verdict, an open must-fix from the reviewer, or a flaw an edit hides (a sound added for an action the picture never shows, a trim or reframe that covers a problem) is a known flaw. `story-shorts cut` prints the kept rejects and the logged flaws (below) under its shot table, with each shot's start time. Start from that list and log any of the other two kinds it does not show yet. Show the user one list: the shot, its time in the cut, the flaw in a few words, and the options with costs (a retake with its estimate, a free workaround, or accept). Log each answer under `## Decisions`. Do not ask the user to watch the cut until the list has been shown.
+
+Log the flaws that have no verdict behind them so the cut, the export and `story-shorts status` print them with the rejects: a must-fix the reviewer left open on a kept take, `story-shorts flaw <shot> <take> "<what, with its time>"`, and a flaw an edit workaround hides, the same with `--edit`. Show the printed `Known flaws:` block before the user watches (`story-shorts status` prints it again for the latest cut), and record the answer to a numbered entry with `story-shorts flaw --answer N "<the user's words>"`; the answer stays beside the entry. A logged flaw is printed only when its shot and take are the clip the cut uses; `story-shorts flaw` says so when the latest cut does not use that take. A kept reject has no number: its answer goes under `## Decisions` and the line is shown again on every cut and export. A go-ahead on spending never answers one.
 
 ### 13 Assemble and export
-Hand to `story-shorts:editor`: `story-shorts export` (free) burns in captions from the narration lines (`--no-captions` leaves them out), adds a music bed with `--music FILE` (looped at −18 dB and lowered under the narration), applies the letterbox when the film has one, and writes `08_exports/<slug>_vN.mp4`. Music and sound effects come from the user; ask them to confirm they may use each track. The user watches the export start to end; their yes ends the film.
+Hand to `story-shorts:editor`: `story-shorts export` (free) burns in captions from the narration lines (`--no-captions` leaves them out), adds a music bed with `--music FILE` (looped at −18 dB and lowered under the narration), applies the letterbox when the film has one, and writes `08_exports/<slug>_vN.mp4`. Music and sound effects come from the user; ask them to confirm they may use each track. `story-shorts export` prints the known flaws (the kept rejects and the logged flaws) again after "saved"; show that list with the file, with any answers from stage 12. The reviewer's hand-off for the export carries the editor's `Effects:` line and the `--added-to` report (`qc/cuts/<effects mix>_added/report.md`). The user watches the export start to end; their yes ends the film. Before they watch, the same blind watch runs on the export (`story-shorts check-cuts 08_exports/<slug>_vN.mp4 --blind`): quote its dry-run estimate, get their yes, hand the reviewer the file path, the user's yes and the cap, and nothing about the story, and show the user the export with the confirmed problems. Every export that goes to the user gets this, and the reviewer's whole review (`story-shorts:reviewer`, "Every version is reviewed whole").
 
 ## production.md
 
 `story-shorts status` reads it, so keep its format exact:
 
 ```
-Started with story-shorts 0.3.0.
+Started with story-shorts 0.4.0.
 
 | # | Stage | Location | Status | Date | Notes |
 |---|---|---|---|---|---|
@@ -232,16 +242,17 @@ Started with story-shorts 0.3.0.
   - the row in `production.md` (status, date, notes);
   - for a frame, also `story-shorts approve <frame id>`; for a shot's clay, `story-shorts approve <shot>:clay`.
 - Never record an approval in advance or on the user's behalf.
+- A standing go-ahead covers spending inside its budget and the stage yeses it names. It never covers accepting a take the check rejected or a flaw left in a cut: the user decides each known flaw.
 
 ## Cost gate: nothing paid runs without the user's yes to an estimate
 
-1. Run the command with `--dry-run`. The paid commands are `story-shorts refs`, `story-shorts frames`, `story-shorts shot`, `story-shorts edit`, `story-shorts narrate` and `story-shorts doctor --live`, and the checks `story-shorts check-clip` and `story-shorts check-cuts --listen`. The dry run prints the planned calls, then "Estimate (not a quote)" and a total. It sends nothing and spends nothing.
+1. Run the command with `--dry-run`. The paid commands are `story-shorts refs`, `story-shorts frames`, `story-shorts shot`, `story-shorts edit`, `story-shorts narrate` and `story-shorts doctor --live`, and the checks `story-shorts check-clip`, `story-shorts check-cuts --listen` and `story-shorts check-cuts --blind`. The dry run prints the planned calls, then "Estimate (not a quote)" and a total. It sends nothing and spends nothing.
 2. Show the user the planned items and the total, for one location at a time (the narration goes in one estimate for the whole film).
 3. Run the same command without `--dry-run` only after the user says yes to that estimate. More takes, a remake, a retake or another round of auditions need a new estimate and a new yes. If a crew agent reports it needs more than the approved amount, stop and ask the user.
 4. After the run, report what was spent. Every paid call is logged in `.story-shorts/spend.jsonl`.
 5. A cap in `story-shorts.toml` (`[budget] cap_usd`) is a backstop the tool enforces: a paid call that would pass it is refused before anything is paid, and the dry run says whether it fits. It does not replace the gate. Stop at the amount the user approved, which is usually lower. Offer a cap when the user names a limit, and raise it only when the user says so.
 
-Free, with no gate: `story-shorts clay`, `story-shorts check-standin`, `story-shorts check-frame`, `story-shorts timing`, `story-shorts cut`, `story-shorts export`, `story-shorts blender run`, `story-shorts prompts`, `story-shorts status`, and `story-shorts check-cuts` without `--listen`. All Blender work is local.
+Free, with no gate: `story-shorts clay`, `story-shorts flaw`, `story-shorts check-standin`, `story-shorts check-frame`, `story-shorts timing`, `story-shorts cut`, `story-shorts export`, `story-shorts blender run`, `story-shorts prompts`, `story-shorts status`, and `story-shorts check-cuts` without `--listen` or `--blind`. All Blender work is local.
 
 What costs money (estimates; the prices are in `story-shorts.toml` under `[prices]`):
 - Images: about US$0.13 each. Local jobs (compose, line-up, floor plan, crop) are free.
@@ -262,7 +273,7 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 | `story-shorts:camera` | `05_prompts/**` (including `shots.json` and the camera plan), `04_frames/**`, `06_generations/**`; `qc/**` for its tests and `tools/**` for its scripts | 5 (`shots.json`, camera plan), 9 (frames), 10, 11 |
 | `story-shorts:layout` | `03_blender/**`; `qc/**` for its tests and `tools/**` for its scripts | 7 (set blockouts), 8, 9 (blocking and clay) |
 | `story-shorts:editor` | `07_edit/**` (the narration recordings included), `08_exports/**`, `01_story/timing.json`; `qc/**` for its tests and `tools/**` for its scripts | 4 (recording, timings), 12, 13 |
-| `story-shorts:reviewer` | `qc/**` only; it writes its reports there | checks in 6, 8, 9, 11, 12 |
+| `story-shorts:reviewer` | `qc/**` only; it writes its reports there | checks in 6, 8, 9, 11, 12, 13 |
 
 Every agent's tests, crops, comparison views and review renders go under `qc/<kind>/` with a fixed word for the kind (`standins`, `clips`, `cuts`, `frames`, `locations`, `references`, `clay`), never beside the work in a content folder. A replaced image goes to `_old/` by itself when its job runs with `--force`; nobody keeps old versions under names of their own. A helper script an agent writes for the film goes in `tools/` at the film's root, never inside a content folder; the exceptions are the script that builds a `.blend`, which layout keeps beside it, and the reviewer's helper scripts, which stay under `qc/` (the only place it may write).
 

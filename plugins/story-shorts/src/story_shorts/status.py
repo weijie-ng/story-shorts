@@ -147,6 +147,21 @@ def _read_production(root) -> Production:
     return parse_production(text)
 
 
+def _print_latest_cut_flaws(root) -> None:
+    """The known flaws of the latest cut, with times from its edit list. Skipped quietly on any trouble."""
+    try:
+        from story_shorts.known_flaws import cut_flaw_lines, latest_cut
+
+        cut = latest_cut(root)
+        lines = cut_flaw_lines(root, cut)
+    except Exception:  # advice only: never fail status over a bad edit list or flaws file
+        return
+    if lines:
+        print(f"Latest cut: {cut.name}")
+        for line in lines:
+            print(line)
+
+
 def run(args) -> int:
     root = find_root(layout=False)
     try:
@@ -166,4 +181,5 @@ def run(args) -> int:
     problem = migrate.layout_report(root)
     if problem:
         print(problem)
+    _print_latest_cut_flaws(root)
     return 0

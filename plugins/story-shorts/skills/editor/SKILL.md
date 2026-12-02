@@ -45,7 +45,9 @@ Inputs: `01_story/narration.json` (`voice`, and per line `id`, `shot`, `offset_s
    - Each narration line is laid at its shot's start in the cut plus its `offset_s`, at −4 dB. The shot's own sound ducks 8 dB under the line's speech, with 0.15 s ramps.
    - A shot's `"audio": {"mute": true}` or `{"duck": 6}` (dB, 0 to 60) in `shots.json` applies to its own sound first, before the narration ducking. Ask the director for it; the camera writes it.
    - Options: `--only S01-S04` (a range in `shots.json` order), `--out qc/cuts/attic_only.mp4` (relative to the film folder; a partial cut is a test), `--no-narration` (picture and shot sound alone), `--plain` (plain cuts, only to compare with the smooth cut).
-3. **Read the printout.** The `saved` line gives the length and frame size. Each shot gets a line: start, frames, trim, "eases +2.4% into the next shot" where a chained cut was eased, and its sound tail. Each narration line gets a line with its start in the cut and its recorded length. The peak line gives the gain that kept the mix under −1 dBFS. `warn  the kept takes are not all one size` names shots whose kept take is another size, usually a 360p test: the cut scales them up, so tell the director; the camera supplies a 720p keeper.
+3. **Read the printout.** When a kept take was rejected by `check-clip` or a flaw was logged with `story-shorts flaw`, `cut` ends with a `Known flaws:` block: copy it word for word into your report, or write "Known flaws: none printed". The `saved` line gives the length and frame size. Each shot gets a line: start, frames, trim, "eases +2.4% into the next shot" where a chained cut was eased, and its sound tail. Each narration line gets a line with its start in the cut and its recorded length. The peak line gives the gain that kept the mix under −1 dBFS. `warn  the kept takes are not all one size` names shots whose kept take is another size, usually a 360p test: the cut scales them up, so tell the director; the camera supplies a 720p keeper.
+
+When your own edit hides a flaw (a trim or a cut-away that covers a pop, a sound laid over an action the picture never shows), log it when you make it: `story-shorts flaw <shot> <take> "<what it hides, with its time>" --edit`. The next `Known flaws:` block then lists it for the director.
 4. **Known limits, until fixed:**
    - A narration line placed at or past the cut's end is left out of that cut, with a `warn  narration <id>` line; tell the director. A line that starts inside the cut but runs past its end is cut off. Keeping every line inside its shot (step 1) avoids both, with `--only` too.
    - A `head` on a narrated shot moves the picture against the words: the line keeps its offset from the first frame shown, so every beat in the shot lands that much earlier than its word. Avoid heads on narrated shots, or ask the director to lower the line's `offset_s` by the head, then run `story-shorts timing` again.
@@ -59,7 +61,7 @@ Inputs: `01_story/narration.json` (`voice`, and per line `id`, `shot`, `offset_s
 - **Omni's sound fade-in.** Omni fades each clip's sound in over about 0.75 s. The smooth cut carries the outgoing shot's sound on for 0.75 s under it (an L-cut), with a 10 ms crossfade at every joint. It uses the take's own sound past the trim when nothing in it is louder than the half second before the cut, else the quietest stretch of the shot's last 1.5 s; the printout says which. Listen to those joins.
 - **Peaks** stay under −1 dBFS.
 
-It cannot hide a continuity change, a lighting jump (`dL` in `check-cuts`), a same-framing time jump, or an edited take whose change is missing from the chained shot after it.
+It cannot hide a continuity change, a lighting jump (`dL` in `check-cuts`), a same-framing time jump, an edited take whose change is missing from the chained shot after it, or a sound whose action a re-cut moved into another shot.
 
 ### `edit.reframe`: a free fix in the cut
 
@@ -94,6 +96,7 @@ The rough cut shows a hard cut where a dissolve or dip is planned. Say so when y
 | A detail that appears or vanishes at the frame edge | `edit.reframe` (camera adds it) |
 | The same framing, but time has passed | a dissolve (you, on the export), or a shot that shows the change (camera) |
 | Continuity or lighting that doesn't match | a retake or an edit (camera, with a new cost gate) |
+| A sound with no visible cause, or a leftover sound after a re-cut | `audio` mute or duck, or a `head` or `trim` (camera), or a retake |
 | A sound the picture doesn't show, carried past the cut | trim the take earlier (camera), or a retake |
 | The shot's sound fights the narration | `audio` duck or mute (camera) |
 | A line lands before or after its beat | the line's `offset_s` (director), or the beat in the clay (layout, then a new clay approval and take) |
@@ -101,13 +104,13 @@ The rough cut shows a hard cut where a dissolve or dip is planned. Say so when y
 
 ## Stage 13: assemble and export
 
-1. **Export:** `story-shorts export`. It takes the latest `07_edit/roughcut_vN.mp4` (`--cut` names another cut made by `story-shorts cut`) and writes the next free `08_exports/<slug>_vN.mp4`, `slug` from `story-shorts.toml`. Free, with no dry run.
+1. **Export:** `story-shorts export`. It takes the latest `07_edit/roughcut_vN.mp4` (`--cut` names another cut made by `story-shorts cut`) and writes the next free `08_exports/<slug>_vN.mp4`, `slug` from `story-shorts.toml`. Free, with no dry run. It also ends with a `Known flaws:` block when a kept take was rejected by `check-clip` or a flaw is logged: copy it word for word into your report, or write "Known flaws: none printed".
    - **Captions**, burned in, from the narration lines only (`DLG` and `TEXT` lines get none): each line split into phrases of at most five words, timed across the line's whole recording by character count, in cream serif with a soft shadow, inside the safe band of the film's shape. Because the timing covers the whole WAV, a phrase can show during the recording's silent lead-in and stay through its tail; check stills at the start and end of each line. `--no-captions` when the brief's Captions line says none.
    - **Music:** `--music 07_edit/music.mp3`. Looped to the film's length (a shorter track repeats with a hard seam, so prefer one at least as long as the film), at −18 dB, lowered 8 dB under each narration line with 0.15 s ramps, faded out over the last second, with no fade-in; peaks held under −1 dBFS. Music and effects come from the user; ask them to confirm they may use each track.
    - **Letterbox:** applied when `story-shorts.toml` has `aspect = "16:9"` and `letterbox = "2.39"`: black bars top and bottom, leaving a 2.39 band.
    - Export reads each line's time from the cut's edit list (`<cut>.edl.json`). A file you made by hand has none, so its export would have no captions and an unducked music bed: always export a `story-shorts cut` file, and do hand work afterwards.
 2. **Hand steps, only what the plan asks for,** each into a new file named after the export (`08_exports/<slug>_v1_sfx.mp4`), never over it. Recipes in [ffmpeg.md](references/ffmpeg.md). In this order, because a dissolve moves every later time:
-   1. sound effects, sound bridges and pre-laps, at their times from the edit list (export does not move them);
+   1. sound effects, sound bridges and pre-laps, at their times from the edit list (export does not move them). Name the action each effect goes on before you lay it. Lay a sound effect only on an action the viewer sees. Step the picture at the effect's time in ffmpeg stills, 0.2 s before and after, and find the action. None there: move the effect to the action, drop it, or ask the director for a take that shows it. A sound for an action that is not on screen is a must-fix. After laying every effect and before the dissolves (a dissolve changes the length), run `story-shorts check-cuts 08_exports/<slug>_v1_sfx.mp4 --added-to 08_exports/<slug>_v1.mp4` (free): it lists each sound the mix adds, with a strip of three stills. Write the `Effects:` line from what you laid, with each time, and check it against that list (a sound under narration or music is found too; one quieter than -36 dBFS below 4 kHz, such as a hiss or a high chime, is not; the band and floor were set on one film's five mixes, so on louder, sharper sound the re-encode can leave a short line, 20 to 40 ms, for a sound you did not lay, and a sound laid where you also lowered or muted the base shows only as a quieter stretch: check each quieter stretch against your list). Move or drop any sound you laid that has no action in its strip. Exception: a sound the shot list scripts as off-screen (for example heard through a closed door) is allowed; mark it "off-screen, scripted" in the `Effects:` line;
    2. captions for `DLG` or `TEXT` lines, if the brief asks for them;
    3. effects built in the edit (a wipe, iris, flash, speed ramp, a whip's blur, a wipe's hard cover), with ffmpeg, before the dissolves; check the captions on stills, and report each as untested;
    4. dissolves and dips, each cleared of narration at stage 12. Each shortens the film by its length; the next one's cut time moves earlier by the sum of the dissolves before it. Listen to the music bed at each one: the dissolve also crossfades the bed with itself, shifted by `D`.
@@ -134,7 +137,10 @@ The rough cut shows a hard cut where a dissolve or dip is planned. Say so when y
 Stage 12: 07_edit/roughcut_v3.mp4, 58.42 s, 720x1280; narration N01-N14 laid, peak gain -0.8 dB
 Fixed: S05 head 0.40s removed (it moved N06 off its beat); S07 duck 6 asked for (camera)
 Planned in stage 13: dissolve S08>S09 (0.8 s), shown as a hard cut here
+Known flaws: none printed
 For the user: approve the cut; the music track to use, and that they may use it
 ```
 
-Give what you made, the paths, the cut's length, the money spent (from the command output), and anything the user must decide.
+At stage 13, add one line per effect you laid, with the file its time is measured in: `Effects: sfx_door.wav at 7.25 s in <slug>_v1_sfx.mp4 (S03: her hand closes the door at 7.20 s)`. The director hands that line to the reviewer.
+
+Name any flaw an edit of yours hides (a sound added for an action the picture never shows, a trim or reframe that covers a problem), with its shot, so the director can list it for the user. Give what you made, the paths, the cut's length, the money spent (from the command output), and anything the user must decide.

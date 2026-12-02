@@ -1,0 +1,134 @@
+"""`story-shorts flaw`: log a known flaw of a kept take, and the user's answer to it. Free, no network.
+
+Entries live in qc/flaws.json (a list). `cut`, `export` and `status` print them with the kept rejects."""
+import json
+import os
+import re
+import time
+from pathlib import Path
+from datetime import date
+
+from story_shorts.known_flaws import CLIP_NAME, FLAWS_FILE, latest_cut
+from story_shorts.project import ProjectError, find_root
+from story_shorts.shotfile import SHOT_ID
+
+KIND_MUST_FIX = "must-fix"
+KIND_EDIT = "hidden by an edit"
+
+
+def _read(path) -> list:
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise ProjectError(f"{FLAWS_FILE} could not be read ({e}); fix or remove it") from None
+    if not isinstance(data, list):
+        raise ProjectError(f"{FLAWS_FILE} is not a list; fix or remove it")
+    return data
+
+
+def _write(path, entries) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes((json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    for attempt in range(1, 6):  # Windows can briefly lock a file
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as e:
+            if attempt == 5:
+                raise ProjectError(f"could not write {path.name} ({e})") from None
+            time.sleep(attempt)
+
+
+def format_entry(e: dict) -> str:
+    state = f"answered: {e['answer']}" if e.get("answer") else "open"
+    return f"  #{e.get('n', '?')} {e.get('shot', '?')} {e.get('take', '?')} {e.get('kind', KIND_MUST_FIX)}: " \
+           f"{' '.join(str(e.get('text', '')).split())} [{state}]"
+
+
+def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX) -> dict:
+    if not re.fullmatch(SHOT_ID, shot):
+        raise ProjectError(f"{shot!r} is not a shot id like S04")
+    if not re.fullmatch(r"T\d+", take):
+        raise ProjectError(f"{take!r} is not a take like T02")
+    if not text.strip():
+        raise ProjectError("say what the flaw is, with its time")
+    path = root / FLAWS_FILE
+    entries = _read(path)
+    n = max([e["n"] for e in entries if isinstance(e, dict) and isinstance(e.get("n"), int)] or [0]) + 1
+    entry = {"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind,
+             "logged": date.today().isoformat(), "answer": None, "answered": None}
+    _write(path, entries + [entry])
+    return entry
+
+
+def not_in_latest_cut(root, shot: str, take: str) -> str:
+    """A note when the latest cut has an edit list and this shot and take are not among its clips, else ''."""
+    cut = latest_cut(root)
+    if cut is None:
+        return ""
+    try:
+        rows = json.loads(cut.with_suffix(".edl.json").read_text(encoding="utf-8")).get("shots")
+    except (AttributeError, OSError, ValueError):
+        return ""
+    if not isinstance(rows, list):
+        return ""
+    for r in rows:
+        m = CLIP_NAME.match(Path(r["clip"]).stem) if isinstance(r, dict) and isinstance(r.get("clip"), str) else None
+        if m and (m.group(1), m.group(2)) == (shot, take):
+            return ""
+    return f"note: {shot} {take} is not in {cut.stem}; the block prints it only once a cut uses that take"
+
+
+def answer_flaw(root, n: int, answer: str) -> dict:
+    if not answer.strip():
+        raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
+    path = root / FLAWS_FILE
+    entries = _read(path)
+    for e in entries:
+        if isinstance(e, dict) and e.get("n") == n:
+            e["answer"] = answer.strip()
+            e["answered"] = date.today().isoformat()
+            _write(path, entries)
+            return e
+    raise ProjectError(f"no logged flaw number {n} (story-shorts flaw lists them)")
+
+
+def register(sub) -> None:
+    p = sub.add_parser("flaw", help="Log a known flaw of a kept take, or the user's answer to one; no arguments lists them.")
+    p.add_argument("shot", nargs="?", help="shot id, e.g. S04")
+    p.add_argument("take", nargs="?", help="take id, e.g. T02")
+    p.add_argument("text", nargs="?", help="what the flaw is, with its time")
+    p.add_argument("--edit", action="store_true", help="the flaw is one an edit hides (a trim, a cut-away)")
+    p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
+    p.add_argument("--list", action="store_true", help="print every logged flaw")
+
+
+def run(args) -> int:
+    root = find_root()
+    if args.answer is not None:
+        # argparse fills the positionals in order, so the answer's words may land in any of them
+        words = [x for x in (args.shot, args.take, args.text) if x]
+        if not words:
+            raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
+        if args.list:
+            raise ProjectError("use --answer without --list")
+        e = answer_flaw(root, args.answer, " ".join(words))
+        print(f"answered #{e['n']}")
+        return 0
+    if args.list and (args.shot or args.take or args.text):
+        raise ProjectError("--list takes no shot, take or text")
+    if args.list or not (args.shot or args.take or args.text):
+        entries = [e for e in _read(root / FLAWS_FILE) if isinstance(e, dict)]
+        print("\n".join(format_entry(e) for e in entries) if entries else "no flaws logged")
+        return 0
+    if not (args.shot and args.take and args.text):
+        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit]')
+    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX)
+    print(f"logged #{e['n']}: {e['shot']} {e['take']} {e['kind']}")
+    note = not_in_latest_cut(root, e["shot"], e["take"])
+    if note:
+        print(note)
+    return 0

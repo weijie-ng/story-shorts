@@ -12,6 +12,7 @@ from pathlib import Path
 from story_shorts import approvals, check_clip, clay, folders, media, spend
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
+from story_shorts.props import described_in, prop_dirs, shot_props
 from story_shorts.shotfile import SHOT_ID, append_take, kept_take, next_take_id, parse_shot
 
 RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
@@ -259,6 +260,24 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
     return p, real_s, padded_s
 
 
+def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
+    """After the cap note: a warning for each dropped image of a prop that the action names. Advice only."""
+    named = {d.name for d in shot_props(root, shot)}
+    folders_ = {d.name: d for d in prop_dirs(root)}
+    for n in dropped:
+        parts = n.replace("\\", "/").removeprefix(f"{folders.REFERENCES}/").split("/")
+        if len(parts) < 3 or parts[0] != "props" or parts[1] not in named:
+            continue
+        name = f"props/{parts[1]}"
+        if described_in(root, folders_[parts[1]], shot.prompt):
+            print(f"warning: {shot.id} leaves out the image of {name}, which its action names; only its words "
+                  "reach Omni")
+        else:
+            print(f"warning: {shot.id} leaves out the image of {name}, which its action names but does not "
+                  "describe; Omni will draw it from the words alone. Put it earlier in \"attach\" (props are cut "
+                  "last-listed first), drop a character sheet, or paste its description (see `story-shorts prompts`)")
+
+
 def _ref_name(root: Path, path: Path) -> str:
     """A reference as a take's notes name it: its path under 02_references/, without .png."""
     return _rel(root, path).removeprefix(f"{folders.REFERENCES}/").removesuffix(".png")
@@ -286,6 +305,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
               f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
     if dropped:
         print(f"note: {sid} sends at most {MAX_IMAGES} reference images, so these are left out: " + ", ".join(dropped))
+        _dropped_prop_warnings(root, shot, dropped)
     if shot.duration != padded_s:
         print(f"note: {folders.PROMPTS}/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
               "the take follows the clay")
@@ -399,6 +419,7 @@ def run_shot(root, sid, *, res="360p", count=1, backend=None, dry_run=False, che
         if dropped:
             print(f"note: {sid} sends at most {MAX_IMAGES} images, so these references are left out: "
                   + ", ".join(dropped))
+            _dropped_prop_warnings(root, shot, dropped)
         roles = frame_roles(n_frames, len(ref_paths))
     names = ([f"last frame of kept {shot.chain_from} take"] if chain else []) + [p.name for p in files]
     names += [f"ref {_ref_name(root, p)}" for p in ref_paths]  # by path: two characters' sheets share a name

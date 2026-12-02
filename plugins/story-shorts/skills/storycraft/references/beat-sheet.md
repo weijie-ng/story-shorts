@@ -118,6 +118,8 @@ Four kinds worth running:
   where it was planted. A setup with no payoff is clutter the viewer will
   wait on; a payoff with no setup is a coincidence (Pixar rule 19). Cut the
   setup or write the payoff.
+  A setup that moves from words to picture (its narration line is cut) needs a
+  shot that shows it: name the shot.
 - **An object traced as states.** Follow one thing through its whole life. The
   key: withheld (S02), used unsuccessfully (S07), required by both methods
   (S08), passed during the climax (S09), inherited (S11 and S12), integrated

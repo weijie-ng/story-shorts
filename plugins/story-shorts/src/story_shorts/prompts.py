@@ -16,6 +16,7 @@ from story_shorts import clay, folders
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root
+from story_shorts.props import described_in, named_props, prop_locked
 from story_shorts.shotfile import CLAY_MODE, SHOT_ID, TAKES_HEADER
 from story_shorts.variables import expand
 
@@ -216,12 +217,41 @@ def _variable_advice(spec: dict, run: str, folder: str, section: str) -> str:
             f"the rule as a quoted > paragraph) in refs.json and write {{{name}}} instead")
 
 
+def _unpasted_prop_warnings(root: Path, spec: dict) -> list[str]:
+    """A shot whose expanded action names a prop that has a filled `## Locked description`, while that description
+    is nowhere in the shot's expanded prompt. Omni then draws the prop from its name alone. Advice only."""
+    variables, defaults = spec["variables"], spec.get("defaults", {})
+    out = []
+    for raw in spec["shots"]:
+        shot = {**defaults, **raw}
+        action = shot.get("action")
+        if not isinstance(action, str):
+            continue
+        whole = " ".join(expand(shot[k], variables) for k, _l in FIELDS if isinstance(shot.get(k), str))
+        for folder in named_props(root, expand(action, variables)):
+            if described_in(root, folder, whole):
+                continue
+            locked = prop_locked(root, folder)
+            if not locked:  # no description yet, or a placeholder: nothing to paste
+                continue
+            var = next((k for k, v in variables.items()
+                        if isinstance(v, str) and locked[:40] in re.sub(r"\s+", " ", v)), None)
+            new_var = re.sub(r"\W+", "_", folder.name).strip("_").upper()
+            fix = (f"write {{{var}}} in the action" if var else
+                   f'define "{new_var}": '
+                   f'"@{folders.PROPS}/{folder.name}/prop.md#Locked description" in refs.json and write '
+                   f"{{{new_var}}} in the action")
+            out.append(f"warn  {raw['id']}: action names the {folder.name} but its ## Locked description is not in "
+                       f"the prompt; {fix}")
+    return out
+
+
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
-    for line in _shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec):
+    for line in _shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec) + _unpasted_prop_warnings(root, spec):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -57,7 +57,9 @@ Record "Wordless" as the voice decision and test it: would a viewer with the sou
 
 ## Fixing a beat sheet
 
-Run the setup and payoff audit, then retype the changed rows in the same table, before any clip exists, with the total runtime unchanged. Offer to trace the planted object as states across the rows to check the fix.
+Run the setup and payoff audit again whenever a narration line is cut, merged or moved, and again on the rough cut.
+
+Run the first setup and payoff audit before any clip exists. After a cut, and again on the rough cut, run it on the changed rows, then retype them in the same table with the total runtime unchanged. Offer to trace the planted object as states across the rows to check the fix.
 
 ## Fit to the story-shorts stages
 

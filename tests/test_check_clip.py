@@ -1630,3 +1630,412 @@ def test_the_prompt_calls_the_fallback_an_older_take_when_the_kept_one_is_unread
     check_clip(film_with_shots, "S02", reviewer=rev)
     assert _report(film_with_shots)["previous_kind"] == "older take not yet kept"
     assert "an older take of shot S01" in rev.calls[0][1] and "the newest take of shot S01" not in rev.calls[0][1]
+
+
+# ======== issue 17: something appearing or vanishing in place between the plain stills ========
+
+def _still_frames(total=96, seed=5, paint=None):
+    """A still camera on one picture with a little noise on every frame; `paint(i, img)` draws on frame `i`."""
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    bg = _view(_world(1), 0, 0)
+    out = []
+    for i in range(total):
+        img = bg + rs.normal(0, 2.0, bg.shape).astype(np.float32)
+        if paint:
+            paint(i, img)
+        out.append(img)
+    return out
+
+
+def _pop_flags(clip):
+    from story_shorts.check_clip import local_checks
+
+    flags, metrics = local_checks(clip, 4.0)
+    return [f for f in flags if f.category == "pop"], flags, metrics
+
+
+def _appears_at(frame, x=160, y=300, size=48, gone_at=None):
+    def paint(i, img):
+        if i >= frame and (gone_at is None or i < gone_at):
+            img[y:y + size, x:x + size] = 235.0
+    return paint
+
+
+def test_a_thing_appearing_in_place_in_one_frame_is_a_pop(tmp_path):
+    from story_shorts.check_clip import find_jumps, frame_series
+
+    clip = _encode(tmp_path / "x.mp4", _still_frames(paint=_appears_at(45)))
+    pops, flags, metrics = _pop_flags(clip)
+    assert [(f.severity, f.category) for f in pops] == [("medium", "pop")]
+    assert abs(pops[0].at - 45 / FPS) <= 0.1 and metrics["pops_s"] == [pops[0].at]
+    d, fps, _, _ = frame_series(clip)
+    assert find_jumps(d, fps) == []  # the whole-frame jump measure cannot see it: the regression for the issue
+    assert not any(f.severity == "high" for f in flags)
+
+
+def test_a_small_entrance_under_five_blocks_is_not_a_pop(tmp_path):
+    def paint(i, img):
+        if i >= 45:
+            img[300:332, 208:224] = 235.0  # about 2 blocks of the small frame: below POP_MIN_CLUSTER
+    pops, _, _ = _pop_flags(_encode(tmp_path / "x.mp4", _still_frames(paint=paint)))
+    assert pops == []
+
+
+def test_a_thing_vanishing_in_place_is_a_pop(tmp_path):
+    clip = _encode(tmp_path / "x.mp4", _still_frames(paint=_appears_at(0, gone_at=60)))
+    pops, _, _ = _pop_flags(clip)
+    assert len(pops) == 1 and abs(pops[0].at - 60 / FPS) <= 0.1
+
+
+def test_a_thing_moving_steadily_across_the_frame_is_not_a_pop(tmp_path):
+    def paint(i, img):
+        x = 10 + 3 * i
+        img[300:348, x:x + 48] = 235.0
+    pops, _, _ = _pop_flags(_encode(tmp_path / "x.mp4", _still_frames(paint=paint, total=96)))
+    assert pops == []
+
+
+def test_a_block_sliding_in_from_the_edge_is_not_a_pop(tmp_path):
+    def paint(i, img):
+        x = min(0, -48 + 5 * max(0, i - 36))
+        img[300:348, max(0, x):max(0, x) + 48 + min(0, x)] = 235.0
+    pops, _, _ = _pop_flags(_encode(tmp_path / "x.mp4", _still_frames(paint=paint)))
+    assert pops == []
+
+
+def test_a_slow_pan_is_not_a_pop(tmp_path):
+    from helpers import make_pan_clip
+
+    pops, _, _ = _pop_flags(make_pan_clip(tmp_path / "p.mp4"))
+    assert pops == []
+
+
+def test_a_hard_cut_is_a_jump_and_not_a_pop(tmp_path):
+    a, b = _view(_world(1), 0, 0), _view(_world(2), 0, 0)
+    clip = _encode(tmp_path / "x.mp4", [a] * 48 + [b] * 48)
+    pops, flags, metrics = _pop_flags(clip)
+    assert pops == [] and metrics["pops_s"] == []
+    assert any(f.category == "jump" for f in flags)
+
+
+def test_a_whole_frame_brightness_flicker_is_not_a_pop(tmp_path):
+    import numpy as np
+
+    frames = _still_frames()
+    frames[45] = np.clip(frames[45] * 0.4, 0, 255)  # one dark frame
+    for i in range(60, 66):
+        frames[i] = np.clip(frames[i] + 45, 0, 255)  # a bright patch of frames
+    pops, _, _ = _pop_flags(_encode(tmp_path / "x.mp4", frames))
+    assert pops == []
+
+
+def _blocks(*patches, n=200):
+    """Block arrays (n steps of 40 x 22): `patches` are (step, r0, c0, r1, c1) hot rectangles (r1, c1 exclusive)."""
+    import numpy as np
+
+    blocks = np.zeros((n, 40, 22), dtype=np.float32)
+    for i, r0, c0, r1, c1 in patches:
+        blocks[i, r0:r1, c0:c1] = 90.0
+    return blocks
+
+
+def test_one_compact_cluster_of_five_blocks_is_a_pop_with_its_box():
+    from story_shorts.check_clip import find_pop_regions, find_pops
+
+    blocks = _blocks((60, 10, 4, 12, 7))  # 2 x 3 = 6 blocks
+    assert find_pop_regions(blocks, 24) == [{"t": round(61 / 24, 2), "step": 60, "box": (10, 4, 12, 7)}]
+    assert find_pops(blocks, 24) == [round(61 / 24, 2)]
+    assert len(find_pop_regions(_blocks((60, 10, 4, 11, 9)), 24)) == 1  # exactly five blocks in a row
+
+
+def test_four_blocks_are_not_a_pop_and_a_diagonal_chain_is_one_cluster():
+    from story_shorts.check_clip import find_pop_regions
+
+    assert find_pop_regions(_blocks((60, 10, 4, 12, 6)), 24) == []  # 2 x 2
+    diag = _blocks()
+    for k in range(5):
+        diag[60, 10 + k, 4 + k] = 90.0  # 8-connected
+    assert find_pop_regions(diag, 24)[0]["box"] == (10, 4, 15, 9)
+
+
+def test_two_separate_clusters_in_one_step_are_not_a_pop():
+    from story_shorts.check_clip import find_pop_regions
+
+    assert find_pop_regions(_blocks((60, 5, 2, 8, 5), (60, 25, 15, 28, 18)), 24) == []
+
+
+def test_movement_on_twos_is_not_a_pop():
+    from story_shorts.check_clip import find_pop_regions
+
+    # a patch of 6 blocks that jumps to the next place every 2 frames for one second
+    patches = [(20 + 2 * k, 10, 2 + k, 12, 5 + k) for k in range(12)]
+    assert find_pop_regions(_blocks(*patches), 24) == []
+
+
+def test_another_sharp_change_within_a_quarter_second_hides_a_pop_and_a_later_one_does_not():
+    from story_shorts.check_clip import find_pop_regions
+
+    pop = (60, 10, 4, 12, 7)
+
+    def other(step):
+        return (step, 30, 15, 31, 17)  # 2 hot blocks: a sharp change of its own, not a pop
+
+    assert find_pop_regions(_blocks(pop, other(65)), 24) == []  # 0.2 s later: the documented miss
+    assert [r["step"] for r in find_pop_regions(_blocks(pop, other(67)), 24)] == [60]  # 0.29 s later
+    assert [r["step"] for r in find_pop_regions(_blocks(pop, other(53)), 24)] == [60]  # 0.29 s earlier
+
+
+def test_more_than_three_pops_keep_the_three_biggest_in_time_order():
+    from story_shorts.check_clip import MAX_POP_FLAGS, find_pop_regions
+
+    assert MAX_POP_FLAGS == 3
+    blocks = _blocks((20, 5, 2, 7, 5), (60, 5, 2, 8, 6), (100, 5, 2, 7, 6), (140, 5, 2, 9, 7))  # 6, 12, 10, 24 blocks
+    assert [r["step"] for r in find_pop_regions(blocks, 24)] == [60, 100, 140]
+
+
+def test_the_first_and_last_steps_are_not_judged_and_an_empty_clip_has_no_pop():
+    from story_shorts.check_clip import find_pops
+
+    assert find_pops(_blocks(n=0), 24) == []
+    assert find_pops(_blocks((0, 10, 4, 12, 7), (29, 10, 4, 12, 7), n=30), 24) == []
+
+
+def test_a_pop_flag_gets_close_up_stills_in_the_review_and_keeps_a_keep_verdict(film_with_shots, monkeypatch):
+    from story_shorts import check_clip as cc
+    from story_shorts.review import Flag
+
+    clip = film_with_shots / "06_generations" / "S01_T01_360p.mp4"
+    _encode(clip, _still_frames(total=72))  # a calm clip: no measured flag of its own
+    f = film_with_shots / "05_prompts" / "S01.md"
+    row = "| T01 | 360p |  | api |"
+    f.write_text(f.read_text(encoding="utf-8").rstrip() + "\n" + row + "\n", encoding="utf-8")
+    real = cc.local_checks
+
+    def checks(*a, **k):
+        flags, metrics = real(*a, **k)
+        return flags + [Flag("pop", "medium", "something appears or vanishes in place around 1.88s", 1.88)], metrics
+
+    monkeypatch.setattr(cc, "local_checks", checks)
+    rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    images, prompt = rev.calls[0]
+    legend = [ln for ln in prompt.splitlines() if "CLIP close-up frame at" in ln]
+    assert 4 <= len(legend) <= 5  # five close-ups; one that is a plain still's frame is left out
+    times = sorted(float(ln.split(" at ")[1].split("s")[0]) for ln in legend)
+    assert times[0] >= 1.88 - 0.17 and times[-1] <= 1.88 + 0.17
+    data = _report(film_with_shots, "S01_T01")
+    assert data["adjusted_verdict"] == "keep"
+
+
+def test_the_prompt_names_a_pop_in_the_close_up_sentence_and_keeps_the_two_plain_stills_rule(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    prompt = rev.calls[0][1]
+    assert "two or more plain stills in a row" in prompt
+    assert "appearing or vanishing in place" in prompt
+    assert "came from the frame edge" in prompt and "from behind something" in prompt
+
+
+# ---- the design of a prop a shot names reaches the review (#18) ----
+
+COMPASS_DESIGN = "A brass pocket compass about 6 cm across with a cracked glass lid and one red needle."
+
+
+def _props(root, *folders, locked=COMPASS_DESIGN):
+    from PIL import Image
+
+    for name in folders:
+        d = root / "02_references" / "props" / name
+        d.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (40, 40), (9, 9, 9)).save(d / "hero.png")
+        (d / "prop.md").write_text(f"# Prop: {name}\n\n## Locked description\n> {locked}\n", encoding="utf-8")
+
+
+def _name_props(root, *names, **spec):
+    from story_shorts.prompts import build_prompts
+
+    _edit_spec(root, "S01", action="Hero holds the " + " and the ".join(names) + ".", **spec)
+    build_prompts(root)
+
+
+def _legend(prompt):
+    return [ln for ln in prompt.splitlines() if ln[:1].isdigit() and ". " in ln[:4]]
+
+
+def test_review_shows_a_named_props_design_once(film_with_shots):
+    _props(film_with_shots, "compass", "lamp")
+    _name_props(film_with_shots, "compass")
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    images, prompt = rev.calls[0]
+    assert "PROP DESIGNS" in prompt and COMPASS_DESIGN in prompt and "never report something seen only in a reference" in prompt
+    legend = _legend(prompt)
+    assert sum("PROP DESIGN: compass/hero.png" in ln for ln in legend) == 1
+    assert not any("lamp" in ln for ln in legend) and len(images) == len(legend)
+    notes = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))["notes"]
+    assert any("compass" in n and "prop design" in n.lower() for n in notes)
+
+
+def test_a_prop_hero_already_among_the_references_is_not_added_twice(film_with_shots):
+    _props(film_with_shots, "compass")
+    _name_props(film_with_shots, "compass", attach=["props/compass/hero"])
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    _, prompt = rev.calls[0]
+    assert "PROP DESIGN: " not in "\n".join(_legend(prompt))  # the image is there as a reference already
+    assert "PROP DESIGNS" in prompt and COMPASS_DESIGN in prompt  # the words still go in
+
+
+def test_at_most_three_prop_designs_are_added(film_with_shots):
+    names = ["compass", "lamp", "key", "box", "cup"]
+    _props(film_with_shots, *names)
+    _name_props(film_with_shots, *names)
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    legend = _legend(rev.calls[0][1])
+    assert sum("PROP DESIGN: " in ln for ln in legend) == 3
+    notes = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))["notes"]
+    assert any("left out" in n and "prop design" in n.lower() for n in notes)
+
+
+def test_a_review_with_no_named_prop_is_unchanged(film_with_shots):
+    _props(film_with_shots, "compass")  # exists, never named
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    images, prompt = rev.calls[0]
+    assert "PROP DESIGN" not in prompt and len(images) == len(_legend(prompt))
+
+
+def test_build_prompt_has_the_paragraph_only_with_props(film_with_shots):
+    from story_shorts.check_clip import build_prompt
+    from story_shorts.shotfile import parse_shot
+
+    shot = parse_shot(film_with_shots, "S01")
+    spec = json.loads((film_with_shots / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    plain = build_prompt(shot, spec, "", False, ["x"])
+    assert build_prompt(shot, spec, "", False, ["x"], props=[]) == plain and "PROP DESIGNS" not in plain
+    withp = build_prompt(shot, spec, "", False, ["x"], props=[("compass", COMPASS_DESIGN)])
+    assert "PROP DESIGNS" in withp and "compass: " + COMPASS_DESIGN in withp and "prop-design flaw" in withp
+
+
+def test_a_local_only_rerun_keeps_the_stored_review_verdict(film_with_shots):
+    """#13: a free re-measure must not wipe the verdict that cut and export list as a known flaw."""
+    from story_shorts.known_flaws import known_flaws
+
+    _take(film_with_shots, seconds=6.0)
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer({**REPLY, "verdict": "reject", "score": 3, "summary": "walks on the spot"}))
+    rows = [{"id": "S01", "clip": "06_generations/S01_T01_360p.mp4", "start": 0.0}]
+    before = known_flaws(film_with_shots, rows)
+    assert len(before) == 1
+    check_clip(film_with_shots, "S01", local_only=True)
+    data = _report(film_with_shots, "S01_T01")
+    assert data["review"]["verdict"] == "reject" and data["local"]
+    assert [(x["id"], x["take"], x["score"]) for x in known_flaws(film_with_shots, rows)] == [("S01", "T01", 3)]
+
+
+# ---- the pop zoom, the prop_design category and the token counts ----
+
+def _pop_clip_review(film, reviewer):
+    """A calm clip with one real pop (a bright square appearing at frame 45), reviewed by `reviewer`."""
+    clip = film / "06_generations" / "S01_T01_360p.mp4"
+    _encode(clip, _still_frames(paint=_appears_at(45)))
+    f = film / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip() + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
+    check_clip(film, "S01", reviewer=reviewer)
+    return reviewer.calls[0]
+
+
+def test_a_pop_adds_one_zoom_image_with_its_layout_line_and_note(film_with_shots):
+    import io
+
+    from PIL import Image
+
+    rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
+    images, prompt = _pop_clip_review(film_with_shots, rev)
+    legend = _legend(prompt)
+    zoom = [n for n, ln in enumerate(legend) if "CLIP zoom at" in ln]
+    assert len(zoom) == 1 and len(images) == len(legend)
+    assert "on a possible pop: left the frame before, right the frame after" in legend[zoom[0]]
+    im = Image.open(io.BytesIO(images[zoom[0]]))
+    assert 740 <= im.size[0] <= 780 and im.size[1] > 0
+    assert "pop zoom images: 1" in _report(film_with_shots, "S01_T01")["notes"]
+    assert "CLIP zoom" in prompt and "object_permanence issue" in prompt
+
+
+def test_the_zoom_pair_shows_the_patch_after_and_not_before(tmp_path):
+    import io
+
+    import numpy as np
+    from PIL import Image
+    from story_shorts.check_clip import find_pop_regions, frame_series, pop_zoom
+
+    clip = _encode(tmp_path / "x.mp4", _still_frames(paint=_appears_at(45)))
+    blocks = []
+    frame_series(clip, blocks=blocks)
+    region = find_pop_regions(blocks, 24.0)[0]
+    data = pop_zoom(clip, region, 24.0)
+    im = np.asarray(Image.open(io.BytesIO(data)).convert("L"), dtype=float)
+    left, right = im[:, :im.shape[1] // 2], im[:, im.shape[1] // 2:]
+    assert (right > 200).mean() > 0.05 > (left > 200).mean()
+
+
+def test_a_clip_without_a_pop_gets_no_zoom(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert "CLIP zoom at" not in "\n".join(_legend(rev.calls[0][1]))
+    assert not any("pop zoom" in n for n in _report(film_with_shots, "S01_T01")["notes"])
+
+
+def test_prop_design_is_a_category_in_the_schema_and_the_props_paragraph(film_with_shots):
+    from story_shorts.check_clip import CATEGORIES, SCHEMA, build_prompt
+    from story_shorts.shotfile import parse_shot
+
+    assert CATEGORIES.index("prop_design") == CATEGORIES.index("other") - 1
+    assert "prop_design" in SCHEMA["properties"]["issues"]["items"]["properties"]["category"]["enum"]
+    shot = parse_shot(film_with_shots, "S01")
+    spec = json.loads((film_with_shots / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    withp = build_prompt(shot, spec, "", False, ["x"], props=[("compass", COMPASS_DESIGN)])
+    assert "report it with the category prop_design: medium, or high when the beat is about that prop" in withp
+    assert "'prop_design'" in build_prompt(shot, spec, "", False, ["x"])  # in the answer's category list
+
+
+def test_a_high_prop_design_flag_counts_as_any_high_flag(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    reply = {"verdict": "keep", "score": 8, "summary": "ok", "issues": [
+        {"t": 1.0, "category": "prop_design", "severity": "high", "what": "plain disc for the compass"}]}
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(reply))
+    assert _report(film_with_shots, "S01_T01")["adjusted_verdict"] != "keep"
+
+
+def test_review_tokens_are_stored_when_the_reviewer_reports_them_and_absent_otherwise(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
+    assert "review_tokens" not in _report(film_with_shots, "S01_T01")
+    usage = {"prompt_tokens": 1200, "reply_tokens": 80, "total_tokens": 1280}
+    counted = FakeReviewer(REPLY)
+    counted.last_usage = usage
+    check_clip(film_with_shots, "S01", reviewer=counted)
+    data = _report(film_with_shots, "S01_T01")
+    assert data["review_tokens"] == usage and "confirm_tokens" not in data
+
+
+def test_a_prop_word_only_in_the_camera_line_adds_no_design(film_with_shots):
+    _props(film_with_shots, "compass")
+    _name_props(film_with_shots, "compass")
+    _edit_spec(film_with_shots, "S01", action="Hero stands still.", camera="Push in on the compass")
+    from story_shorts.prompts import build_prompts
+
+    build_prompts(film_with_shots)
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    _, prompt = rev.calls[0]
+    assert "PROP DESIGN" not in prompt and COMPASS_DESIGN not in prompt
