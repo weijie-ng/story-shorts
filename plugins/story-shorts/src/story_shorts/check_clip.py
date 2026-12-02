@@ -198,7 +198,7 @@ MAX_JUMP_FLAGS = 5
 # then stepped through: of 87 isolated candidates (2+ hot blocks, no other such step within 0.25 s) 63 were movement,
 # 11 camera moves, 8 light changes, 1 other and 4 real pops. The 4 pops were exactly the steps whose hot blocks formed
 # one cluster of 5 or more blocks; no movement candidate did, and steps inside a run of movement that formed such a
-# cluster (ears, a hat, a lid) were all movement, hence the isolation rule. The new rule flags 4 steps in 4 takes, all
+# cluster (small parts of a figure or a prop moving) were all movement, hence the isolation rule. The new rule flags 4 steps in 4 takes, all
 # pops. The thresholds come from one film: a pop within 0.25 s of other sharp change is missed (common in takes that
 # move on twos), and it can be raised by a light over one area, a glint or a quick hand.
 POP_STEP = 25.0
@@ -945,10 +945,11 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
             layout.append(f"CLIP close-up frame at {t:.2f}s (a few frames apart, around a flagged moment)")
-        zooms = 0
-        for region in metrics.get("pop_regions", [])[:MAX_POP_FLAGS]:  # a pop's patch, before beside after
+        zooms, regions = 0, metrics.get("pop_regions", [])[:MAX_POP_FLAGS]
+        clip_fps = fps_of(clip) if regions else 0.0
+        for region in regions:  # a pop's patch, before beside after
             try:
-                data = pop_zoom(clip, region, fps_of(clip))
+                data = pop_zoom(clip, region, clip_fps)
             except Exception:  # a zoom is a help; the review goes ahead without it
                 data = None
             if data:

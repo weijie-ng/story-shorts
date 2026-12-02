@@ -89,8 +89,8 @@ def format_known_flaws(items) -> list:
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"
-        if x.get("kind", "reject") == "reject":
-            lines.append(f"{head} reject {x['score']}/10 {at}: {_text(x['flaw'])}")
+        if x.get("kind", "reject") == "reject" and "n" not in x:  # a check-clip reject (a logged entry has its n)
+            lines.append(f"{head} reject {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}")
         else:
             state = f"[answered: {_text(x['answer'], 120)}]" if x.get("answer") else "[open]"
             lines.append(f"{head} {x['kind']} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)} {state}")

@@ -88,11 +88,11 @@ def register(sub) -> None:
 def run(args) -> int:
     root = find_root()
     if args.answer is not None:
-        # the answer text is the first free argument, wherever it landed
-        text = next((x for x in (args.shot, args.take, args.text) if x), None)
-        if text is None:
+        # argparse fills the positionals in order, so the answer's words may land in any of them
+        words = [x for x in (args.shot, args.take, args.text) if x]
+        if not words:
             raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
-        e = answer_flaw(root, args.answer, " ".join(x for x in (args.shot, args.take, args.text) if x))
+        e = answer_flaw(root, args.answer, " ".join(words))
         print(f"answered #{e['n']}")
         return 0
     if args.list or not (args.shot or args.take or args.text):

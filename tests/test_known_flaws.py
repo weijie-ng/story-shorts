@@ -128,3 +128,9 @@ def test_flaw_command_errors_are_plain(film, monkeypatch, capsys):
     assert main(["flaw", "S01"]) == 2
     err = capsys.readouterr().err
     assert "not a shot id" in err and "not a take" in err and "no logged flaw number 9" in err
+
+
+def test_a_hand_edited_entry_with_kind_reject_still_formats():
+    item = {"id": "S04", "take": "T02", "start": 1.5, "flaw": "the trunk lid floats", "kind": "reject", "n": 7,
+            "answer": None}
+    assert format_known_flaws([item])[1] == "  S04 T02 reject #7 at 1.50s: the trunk lid floats [open]"
