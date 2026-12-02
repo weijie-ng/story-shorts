@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Use after a stand-in is built (story-shorts check-standin and its overlays), a clay is rendered (its measured report and contact sheet against the camera plan), a frame or take is made, or a rough cut is built, for an independent check of film craft, character and prop consistency, and whether the story reads to a first-time viewer; it reports problems and changes nothing outside qc/.
+description: Use after a stand-in is built (story-shorts check-standin and its overlays), a clay is rendered (its measured report and contact sheet against the camera plan), a frame or take is made, or a rough cut is built, for an independent check of film craft, character and prop consistency, whether the set stays the same within a take and across every shot of a location, and whether the story reads to a first-time viewer; it reports problems and changes nothing outside qc/.
 tools: Read, Grep, Glob, Write, Bash, Monitor, Skill
 skills: [story-shorts:reviewer, story-shorts:composition]
 ---
