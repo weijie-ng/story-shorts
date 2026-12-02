@@ -8,16 +8,18 @@ and the verdict is added to the take's row in 05_prompts/<shot>.md."""
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import clay, folders, media, spend
 from story_shorts.characters import shot_model_sheets
+from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.props import HERO, prop_locked, shot_props
-from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, jpeg, needs_review,
-                                 print_dry_run, stills, stills_at, write_report)
+from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
+                                 print_dry_run, stills, stills_at, video_seconds, write_report)
 from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
@@ -639,7 +641,9 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
-Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a thing that moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom, it shows the region of a possible pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
+Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a character or prop that moves by itself and moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom, it shows the region of a possible pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
+
+The set must hold still too, and a slow change is tiny between two neighbouring stills. So also compare the FIRST still with the LAST still, and the middle one with both, for slow changes to the set: a floor, wall, doorway or set piece widening, shifting or bending. On a still camera the set does not change at all. While the camera moves, static set pieces at about the same depth keep their order and the gaps between them. A nearer piece moves farther across the frame than a farther one, in the same direction, and may pass in front of it: that is parallax and correct. A piece that slides against its neighbours at the same depth, moves the opposite way across the frame from the rest of the set, or changes size without the camera nearing it is set_continuity.
 
 What this shot must show (continuity line):
 {entry.get('state', '')}
@@ -766,6 +770,14 @@ def previous_label(previous: Previous) -> str:
 
 
 def confirm_prompt(shot_id: str, issues: list, layout: list, have_prev: bool = False) -> str:
+    slow = (" A set_continuity problem can be a slow change to the set: a floor, wall, doorway or set piece wider, shifted "
+            "or bent in the last frame than in the first. It does not show between neighbouring frames: judge it on the "
+            "CLIP first and last frames, and confirm it when they differ in that way. Set pieces at different depths "
+            "move by different amounts while the camera moves (a nearer one farther, in the same direction, and it may "
+            "pass in front of a farther one): that is parallax and correct. A piece that slides against neighbours at "
+            "the same depth, moves the opposite way across the frame from the rest of the set, or changes size without the "
+            "camera nearing it is the "
+            "problem." if any(f.category == "set_continuity" for f in issues) else "")
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
     listed = "\n".join(f"{n}. at {f.at:g}s, {f.category}: {f.text}" for n, f in enumerate(issues, 1))
     prev = (" The image labelled PREVIOUS SHOT is the last picture of the shot before this one. A problem that is a "
@@ -779,7 +791,7 @@ A first review of the generated clip for shot {shot_id} used stills half a secon
 
 {listed}
 
-For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason.{prev} Answer as JSON only:
+For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason.{prev}{slow} Answer as JSON only:
 {{"results": [{{"index": 1, "confirmed": true | false, "reason": "what the close-ups show"}}]}}"""
 
 
@@ -805,6 +817,11 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
         shots = stills_at(clip, close)
         images = [data for _, data in shots]
         layout = [f"CLIP close-up frame at {t:.2f}s" for t, _ in shots]
+        if any(f.category == "set_continuity" for f in issues):  # a slow change shows only between the ends
+            last = round(max(duration - 0.05, 0.0), 2)
+            for name, t in (("first", 0.0), ("middle", round(last / 2, 2)), ("last", last)):
+                images.append(stills_at(clip, [t])[0][1])
+                layout.append(f"CLIP {name} frame at {t:.2f}s")
         if previous:
             images.append(jpeg(previous.image))
             layout.append(previous_label(previous))
@@ -901,6 +918,38 @@ def pop_zoom(clip, region: dict, fps: float) -> "bytes | None":
     return buf.tobytes() if ok else None
 
 
+ENDS_TILE = 360  # the longest side of one tile of the ends image, in pixels
+
+
+def write_ends_image(clip, out: Path) -> Path:
+    """Write `out`: the clip's first, middle and last frame side by side, then a fourth tile that blends the first
+    and last 50/50, each tile labelled with its time. On a still camera the set shows no double image in the blend
+    outside the characters; where the camera moves, the blend shows how far each thing travelled."""
+    import cv2
+    import numpy as np
+
+    dur = video_seconds(clip)
+    last = round(max(dur - 0.05, 0.0), 2)
+    times = [0.0, round(last / 2, 2), last]
+    frames = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for t in times:
+            img = imread(media.frame_at(clip, Path(tmp) / "f.png", t))
+            if img is None:
+                raise ProjectError(f"could not read the frame at {t}s of {Path(clip).name}")
+            frames.append(img)
+    h, w = frames[0].shape[:2]
+    k = ENDS_TILE / max(h, w)
+    size = (max(1, round(w * k)), max(1, round(h * k)))
+    frames = [cv2.resize(f if f.shape[:2] == (h, w) else cv2.resize(f, (w, h)), size, interpolation=cv2.INTER_AREA)
+              for f in frames]
+    blend = cv2.addWeighted(frames[0], 0.5, frames[2], 0.5, 0)
+    tiles = [label(f, f"{t:.2f}s") for f, t in zip(frames, times)]
+    tiles.append(label(blend, f"blend {times[0]:.2f}s + {times[2]:.2f}s"))
+    imwrite(out, np.hstack(tiles))
+    return Path(out)
+
+
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     shot = parse_shot(root, sid)
     prev_id = _previous_id(sid, spec, shot)
@@ -932,6 +981,14 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             m = drift["mean_edge_corr"]
             extra["notes"].append(f"vs clay: edge match {'n/a' if m is None else f'{m:.2f}'}, "
                                   f"offset {drift['offset_s']:+.2f}s")
+    ends = qc / f"{sid}_{take}_ends.png"
+    try:  # free; a still camera shows a changing set as a double image in the last tile
+        write_ends_image(clip, ends)
+        extra["ends"] = ends.relative_to(root).as_posix()
+        extra["notes"].append(f"ends image: {extra['ends']} (first, middle and last frame, then a blend of the first "
+                              "and last: on a still camera the set shows no double image outside the characters)")
+    except Exception as e:  # a help for the reviewer; the checks go ahead without it
+        extra["notes"].append(f"ends image not written: {_one_line(e)}")
     if metrics["first_frame_match_prev"] is not None:
         extra["notes"].append(f"first frame vs previous last frame: {metrics['first_frame_match_prev']}")
 

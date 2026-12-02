@@ -4,7 +4,7 @@ import pytest
 
 from conftest import spend_lines
 from fakes import FakeReviewer
-from helpers import make_clip
+from helpers import make_clip, make_color_clip
 from story_shorts.check_clip import check_clip
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
@@ -857,7 +857,8 @@ def test_the_confirmation_call_sees_the_previous_shot(film_with_shots):
     check_clip(film_with_shots, "S02", reviewer=rev)
     images, prompt = rev.calls[1]
     assert "PREVIOUS SHOT" in prompt and "against that image" in prompt
-    assert len(images) == prompt.count("CLIP close-up frame at") + 1  # the legend and the images stay in step
+    # the legend and the images stay in step: close-ups, the clip's first, middle and last frame, the previous shot
+    assert len(images) == prompt.count("CLIP close-up frame at") + 3 + 1
     assert "(1 high)" in _row(film_with_shots, "T01", "S02")
 
 
@@ -2039,3 +2040,124 @@ def test_a_prop_word_only_in_the_camera_line_adds_no_design(film_with_shots):
     check_clip(film_with_shots, "S01", reviewer=rev)
     _, prompt = rev.calls[0]
     assert "PROP DESIGN" not in prompt and COMPASS_DESIGN not in prompt
+
+
+# --- the set against itself over time: the ends image and the review prompt ---
+
+def _ends(root, item="S01_T01"):
+    return root / "qc" / "clips" / f"{item}_ends.png"
+
+
+def test_every_take_gets_an_ends_image_even_local_only(film_with_shots):
+    from story_shorts.review import imread
+
+    _take(film_with_shots, seconds=3.0)
+    check_clip(film_with_shots, "S01", local_only=True)
+    img = imread(_ends(film_with_shots))
+    assert img is not None
+    h, w = img.shape[:2]
+    assert w > 3 * h * 0.5 and w >= 4 * 100  # four tiles side by side
+    data = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    assert data["ends"] == "qc/clips/S01_T01_ends.png"
+    md = (film_with_shots / "qc" / "clips" / "S01_T01.md").read_text(encoding="utf-8")
+    assert "qc/clips/S01_T01_ends.png" in md
+
+
+def _ends_tiles(tmp_path):
+    """The ends image of a 3 s clip that runs red, green, blue: (image, tile width, bar height)."""
+    from story_shorts.check_clip import write_ends_image
+    from story_shorts.review import imread
+
+    clip = make_color_clip(tmp_path / "c.mp4", ["red", "green", "blue"], seconds=3.0)
+    img = imread(write_ends_image(clip, tmp_path / "c_ends.png")).astype(float)
+    return img, img.shape[1] // 4, round(26 * max(max(img.shape[0], img.shape[1] // 4) / 640, 0.55))
+
+
+def _mean_bgr(img, tile, tw, bar):
+    body = img[bar + 4:, tile * tw + 4:(tile + 1) * tw - 4]
+    return body.reshape(-1, 3).mean(axis=0)
+
+
+def test_ends_tiles_are_the_first_middle_and_last_frame_and_a_fifty_fifty_blend(tmp_path):
+    import numpy as np
+
+    img, tw, bar = _ends_tiles(tmp_path)
+    first, middle, last, blend = (_mean_bgr(img, t, tw, bar) for t in range(4))
+    assert first.argmax() == 2 and middle.argmax() == 1 and last.argmax() == 0  # red, green, blue (BGR order)
+    assert np.abs(blend - (first + last) / 2).max() < 4  # an even mix, not 80/20
+
+
+def test_ends_tiles_are_labelled_with_their_times(tmp_path):
+    img, tw, bar = _ends_tiles(tmp_path)
+    bars = [img[:bar, t * tw:(t + 1) * tw] for t in range(4)]
+    assert all((b.min(axis=2) > 200).any() for b in bars)  # white text on every label bar
+    assert len({b.tobytes() for b in bars[:3]}) == 3  # a different time on each of the three frames
+
+
+def test_ends_image_fits_a_sane_size(tmp_path):
+    from story_shorts.check_clip import write_ends_image
+    from story_shorts.review import imread
+
+    clip = make_clip(tmp_path / "c.mp4", seconds=2.0, size=(320, 180))
+    img = imread(write_ends_image(clip, tmp_path / "c_ends.png"))
+    assert img.shape[1] <= 1800 and img.shape[0] <= 400
+
+
+def test_ends_image_failure_is_a_note_not_a_crash(film_with_shots, monkeypatch):
+    import story_shorts.check_clip as cc
+
+    _take(film_with_shots, seconds=3.0)
+
+    def boom(*a, **k):
+        raise ProjectError("no frames")
+
+    monkeypatch.setattr(cc, "write_ends_image", boom)
+    check_clip(film_with_shots, "S01", local_only=True)
+    data = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    assert "ends" not in data
+    assert any("ends image" in n for n in data["notes"])
+
+
+def test_prompt_compares_first_with_last_and_keeps_set_pieces_in_place(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    prompt = rev.calls[0][1]
+    assert "FIRST still with the LAST still" in prompt
+    assert "widening, shifting or bending" in prompt
+    assert "keep their order and the gaps between them" in prompt
+    assert "slides against its neighbours at the same depth" in prompt and "is set_continuity" in prompt
+    assert "On a still camera the set does not change at all" in prompt
+    assert "characters and props that move by themselves, not to the set" not in prompt
+    assert "parallax and correct" in prompt
+
+
+def test_a_high_set_continuity_issue_is_confirmed_on_the_first_and_last_frames(film_with_shots):
+    _take(film_with_shots, seconds=5.0)
+    reply = {"verdict": "keep", "score": 8, "summary": "s", "issues": [
+        {"t": 4.5, "category": "set_continuity", "severity": "high", "what": "the floor is wider than at 0.0 s"}]}
+    rev = _TwoStep(reply, [{"results": [{"index": 1, "confirmed": True, "reason": "wider in the last frame"}]}])
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    images, prompt = rev.calls[1]
+    assert "CLIP first frame at 0.00s" in prompt and "CLIP last frame at 4.95s" in prompt
+    assert "judge it on the CLIP first and last frames" in prompt and "parallax and correct" in prompt
+    assert len(images) == prompt.count("CLIP close-up frame at") + 3
+
+
+def test_a_perm_issue_confirmation_does_not_get_the_ends_frames(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    reply = {"verdict": "keep", "score": 8, "summary": "s", "issues": [PERM["issues"][0]]}
+    rev = _TwoStep(reply, [{"results": [{"index": 1, "confirmed": False, "reason": "moved"}]}])
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert "CLIP first frame" not in rev.calls[1][1] and "judge it on the CLIP first" not in rev.calls[1][1]
+
+
+def test_ends_labels_are_readable_on_a_landscape_clip(tmp_path):
+    from story_shorts.check_clip import write_ends_image
+    from story_shorts.review import imread
+
+    clip = make_clip(tmp_path / "w.mp4", seconds=2.0, size=(640, 360))
+    img = imread(write_ends_image(clip, tmp_path / "w_ends.png"))
+    bar = img[:16, :img.shape[1] // 4]
+    assert (bar[:14].max(axis=2) < 10).sum(axis=1).min() > 0  # a black bar at least 14 px tall
+    assert (bar.min(axis=2) > 200).any()  # with white text

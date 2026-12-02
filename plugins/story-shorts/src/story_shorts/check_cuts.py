@@ -24,7 +24,13 @@ Sound onsets, over the whole cut (a free list, never a flag): every 20 ms window
 The first 0.25 s of the cut has no history and never lists one. Each onset not under narration gets a strip of
 three stills (0.2 s before, at, 0.2 s after) for the reviewer to find the action that makes the sound; an onset under
 narration is a note line only. The 12 dB and -40 dBFS were checked on one film's rough cuts (see ONSET_RISE_DB).
-Writes qc/cuts/<cut name>/: report.json, report.md, a frame pair per cut and contact sheets.
+Scene sheets, free, for every scene (shots.json "scene") that has two or more shots in the cut: qc/cuts/<cut name>/
+scene_<scene>.png, one labelled row per shot of the scene in cut order (its first, middle and last frame as cut), with
+the location's 02_references/locations/<scene>/establishing.png as the first tile when it exists. A door, a window or a
+set piece that differs between two shots of one place shows up when the rows are read down a column, even when the
+shots are not neighbours. At most MAX_SHEET_SHOTS rows: a longer scene keeps its first and last shot and evenly spaced
+ones between, and report.md names the shots left out. report.json lists them under "scene_sheets".
+Writes qc/cuts/<cut name>/: report.json, report.md, a frame pair per cut, contact sheets and scene sheets.
 
 --added-to needs no edit list for either file: `check-cuts <effects mix> --added-to <the file it was mixed onto>` (free)
 lists each sound the mix adds with a strip of three stills of the mix (0.2 s before, at, 0.2 s after) in
@@ -56,6 +62,8 @@ from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import Flag, GeminiReviewer, ReviewFailed, imread, imwrite, print_dry_run, write_report
 
 KIND = "cuts"
+MAX_SHEET_SHOTS = 8      # rows of one scene sheet
+SHEET_TILE = 280         # the longest side of one tile of a scene sheet, in pixels
 ONSET_WINDOW_S = 0.02    # RMS window of the onset list
 ONSET_HISTORY_S = 0.25   # a window is compared with the loudest one in this much time before it
 # The onset rule (not the command) was run by script on one real film's five rough cuts (about 2 minutes each, 84 to 96 s
@@ -268,11 +276,105 @@ def label(img, text):
     import cv2
 
     out = img.copy()
-    k = out.shape[0] / 640  # the bar and the text were sized for a 640 px high frame
+    # the bar and the text were sized for a 640 px frame; the longer side counts so a 16:9 tile is as readable as a
+    # 9:16 one, and small tiles keep a bar of about 14 px
+    k = max(max(out.shape[:2]) / 640, 0.55)
     cv2.rectangle(out, (0, 0), (out.shape[1], round(26 * k)), (0, 0, 0), -1)
     cv2.putText(out, text, (round(6 * k), round(19 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.55 * k, (255, 255, 255),
                 max(1, round(k)), cv2.LINE_AA)
     return out
+
+
+def _norm(text) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def establishing_image(root, scene) -> "Path | None":
+    """The establishing image of the location a shot's "scene" names: 02_references/locations/<scene>/establishing.png.
+    The folder is found by its name, then by its name read without case, spaces and punctuation, then as the one
+    folder whose name holds the scene (or is held by it); None when there is no such folder or image, or two fit."""
+    if not isinstance(scene, str) or not _norm(scene):
+        return None
+    base = Path(root) / folders.LOCATIONS
+    if not base.is_dir():
+        return None
+    names = sorted(d.name for d in base.iterdir() if d.is_dir() and (d / "establishing.png").is_file())
+    want = _norm(scene)
+    for hits in ([n for n in names if n == scene], [n for n in names if _norm(n) == want],
+                 [n for n in names if want in _norm(n) or _norm(n) in want]):
+        if len(hits) == 1:
+            return base / hits[0] / "establishing.png"
+        if hits:
+            return None
+    return None
+
+
+def _pick_evenly(items: list, cap: int) -> list:
+    """`items` cut to `cap`, keeping the first, the last and evenly spaced ones between."""
+    if len(items) <= cap:
+        return list(items)
+    return [items[round(i * (len(items) - 1) / (cap - 1))] for i in range(cap)]
+
+
+def _fit_tile(img, size: tuple):
+    """`img` shrunk to fit the (w, h) `size`, centred on black."""
+    import cv2
+    import numpy as np
+
+    w, h = size
+    k = min(w / img.shape[1], h / img.shape[0])
+    small = cv2.resize(img, (max(1, round(img.shape[1] * k)), max(1, round(img.shape[0] * k))), interpolation=cv2.INTER_AREA)
+    out = np.zeros((h, w, 3), np.uint8)
+    y, x = (h - small.shape[0]) // 2, (w - small.shape[1]) // 2
+    out[y:y + small.shape[0], x:x + small.shape[1]] = small
+    return out
+
+
+def scene_sheets(root, rows: list, folder: Path, still) -> tuple:
+    """Write scene_<scene>.png in `folder` for each scene with two or more shots in the cut. `rows` is the edit
+    list's shots; `still(k)` returns frame k of the cut. -> (list for report.json, list of note lines)."""
+    import numpy as np
+
+    by_scene = {}  # one sheet per location, however shots.json spells it ("Attic" and "attic")
+    for r in rows:
+        if isinstance(r.get("scene"), str) and _norm(r["scene"]):
+            by_scene.setdefault(_norm(r["scene"]), []).append(r)
+    sheets, notes, used = [], [], set()
+    for shots in by_scene.values():
+        scene = shots[0]["scene"]
+        if len(shots) < 2:
+            continue
+        kept = _pick_evenly(shots, MAX_SHEET_SHOTS)
+        dropped = [r["id"] for r in shots if r not in kept]
+        est = establishing_image(root, scene)
+        est_img = imread(est) if est else None
+        first = still(kept[0]["start_frame"])
+        k = SHEET_TILE / max(first.shape[:2])
+        size = (max(1, round(first.shape[1] * k)), max(1, round(first.shape[0] * k)))
+        lines = []
+        for i, r in enumerate(kept):
+            n0, n = r["start_frame"], r["frames"]
+            tiles = []
+            for name, f in (("first", n0), ("middle", n0 + n // 2), ("last", n0 + n - 1)):
+                tiles.append(label(_fit_tile(still(f), size), f"{r['id']} {name} {f / FPS:.2f}s"))
+            head = (label(_fit_tile(est_img, size), f"{scene} establishing") if est_img is not None and i == 0
+                    else np.zeros((size[1], size[0], 3), np.uint8))
+            lines.append(np.hstack([head] + tiles))
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", scene).strip("_") or "scene"
+        while stem.lower() in used:  # Windows and macOS file names ignore case
+            stem += "_2"
+        used.add(stem.lower())
+        out = folder / f"scene_{stem}.png"
+        imwrite(out, np.vstack(lines))
+        entry = {"scene": scene, "image": out.relative_to(root).as_posix(), "shots": [r["id"] for r in kept],
+                 "dropped": dropped, "establishing": est_img is not None}
+        sheets.append(entry)
+        note = (f"scene sheet {entry['image']}: {', '.join(entry['shots'])} in cut order, first/middle/last frame of "
+                f"each" + (", establishing image first" if est_img is not None else ", no establishing image found"))
+        if dropped:
+            note += f"; {', '.join(dropped)} left out (at most {MAX_SHEET_SHOTS} shots per sheet)"
+        notes.append(note)
+    return sheets, notes
 
 
 def _listen_prompt(root, rows, total_frames) -> str:
@@ -662,6 +764,10 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                 line += f", still {o['still']}"
             notes.append(line)
             print("  " + line)
+        report["scene_sheets"], sheet_notes = scene_sheets(root, rows, folder, still)
+    for line in sheet_notes:
+        notes.append(line)
+        print("  " + line)
     if left_out or left_under:
         line = (f"{left_out + left_under} more onset(s) left out ({left_out} not under narration, {left_under} under narration): "
                 f"at most {ONSET_LIMIT} are listed")

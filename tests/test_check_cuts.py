@@ -1,8 +1,9 @@
 import json
+from pathlib import Path
 
 import pytest
 from fakes import FakeReviewer
-from helpers import make_clip
+from helpers import make_clip, make_color_clip
 
 from conftest import spend_lines
 from story_shorts.project import ProjectError
@@ -12,7 +13,7 @@ pytestmark = pytest.mark.ffmpeg
 BRIEF = "Mira finds an old brass compass in the attic.\nIt is raining.\n\n## Beats\n\n1. Not part of the summary.\n"
 
 
-def _build(root, shots=(("S01", "A"), ("S02", "B"))):
+def _build(root, shots=(("S01", "A"), ("S02", "B")), colors=None):
     from story_shorts.cut import build_cut
 
     (root / "05_prompts").mkdir(exist_ok=True)
@@ -22,7 +23,11 @@ def _build(root, shots=(("S01", "A"), ("S02", "B"))):
         (root / "05_prompts" / f"{sid}.md").write_text(
             f"# {sid} · 1s · x\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ | |\n",
             encoding="utf-8")
-        make_clip(root / "06_generations" / f"{sid}_T01_360p.mp4", seconds=1.0)
+        clip = root / "06_generations" / f"{sid}_T01_360p.mp4"
+        if colors:  # a different run of colours per shot, so a sheet shows which shot and frame sits where
+            make_color_clip(clip, colors[sid], seconds=1.0)
+        else:
+            make_clip(clip, seconds=1.0)
     return build_cut(root, root / "07_edit" / "t.mp4", smooth=False)
 
 
@@ -756,3 +761,148 @@ def test_added_to_a_plain_aac_re_encode_adds_nothing_and_one_laid_knock_is_the_o
         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", laid)
     added = added_sounds(decode_audio(laid), decode_audio(base))[0]
     assert len(added) == 1 and abs(added[0]["start_s"] - 6.0) < 0.1
+
+
+# --- one sheet per location: every shot of a scene, in cut order ---
+
+def _sheet(folder, scene):
+    from story_shorts.review import imread
+
+    return imread(folder / f"scene_{scene}.png")
+
+
+def test_scene_with_two_shots_gets_a_sheet_listed_in_the_report(film):
+    from story_shorts.check_cuts import check_cuts
+
+    out = _build(film, (("S01", "A"), ("S02", "B"), ("S03", "A")))
+    folder = check_cuts(film, out)
+    assert _sheet(folder, "A") is not None
+    assert not (folder / "scene_B.png").exists()  # a scene with one shot has no sheet
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    (entry,) = data["scene_sheets"]
+    assert entry["scene"] == "A" and entry["shots"] == ["S01", "S03"] and entry["dropped"] == []
+    assert entry["image"] == "qc/cuts/t/scene_A.png" and entry["establishing"] is False
+    md = (folder / "report.md").read_text(encoding="utf-8")
+    assert "scene_A.png" in md and "S01, S03" in md
+
+
+def test_no_scene_sheets_key_is_an_empty_list(film):
+    from story_shorts.check_cuts import check_cuts
+
+    out = _build(film)
+    folder = check_cuts(film, out)
+    assert json.loads((folder / "report.json").read_text(encoding="utf-8"))["scene_sheets"] == []
+
+
+def test_sheet_has_a_row_per_shot_and_the_establishing_image_first(film):
+    import numpy as np
+
+    from story_shorts.check_cuts import check_cuts
+    from story_shorts.review import imwrite
+
+    loc = film / "02_references" / "locations" / "A"
+    loc.mkdir(parents=True)
+    imwrite(loc / "establishing.png", np.full((200, 300, 3), (0, 0, 255), np.uint8))
+    out = _build(film, (("S01", "A"), ("S02", "A"), ("S03", "A")))
+    folder = check_cuts(film, out)
+    img = _sheet(folder, "A")
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert data["scene_sheets"][0]["establishing"] is True
+    rows = 3
+    assert img.shape[0] > rows * 100
+    top_left = img[img.shape[0] // (rows * 2), img.shape[1] // 8]  # inside the first tile, below its label
+    assert top_left[2] > 200 and top_left[0] < 60  # the red establishing image
+
+
+def _dominant(tile):
+    """'r', 'g', 'b' or 'k' (dark) for the middle of a tile, below its label."""
+    h, w = tile.shape[:2]
+    b, g, r = (float(v) for v in tile[h // 2 - 5:h // 2 + 5, w // 2 - 5:w // 2 + 5].reshape(-1, 3).mean(axis=0))
+    if max(r, g, b) < 60:
+        return "k"
+    return "rgb"[[r, g, b].index(max(r, g, b))]
+
+
+def test_sheet_rows_are_in_cut_order_and_tiles_are_the_first_middle_and_last_frame(film):
+    import numpy as np
+
+    from story_shorts.check_cuts import check_cuts
+    from story_shorts.review import imwrite
+
+    loc = film / "02_references" / "locations" / "A"
+    loc.mkdir(parents=True)
+    imwrite(loc / "establishing.png", np.full((200, 300, 3), (0, 0, 255), np.uint8))  # red
+    colors = {"S01": ["red", "green", "blue"], "S02": ["green", "blue", "red"], "S03": ["blue", "red", "green"]}
+    out = _build(film, (("S01", "A"), ("S02", "A"), ("S03", "A")), colors)
+    folder = check_cuts(film, out)
+    img = _sheet(folder, "A")
+    rows = 3
+    th, tw = img.shape[0] // rows, img.shape[1] // 4
+    seen = [[_dominant(img[r * th:(r + 1) * th, c * tw:(c + 1) * tw]) for c in range(4)] for r in range(rows)]
+    # head tile: the establishing image in row 1, blank below; then first, middle, last frame of each shot in order
+    assert seen == [["r", "r", "g", "b"], ["k", "g", "b", "r"], ["k", "b", "r", "g"]]
+
+
+def test_one_location_spelled_two_ways_is_one_sheet(film):
+    from story_shorts.check_cuts import check_cuts
+
+    # shots.json spells one place "attic" and "Attic": every shot of it must be compared on one sheet
+    out = _build(film, (("S01", "attic"), ("S02", "Attic"), ("S03", "attic"), ("S04", "the attic")))
+    folder = check_cuts(film, out)
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    (entry,) = [e for e in data["scene_sheets"] if e["scene"] == "attic"]
+    assert entry["shots"] == ["S01", "S02", "S03"]
+    assert len({p.name.lower() for p in folder.glob("scene_*.png")}) == len(data["scene_sheets"])
+
+
+def test_sheet_finds_a_location_folder_by_its_normalised_name(film):
+    import numpy as np
+
+    from story_shorts.check_cuts import check_cuts, establishing_image
+    from story_shorts.review import imwrite
+
+    loc = film / "02_references" / "locations" / "old_attic"
+    loc.mkdir(parents=True)
+    imwrite(loc / "establishing.png", np.zeros((20, 20, 3), np.uint8))
+    assert establishing_image(film, "old_attic") == loc / "establishing.png"
+    assert establishing_image(film, "Old Attic") == loc / "establishing.png"
+    assert establishing_image(film, "attic") == loc / "establishing.png"  # one folder holds the name
+    assert establishing_image(film, "cellar") is None
+    assert establishing_image(film, None) is None
+    assert check_cuts is not None
+
+
+def test_sheet_caps_the_rows_and_says_what_is_dropped(film):
+    from story_shorts.check_cuts import MAX_SHEET_SHOTS, check_cuts
+
+    ids = [f"S{i:02d}" for i in range(1, MAX_SHEET_SHOTS + 4)]
+    out = _build(film, tuple((i, "A") for i in ids))
+    folder = check_cuts(film, out)
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    (entry,) = data["scene_sheets"]
+    assert len(entry["shots"]) == MAX_SHEET_SHOTS and len(entry["dropped"]) == 3
+    assert entry["shots"][0] == ids[0] and entry["shots"][-1] == ids[-1]
+    assert set(entry["shots"]) | set(entry["dropped"]) == set(ids)
+    assert "left out" in (folder / "report.md").read_text(encoding="utf-8")
+    assert _sheet(folder, "A").shape[0] < 4000
+
+
+def test_sheet_works_for_a_landscape_cut_and_odd_scene_names(film):
+    from story_shorts.check_cuts import check_cuts
+    from story_shorts.cut import build_cut
+
+    (film / "05_prompts").mkdir(exist_ok=True)
+    shots = [("S01", "the/attic"), ("S02", "the/attic")]
+    (film / "05_prompts" / "shots.json").write_text(
+        json.dumps({"shots": [{"id": s, "scene": sc} for s, sc in shots]}), encoding="utf-8")
+    for sid, _ in shots:
+        (film / "05_prompts" / f"{sid}.md").write_text(
+            f"# {sid} · 1s · x\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ | |\n",
+            encoding="utf-8")
+        make_clip(film / "06_generations" / f"{sid}_T01_360p.mp4", seconds=1.0, size=(320, 180))
+    out = build_cut(film, film / "07_edit" / "t.mp4", smooth=False)
+    folder = check_cuts(film, out)
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    path = film / data["scene_sheets"][0]["image"]
+    assert path.is_file() and path.parent == folder
+    assert _sheet(folder, "the_attic") is not None
