@@ -90,12 +90,16 @@ class FakeVideo:
 class FakeReviewer:
     """A Reviewer that returns `reply` (or raises it, when it is an exception). Calls are recorded as (images, prompt)."""
 
-    def __init__(self, reply):
+    def __init__(self, reply, usage=None):
         self.reply = reply
         self.calls = []
+        self.video_fps = []  # the video_fps of each call (None when not given)
+        if usage is not None:
+            self.last_usage = usage
 
-    def review(self, images, prompt, schema):
+    def review(self, images, prompt, schema, *, video_fps=None):
         self.calls.append((list(images), prompt))
+        self.video_fps.append(video_fps)
         if isinstance(self.reply, Exception):
             raise self.reply
         return dict(self.reply)

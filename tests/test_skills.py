@@ -695,6 +695,19 @@ def test_sound_needs_a_visible_action():
     assert "within about 0.2 s" in rev and "must-fix" in rev and "off-screen" in rev
     assert "10 dB or more" in rev and "whether or not an onset is listed" in rev and "leftover" in rev
     assert "Hand effects (stage 13 export)" in skill_md("reviewer")
+    hand = skill_md("reviewer").split("**Hand effects (stage 13 export):**")[1].splitlines()[0]
+    for need in ("check-cuts <effects mix> --added-to <the file it was mixed onto>", "(free;", "added_<time>.png",
+                 "a listed sound with no action is a must-fix for the editor", "a sound in one and not the other",
+                 "Quieter stretches (ducks and mutes) are listed for information"):
+        assert need in hand, need
+    assert "cannot list them" not in skill_md("reviewer") and "untested on real film sound" not in skill_md("reviewer")
+    editor13 = section(skill_md("editor"), "Stage 13: assemble and export")
+    assert "--added-to 08_exports/<slug>_v1.mp4" in editor13 and "before the dissolves" in editor13
+    assert "--added-to" in (PLUGIN / "skills" / "editor" / "references" / "ffmpeg.md").read_text(encoding="utf-8")
+    assert "`--added-to` report" in skill_md("director")
+    blind = section(skill_md("reviewer"), "The blind watch (stages 12 and 13)")
+    assert "4 frames a second (by default it reads 1)" in blind and "a quarter second can still fall between" in blind
+    assert "US$0.01 a minute" not in skill_md("reviewer") + skill_md("director")
     ed = skill_md("editor")
     assert "only on an action the viewer sees" in section(ed, "Stage 13: assemble and export")
     assert "off-screen, scripted" in ed and "Effects: sfx_door.wav" in section(ed, "Report back")

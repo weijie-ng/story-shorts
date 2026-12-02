@@ -227,7 +227,7 @@ def test_blind_sends_video_with_no_script(film, tmp_path):
                            "csv=p=0", str(sent)], capture_output=True, text=True).stdout.strip().split(",")
     assert min(int(size[0]), int(size[1])) == 360  # the short side, whatever the shape
     lines = spend_lines(film)
-    assert len(lines) == 1 and lines[0]["command"] == "check-cuts" and lines[0]["usd"] == 0.01
+    assert len(lines) == 1 and lines[0]["command"] == "check-cuts" and lines[0]["usd"] == pytest.approx(0.03)  # BLIND_CALLS_PER_MINUTE per started minute
 
 
 def test_blind_flags_and_report(film):
@@ -414,3 +414,160 @@ def test_no_onsets_on_quiet_cut(film):
     folder = check_cuts(film, _build(film))
     data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     assert data["sound_onsets"] == [] and not list(folder.glob("onset_*.png"))
+
+
+# ---- the blind watch at 4 frames a second, token counts, the estimate ----
+
+def test_blind_asks_for_four_frames_a_second_and_stores_tokens(film, capsys):
+    from story_shorts.check_cuts import BLIND_FPS, check_cuts
+
+    usage = {"prompt_tokens": 7295, "reply_tokens": 90, "total_tokens": 7385}
+    rev = FakeReviewer(BLIND_REPLY, usage=usage)
+    folder = check_cuts(film, _export(film), blind=True, reviewer=rev)
+    assert BLIND_FPS == 4 and rev.video_fps == [4]
+    assert json.loads((folder / "report.json").read_text(encoding="utf-8"))["tokens"] == usage
+    assert "tokens sent: 7295" in capsys.readouterr().out
+    folder = check_cuts(film, _export(film), blind=True, reviewer=FakeReviewer(BLIND_REPLY))
+    assert json.loads((folder / "report.json").read_text(encoding="utf-8"))["tokens"] is None
+
+
+def test_blind_estimate_uses_one_constant(film, monkeypatch, capsys):
+    from story_shorts import check_cuts as cc
+
+    monkeypatch.setattr(cc, "BLIND_CALLS_PER_MINUTE", 5)
+    out = _export(film)
+    cc.check_cuts(film, out, blind=True, dry_run=True)
+    text = capsys.readouterr().out
+    assert "5 review calls per started minute (4 s = 5)" in text and "Total US$0.05" in text
+    cc.check_cuts(film, out, blind=True, reviewer=FakeReviewer(BLIND_REPLY))
+    assert spend_lines(film)[-1]["usd"] == pytest.approx(0.05)
+
+
+class _Usage:
+    prompt_token_count = 7295
+    candidates_token_count = 90
+    total_token_count = None
+
+
+class _Resp:
+    text = '{"a": 1}'
+
+    def __init__(self, usage):
+        self.usage_metadata = usage
+
+
+def _gemini(monkeypatch, usage):
+    seen = []
+
+    class Models:
+        def generate_content(self, **kw):
+            seen.append(kw)
+            return _Resp(usage)
+
+    class Client:
+        def __init__(self, **kw):
+            self.models = Models()
+
+    monkeypatch.setattr("google.genai.Client", Client)
+    return seen
+
+
+def test_gemini_reviewer_sets_video_metadata_on_the_mp4_part_only(monkeypatch):
+    from story_shorts.review import GeminiReviewer
+
+    seen = _gemini(monkeypatch, _Usage())
+    mp4, jpg = b"\x00\x00\x00\x18ftypmp42rest", b"\xff\xd8\xff\xe0abcdefgh"
+    rev = GeminiReviewer("k", "m")
+    assert rev.last_usage is None
+    assert rev.review([mp4, jpg], "p", {}, video_fps=4) == {"a": 1}
+    parts = seen[-1]["contents"][0].parts
+    assert parts[0].video_metadata.fps == 4 and parts[0].inline_data.mime_type == "video/mp4"
+    assert parts[1].video_metadata is None and parts[2].video_metadata is None
+    assert rev.last_usage == {"prompt_tokens": 7295, "reply_tokens": 90, "total_tokens": None}
+    rev.review([mp4], "p", {})
+    assert seen[-1]["contents"][0].parts[0].video_metadata is None
+
+
+def test_gemini_reviewer_last_usage_is_none_without_usage_metadata(monkeypatch):
+    from story_shorts.review import GeminiReviewer
+
+    _gemini(monkeypatch, _Usage())
+    rev = GeminiReviewer("k", "m")
+    rev.review([], "p", {})
+    assert rev.last_usage is not None
+    _gemini(monkeypatch, None)
+    rev.review([], "p", {})
+    assert rev.last_usage is None
+
+
+# ---- check-cuts --added-to ----
+
+def _pair(film, mix_expr, base_expr="0.1*sin(2*PI*200*t)", seconds=4.0):
+    base = make_clip(film / "08_exports" / "base.mp4", seconds=seconds, audio_expr=base_expr)
+    mix = make_clip(film / "08_exports" / "mix.mp4", seconds=seconds, audio_expr=mix_expr)
+    return mix, base
+
+
+def test_added_to_lists_a_laid_sound_with_a_strip(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)")
+    folder = check_cuts(film, mix, added_to=base)
+    assert folder == film / "qc" / "cuts" / "mix_added"
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert len(data["added_sounds"]) == 1 and data["lowered_sounds"] == []
+    a = data["added_sounds"][0]
+    assert abs(a["start_s"] - 1.0) < 0.1 and a["gain_db"] >= 6 and a["level_db"] > -40
+    assert (film / a["still"]).is_file() and a["still"].endswith(".png")
+    assert data["flags"] == [] and data["notes"] and data["summary"]
+    assert "added sound" in (folder / "report.md").read_text(encoding="utf-8")
+    assert spend_lines(film) == []
+
+
+def test_added_to_lists_a_quieter_stretch_but_adds_nothing(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)*(1-0.7*between(t,2.0,3.0))")
+    data = json.loads((check_cuts(film, mix, added_to=base) / "report.json").read_text(encoding="utf-8"))
+    assert data["added_sounds"] == []
+    (lo,) = data["lowered_sounds"]
+    assert abs(lo["start_s"] - 2.0) < 0.1 and abs(lo["end_s"] - 3.0) < 0.1 and lo["drop_db"] >= 6
+
+
+def test_added_to_joins_windows_of_one_sound_and_keeps_two_apart():
+    import numpy as np
+    from story_shorts.check_cuts import added_sounds
+
+    base = _thumps(5.0, [], base_db=-50.0)
+    mix = _thumps(5.0, [1.0, 1.05, 3.0], base_db=-50.0, length=0.04)  # 1.0 and 1.05 are one sound
+    added, lowered = added_sounds(mix, base)
+    assert [round(a["start_s"]) for a in added] == [1, 3] and lowered == []
+    assert added_sounds(np.zeros(10, np.float32), base) == ([], [])
+
+
+def test_added_to_needs_the_same_number_of_frames(film):
+    from story_shorts.check_cuts import check_cuts
+
+    base = make_clip(film / "08_exports" / "base.mp4", seconds=2.0)
+    mix = make_clip(film / "08_exports" / "mix.mp4", seconds=3.0)
+    with pytest.raises(ProjectError, match=r"72 video frames.*48.*before any dissolve or fade that changes the length"):
+        check_cuts(film, mix, added_to=base)
+    with pytest.raises(ProjectError, match="no such file"):
+        check_cuts(film, mix, added_to=film / "08_exports" / "gone.mp4")
+
+
+def test_added_to_cli_modes_and_dry_run(film, monkeypatch, capsys):
+    from story_shorts.cli import main
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)")
+    monkeypatch.chdir(film)
+    for other in ("--blind", "--listen"):
+        with pytest.raises(SystemExit):
+            main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4", other])
+    assert main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4", "--dry-run"]) == 0
+    text = capsys.readouterr().out
+    assert "mix.mp4 against base.mp4" in text and "US$0" in text and "dry run: nothing sent" in text
+    assert not (film / "qc" / "cuts" / "mix_added").exists() and spend_lines(film) == []
+    assert main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4"]) == 0
+    assert "added sound" in capsys.readouterr().out
+    assert (film / "qc" / "cuts" / "mix_added" / "report.json").is_file()
