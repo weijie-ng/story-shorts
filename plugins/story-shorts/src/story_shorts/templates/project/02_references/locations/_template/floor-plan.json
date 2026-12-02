@@ -1,5 +1,5 @@
 {
-  "_how_to": "Measure in cm. x runs right, y runs down; (0, 0) is the inside top-left corner, and the top wall is the far wall seen in establishing.png. Item kinds: rect, bed, hatch, bulb, circles; opening kinds: window, door. Every 'key' must appear in the Layout section of location.md. Add one camera for the establishing view, one for the reverse angle, and one for every start frame of a frames-route shot set in this room (label it with the shot id: S02, S04 ...). Build with: story-shorts refs --only <name>_plan",
+  "_how_to": "Measure in cm. x runs right, y runs down; (0, 0) is the inside top-left corner, and the top wall is the far wall seen in establishing.png. Item kinds: rect, bed, hatch, bulb, circles; opening kinds: window, door. Give every door a \"swing\" (\"in\" into the room, \"out\" away from it) and a \"hinge\" (\"left\" or \"right\", seen from inside the room facing the door's wall): the plan draws the open leaf and its arc, and every shot of this room must open the door that way. Every 'key' must appear in the Layout section of location.md. Add one camera for the establishing view, one for the reverse angle, and one for every start frame of a frames-route shot set in this room (label it with the shot id: S02, S04 ...). Build with: story-shorts refs --only <name>_plan",
   "title": "<Location>: floor plan",
   "room": {"width": 400, "depth": 500, "wall": 12},
   "wall_names": {
@@ -10,7 +10,7 @@
   },
   "openings": [
     {"wall": "top", "at": 200, "width": 100, "kind": "window", "key": "window", "label": "Window, 100 cm wide"},
-    {"wall": "bottom", "at": 80, "width": 90, "kind": "door", "key": "door", "label": "Door, 90 cm"}
+    {"wall": "bottom", "at": 80, "width": 90, "kind": "door", "swing": "in", "hinge": "left", "key": "door", "label": "Door, 90 cm"}
   ],
   "guides": [],
   "items": [

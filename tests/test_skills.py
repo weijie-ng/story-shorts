@@ -772,3 +772,9 @@ def test_added_to_limits_are_said_where_the_reader_acts():
     assert "check each quieter stretch" in reviewer and "step the export at its time with ffmpeg stills" in reviewer
     editor = " ".join(skill_md("editor").split())
     assert "check each quieter stretch against your list" in editor and "for a sound you did not lay" in editor
+
+
+def test_camera_stage_10_names_the_door_swing():
+    stage10 = section(skill_md("camera"), "Every prompt")
+    assert "A door that opens in the shot" in stage10
+    assert "swings" in stage10 and "hinge" in stage10
