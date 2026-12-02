@@ -74,10 +74,11 @@ ADDED_JOIN_S = 0.1       # windows of one sound this close (s) join into one reg
 # all 80 and placed the beep at 11.75 s. Prompt tokens: 2515 (default) against 7295 (4 fps) for 20 s, so about 330
 # video tokens per second of film at 4 fps. It heard and transcribed the speech word for word either way.
 BLIND_FPS = 4
-# The estimate: about 330 video tokens per second at 4 fps is 20k per minute, against a few thousand for a stills
-# review, so a started minute is priced as this many review calls. A rough figure (billing is by tokens); to be
-# replaced by a measured number. One constant: the dry run, the reserve and the spend line all use it.
-BLIND_CALLS_PER_MINUTE = 3
+# The estimate, measured live: a blind watch at 4 fps sent 4,732 prompt tokens for a 12 s file (about 21,500 a
+# minute), and one check-clip review of a real take sent 40,663. So a started minute is priced as one review call,
+# which covers it about twice over. A rough figure (billing is by tokens). One constant: the dry run, the reserve and
+# the spend line all use it.
+BLIND_CALLS_PER_MINUTE = 1
 BLIND_MAX_SECONDS = 180
 BLIND_MAX_BYTES = 15 * 1024 * 1024  # inline video is capped near 20 MB by the review model
 
@@ -303,6 +304,10 @@ Answer as JSON only:
 {{"retelling": "3 to 5 sentences", "confusing": [{{"time_s": 12.5, "kind": "who" | "where_from" | "sound" | "why" | "jump" | "other", "what": "what confused you"}}], "ending_understood": "yes" | "partly" | "no"}}"""
 
 
+def _calls(n: int) -> str:
+    return f"{n} review call" + ("" if n == 1 else "s")
+
+
 def _blind_units(seconds: float) -> int:
     """Review calls an estimate counts for `seconds` of film: BLIND_CALLS_PER_MINUTE per started minute."""
     return BLIND_CALLS_PER_MINUTE * max(1, math.ceil(seconds / 60))
@@ -333,7 +338,7 @@ def _blind(root, cfg, edit: Path, reviewer, dry_run: bool) -> "Path | None":
     price = cfg.prices["review_call"]
     if dry_run:
         print_dry_run("check-cuts --blind", [edit.name], units, price, root=root, cfg=cfg,
-                      notes=[f"rough figure: {BLIND_CALLS_PER_MINUTE} review calls per started minute ({seconds:.0f} s = {units}); "
+                      notes=[f"rough figure: {_calls(BLIND_CALLS_PER_MINUTE)} per started minute ({seconds:.0f} s = {units}); "
                              "billing is by tokens, so the real price may be more or less"])
         return None
     if reviewer is None:
@@ -660,7 +665,7 @@ def register(sub) -> None:
                       help="also have the reviewer listen to the soundtrack (paid, about US$0.01)")
     mode.add_argument("--blind", action="store_true",
                       help=f"any mp4, no edit list needed: a model watches it whole with sound and no script "
-                           f"(paid, a rough {BLIND_CALLS_PER_MINUTE} review calls per started minute; at most 180 s)")
+                           f"(paid, a rough {_calls(BLIND_CALLS_PER_MINUTE)} per started minute; at most 180 s)")
     mode.add_argument("--added-to", metavar="BASE", help="the cut is an effects mix: list the sounds it adds to BASE, "
                       "the file it was mixed onto (same frames; free, no edit list needed)")
     p.add_argument("--dry-run", action="store_true", help="say what it would check and the estimate; send nothing")

@@ -227,7 +227,7 @@ def test_blind_sends_video_with_no_script(film, tmp_path):
                            "csv=p=0", str(sent)], capture_output=True, text=True).stdout.strip().split(",")
     assert min(int(size[0]), int(size[1])) == 360  # the short side, whatever the shape
     lines = spend_lines(film)
-    assert len(lines) == 1 and lines[0]["command"] == "check-cuts" and lines[0]["usd"] == pytest.approx(0.03)  # BLIND_CALLS_PER_MINUTE per started minute
+    assert len(lines) == 1 and lines[0]["command"] == "check-cuts" and lines[0]["usd"] == pytest.approx(0.01)  # BLIND_CALLS_PER_MINUTE per started minute
 
 
 def test_blind_flags_and_report(film):

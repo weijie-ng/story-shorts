@@ -612,13 +612,13 @@ def test_check_cuts_blind_dry_run_and_cap(film, capsys):
     set_cap(film, 5)
     check_cuts(film, clip, blind=True, dry_run=True)
     out = capsys.readouterr().out
-    assert "Estimate (not a quote)" in out and "Total US$0.06" in out and "Budget cap US$5.00" in out
-    assert "3 review calls per started minute (61 s = 6)" in out
+    assert "Estimate (not a quote)" in out and "Total US$0.02" in out and "Budget cap US$5.00" in out
+    assert "1 review call per started minute (61 s = 2)" in out
     assert spend_lines(film) == [] and reservations(film) == []
     rev = FakeReviewer({"retelling": "x", "confusing": [], "ending_understood": "yes"})
     spy = Spy(film, rev, "review")
     check_cuts(film, clip, blind=True, reviewer=rev)
-    assert spy.seen == [[0.06]] and reservations(film) == []
+    assert spy.seen == [[0.02]] and reservations(film) == []
     record(film, "check-cuts", "earlier", 4.985)
     rev2 = FakeReviewer({"retelling": "x", "confusing": [], "ending_understood": "yes"})
     with pytest.raises(ProjectError, match="budget cap"):
