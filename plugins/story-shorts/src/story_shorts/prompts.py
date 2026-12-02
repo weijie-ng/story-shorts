@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, folders
+from story_shorts import clay, clay_check, folders
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root
@@ -101,6 +101,8 @@ def _check(spec, name: str) -> None:
                 raise ProjectError(f"{name}: {sid}: no '{key}' field (set it on the shot or in defaults)")
         if chain and index == 0:
             raise ProjectError(f"{name}: {sid} is chained, but it is the first shot")
+        if "clay_checks" in raw:  # a malformed block fails here, before any file is written
+            clay_check.parse_intents(raw["clay_checks"], f"{name}: {sid}")
 
 
 def _cells(line: str) -> list[str]:
@@ -159,6 +161,45 @@ def _shot_list_warnings(root: Path, spec: dict) -> list[str]:
         place, scene = row.get("location", ""), shot.get("scene")
         if place and isinstance(scene, str) and not (_norm(place) in _norm(scene) or _norm(scene) in _norm(place)):
             out.append(f'warn  shot list: {sid} has location {place} in the shot list but "scene" {scene} in shots.json')
+    return out
+
+
+def _feasibility_warnings(root: Path, spec: dict) -> list[str]:
+    """The stage-5 size warnings (true heights against a `sizes` ask). Advice only."""
+    defaults = spec.get("defaults", {})
+    blender = [s for s in spec.get("shots", [])
+               if not isinstance(s, dict) or {**defaults, **s}.get("route", DEFAULT_ROUTE) == "blender"]
+    return clay_check.feasibility_warnings(root, {**spec, "shots": blender})
+
+
+def _clay_checks_warnings(root: Path, spec: dict) -> list[str]:
+    """A shot's `clay_checks` that cannot work: on a "frames" route shot (it has no clay), or naming a character
+    that is not one of the shot's characters. Advice only."""
+    import contextlib
+    import io
+
+    out = []
+    for raw in spec["shots"]:
+        if not isinstance(raw.get("clay_checks"), dict):
+            continue
+        sid = raw["id"]
+        if {**spec.get("defaults", {}), **raw}.get("route", DEFAULT_ROUTE) != "blender":
+            out.append(f"warn  {sid}: clay_checks ignored: frames route (only a Blender shot has a clay)")
+            continue
+        try:
+            intents = clay_check.parse_intents(raw["clay_checks"], sid)
+            with contextlib.redirect_stdout(io.StringIO()):  # shot_characters prints its own notes
+                cast = {n.lower() for n in clay._shot_character_names(root, sid)}
+        except ProjectError:
+            continue
+        named = [n for e in intents["sizes"] for n in (e["bigger"], e["than"])]
+        named += [n for n in intents.get("facing", {})]
+        subject = (intents.get("depth") or {}).get("subject")
+        named += [subject] if isinstance(subject, str) else []
+        for n in dict.fromkeys(named):
+            if n.lower() not in cast:
+                out.append(f"warn  {sid}: clay_checks names {n}, which is not one of the shot's characters "
+                           f"({', '.join(sorted(cast)) or 'none found'}); the check cannot run")
     return out
 
 
@@ -251,7 +292,9 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
-    for line in _shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec) + _unpasted_prop_warnings(root, spec):
+    for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
+                 + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
+                 + _feasibility_warnings(root, spec)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

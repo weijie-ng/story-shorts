@@ -22,6 +22,7 @@ Templates for the build and check scripts. Copy one into `03_blender/` beside th
 - Rebuild from scratch: remove every object first (the factory scene brings a cube, a camera and a light; the cube alone stops the clay as an unmapped mesh), then build, then save with `bpy.ops.wm.save_as_mainfile(filepath=<absolute path>)`.
 - Call `bpy.context.view_layer.update()` before reading `matrix_world` of objects you just made or moved; until then it is stale.
 - Print one result line at the end, so the run's output says what was written.
+- Keep each character's collection named after its folder (`NAME` below). `story-shorts clay` measures a character by that name, so a collection left under another name (a user model's, say) is a character it cannot find: rename the appended collection in the shot script, never in the user's file.
 
 ## Set blockout: `build_set.py`
 
@@ -182,6 +183,8 @@ coll = bpy.data.collections.new(NAME)  # shots append this collection by name
 bpy.context.scene.collection.children.link(coll)
 root = bpy.data.objects.new(f"{NAME}_root", None)  # an empty at the feet: move the character by this
 coll.objects.link(root)
+# Facing is measured from the body's or the root's yaw (local -Y is forward). A model that cannot carry its yaw
+# gets an empty named f"{NAME}_facing" parented to the root, with local -Y forward; it wins over the root.
 
 
 def m(v):
@@ -280,7 +283,7 @@ with bpy.data.libraries.load(path) as (src, _):
     print(src.collections)
 ```
 
-Then `ss.append_collection(path, "<collection>")` in the shot script. Add clay rules for its object names, and hide its fur and hair in the shot (below). Never save into the user's file.
+Then `ss.append_collection(path, "<collection>")` in the shot script, with the model's own collection name, then rename the appended collection to the character's folder name (`bpy.data.collections[...].name = "<name>"`) because the measurement finds the character by that name; a `<name>_root` object or `<name>_...` objects also work. If the model's forward is not local -Y, add an empty `<name>_facing` that is. Add clay rules for its object names, and hide its fur and hair in the shot (below). Never save into the user's file.
 
 ## Shot blocking: `build_<shot>.py`
 
@@ -368,6 +371,8 @@ bpy.ops.wm.save_as_mainfile(filepath=OUT)
 print(f"shot {SHOT}: frames {sc.frame_start}-{sc.frame_end}, beats {BEAT}, in {OUT}")
 ```
 
+Turn a character by its root's yaw (or by `<name>_facing`): the clay measures that yaw against the line of sight to the camera. After the render, read `qc/clay/<shot>.md`, fix each must-fix here by changing the blocking, and render again. Give each near mass its own role and grey (the `set_<location>_<key>` names do that), and keep masses as separate objects.
+
 Character animation goes in the same script: key the parts and the root with `key()` on drawn frames, or use `bx_anim` (`key_pose`, `breakdown`) as the animation skill describes.
 
 ## Blocking checks: `check_shot.py`
@@ -421,7 +426,7 @@ if len(names) > 1:
     print(f"chaser nearer than the subject on {len(nearer)} drawn frames: {nearer[:8]}")
 ```
 
-A swing round the subject changes the depth order as it turns. In testing, a swing that ended with the chaser well behind the subject carried the camera past it on the way: the chaser filled the foreground for three drawings, and this check named those frames. It counts only frames where the chaser is in the picture.
+A swing round the subject changes the depth order as it turns. In testing, a swing that ended with the chaser well behind the subject carried the camera past it on the way: the chaser filled the foreground for three drawings, and this check named those frames. It counts only frames where the chaser is in the picture. When the shot's `clay_checks` sizes entry has `nearer: true`, those frames are expected: read the printed depths and do not move the chaser back.
 
 ## A flat clay still: `flat_still.py`
 
@@ -444,6 +449,7 @@ spec = dict(clay_values.load(os.path.join(root, clay_values.VALUES)), lighting="
 sc = bpy.context.scene
 ss.setup_output(sc, load_config(root).aspect, "360p")
 sc.frame_set(sc.frame_start)  # map the objects as the clay command does
+ss.enable_viewport(sc)  # objects hidden in the viewport still render, so they need their grey too
 missing = ss.apply_clay(sc, spec)
 if missing:
     sys.exit(f"no grey for: {', '.join(missing)}")

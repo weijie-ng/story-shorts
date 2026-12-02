@@ -29,8 +29,8 @@ Every gap and band in this file, the level bands and the large-element gap inclu
 2. **Fix the focal grey.** The focal subject takes an extreme of the frame: the lightest or darkest value present, on the side opposite to its ground.
 3. **Set the ground.** Choose the ground grey so the subject-ground gap lands inside the level's band (the subject-ground column of the Intensity levels table in SKILL.md; the Thresholds table below gives only each level's minimum): below it the subject blends, far above it the shot jumps a level. The ground is the large area around and behind the subject.
 4. **Assign the rest by role.** Rank the remaining elements by importance, from the focal subject down to background set and foreground masses. Less important elements move toward the ground grey; the foreground may instead take the opposite extreme as a dark frame, but only if it is large and quiet.
-5. **Separate neighbours.** Any two elements that touch or overlap differ by at least 12. Elements that are apart in the frame may share a grey.
-6. **Limit the palette.** At most five distinct greys in a shot, so each one means something. Before you finish, list every touching pair with its gap and fix any pair under 12.
+5. **Separate neighbours.** Any two elements that touch or overlap differ by at least 12. Elements that are apart in the frame may share a grey. Pieces of one role at different depths that the subject passes (a log and a rock, say) overlap in frame as one flat shape: give each its own role and grey. `story-shorts check-clay` flags that overlap as `same_grey`. A new role makes the other shots' approved clay stale, so name those shots to the director.
+6. **Limit the palette.** At most five distinct greys in a shot, so each one means something. Before you finish, list every touching pair with its gap and fix any pair under 12. A rule may carry the optional key `"measure": false`, which leaves an object (a ground, a backdrop, a prop that is no mass) out of `check-clay`'s set measurement; its grey is unchanged.
 
 ## Thresholds
 

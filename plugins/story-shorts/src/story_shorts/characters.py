@@ -15,7 +15,7 @@ POSE_SHEET = "pose-sheet.png"  # the poses the character uses in motion; the des
 FALLBACK_SHEET = "character-sheet.png"
 MAX_SHEETS = 4  # model sheets sent to one review: more costs tokens and dilutes the check
 # shots.json keys that are not text about the shot (style is the pasted style lock, which is not about a character)
-NOT_TEXT_KEYS = {"id", "dur", "route", "mode", "style", "scene", "characters", "sheets", "variables"}
+NOT_TEXT_KEYS = {"id", "dur", "route", "mode", "style", "scene", "characters", "sheets", "variables", "clay_checks"}
 
 
 def character_dirs(root: Path) -> list:

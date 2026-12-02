@@ -1,0 +1,486 @@
+"""Measure a shot's clay from inside Blender: raw facts per drawing, for `story-shorts check-clay`.
+
+Imports bpy: use from Blender only (render_clay.py calls it). It records what the camera sees and nothing is judged
+here: the checks run in pure Python (clay_check.py) from the file this feeds, `measure.json`.
+
+    ctx = begin(scene, spec_path, values_spec, step)   # once, after setup_output and apply_clay
+    row = sample(ctx, local)                           # per drawing, after scene.frame_set
+    data = finish(ctx)                                 # the measure.json dict (schema 1)
+
+Per drawing and per character: `visible`, `behind`, `box` [left, top, right, bottom] as fractions of the frame
+(unclipped, y from the top), `h` and `w` (box height and width), `seen` (share of the box inside the frame),
+`depth_m` (camera-space depth of the box centre, along the view axis), `depth_near_m` (the nearest vertex),
+`world` (box centre) and `ext_m` (world extent), `box_source` ("verts" or "bbox"). Lengths are Blender units times
+the scene's unit scale, so metres. A character is `behind` when every vertex is behind the camera; its box is null.
+
+The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
+the end `classify` gives each a kind (`excluded`, `ground`, `moving`, `backdrop` or `mass`) and only the masses
+stay in the per-drawing `set` samples: `{box, seen, depth_range [near, far], behind}`, from the 8 bound_box corners.
+`set_objects[name]` holds `role`, `grey`, `kind` and `moved_m`. An object a collection instance puts in the shot is
+measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there.
+"""
+import fnmatch
+import json
+import re
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+from story_shorts import clay_geometry as geo
+from story_shorts import clay_values
+from story_shorts.blender_lib import scene as clay_scene
+from story_shorts.media import FPS
+
+SCHEMA = 1
+MAX_VERTS = 50_000  # an object with more evaluated vertices is measured by its 8 bound_box corners
+_EPS = 1e-6
+# the set classification (the checks' own numbers live in clay_check.py; these are Blender-side and not imported)
+MAX_MASSES = 40  # most-visible masses kept
+STATIC_EPS_M = 0.02  # an object that moves less than this over the shot is static
+BACKDROP_COVER = 0.8  # a backdrop covers this share of the frame ...
+BACKDROP_SHARE = 0.5  # ... on at least this share of the drawings
+FLAT_RATIO = 0.05  # flat: thickness under this share of its larger horizontal extent
+WIDE_BODIES = 3.0  # wide: that extent at least this many times the tallest character
+
+
+class Ctx:
+    """What one measurement carries: the scene, the clay values spec, the cast folder names and exclude globs, the
+    camera of the drawing being sampled (`cam`, set by `sample`) and the rows so far."""
+
+    def __init__(self, scene, spec, cast_names, exclude, step=2):
+        self.scene = scene
+        self.spec = spec
+        self.cast_names = list(cast_names)
+        self.exclude = list(exclude)
+        self.step = step
+        self.frame_start = scene.frame_start
+        self.size = (scene.render.resolution_x, scene.render.resolution_y)
+        self.unit_scale = float(scene.unit_settings.scale_length) or 1.0
+        self.found: dict = {}
+        self.drawings: list = []
+        self.camera_names: list = []
+        self.cam: dict = {}  # name, obj, view (world to camera, 4x4), proj_view (world to clip, 4x4), forward
+        self.dg = None
+        self.rendered: set = set()
+        self.rendered_list: list = []
+        self.set_track: dict = {}  # object name -> its record (see _track); None for one that is no candidate
+        self.cast_objects: "set | None" = None
+
+
+def begin(scene, spec_path, values_spec=None, step=2) -> Ctx:
+    """Read the measure spec ({"characters": [folder names], "exclude": [globs]}) and find each character."""
+    with open(spec_path, encoding="utf-8") as f:
+        raw = json.load(f)
+    ctx = Ctx(scene, values_spec or {}, raw.get("characters") or [], raw.get("exclude") or [], step)
+    for name in ctx.cast_names:
+        ctx.found[name] = find_character(ctx, name)
+    return ctx
+
+
+# ---------------------------------------------------------------- finding characters
+
+def _suffixed(name: str):
+    return re.compile(rf"^{re.escape(name)}(\.\d{{3}})?$", re.IGNORECASE)
+
+
+def _excluded(ctx, o) -> bool:
+    low = o.name.lower()
+    return any(fnmatch.fnmatchcase(low, g.lower()) for g in ctx.exclude)
+
+
+def _collection_instance(coll, name):
+    objs = list(coll.all_objects)
+    roots = [o for o in objs if _suffixed(name + "_root").match(o.name)]
+    root = roots[0] if roots else next((o for o in objs if o.parent is None), None)
+    return {"name": coll.name, "collection": coll, "root": root, "objects": lambda c=coll: list(c.all_objects)}
+
+
+def find_character(ctx, name: str) -> dict | None:
+    """Where the character `name` (a folder name) is in the scene, or None. In order:
+    1. a collection stamped story_shorts_source = name by append_collection (survives the `.001` rename);
+    2. a collection named `name` or `name.001`;
+    3. the object `<name>_root` and everything under it;
+    4. objects named `<name>_...` (the longest cast name wins when one is a prefix of another).
+    Returns {"collection", "root", "parts_fn", "found_by", "instances"}; `instances` lists every match sorted by
+    name and the first one is measured. `parts_fn()` returns the candidate objects of that first instance."""
+    low = name.lower()
+    colls = list(ctx.scene.collection.children_recursive)
+    stamped = sorted((c for c in colls if str(c.get(clay_scene.SOURCE_KEY, "")).lower() == low), key=lambda c: c.name)
+    if stamped:
+        found_by, insts = "stamp", [_collection_instance(c, name) for c in stamped]
+    else:
+        named = sorted((c for c in colls if _suffixed(name).match(c.name)), key=lambda c: c.name)
+        if named:
+            found_by, insts = "collection", [_collection_instance(c, name) for c in named]
+        else:
+            roots = sorted((o for o in ctx.scene.objects if _suffixed(name + "_root").match(o.name)),
+                           key=lambda o: o.name)
+            if roots:
+                found_by = "root"
+                insts = [{"name": r.name, "collection": None, "root": r,
+                          "objects": lambda r=r: [r] + list(r.children_recursive)} for r in roots]
+            else:
+                longer = [n.lower() + "_" for n in ctx.cast_names if n.lower() != low and n.lower().startswith(low)]
+                objs = [o for o in ctx.scene.objects if o.name.lower().startswith(low + "_")
+                        and not any(o.name.lower().startswith(p) for p in longer)]
+                if not objs:
+                    return None
+                found_by = "prefix"
+                insts = [{"name": name, "collection": None, "root": None, "objects": lambda objs=objs: list(objs)}]
+    first = insts[0]
+    return {"collection": first["collection"], "root": first["root"], "parts_fn": first["objects"],
+            "found_by": found_by, "instances": insts}
+
+
+# ---------------------------------------------------------------- projection
+
+def _camera_state(ctx) -> None:
+    """The scene camera as it is on this frame (timeline markers rebind it) and its matrices."""
+    scene, dg = ctx.scene, ctx.dg
+    cam = scene.camera
+    if cam is None:
+        raise RuntimeError("the scene has no camera on this frame")
+    ev = cam.evaluated_get(dg)
+    view = np.array(ev.matrix_world.inverted(), dtype=float)
+    proj = np.array(ev.calc_matrix_camera(dg, x=ctx.size[0], y=ctx.size[1]), dtype=float)
+    ctx.cam = {"name": cam.name, "obj": ev, "view": view, "proj_view": proj @ view,
+               "forward": np.array(ev.matrix_world.to_3x3() @ Vector((0, 0, -1)))}
+    if cam.name not in ctx.camera_names:
+        ctx.camera_names.append(cam.name)
+
+
+def _depth(ctx, pts):
+    """Camera-space depth (along the view axis, Blender units) of world points (n, 3)."""
+    h = np.c_[pts, np.ones(len(pts))]
+    return -(h @ ctx.cam["view"].T)[:, 2]
+
+
+def _screen(ctx, pts):
+    """Frame position of world points: (x from the left, y from the top, depth), each an array. Only meaningful
+    where depth > 0."""
+    h = np.c_[pts, np.ones(len(pts))]
+    clip = h @ ctx.cam["proj_view"].T
+    w = np.where(np.abs(clip[:, 3]) < _EPS, _EPS, clip[:, 3])
+    x = (clip[:, 0] / w + 1.0) / 2.0
+    y = (1.0 - clip[:, 1] / w) / 2.0
+    return x, y, _depth(ctx, pts)
+
+
+def _object_points(o, dg):
+    """(world points (n, 3), source) of one object: evaluated vertices, or the bound_box corners for a heavy mesh
+    or a kind with no mesh."""
+    ev = o.evaluated_get(dg)
+    m = np.array(ev.matrix_world, dtype=float)
+    mesh = None
+    try:
+        mesh = ev.to_mesh()
+    except RuntimeError:
+        mesh = None
+    try:
+        n = len(mesh.vertices) if mesh is not None else 0
+        if mesh is not None and 0 < n <= MAX_VERTS:
+            co = np.empty(n * 3, dtype=np.float32)
+            mesh.vertices.foreach_get("co", co)
+            local = co.reshape(n, 3).astype(float)
+            source = "verts"
+        else:
+            local = np.array([tuple(c) for c in ev.bound_box], dtype=float)
+            source = "bbox"
+    finally:
+        if mesh is not None:
+            ev.to_mesh_clear()
+    return local @ m[:3, :3].T + m[:3, 3], source
+
+
+def _parts(ctx, found) -> list:
+    """The character's objects that render on this frame, take a clay grey and match no exclude glob."""
+    return [o for o in found["parts_fn"]()
+            if o.name_full in ctx.rendered and o.type != "CURVES" and not _excluded(ctx, o)
+            and clay_scene.clay_renderable(o, ctx.dg)]
+
+
+def _r(v, n=4):
+    return None if v is None else round(float(v), n)
+
+
+def _empty(visible=False, behind=False) -> dict:
+    return {"visible": visible, "behind": behind, "box": None, "h": None, "w": None, "seen": None,
+            "depth_m": None, "depth_near_m": None, "world": None, "ext_m": None, "box_source": None}
+
+
+def _character_sample(ctx, found) -> dict:
+    parts = _parts(ctx, found)
+    chunks, sources = [], set()
+    for o in parts:
+        pts, src = _object_points(o, ctx.dg)
+        if len(pts):
+            chunks.append(pts)
+            sources.add(src)
+    if not chunks:
+        return _empty()
+    pts = np.vstack(chunks)
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    centre = (lo + hi) / 2.0
+    sc = ctx.unit_scale
+    out = _empty(visible=True)
+    out["box_source"] = "bbox" if "bbox" in sources else "verts"
+    out["world"] = [_r(v * sc) for v in centre]
+    out["ext_m"] = [_r(v * sc) for v in hi - lo]
+    out["depth_m"] = _r(_depth(ctx, centre[None, :])[0] * sc)
+    x, y, d = _screen(ctx, pts)
+    front = d > _EPS
+    if not front.any():
+        out["behind"] = True
+        out["depth_near_m"] = _r(d.min() * sc)
+        return out
+    x, y, d = x[front], y[front], d[front]
+    l, r, t, b = x.min(), x.max(), y.min(), y.max()
+    area = (r - l) * (b - t)
+    iw, ih = max(0.0, min(r, 1.0) - max(l, 0.0)), max(0.0, min(b, 1.0) - max(t, 0.0))
+    out["box"] = [_r(l), _r(t), _r(r), _r(b)]
+    out["h"], out["w"] = _r(b - t), _r(r - l)
+    out["seen"] = _r(iw * ih / area) if area > _EPS else (1.0 if 0 <= l <= 1 and 0 <= t <= 1 else 0.0)
+    out["depth_near_m"] = _r(d.min() * sc)
+    return out
+
+
+# ---------------------------------------------------------------- facing and the set
+
+def facing_source(ctx, name, found):
+    """The object whose yaw is the character's body facing, or None. In order: the `<name>_facing` object (an
+    empty with local -Y forward, for a model that cannot carry its turn), the `<name>_body` mesh, the
+    `<name>_root` object, the collection's first parentless object. Cached on ctx; the choice is recorded in
+    `characters[name].facing_source` as the object's name."""
+    cache = ctx.__dict__.setdefault("facing_sources", {})
+    if name in cache:
+        return cache[name]
+    objs = found["parts_fn"]()
+    pick = None
+    for suffix in ("_facing", "_body", "_root"):
+        pat = _suffixed(name + suffix)
+        pick = next((o for o in sorted(objs, key=lambda o: o.name) if pat.match(o.name)), None)
+        if pick is not None:
+            break
+    if pick is None:
+        pick = found["root"] or next((o for o in objs if o.parent is None), None)
+    cache[name] = pick
+    return pick
+
+
+def _facing(ctx, source):
+    """The facing angle of `source` against the camera of this drawing (None when it cannot be told)."""
+    ev = source.evaluated_get(ctx.dg)
+    m = ev.matrix_world
+    fwd = m.to_3x3() @ Vector((0, -1, 0))
+    return geo.facing_deg(tuple(fwd), tuple(m.translation), tuple(ctx.cam["obj"].matrix_world.translation))
+
+
+def _add_facing(ctx, name, found, entry) -> None:
+    """Add `facing_deg` and `facing_label` to the character's per-drawing sample (null and "unknown" when the
+    character is not visible, has no source or the angle is degenerate)."""
+    source = facing_source(ctx, name, found)
+    deg = _facing(ctx, source) if source is not None and entry["visible"] else None
+    entry["facing_deg"] = _r(deg, 2)
+    entry["facing_label"] = geo.facing_label(deg)
+
+
+def _cast_objects(ctx) -> set:
+    """name_full of every object of every character instance: none of them is a set object."""
+    if ctx.cast_objects is None:
+        names: set = set()
+        for found in ctx.found.values():
+            for inst in (found or {}).get("instances", []):
+                names.update(o.name_full for o in inst["objects"]())
+        ctx.cast_objects = names
+    return ctx.cast_objects
+
+
+def _track(ctx, o, key=None):
+    """The set record of object `o` (kept under `key`, default its name), made on first sight, or None when it is
+    not a candidate: it renders, is no part of a character, and is a kind and has a rule the clay colours."""
+    key = key or o.name
+    if key in ctx.set_track:
+        return ctx.set_track[key]
+    rec = None
+    if (o.name_full not in _cast_objects(ctx) and o.type != "CURVES"
+            and clay_scene.clay_renderable(o, ctx.dg)):
+        found = clay_values.role_of(o.name, ctx.spec)
+        if found is not None:
+            excluded = _excluded(ctx, o) or not clay_values.rule_measured(o.name, ctx.spec)
+            rec = {"role": found[0], "grey": found[1], "excluded": excluded, "ext": None, "centres": [],
+                   "rows": {}}
+    ctx.set_track[key] = rec
+    return rec
+
+
+def _corners(o, dg, matrix=None):
+    """The 8 evaluated bound_box corners of `o` in world space (Blender units), (8, 3). `matrix` is the world
+    matrix to use instead of the object's own (an instance's)."""
+    ev = o.evaluated_get(dg)
+    m = np.array(matrix if matrix is not None else ev.matrix_world, dtype=float)
+    local = np.array([tuple(c) for c in ev.bound_box], dtype=float)
+    return local @ m[:3, :3].T + m[:3, 3]
+
+
+def _box_seen(x, y):
+    """(box [l, t, r, b], seen) of frame positions, unclipped."""
+    l, r, t, b = x.min(), x.max(), y.min(), y.max()
+    area = (r - l) * (b - t)
+    iw, ih = max(0.0, min(r, 1.0) - max(l, 0.0)), max(0.0, min(b, 1.0) - max(t, 0.0))
+    seen = iw * ih / area if area > _EPS else (1.0 if 0 <= l <= 1 and 0 <= t <= 1 else 0.0)
+    return [_r(l), _r(t), _r(r), _r(b)], _r(seen)
+
+
+def sample_set_objects(ctx) -> dict:
+    """The set's candidates on this drawing, `{name: {box, seen, depth_range, behind}}`. Every candidate that is
+    not excluded is sampled, because what it is (ground, moving, backdrop, mass) is only known once the shot has
+    been seen; `classify` prunes the rows at the end. Also records each candidate's world centre."""
+    out: dict = {}
+    for o in ctx.rendered_list:
+        rec = _track(ctx, o)
+        if rec is not None and not rec["excluded"]:
+            out[o.name] = _set_row(ctx, rec, _corners(o, ctx.dg))
+    for key, o, matrix in _instances(ctx):
+        rec = _track(ctx, o, key)
+        if rec is not None and not rec["excluded"]:
+            out[key] = _set_row(ctx, rec, _corners(o, ctx.dg, matrix))
+    return out
+
+
+def _set_row(ctx, rec, pts) -> dict:
+    """The sample of one candidate from its world corners; recorded on `rec` for this drawing."""
+    sc = ctx.unit_scale
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    if rec["ext"] is None:
+        rec["ext"] = [float(v * sc) for v in hi - lo]
+    rec["centres"].append((lo + hi) / 2.0 * sc)
+    x, y, d = _screen(ctx, pts)
+    front = d > _EPS
+    if not front.any():
+        row = {"box": None, "seen": None, "depth_range": [_r(d.min() * sc), _r(d.max() * sc)], "behind": True}
+    else:
+        box, seen = _box_seen(x[front], y[front])
+        row = {"box": box, "seen": seen, "depth_range": [_r(d[front].min() * sc), _r(d[front].max() * sc)],
+               "behind": False}
+    rec["rows"][len(ctx.drawings)] = row
+    return row
+
+
+def _instances(ctx):
+    """`(key, object, world matrix)` of each object a collection-instancing object puts in the shot, from the
+    depsgraph's instances, so each is measured where it stands and not at its source collection. The key is
+    `<instancer>/<object>` (`#2`, `#3` ... when one instancer shows an object more than once)."""
+    count: dict = {}
+    for inst in ctx.dg.object_instances:
+        parent = inst.parent
+        if not inst.is_instance or parent is None or parent.instance_type != "COLLECTION" \
+                or parent.name_full not in ctx.rendered:
+            continue
+        o = inst.object.original
+        if o.hide_render:
+            continue
+        base = f"{parent.name}/{o.name}"
+        count[base] = count.get(base, 0) + 1
+        yield (base if count[base] == 1 else f"{base}#{count[base]}"), o, inst.matrix_world.copy()
+
+
+def _cover(row) -> float:
+    """The share of the frame a sampled box covers."""
+    if row is None or row["box"] is None:
+        return 0.0
+    l, t, r, b = row["box"]
+    return max(0.0, min(r, 1.0) - max(l, 0.0)) * max(0.0, min(b, 1.0) - max(t, 0.0))
+
+
+def classify(ctx) -> dict:
+    """Give every candidate its kind, once, in this order: `excluded` (the rule's `"measure": false` or an exclude
+    glob); `ground` (the role is `ground`, or it is flat and wide: thinner than FLAT_RATIO of its larger
+    horizontal extent, and that extent at least WIDE_BODIES tallest characters); `moving` (its centre moves more
+    than STATIC_EPS_M over the shot); `backdrop` (its box covers BACKDROP_COVER of the frame on at least
+    BACKDROP_SHARE of the drawings); `mass` (the rest). Keeps the MAX_MASSES most-often-seen masses in the
+    per-drawing `set` samples and drops every other object from them. Returns `set_objects`."""
+    tallest = max((c["ext_m"][2] for d in ctx.drawings for c in d["chars"].values() if c.get("ext_m")), default=0.0)
+    n = len(ctx.drawings)
+    objs: dict = {}
+    for name, rec in sorted(ctx.set_track.items()):
+        if rec is None:
+            continue
+        entry = {"role": rec["role"], "grey": rec["grey"], "kind": "excluded", "moved_m": None}
+        objs[name] = entry
+        if rec["excluded"]:
+            continue
+        c = rec["centres"]
+        entry["moved_m"] = _r(max((float(np.linalg.norm(p - c[0])) for p in c), default=0.0))
+        ext = rec["ext"] or [0.0, 0.0, 0.0]
+        wide = max(ext[0], ext[1])
+        if rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
+                                              and ext[2] < FLAT_RATIO * wide):
+            entry["kind"] = "ground"
+        elif entry["moved_m"] > STATIC_EPS_M:
+            entry["kind"] = "moving"
+        elif n and sum(1 for i in range(n) if _cover(rec["rows"].get(i)) >= BACKDROP_COVER) >= BACKDROP_SHARE * n:
+            entry["kind"] = "backdrop"
+        else:
+            entry["kind"] = "mass"
+    masses = [k for k, v in objs.items() if v["kind"] == "mass"]
+    masses.sort(key=lambda k: (-sum(1 for r in ctx.set_track[k]["rows"].values()
+                                    if r["box"] is not None and (r["seen"] or 0) > 0), k))
+    keep = set(masses[:MAX_MASSES])
+    for k in masses[MAX_MASSES:]:
+        objs[k]["sampled"] = False
+    for row in ctx.drawings:
+        row["set"] = {k: v for k, v in row["set"].items() if k in keep}
+    return objs
+
+
+# ---------------------------------------------------------------- the pass
+
+def sample_characters(ctx, local) -> dict:
+    """{name: sample} for every cast name that was found; the frame is already set and ctx.cam is current."""
+    out = {}
+    for name, found in ctx.found.items():
+        if found is None:
+            continue
+        entry = _character_sample(ctx, found)
+        _add_facing(ctx, name, found, entry)
+        out[name] = entry
+    return out
+
+
+def sample(ctx, local) -> dict:
+    """Measure the drawing at local frame `local`. Call it after scene.frame_set and before the render."""
+    scene = ctx.scene
+    ctx.dg = bpy.context.evaluated_depsgraph_get()
+    ctx.rendered = {o.name_full for o in clay_scene.rendered_objects(scene)}
+    ctx.rendered_list = clay_scene.rendered_objects(scene, direct=True)  # instanced ones are measured as instances
+    _camera_state(ctx)
+    row = {"i": len(ctx.drawings), "frame": scene.frame_current, "t": round((local - 1) / FPS, 4),
+           "camera": ctx.cam["name"], "chars": sample_characters(ctx, local), "set": sample_set_objects(ctx)}
+    ctx.drawings.append(row)
+    return row
+
+
+def _character_summary(ctx) -> dict:
+    out = {}
+    for name in ctx.cast_names:
+        found = ctx.found.get(name)
+        if found is None:
+            out[name] = {"instances": [], "found_by": None, "unmeasured": True, "facing_source": None}
+            continue
+        names = [i["name"] for i in found["instances"]]
+        source = facing_source(ctx, name, found)
+        entry = {"instances": names, "found_by": found["found_by"], "unmeasured": False,
+                 "facing_source": source.name if source is not None else None}
+        if len(names) > 1:
+            entry["note"] = f"{len(names)} instances; the first ({names[0]}) is measured"
+        out[name] = entry
+    return out
+
+
+def finish(ctx) -> dict:
+    """The measure.json contents (schema 1)."""
+    set_objects = classify(ctx)
+    return {"schema": SCHEMA, "frame_start": ctx.frame_start, "step": ctx.step, "size": list(ctx.size),
+            "unit_scale": ctx.unit_scale, "camera_names": list(ctx.camera_names), "drawings": ctx.drawings,
+            "characters": _character_summary(ctx), "set_objects": set_objects}

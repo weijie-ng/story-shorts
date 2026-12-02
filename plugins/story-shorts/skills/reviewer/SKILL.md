@@ -31,7 +31,7 @@ For every character in a stand-in render, a clay frame, a frame or a still:
 |---|---|---|---|
 | Pose sheet and state sheets | 6 | `story-shorts check-frame <sheet path>`: one run per sheet, with a `--box` for each figure (the section below) | your verdict, before the director asks the user |
 | Stand-in | 8 | `story-shorts check-standin <name>`: layout ran it; run it again only if the stand-in changed since the report | `qc/standins/<name>.md` and `.json`; the check's renders and overlays are in `qc/standins/<name>/`; layout's front still and end-of-range renders are beside that folder, `qc/standins/<name>_front.png` and `qc/standins/<name>_<part>.png` |
-| Clay | 9 | no command: the contact sheet against the camera plan | `03_blender/shots/<shot>/clay/` |
+| Clay | 9 | `story-shorts check-clay <shot>` (free, no Blender): sizes, facing, same-grey overlap and parallax, measured by `story-shorts clay` | `qc/clay/<shot>.md` and `.json`; the clay itself is in `03_blender/shots/<shot>/clay/` |
 | Start or end frame | 9, `frames` route | `story-shorts check-frame <job id> --grid`, then `--box`: the frame checklist | your verdict |
 | Take | 11 | `story-shorts check-clip S04 --take T02`; `story-shorts shot` already runs it after each take | `qc/clips/S04_T02.md` and `.json` |
 | Rough cut | 12 | `story-shorts check-cuts 07_edit/roughcut_v3.mp4`, with `--listen` for the soundtrack | `qc/cuts/roughcut_v3/report.md`, a frame pair per cut, contact sheets, a three-still strip per sound onset (`onset_*.png`) |
@@ -70,19 +70,23 @@ The user is asked to approve the pose sheet, the acting poses and every alternat
 
 Layout checks its own clay; you check it again from the files, not from layout's report. Inputs:
 - `03_blender/shots/<shot>/clay/<shot>_clay_sheet.png`: every drawing as a tile labelled with its frame (time = (frame - 1) / 24 s), with 2.39 guide lines when the film is letterboxed; single drawings in `clay/frames/clay_<frame>.png`; `clay.json` (`real_s`, `frames`, `lighting`);
-- the shot's section of `05_prompts/camera-plan.md`, `01_story/timing.json` (narrated films), the approved stand-ins, and the composition handoff note when one was written.
+- `qc/clay/<shot>.md` and `.json`: the measured report that `story-shorts clay` wrote (`story-shorts check-clay <shot>` re-reads it against the current `shots.json`, and exits 1 while a must-fix remains; the same-grey check uses the greys stored when the clay was rendered, not the current `clay-values.json`);
+- the shot's section of `05_prompts/camera-plan.md`, its `clay_checks` in `05_prompts/shots.json`, `01_story/timing.json` (narrated films), the approved stand-ins, and the composition handoff note when one was written.
 
 Check:
+- **Measured, first:** read the report before the tiles. Each must-fix flag is a must-fix finding and each should-fix flag a should-fix finding, with the report's numbers quoted. Do not re-judge size, facing, same-grey overlap or parallax by eye on the tiles: the report measured them on every drawing. If the report is missing or stale (the mp4 changed without a new measurement; a new render rewrites the report), ask layout to run `story-shorts clay <shot>`. Layout's own list of deviations does not clear a must-fix flag; only a new render does.
+- **Plan against intent:** the camera plan is the source of truth and `clay_checks` is its executable form. When the plan says "bigger", names a facing, or says the subject travels or passes something, but the shot's `clay_checks` leaves it out, that beat is unmeasured: send it to the camera to add.
+- **Limits:** the report measures the stand-in's box as drawn (a lowered head or flat ears already shrink it) and its body facing, so trust those numbers. Head against body, and how the restyle will read a pose, stay by eye.
 - **Camera:** the size, angle, lens feel and move the plan names, with the move starting and ending on the plan's frames. One camera all through.
 - **Beats:** at each key in the plan's table, the tile shows the beat. A beat that serves a line lands on, or a frame or two before, frame 1 + round(`start_s` x 24).
 - **Composition**, on the key tiles, with the composition skill's [diagnosis.md](../composition/references/diagnosis.md) ("Reviewing a frame"): in a grey thumbnail the eye lands on the focal subject first; positions match the plan's; key shapes stay inside the 2.39 guides ([film-shapes.md](../composition/references/film-shapes.md)) and about 4 % in from every edge; the subject is large in frame.
 - **Safe zones:** the 9:16 UI zones are third-party estimates ([story-structure.md](../director/references/story-structure.md)), so a shape near or just inside one is a should-fix. It is a must-fix only when a key shape (a face, the hand or prop the beat is about, on-screen text) is clearly inside a zone. A position read by eye as a percentage is never grounds for a must-fix.
-- **Pose:** head and body agree. A head turns no further from its body than the character's `## Moving` allows; where it has no such limit, about 45 degrees is the default, and you say you used the default. Feet and body face the same way. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
+- **Pose:** head and body agree. A head turns no further from its body than the character's `## Moving` allows; where it has no such limit, about 45 degrees is the default, and you say you used the default. Feet and body face the same way. The body against the camera and against the plan is measured (see Measured); head against body stays by eye. A broken pose is a must-fix: it is a fact about the design, not a matter of taste.
 - **Possible:** every action in the shot is possible for the locked design. Read the character's `## Cannot` and its locked description: a character with no hands holds nothing in them (for example, cannot hold a cup). A shot that breaks them is a must-fix.
-- **Staging:** where the clay shows two or more characters, the grey figures stand on different planes (a nearer one larger or overlapping) and their eyelines match the beat in the camera plan. A flat clay is a fix at this stage (layout, free). It is a should-fix when the plan itself puts the figures flat.
+- **Staging:** where the clay shows two or more characters, the grey figures stand on different planes (a nearer one larger or overlapping: read it from the report's height and depth numbers) and their eyelines match the beat in the camera plan. A flat clay is a fix at this stage (layout, free). It is a should-fix when the plan itself puts the figures flat.
 - **Greys:** touching elements at least 12 apart on the lit tiles (ask layout for a value study when two look close); eyes and mouth read on every character; no fur or fuzz, nothing pure white that shouldn't be; each element in the same grey as in the scene's other shots. A grey or element that no longer matches the location's `## Clay materials` paragraph is a finding for the art designer, who words it.
 - **Characters:** the stand-in's proportions hold in every pose, checked beside the sheet as above.
-- **Light** where the location's light state puts it; light changes blocked as shapes, bigger and stronger than they should look; **props** attached as in every other shot; a chaser never nearer the camera than its subject.
+- **Light** where the location's light state puts it; light changes blocked as shapes, bigger and stronger than they should look; **props** attached as in every other shot; a chaser never nearer the camera than its subject (read from the depths in the report, unless the plan sets `"nearer": true` for a "bigger" ask and the director agreed).
 - **Ends:** a clean, held frame at each end; the last pose matches the next shot's first where the plan chains or matches.
 - **Length:** `real_s` equals the shot's `dur`.
 
@@ -93,6 +97,8 @@ ffmpeg -v error -y -i 03_blender/shots/S04/clay/frames/clay_0063.png -vf "scale=
 ```
 
 Report each flaw in the diagnosis file's report shape. Its fix is a block or grey change by layout, then a new render and a new approval, never a prompt change.
+
+`story-shorts approve <shot>:clay` refuses a shot that declares `clay_checks` while a must-fix flag stands. Its `--override REASON` is the user's alone: you report the flags and the user decides; you and the other agents never pass it. A blank reason is refused, and the recorded reason is the user's words.
 
 ## Takes (stage 11)
 
