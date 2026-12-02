@@ -639,3 +639,20 @@ def test_added_to_cli_resolves_the_base_from_the_current_folder_and_clears_old_s
     assert main(["check-cuts", "mix.mp4", "--added-to", "base.mp4"]) == 0
     assert "added sound" in capsys.readouterr().out
     assert not (folder / "added_09.99.png").exists() and list(folder.glob("added_*.png"))
+
+
+def test_added_to_ignores_a_difference_above_4_khz_like_re_encode_noise():
+    import numpy as np
+    from story_shorts.check_cuts import ADDED_LOWPASS_HZ, added_sounds
+
+    base = _loud_base(4.0)
+    sr = 48000
+    t = np.arange(len(base)) / sr
+    hiss = base.copy()
+    m = (t >= 1.0) & (t < 1.06)
+    hiss[m] += (0.06 * np.sin(2 * np.pi * (ADDED_LOWPASS_HZ + 2000) * t[m])).astype(np.float32)  # about -27 dBFS, all high
+    assert added_sounds(hiss, base)[0] == []
+    thump = base.copy()
+    thump[m] += (0.06 * np.sin(2 * np.pi * 300 * t[m])).astype(np.float32)  # the same level, low: found
+    added = added_sounds(thump, base)[0]
+    assert len(added) == 1 and abs(added[0]["start_s"] - 1.0) < 0.05

@@ -29,10 +29,11 @@ Writes qc/cuts/<cut name>/: report.json, report.md, a frame pair per cut and con
 --added-to needs no edit list for either file: `check-cuts <effects mix> --added-to <the file it was mixed onto>` (free)
 lists each sound the mix adds with a strip of three stills of the mix (0.2 s before, at, 0.2 s after) in
 qc/cuts/<mix>_added/, and the stretches it makes 6 dB or more quieter (ducks and mutes, information only). It subtracts the
-base from the mix sample by sample: a 20 ms window is an added sound when what is left over is -40 dBFS or louder and
-the mix is not quieter than the base there, so a sound laid under narration or music is found too (windows within 0.1 s
-joined, at most 16 listed, the loudest). The base must be the file the mix was made from (video copied, so the frames
-match); a sound under -40 dBFS is not listed. Both files must have the same number of video frames. Never a flag: the
+base from the mix sample by sample and keeps what is left below 4 kHz (the AAC re-encode's own errors lie mostly above
+it): a 20 ms window is an added sound when that is -36 dBFS or louder and the mix is not quieter than the base there, so
+a sound laid under narration or music is found too (windows within 0.1 s joined, at most 16 listed, the loudest). The
+base must be the file the mix was made from (video copied, so the frames match); a sound quieter than -36 dBFS below
+4 kHz (a very quiet effect, a hiss, a high chime) is not listed. Both files must have the same number of video frames. Never a flag: the
 reviewer confirms the action under each sound.
 
 --blind needs no edit list and measures nothing. It sends the whole file, shrunk to about 360p with its sound, and
@@ -65,17 +66,21 @@ ONSET_GAP_S = 0.25       # at least this far apart; the stronger one is kept
 ONSET_LIMIT = 16         # the strongest this many are listed
 ADDED_WINDOW_S = 0.02    # --added-to: RMS window
 # --added-to, measured read-only on one real film's five effects mixes (each the export plus hand-laid sounds, same
-# frame count as its export): a 20 ms level difference of 6 dB or more, at -40 dBFS or louder, found exactly the two
-# knocks the editor's notes gave in four of the mixes (19 to 27 dB above the export) and nothing else; the AAC re-encode
-# changed everything else by under 0.7 dB (99th percentile, median 0.01 dB); ducks laid in the same mix showed as 4 to
-# 11 windows 6 dB or more quieter.
+# frame count as its export). A level difference (mix 6 dB over base) found the two hand-laid knocks in the four mixes
+# that have them and nothing else, but it cannot find a sound laid under louder narration. The full-band residual (mix
+# minus base) finds that, but on these real files the AAC re-encode left up to 3 false sounds per mix (7 in all) at -40 to -31 dBFS.
+# Below 4 kHz the re-encode's residual was at most -40.4 dBFS (-46 in four of the five mixes) and the knocks were -21 to
+# -24 dBFS, so the residual is low-passed at ADDED_LOWPASS_HZ and an added sound needs ADDED_FLOOR_DB: no false sound
+# on the five mixes, and every knock found.
 ADDED_GAIN_DB = 6.0      # a window this much quieter in the mix than in the base is a duck or mute (information only)
-ADDED_FLOOR_DB = -40.0   # an added sound is a window whose residual (mix minus base) is at least this loud (dBFS)
+ADDED_DUCK_FLOOR_DB = -40.0  # ... where the base is at least this loud (dBFS)
+ADDED_LOWPASS_HZ = 4000.0    # the residual is measured below this frequency
+ADDED_FLOOR_DB = -36.0   # an added sound is a window whose low-passed residual (mix minus base) is at least this loud
 ADDED_NOT_QUIETER_DB = 1.0   # ... and where the mix is no more than this far below the base (else it is a duck)
 ADDED_LIMIT = 16         # at most this many added sounds are listed (the loudest)
-# The residual rule, checked on synthetic audio (speech-like bursts at a median -18 dBFS, an 80 ms knock laid at 400
-# random times with the ffmpeg.md recipe): the residual is about -20 dBFS at the knock on speech or in a pause, and at
-# most -49 dBFS elsewhere after the AAC re-encode. A plain level comparison missed a knock laid at or under the speech.
+# The residual rule was first checked on synthetic audio (speech-like bursts at a median -18 dBFS, an 80 ms knock laid
+# at 400 random times with the ffmpeg.md recipe): the residual is about -20 dBFS at the knock on speech or in a pause. A
+# plain level comparison missed a knock laid at or under the speech.
 ADDED_JOIN_S = 0.1       # windows of one sound this close (s) join into one region
 # --blind: the review model reads 1 frame a second of a video by default. Measured live with two paid probe calls on a
 # synthetic 20 s clip (a counter changing every 0.25 s and a spoken sentence, sent as the same 360p 12 fps copy): by
@@ -424,8 +429,8 @@ def _regions(mask, level_a, level_b) -> list:
 
 def added_sounds(mix_audio, base_audio) -> tuple:
     """(added, lowered): the sounds `mix_audio` adds to `base_audio` and the stretches it makes quieter (see the module
-    docstring), over the shorter length. The added sounds come from the residual (mix minus base, sample by sample), so
-    one laid under loud narration is found too. added: start_s, end_s, gain_db (the sound's level against the base's),
+    docstring), over the shorter length. The added sounds come from the residual (mix minus base, sample by sample,
+    low-passed at ADDED_LOWPASS_HZ), so one laid under loud narration is found too. added: start_s, end_s, gain_db (the sound's level against the base's),
     level_db (the sound's own level). lowered: start_s, end_s, drop_db, level_db (the base's level)."""
     import numpy as np
 
@@ -440,11 +445,14 @@ def added_sounds(mix_audio, base_audio) -> tuple:
         return 20 * np.log10(rms + 1e-9)
 
     mix, base = levels(mix_audio), levels(base_audio)
-    resid = levels(np.asarray(mix_audio[:m], np.float64) - np.asarray(base_audio[:m], np.float64))
+    diff = np.asarray(mix_audio[:m], np.float64) - np.asarray(base_audio[:m], np.float64)
+    spec = np.fft.rfft(diff)
+    spec[np.fft.rfftfreq(m, 1 / SR) > ADDED_LOWPASS_HZ] = 0  # the re-encode's own errors lie mostly above this
+    resid = levels(np.fft.irfft(spec, m))
     added = [{"start_s": r["start_s"], "end_s": r["end_s"], "gain_db": r["diff_db"], "level_db": r["level_db"]}
              for r in _regions((resid >= ADDED_FLOOR_DB) & (mix - base >= -ADDED_NOT_QUIETER_DB), resid, base)]
     lowered = [{"start_s": r["start_s"], "end_s": r["end_s"], "drop_db": r["diff_db"], "level_db": r["level_db"]}
-               for r in _regions((base - mix >= ADDED_GAIN_DB) & (base >= ADDED_FLOOR_DB), base, mix)]
+               for r in _regions((base - mix >= ADDED_GAIN_DB) & (base >= ADDED_DUCK_FLOOR_DB), base, mix)]
     return added, lowered
 
 
@@ -507,7 +515,7 @@ def _added_to(root, mix: Path, base: Path, dry_run: bool) -> "Path | None":
         notes.append(line)
         print(line)
     if not added and not lowered:
-        notes.append("no sound added and none lowered (a sound under -40 dBFS is not listed)")
+        notes.append("no sound added and none lowered (a sound quieter than -36 dBFS below 4 kHz is not listed)")
         print(notes[-1])
     summary = f"{len(added)} sound(s) added by {mix.name} to {base.name}, {len(lowered)} quieter stretch(es)"
     write_report(root, f"{KIND}/{name}", "report", [],

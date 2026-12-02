@@ -55,7 +55,7 @@ ffmpeg -v error -y -i 08_exports/my-film_v1.mp4 -i 07_edit/sfx_door.wav -i 07_ed
 ffmpeg -v error -y -ss 7.05 -i 08_exports/my-film_v1_sfx.mp4 -frames:v 1 qc/cuts/sfx_7.05.png
 ```
 
-- To list the sounds the mix adds (not one quieter than -40 dBFS), with that strip of stills for each, run `story-shorts check-cuts 08_exports/my-film_v1_sfx.mp4 --added-to 08_exports/my-film_v1.mp4` (free) before any dissolve.
+- To list the sounds the mix adds (not one quieter than -36 dBFS below 4 kHz), with that strip of stills for each, run `story-shorts check-cuts 08_exports/my-film_v1_sfx.mp4 --added-to 08_exports/my-film_v1.mp4` (free) before any dissolve.
 - One effect only: drop the third input and its chain, and use `amix=inputs=2`.
 - `duration=first` ends the mix with the picture. `normalize=0` keeps each input at its own level, so the narration and the music stay where the export put them.
 - The picture is copied, not re-encoded. Measure the peak afterwards; above −1 dB, lower the loudest effect and mix again.

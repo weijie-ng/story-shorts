@@ -119,7 +119,7 @@ Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`
 `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. Video tops out at 720p, so test shots at 360p
-and make the keeper at 720p. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one under -40 dBFS).
+and make the keeper at 720p. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
