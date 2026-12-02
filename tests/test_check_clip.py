@@ -1675,15 +1675,12 @@ def test_a_thing_appearing_in_place_in_one_frame_is_a_pop(tmp_path):
     assert not any(f.severity == "high" for f in flags)
 
 
-def test_a_small_entrance_half_hidden_behind_a_static_prop_is_a_pop(tmp_path):
+def test_a_small_entrance_under_five_blocks_is_not_a_pop(tmp_path):
     def paint(i, img):
-        img[300:364, 200:232] = 40.0  # a prop that never moves
         if i >= 45:
-            img[300:332, 208:224] = 235.0  # a figure appears in place, its lower part behind the prop
-            img[316:364, 200:232] = 40.0  # the prop is in front of it
-    clip = _encode(tmp_path / "x.mp4", _still_frames(paint=paint))
-    pops, _, _ = _pop_flags(clip)
-    assert len(pops) == 1 and abs(pops[0].at - 45 / FPS) <= 0.1
+            img[300:332, 208:224] = 235.0  # about 2 blocks of the small frame: below POP_MIN_CLUSTER
+    pops, _, _ = _pop_flags(_encode(tmp_path / "x.mp4", _still_frames(paint=paint)))
+    assert pops == []
 
 
 def test_a_thing_vanishing_in_place_is_a_pop(tmp_path):
@@ -1734,31 +1731,75 @@ def test_a_whole_frame_brightness_flicker_is_not_a_pop(tmp_path):
     assert pops == []
 
 
-def _spikes(*steps, n=200):
+def _blocks(*patches, n=200):
+    """Block arrays (n steps of 40 x 22): `patches` are (step, r0, c0, r1, c1) hot rectangles (r1, c1 exclusive)."""
     import numpy as np
 
-    blocks = np.zeros((n, 22, 40), dtype=np.float32)
-    for i in steps:
-        blocks[i, 5:7, 5] = 90.0
+    blocks = np.zeros((n, 40, 22), dtype=np.float32)
+    for i, r0, c0, r1, c1 in patches:
+        blocks[i, r0:r1, c0:c1] = 90.0
     return blocks
 
 
-def test_pops_are_capped_at_three_and_close_steps_are_one_pop():
-    from story_shorts.check_clip import MAX_POP_FLAGS, find_pops
+def test_one_compact_cluster_of_five_blocks_is_a_pop_with_its_box():
+    from story_shorts.check_clip import find_pop_regions, find_pops
+
+    blocks = _blocks((60, 10, 4, 12, 7))  # 2 x 3 = 6 blocks
+    assert find_pop_regions(blocks, 24) == [{"t": round(61 / 24, 2), "step": 60, "box": (10, 4, 12, 7)}]
+    assert find_pops(blocks, 24) == [round(61 / 24, 2)]
+    assert len(find_pop_regions(_blocks((60, 10, 4, 11, 9)), 24)) == 1  # exactly five blocks in a row
+
+
+def test_four_blocks_are_not_a_pop_and_a_diagonal_chain_is_one_cluster():
+    from story_shorts.check_clip import find_pop_regions
+
+    assert find_pop_regions(_blocks((60, 10, 4, 12, 6)), 24) == []  # 2 x 2
+    diag = _blocks()
+    for k in range(5):
+        diag[60, 10 + k, 4 + k] = 90.0  # 8-connected
+    assert find_pop_regions(diag, 24)[0]["box"] == (10, 4, 15, 9)
+
+
+def test_two_separate_clusters_in_one_step_are_not_a_pop():
+    from story_shorts.check_clip import find_pop_regions
+
+    assert find_pop_regions(_blocks((60, 5, 2, 8, 5), (60, 25, 15, 28, 18)), 24) == []
+
+
+def test_movement_on_twos_is_not_a_pop():
+    from story_shorts.check_clip import find_pop_regions
+
+    # a patch of 6 blocks that jumps to the next place every 2 frames for one second
+    patches = [(20 + 2 * k, 10, 2 + k, 12, 5 + k) for k in range(12)]
+    assert find_pop_regions(_blocks(*patches), 24) == []
+
+
+def test_another_sharp_change_within_a_quarter_second_hides_a_pop_and_a_later_one_does_not():
+    from story_shorts.check_clip import find_pop_regions
+
+    pop = (60, 10, 4, 12, 7)
+
+    def other(step):
+        return (step, 30, 15, 31, 17)  # 2 hot blocks: a sharp change of its own, not a pop
+
+    assert find_pop_regions(_blocks(pop, other(65)), 24) == []  # 0.2 s later: the documented miss
+    assert [r["step"] for r in find_pop_regions(_blocks(pop, other(67)), 24)] == [60]  # 0.29 s later
+    assert [r["step"] for r in find_pop_regions(_blocks(pop, other(53)), 24)] == [60]  # 0.29 s earlier
+
+
+def test_more_than_three_pops_keep_the_three_biggest_in_time_order():
+    from story_shorts.check_clip import MAX_POP_FLAGS, find_pop_regions
 
     assert MAX_POP_FLAGS == 3
-    times = find_pops(_spikes(20, 60, 100, 140), 24)
-    assert len(times) == 3 and times == sorted(times)
-    assert find_pops(_spikes(20, 24), 24) == [round(21 / 24, 2)]  # two steps 4 frames apart (under 0.2 s): one time
-    assert find_pops(_spikes(20, 21), 24) == []  # steps next to each other are each other's motion: not a pop
-    assert find_pops(_spikes(20)[:0], 24) == []
-    assert find_pops(_spikes(0, 29, n=30), 24) == []  # the first and last steps are not judged
+    blocks = _blocks((20, 5, 2, 7, 5), (60, 5, 2, 8, 6), (100, 5, 2, 7, 6), (140, 5, 2, 9, 7))  # 6, 12, 10, 24 blocks
+    assert [r["step"] for r in find_pop_regions(blocks, 24)] == [60, 100, 140]
 
 
-def test_a_clip_with_many_such_steps_is_busy_and_has_no_pop():
+def test_the_first_and_last_steps_are_not_judged_and_an_empty_clip_has_no_pop():
     from story_shorts.check_clip import find_pops
 
-    assert find_pops(_spikes(20, 50, 80, 110, 140, 170), 24) == []
+    assert find_pops(_blocks(n=0), 24) == []
+    assert find_pops(_blocks((0, 10, 4, 12, 7), (29, 10, 4, 12, 7), n=30), 24) == []
 
 
 def test_a_pop_flag_gets_close_up_stills_in_the_review_and_keeps_a_keep_verdict(film_with_shots, monkeypatch):
@@ -1897,3 +1938,90 @@ def test_a_local_only_rerun_keeps_the_stored_review_verdict(film_with_shots):
     data = _report(film_with_shots, "S01_T01")
     assert data["review"]["verdict"] == "reject" and data["local"]
     assert [(x["id"], x["take"], x["score"]) for x in known_flaws(film_with_shots, rows)] == [("S01", "T01", 3)]
+
+
+# ---- the pop zoom, the prop_design category and the token counts ----
+
+def _pop_clip_review(film, reviewer):
+    """A calm clip with one real pop (a bright square appearing at frame 45), reviewed by `reviewer`."""
+    clip = film / "06_generations" / "S01_T01_360p.mp4"
+    _encode(clip, _still_frames(paint=_appears_at(45)))
+    f = film / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip() + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
+    check_clip(film, "S01", reviewer=reviewer)
+    return reviewer.calls[0]
+
+
+def test_a_pop_adds_one_zoom_image_with_its_layout_line_and_note(film_with_shots):
+    import io
+
+    from PIL import Image
+
+    rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
+    images, prompt = _pop_clip_review(film_with_shots, rev)
+    legend = _legend(prompt)
+    zoom = [n for n, ln in enumerate(legend) if "CLIP zoom at" in ln]
+    assert len(zoom) == 1 and len(images) == len(legend)
+    assert "on a possible pop: left the frame before, right the frame after" in legend[zoom[0]]
+    im = Image.open(io.BytesIO(images[zoom[0]]))
+    assert 740 <= im.size[0] <= 780 and im.size[1] > 0
+    assert "pop zoom images: 1" in _report(film_with_shots, "S01_T01")["notes"]
+    assert "CLIP zoom" in prompt and "object_permanence issue" in prompt
+
+
+def test_the_zoom_pair_shows_the_patch_after_and_not_before(tmp_path):
+    import io
+
+    import numpy as np
+    from PIL import Image
+    from story_shorts.check_clip import find_pop_regions, frame_series, pop_zoom
+
+    clip = _encode(tmp_path / "x.mp4", _still_frames(paint=_appears_at(45)))
+    blocks = []
+    frame_series(clip, blocks=blocks)
+    region = find_pop_regions(blocks, 24.0)[0]
+    data = pop_zoom(clip, region, 24.0)
+    im = np.asarray(Image.open(io.BytesIO(data)).convert("L"), dtype=float)
+    left, right = im[:, :im.shape[1] // 2], im[:, im.shape[1] // 2:]
+    assert (right > 200).mean() > 0.05 > (left > 200).mean()
+
+
+def test_a_clip_without_a_pop_gets_no_zoom(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert "CLIP zoom at" not in "\n".join(_legend(rev.calls[0][1]))
+    assert not any("pop zoom" in n for n in _report(film_with_shots, "S01_T01")["notes"])
+
+
+def test_prop_design_is_a_category_in_the_schema_and_the_props_paragraph(film_with_shots):
+    from story_shorts.check_clip import CATEGORIES, SCHEMA, build_prompt
+    from story_shorts.shotfile import parse_shot
+
+    assert CATEGORIES.index("prop_design") == CATEGORIES.index("other") - 1
+    assert "prop_design" in SCHEMA["properties"]["issues"]["items"]["properties"]["category"]["enum"]
+    shot = parse_shot(film_with_shots, "S01")
+    spec = json.loads((film_with_shots / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    withp = build_prompt(shot, spec, "", False, ["x"], props=[("compass", COMPASS_DESIGN)])
+    assert "report it with the category prop_design: medium, or high when the beat is about that prop" in withp
+    assert "'prop_design'" in build_prompt(shot, spec, "", False, ["x"])  # in the answer's category list
+
+
+def test_a_high_prop_design_flag_counts_as_any_high_flag(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    reply = {"verdict": "keep", "score": 8, "summary": "ok", "issues": [
+        {"t": 1.0, "category": "prop_design", "severity": "high", "what": "plain disc for the compass"}]}
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(reply))
+    assert _report(film_with_shots, "S01_T01")["adjusted_verdict"] != "keep"
+
+
+def test_review_tokens_are_stored_when_the_reviewer_reports_them_and_absent_otherwise(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
+    assert "review_tokens" not in _report(film_with_shots, "S01_T01")
+    usage = {"prompt_tokens": 1200, "reply_tokens": 80, "total_tokens": 1280}
+    counted = FakeReviewer(REPLY)
+    counted.last_usage = usage
+    check_clip(film_with_shots, "S01", reviewer=counted)
+    data = _report(film_with_shots, "S01_T01")
+    assert data["review_tokens"] == usage and "confirm_tokens" not in data
