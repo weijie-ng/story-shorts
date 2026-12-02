@@ -22,7 +22,7 @@ from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, ta
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "logic_physics",
-              "anatomy", "prompt", "rules", "other"]
+              "anatomy", "prompt", "rules", "prop_design", "other"]
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -185,23 +185,32 @@ JUMP_RATIO = 4.0
 JUMP_WINDOW_S = 0.375
 MAX_JUMP_FLAGS = 5
 # Pop check, advisory: something appears or vanishes in place between two frames, which the whole-frame jump rule and
-# the half-second stills can both miss. The frame is cut into 8x8 blocks of grey levels (at 180x320); a step is a
-# pop when at least POP_BLOCKS blocks each change by more than POP_STEP and by POP_RATIO times the same block's own
-# mean change in the POP_WINDOW frames either side (the step itself left out), and fewer than POP_HOT_MAX of all
-# blocks do (more is a cut or a flash, which the jump rule has). So something that moves in or out over several
-# frames, a pan and a steady walker are not pops. The flag is `medium`. It can be raised by a quick hand, a light
-# flicker on part of the frame or camera shake, and can miss a pop on a moving background, a fade-in over several
-# frames, or an entrance too small to fill POP_BLOCKS blocks. A clip with more than POP_BUSY such steps is busy all
-# over (a flickering light, a crowd, a screen), so none of them stands out and none is flagged. The numbers were set
-# on synthetic clips only.
+# the half-second stills can both miss. The frame is cut into 8x8 blocks of grey levels (at 180x320). A block is hot in
+# a step when it changes by more than POP_STEP and by POP_RATIO times its own largest change in the POP_WINDOW steps
+# either side. A step is a sharp change when at least POP_MOVE_BLOCKS blocks are hot and fewer than POP_HOT_MAX of all
+# blocks (more is a cut or a flash, which the jump rule has). A sharp change is a pop only when all its hot blocks form
+# ONE 8-connected cluster of at least POP_MIN_CLUSTER blocks and no other sharp change lies within POP_ISOLATION_S
+# either side. The flag is `medium`: a reason to look at a zoom of the patch, never a verdict.
+# Calibration, one film's 83 real takes (24 fps, much of it animated on twos, so every pose change is a sharp step
+# with calm frames around it and the leading edge of a limb looks like something appearing). The first rule (2 hot
+# blocks, a clip with more than 4 such steps counted as busy) flagged 52 steps in 32 of the 83 takes and missed the
+# pop reported in #17, because that take has six such steps and the busy rule dropped them all. Every candidate was
+# then stepped through: of 87 isolated candidates (2+ hot blocks, no other such step within 0.25 s) 63 were movement,
+# 11 camera moves, 8 light changes, 1 other and 4 real pops. The 4 pops were exactly the steps whose hot blocks formed
+# one cluster of 5 or more blocks; no movement candidate did, and steps inside a run of movement that formed such a
+# cluster (ears, a hat, a lid) were all movement, hence the isolation rule. The new rule flags 4 steps in 4 takes, all
+# pops. The thresholds come from one film: a pop within 0.25 s of other sharp change is missed (common in takes that
+# move on twos), and it can be raised by a light over one area, a glint or a quick hand.
 POP_STEP = 25.0
 POP_RATIO = 4.0
-POP_BLOCKS = 2
 POP_WINDOW = 3
 POP_HOT_MAX = 0.4
-POP_MERGE_S = 0.2
-POP_BUSY = 4
+POP_MOVE_BLOCKS = 2  # hot blocks that make a step a sharp change
+POP_MIN_CLUSTER = 5  # blocks in the one cluster that makes a sharp change a pop
+POP_ISOLATION_S = 0.25  # no other sharp change this close either side
 MAX_POP_FLAGS = 3
+POP_ZOOM_MIN = 96  # the zoom crop is at least this wide (and high) on the 180-wide analysis grid
+POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # Dissolve check, advisory.
 # The flag is `medium`: a reason to step through the frames, not a verdict, and it never turns `keep` into `fix`.
 # It finds a cross-fade of about 0.3 to 1 s between two clearly different pictures (30 or more grey levels apart) on a
@@ -255,32 +264,46 @@ def find_jumps(d, fps: float, *, floor: float = JUMP_FLOOR, ratio: float = JUMP_
     return out
 
 
-def find_pops(blocks, fps: float) -> list:
-    """Times (s) of things that appear or vanish in place. `blocks`: for each step from one frame to the next, the
-    mean grey-level change in each 8x8 block (an array of shape steps x rows x columns). The first and last steps are
-    not judged; more than POP_BUSY steps in the clip is a busy clip, with no pop; hits within POP_MERGE_S are one pop;
-    at most MAX_POP_FLAGS are returned."""
+def find_pop_regions(blocks, fps: float) -> list:
+    """The pops in a clip, in time order: [{"t": seconds, "step": i, "box": (r0, c0, r1, c1)}]. `blocks`: for each step
+    from one frame to the next, the mean grey-level change in each 8x8 block (an array of shape steps x rows x
+    columns). `box` is the cluster's bounding box in block units, rows and columns r0..r1 and c0..c1 with r1 and c1
+    EXCLUSIVE. `t` is the first frame that shows the change, round((i + 1) / fps, 2); frame i is the one before and
+    frame i + 1 the one after. The first and last steps are not judged. See POP_MOVE_BLOCKS for the rule; more than
+    MAX_POP_FLAGS pops keeps the ones with the biggest clusters."""
+    import cv2
     import numpy as np
 
     blocks = np.asarray(blocks, dtype=np.float32)
     n = len(blocks)
-    hits = []
+    sharp = {}
     for i in range(1, n - 1):
         step = blocks[i]
         if not (step > POP_STEP).any():
             continue
         around = np.concatenate([blocks[max(0, i - POP_WINDOW):i], blocks[i + 1:i + 1 + POP_WINDOW]])
         hot = (step > POP_STEP) & (step > POP_RATIO * around.max(axis=0))
-        if POP_BLOCKS <= int(hot.sum()) < POP_HOT_MAX * hot.size:
-            hits.append(i)
-    if len(hits) > POP_BUSY:
-        return []
-    out = []
-    for i in hits:
-        t = round((i + 1) / fps, 2)
-        if not out or t - out[-1] > POP_MERGE_S:
-            out.append(t)
-    return out[:MAX_POP_FLAGS]
+        if POP_MOVE_BLOCKS <= int(hot.sum()) < POP_HOT_MAX * hot.size:
+            sharp[i] = hot
+    near = round(POP_ISOLATION_S * fps)
+    found = []
+    for i, hot in sharp.items():
+        if any(j != i and abs(j - i) <= near for j in sharp):
+            continue
+        count, _, stats, _ = cv2.connectedComponentsWithStats(hot.astype(np.uint8), connectivity=8)
+        if count != 2 or stats[1, cv2.CC_STAT_AREA] < POP_MIN_CLUSTER:
+            continue
+        x, y, w, h = (int(stats[1, k]) for k in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH,
+                                                  cv2.CC_STAT_HEIGHT))
+        found.append((int(stats[1, cv2.CC_STAT_AREA]), {"t": round((i + 1) / fps, 2), "step": i,
+                                                          "box": (y, x, y + h, x + w)}))
+    found.sort(key=lambda f: -f[0])
+    return sorted((r for _, r in found[:MAX_POP_FLAGS]), key=lambda r: r["step"])
+
+
+def find_pops(blocks, fps: float) -> list:
+    """Times (s) of things that appear or vanish in place: the `t` of each of `find_pop_regions`."""
+    return [r["t"] for r in find_pop_regions(blocks, fps)]
 
 
 def jump_flags(times: list) -> list:
@@ -415,7 +438,7 @@ def find_dissolves(frames, fps: float, *, windows=DISSOLVE_WINDOWS_S) -> list:
 def frame_series(clip, *, pictures: bool = False, blocks: "list | None" = None) -> tuple:
     """(d, fps, first, pictures): `d` is the mean grey-level change from each frame to the next (at 180x320), `fps`,
     the first frame, and (when `pictures`) every frame as a small grey 2-D array for the dissolve check. When
-    `blocks` is a list, the change of each 8x8 block from each frame to the next is appended to it (for `find_pops`)."""
+    `blocks` is a list, the change of each 8x8 block from each frame to the next is appended to it (for `find_pop_regions`)."""
     import cv2
     import numpy as np
 
@@ -490,7 +513,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     median = float(np.median(d)) if len(d) else 0.0
     jumps = find_jumps(d, fps)
     dissolves = find_dissolves(small, fps)
-    pops = find_pops(block_steps, fps) if block_steps else []
+    pop_regions = find_pop_regions(block_steps, fps) if block_steps else []
+    pops = [r["t"] for r in pop_regions]
     held = held_seconds(d, fps) if len(d) else (0.0, 0.0)
 
     match = None
@@ -532,7 +556,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         "motion_head": round(float(d[:q].mean()), 2) if len(d) else None,
         "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
         "held_head_s": held[0], "held_tail_s": held[1],
-        "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
+        "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "pop_regions": [{**r, "box": list(r["box"])} for r in pop_regions],
+        "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
         "first_frame_match_prev": match,
     }
     return flags, metrics
@@ -607,14 +632,14 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
                      "the number of its parts are what it must look like. Where an image is labelled PROP DESIGN, that "
                      "image and the text are the truth for the prop's design. A prop in the clip that differs from its "
                      "design (for example a plain brass disc for a compass with an engraved lid) is a prop-design "
-                     "flaw: report it as medium, or high when the beat is about that prop. The design image is not "
+                     "flaw: report it with the category prop_design: medium, or high when the beat is about that prop. The design image is not "
                      "evidence that the prop appears in the clip: report only what the CLIP stills show.\n"
                      + "\n".join(f"- {name}: {text}" for name, text in props))
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
-Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a thing that moved far between two of them moved: it did not teleport. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
+Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a thing that moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom, it shows the region of a possible pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
 
 What this shot must show (continuity line):
 {entry.get('state', '')}
@@ -774,6 +799,7 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
     issues = [parsed[i] for i in picked]
     billed = False
     cut = 0
+    tokens = None
     try:  # taking the close-ups can fail too (ffmpeg); the first review is already paid for and stands
         close, cut = dense_times([f.at for f in issues], duration, limit=MAX_CLOSE_UPS)
         shots = stills_at(clip, close)
@@ -787,6 +813,7 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
             try:
                 out = reviewer.review(images, confirm_prompt(sid, issues, layout, bool(previous)), CONFIRM_SCHEMA)
                 billed = True
+                tokens = getattr(reviewer, "last_usage", None)
                 results = out.get("results")
                 if not isinstance(results, list):
                     raise ValueError("results is not a list")
@@ -813,7 +840,65 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
     note = f"high issues checked on close-up stills: {withdrawn} of {len(picked)} withdrawn"
     if cut:
         note += f" ({cut} close-up stills left out; at most {MAX_CLOSE_UPS} are sent)"
-    return {"status": "done", "issues": done, "note": note}
+    out = {"status": "done", "issues": done, "note": note}
+    if tokens is not None:
+        out["tokens"] = tokens
+    return out
+
+
+def fps_of(clip) -> float:
+    import cv2
+
+    cap = cv2.VideoCapture(str(clip))
+    try:
+        return cap.get(cv2.CAP_PROP_FPS) or media.FPS
+    finally:
+        cap.release()
+
+
+def pop_zoom(clip, region: dict, fps: float) -> "bytes | None":
+    """JPEG of one pop: the cluster's box cut from the frame before the step (left) and the frame after (right), each
+    labelled, the pair about POP_ZOOM_WIDTH wide. The box is mapped from the 180x320 analysis grid to the clip's pixels
+    and padded by half its size on each side, at least POP_ZOOM_MIN grid pixels each way, inside the frame. The two
+    frames are read in order, so they are exactly frames `step` and `step + 1`; None when the clip ends before them."""
+    import cv2
+    import numpy as np
+
+    step = region["step"]
+    cap, frames = cv2.VideoCapture(str(clip)), {}
+    for i in range(step + 2):
+        ok, f = cap.read()
+        if not ok:
+            break
+        if i >= step:
+            frames[i] = f
+    cap.release()
+    if len(frames) < 2:
+        return None
+    r0, c0, r1, c1 = region["box"]
+    x0, x1, y0, y1 = c0 * 8, c1 * 8, r0 * 8, r1 * 8  # grid pixels
+    out = []
+    h, w = frames[step].shape[:2]
+    sx, sy = w / 180.0, h / 320.0
+    box = []
+    for lo, hi, limit in ((x0, x1, 180), (y0, y1, 320)):
+        size = max(POP_ZOOM_MIN, (hi - lo) * 2)  # the box plus half its size each side
+        mid = (lo + hi) / 2
+        a = min(max(0.0, mid - size / 2), max(0.0, limit - size))
+        box.append((a, min(float(limit), a + size)))
+    (ax0, ax1), (ay0, ay1) = box
+    px = [int(round(v)) for v in (ax0 * sx, ax1 * sx, ay0 * sy, ay1 * sy)]
+    for label, i in (("before", step), ("after", step + 1)):
+        crop = frames[i][px[2]:px[3], px[0]:px[1]]
+        half = POP_ZOOM_WIDTH // 2
+        crop = cv2.resize(crop, (half, max(1, round(crop.shape[0] * half / crop.shape[1]))),
+                          interpolation=cv2.INTER_CUBIC)
+        text = f"{label} {i / fps:.2f}s"
+        cv2.rectangle(crop, (0, 0), (150, 22), (0, 0, 0), -1)
+        cv2.putText(crop, text, (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        out.append(crop)
+    ok, buf = cv2.imencode(".jpg", np.hstack(out), [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return buf.tobytes() if ok else None
 
 
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
@@ -860,6 +945,19 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
             layout.append(f"CLIP close-up frame at {t:.2f}s (a few frames apart, around a flagged moment)")
+        zooms = 0
+        for region in metrics.get("pop_regions", [])[:MAX_POP_FLAGS]:  # a pop's patch, before beside after
+            try:
+                data = pop_zoom(clip, region, fps_of(clip))
+            except Exception:  # a zoom is a help; the review goes ahead without it
+                data = None
+            if data:
+                images.append(data)
+                layout.append(f"CLIP zoom at {region['t']:.2f}s on a possible pop: left the frame before, "
+                              "right the frame after")
+                zooms += 1
+        if zooms:
+            extra["notes"].append(f"pop zoom images: {zooms}")
         if cut:
             extra["notes"].append(f"close-up stills: {cut} left out (at most {MAX_CLOSE_UPS} are sent)")
         if prev_last:
@@ -894,6 +992,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             try:
                 review = reviewer.review(images, prompt, SCHEMA)
                 billed = True
+                tokens = getattr(reviewer, "last_usage", None)
+                if tokens is not None:
+                    extra["review_tokens"] = tokens
                 issues = review.get("issues", [])
                 if not isinstance(issues, list):
                     raise ValueError("issues is not a list")
@@ -915,6 +1016,8 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                                                 previous if prev_last else None)
             if confirmation:
                 extra["confirmation"] = confirmation
+                if confirmation.get("tokens") is not None:
+                    extra["confirm_tokens"] = confirmation["tokens"]
                 extra["notes"].append(confirmation["note"])
             local_high = sum(1 for f in flags if f.severity == "high")
             flags += parsed

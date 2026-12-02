@@ -707,13 +707,18 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
     takes = section(skill_md("reviewer"), "Takes (stage 11)")
     pop = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `pop`"))
     for need in ("a reason to look, never a verdict, and it never turns `keep` into `fix`",
-                 "appears or vanishes in place",
-                 "a quick hand, a light flicker on part of the frame, camera shake and a figure that walks in from "
-                 "the edge and stops",
-                 "a moving background, a pop while a second figure crosses the frame, a fade-in over several frames",
-                 "too small to fill two 8-by-8-pixel blocks",
-                 "set on synthetic clips and have not been checked on real takes"):
+                 "one compact patch of the frame",
+                 "no other sharp change within a quarter second",
+                 "movement and are not flagged",
+                 "zoom of the patch, the frame before beside the frame after",
+                 "a light switching on over one area, a glint, a quick hand",
+                 "a pop within a quarter second of other movement",
+                 "a fade-in over several frames",
+                 "about an eighth of the frame width",
+                 "one film's 83 takes"):
         assert need in pop, need
+    for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
+        assert gone not in pop, gone
     assert "around each `jump`, `dissolve` or `pop` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
