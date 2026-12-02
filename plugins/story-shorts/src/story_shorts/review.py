@@ -49,18 +49,33 @@ class GeminiReviewer:
     def __init__(self, api_key: str, model: str):
         self.api_key = api_key
         self.model = model
+        self.last_usage = None  # {"prompt_tokens", "reply_tokens", "total_tokens"} of the latest call, None if unknown
 
-    def review(self, images: list, prompt: str, schema: dict) -> dict:
+    def review(self, images: list, prompt: str, schema: dict, *, video_fps: "float | None" = None) -> dict:
+        """With `video_fps`, each video/mp4 part is read at that many frames a second (the model's default is 1)."""
         from google import genai
         from google.genai import types
 
-        parts = [types.Part.from_bytes(data=data, mime_type=_mime(data)) for data in images]
+        self.last_usage = None
+        parts = []
+        for data in images:
+            mime = _mime(data)
+            if mime == "video/mp4" and video_fps is not None:
+                parts.append(types.Part(inline_data=types.Blob(data=data, mime_type=mime),
+                                        video_metadata=types.VideoMetadata(fps=video_fps)))
+            else:
+                parts.append(types.Part.from_bytes(data=data, mime_type=mime))
         parts.append(types.Part.from_text(text=prompt))
         client = genai.Client(api_key=self.api_key)
         resp = client.models.generate_content(
             model=self.model, contents=[types.Content(role="user", parts=parts)],
             config=types.GenerateContentConfig(response_mime_type="application/json",
                                                response_json_schema=schema, temperature=0.2))
+        usage = getattr(resp, "usage_metadata", None)
+        if usage is not None:
+            self.last_usage = {"prompt_tokens": getattr(usage, "prompt_token_count", None),
+                               "reply_tokens": getattr(usage, "candidates_token_count", None),
+                               "total_tokens": getattr(usage, "total_token_count", None)}
         try:
             out = json.loads(resp.text)
         except (TypeError, ValueError) as e:
