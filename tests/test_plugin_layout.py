@@ -33,7 +33,7 @@ def test_versions_match():
     import story_shorts
 
     plugin = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    assert plugin["version"] == story_shorts.__version__ == "0.4.0"
+    assert plugin["version"] == story_shorts.__version__ == "0.5.0"
 
 
 def test_launchers_exist_with_lf():
@@ -61,7 +61,7 @@ def test_launcher_runs_from_spaced_cwd(tmp_path):
         cwd=cwd, capture_output=True, text=True,
     )
     assert r.returncode == 0, r.stderr
-    assert "story-shorts 0.4.0" in r.stdout
+    assert "story-shorts 0.5.0" in r.stdout
 
 
 @pytest.mark.skipif(BASH is None or not shutil.which("uv"), reason="needs bash and uv")
