@@ -708,8 +708,9 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
     pop = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `pop`"))
     for need in ("a reason to look, never a verdict, and it never turns `keep` into `fix`",
                  "appears or vanishes in place",
-                 "a quick hand, a light flicker on part of the frame and camera shake",
-                 "a moving background, a fade-in over several frames",
+                 "a quick hand, a light flicker on part of the frame, camera shake and a figure that walks in from "
+                 "the edge and stops",
+                 "a moving background, a pop while a second figure crosses the frame, a fade-in over several frames",
                  "too small to fill two 8-by-8-pixel blocks",
                  "set on synthetic clips and have not been checked on real takes"):
         assert need in pop, need
