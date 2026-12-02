@@ -742,7 +742,7 @@ def test_a_props_design_reaches_the_prompt_and_the_take_check():
     reviewer compares the prop with its hero image."""
     camera = skill_md("camera")
     assert "has its own `## Locked description`" in camera and "`story-shorts prompts` warns when it is missing" in camera
-    assert "prints a `warning:` when the image of a prop its prompt names is cut" in camera
+    assert "prints a `warning:` when the image of a prop its action names is cut" in camera
     assert "is acceptable" not in camera
     assert "| ACTION, one line per prop with its own locked description |" in skill_md("art-designer")
     reviewer = skill_md("reviewer")

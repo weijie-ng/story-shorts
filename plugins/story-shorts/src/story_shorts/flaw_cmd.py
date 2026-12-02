@@ -19,7 +19,7 @@ def _read(path) -> list:
     if not path.is_file():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         raise ProjectError(f"{FLAWS_FILE} could not be read ({e}); fix or remove it") from None
     if not isinstance(data, list):
@@ -64,6 +64,8 @@ def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX) -
 
 
 def answer_flaw(root, n: int, answer: str) -> dict:
+    if not answer.strip():
+        raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
     path = root / FLAWS_FILE
     entries = _read(path)
     for e in entries:
@@ -92,9 +94,13 @@ def run(args) -> int:
         words = [x for x in (args.shot, args.take, args.text) if x]
         if not words:
             raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
+        if args.list:
+            raise ProjectError("use --answer without --list")
         e = answer_flaw(root, args.answer, " ".join(words))
         print(f"answered #{e['n']}")
         return 0
+    if args.list and (args.shot or args.take or args.text):
+        raise ProjectError("--list takes no shot, take or text")
     if args.list or not (args.shot or args.take or args.text):
         entries = [e for e in _read(root / FLAWS_FILE) if isinstance(e, dict)]
         print("\n".join(format_entry(e) for e in entries) if entries else "no flaws logged")

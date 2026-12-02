@@ -134,3 +134,17 @@ def test_a_hand_edited_entry_with_kind_reject_still_formats():
     item = {"id": "S04", "take": "T02", "start": 1.5, "flaw": "the trunk lid floats", "kind": "reject", "n": 7,
             "answer": None}
     assert format_known_flaws([item])[1] == "  S04 T02 reject #7 at 1.50s: the trunk lid floats [open]"
+
+
+def test_flaws_file_with_a_bom_is_read_and_an_unusable_one_is_said(tmp_path):
+    from story_shorts.known_flaws import cut_flaw_lines
+
+    (tmp_path / "qc").mkdir()
+    entry = [{"n": 1, "shot": "S01", "take": "T01", "text": "the lid floats", "kind": "must-fix"}]
+    (tmp_path / "qc" / "flaws.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(entry).encode("utf-8"))
+    assert [x["flaw"] for x in known_flaws(tmp_path, _rows())] == ["the lid floats"]
+    (tmp_path / "qc" / "flaws.json").write_text("{nope", encoding="utf-8")
+    cut = tmp_path / "07_edit" / "roughcut_v1.mp4"
+    cut.parent.mkdir()
+    cut.with_suffix(".edl.json").write_text(json.dumps({"shots": []}), encoding="utf-8")
+    assert any("qc/flaws.json could not be read" in ln for ln in cut_flaw_lines(tmp_path, cut))

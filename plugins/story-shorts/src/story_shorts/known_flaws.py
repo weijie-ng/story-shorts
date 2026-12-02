@@ -28,10 +28,21 @@ def latest_cut(root) -> Path | None:
 def read_flaws(root) -> list:
     """The logged entries of qc/flaws.json; [] when the file is missing, unreadable or not a list."""
     try:
-        data = json.loads((Path(root) / FLAWS_FILE).read_text(encoding="utf-8"))
+        data = json.loads((Path(root) / FLAWS_FILE).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return []
     return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+
+def unreadable_flaws(root) -> bool:
+    """True when qc/flaws.json exists but cannot be used (not JSON, not a list)."""
+    path = Path(root) / FLAWS_FILE
+    if not path.is_file():
+        return False
+    try:
+        return not isinstance(json.loads(path.read_text(encoding="utf-8-sig")), list)
+    except (OSError, ValueError):
+        return True
 
 
 def _text(s, n=MAX_FLAW) -> str:
@@ -85,7 +96,9 @@ def format_known_flaws(items) -> list:
         return []
     lines = ["Known flaws: kept takes the check-clip review rejected, and flaws logged with story-shorts flaw. "
              "List each open one to the user before they watch, with its time; a go-ahead on spending does not "
-             "accept a flaw. Log the user's answer with story-shorts flaw --answer N:"]
+             "accept a flaw. Log the user's answer to a numbered line (#N) with story-shorts flaw --answer N; a kept "
+             "reject has no number: write its answer under ## Decisions in production.md (the line is shown again "
+             "on every cut and export):"]
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"
@@ -103,6 +116,9 @@ def cut_flaw_lines(root, cut) -> list:
         return []
     try:
         rows = json.loads(Path(cut).with_suffix(".edl.json").read_text(encoding="utf-8")).get("shots")
-        return format_known_flaws(known_flaws(root, rows if isinstance(rows, list) else []))
+        lines = format_known_flaws(known_flaws(root, rows if isinstance(rows, list) else []))
     except (AttributeError, OSError, ValueError):
         return []
+    if unreadable_flaws(root):
+        lines = lines + [f"{FLAWS_FILE} could not be read: logged flaws are not shown (fix the file; story-shorts flaw says why)"]
+    return lines

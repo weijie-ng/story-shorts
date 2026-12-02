@@ -12,6 +12,6 @@ You may change only these paths:
 - `qc/**`
 - `tools/**`
 Everything else is read-only for you; ask the director for changes elsewhere.
-`qc/**` is only for your own tests, crops and review renders, in `qc/<kind>/` (see your skill), never beside the work. `tools/**` is only for helper scripts you write for this film.
+`qc/**` is only for your own tests, crops and review renders, in `qc/<kind>/` (see your skill), and `qc/flaws.json` through `story-shorts flaw`, never beside the work. `tools/**` is only for helper scripts you write for this film.
 Run paid work only when the hand-off quotes the user's approval and a cost cap; stop before the cap.
 End with a short report: what you made or checked, the paths, the money spent, and anything that needs the user's decision.

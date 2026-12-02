@@ -3,7 +3,7 @@
   story-shorts check-cuts 07_edit/roughcut_v7.mp4            local measurements only, free
   story-shorts check-cuts 07_edit/roughcut_v7.mp4 --listen   plus a reviewer listening to the soundtrack (~US$0.01)
   story-shorts check-cuts 08_exports/film_v3_sfx.mp4 --added-to 08_exports/film_v3.mp4   sounds laid by hand, free
-  story-shorts check-cuts 08_exports/film_v3.mp4 --blind     any mp4: a model watches it with sound and no script (rough US$0.03 per started minute)
+  story-shorts check-cuts 08_exports/film_v3.mp4 --blind     any mp4: a model watches it with sound and no script (a rough 1 review call, about US$0.01, per started minute)
 
 The cut must have been built with `story-shorts cut`: its edit list (<name>.edl.json, next to the
 cut) gives the exact frame of every cut.
@@ -27,10 +27,13 @@ narration is a note line only. The 12 dB and -40 dBFS were checked on one film's
 Writes qc/cuts/<cut name>/: report.json, report.md, a frame pair per cut and contact sheets.
 
 --added-to needs no edit list for either file: `check-cuts <effects mix> --added-to <the file it was mixed onto>` (free)
-lists each sound the mix adds (20 ms windows 6 dB or more louder than in the base and at -40 dBFS or louder, windows
-within 0.1 s joined) with a strip of three stills of the mix (0.2 s before, at, 0.2 s after) in qc/cuts/<mix>_added/,
-and the stretches it makes 6 dB or more quieter (ducks and mutes, information only). Both files must have the same
-number of video frames. Never a flag: the reviewer confirms the action under each sound.
+lists each sound the mix adds with a strip of three stills of the mix (0.2 s before, at, 0.2 s after) in
+qc/cuts/<mix>_added/, and the stretches it makes 6 dB or more quieter (ducks and mutes, information only). It subtracts the
+base from the mix sample by sample: a 20 ms window is an added sound when what is left over is -40 dBFS or louder and
+the mix is not quieter than the base there, so a sound laid under narration or music is found too (windows within 0.1 s
+joined, at most 16 listed, the loudest). The base must be the file the mix was made from (video copied, so the frames
+match); a sound under -40 dBFS is not listed. Both files must have the same number of video frames. Never a flag: the
+reviewer confirms the action under each sound.
 
 --blind needs no edit list and measures nothing. It sends the whole file, shrunk to about 360p with its sound, and
 a prompt with the length and nothing else (no brief, script, shot list, prompts or production.md). The reply, a
@@ -52,9 +55,10 @@ from story_shorts.review import Flag, GeminiReviewer, ReviewFailed, imread, imwr
 KIND = "cuts"
 ONSET_WINDOW_S = 0.02    # RMS window of the onset list
 ONSET_HISTORY_S = 0.25   # a window is compared with the loudest one in this much time before it
-# Checked on one real film's five rough cuts (about 2 minutes each, 84 to 96 s of narration): 21 to 27 onsets each,
-# 4 or 5 of them outside narration; the leftover landing sound of a shot whose action had moved to the shot before was
-# listed outside narration, 0.09 s into its shot, with a strip (the cut's level jump there was +17.3 dB).
+# The onset rule (not the command) was run by script on one real film's five rough cuts (about 2 minutes each, 84 to 96 s
+# of narration): 21 to 27 onsets each with the cap lifted, 4 or 5 of them outside narration (always among the 16 the
+# command lists); the leftover landing sound of a shot whose action had moved to the shot before was listed outside
+# narration, 0.09 s into its shot, in the cut that has it (the cut's level jump there was +17.3 dB).
 ONSET_RISE_DB = 12.0     # ... and must be this far above it
 ONSET_FLOOR_DB = -40.0   # ... and be at least this loud (dBFS)
 ONSET_GAP_S = 0.25       # at least this far apart; the stronger one is kept
@@ -65,8 +69,13 @@ ADDED_WINDOW_S = 0.02    # --added-to: RMS window
 # knocks the editor's notes gave in four of the mixes (19 to 27 dB above the export) and nothing else; the AAC re-encode
 # changed everything else by under 0.7 dB (99th percentile, median 0.01 dB); ducks laid in the same mix showed as 4 to
 # 11 windows 6 dB or more quieter.
-ADDED_GAIN_DB = 6.0      # a window this much louder in the mix than in the base is an added sound ...
-ADDED_FLOOR_DB = -40.0   # ... if the mix is at least this loud (dBFS); the same numbers, reversed, find a duck or mute
+ADDED_GAIN_DB = 6.0      # a window this much quieter in the mix than in the base is a duck or mute (information only)
+ADDED_FLOOR_DB = -40.0   # an added sound is a window whose residual (mix minus base) is at least this loud (dBFS)
+ADDED_NOT_QUIETER_DB = 1.0   # ... and where the mix is no more than this far below the base (else it is a duck)
+ADDED_LIMIT = 16         # at most this many added sounds are listed (the loudest)
+# The residual rule, checked on synthetic audio (speech-like bursts at a median -18 dBFS, an 80 ms knock laid at 400
+# random times with the ffmpeg.md recipe): the residual is about -20 dBFS at the knock on speech or in a pause, and at
+# most -49 dBFS elsewhere after the AAC re-encode. A plain level comparison missed a knock laid at or under the speech.
 ADDED_JOIN_S = 0.1       # windows of one sound this close (s) join into one region
 # --blind: the review model reads 1 frame a second of a video by default. Measured live with two paid probe calls on a
 # synthetic 20 s clip (a counter changing every 0.25 s and a spoken sentence, sent as the same 360p 12 fps copy): by
@@ -74,8 +83,8 @@ ADDED_JOIN_S = 0.1       # windows of one sound this close (s) join into one reg
 # all 80 and placed the beep at 11.75 s. Prompt tokens: 2515 (default) against 7295 (4 fps) for 20 s, so about 330
 # video tokens per second of film at 4 fps. It heard and transcribed the speech word for word either way.
 BLIND_FPS = 4
-# The estimate, measured live: a blind watch at 4 fps sent 4,732 prompt tokens for a 12 s file (about 21,500 a
-# minute), and one check-clip review of a real take sent 40,663. So a started minute is priced as one review call,
+# The estimate, measured live: a blind watch at 4 fps sent 4,732 prompt tokens for a 12 s file and 7,295 for a 20 s
+# file (by scaling, about 22,000 to 24,000 a minute; no minute-long file was sent), and one check-clip review of a real take sent 40,663. So a started minute is priced as one review call,
 # which covers it about twice over. A rough figure (billing is by tokens). One constant: the dry run, the reserve and
 # the spend line all use it.
 BLIND_CALLS_PER_MINUTE = 1
@@ -415,12 +424,14 @@ def _regions(mask, level_a, level_b) -> list:
 
 def added_sounds(mix_audio, base_audio) -> tuple:
     """(added, lowered): the sounds `mix_audio` adds to `base_audio` and the stretches it makes quieter (see the module
-    docstring), over the shorter length. added: start_s, end_s, gain_db, level_db. lowered: start_s, end_s, drop_db,
-    level_db (the base's level)."""
+    docstring), over the shorter length. The added sounds come from the residual (mix minus base, sample by sample), so
+    one laid under loud narration is found too. added: start_s, end_s, gain_db (the sound's level against the base's),
+    level_db (the sound's own level). lowered: start_s, end_s, drop_db, level_db (the base's level)."""
     import numpy as np
 
     w = int(SR * ADDED_WINDOW_S)
-    n = min(len(mix_audio), len(base_audio)) // w
+    m = min(len(mix_audio), len(base_audio))
+    n = m // w
     if n == 0:
         return [], []
 
@@ -429,8 +440,9 @@ def added_sounds(mix_audio, base_audio) -> tuple:
         return 20 * np.log10(rms + 1e-9)
 
     mix, base = levels(mix_audio), levels(base_audio)
+    resid = levels(np.asarray(mix_audio[:m], np.float64) - np.asarray(base_audio[:m], np.float64))
     added = [{"start_s": r["start_s"], "end_s": r["end_s"], "gain_db": r["diff_db"], "level_db": r["level_db"]}
-             for r in _regions((mix - base >= ADDED_GAIN_DB) & (mix >= ADDED_FLOOR_DB), mix, base)]
+             for r in _regions((resid >= ADDED_FLOOR_DB) & (mix - base >= -ADDED_NOT_QUIETER_DB), resid, base)]
     lowered = [{"start_s": r["start_s"], "end_s": r["end_s"], "drop_db": r["diff_db"], "level_db": r["level_db"]}
                for r in _regions((base - mix >= ADDED_GAIN_DB) & (base >= ADDED_FLOOR_DB), base, mix)]
     return added, lowered
@@ -453,32 +465,49 @@ def _added_to(root, mix: Path, base: Path, dry_run: bool) -> "Path | None":
     if fm != fb:
         raise ProjectError(f"{mix.name} has {fm} video frames and {base.name} has {fb}: compare the effects mix with the "
                            "file it was mixed onto, before any dissolve or fade that changes the length")
-    added, lowered = added_sounds(decode_audio(mix), decode_audio(base))
+    mix_audio, base_audio = decode_audio(mix), decode_audio(base)
+    added, lowered = added_sounds(mix_audio, base_audio)
     name = f"{mix.stem}_added"
     folder = root / "qc" / KIND / name
     folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("added_*.png"):  # strips of an earlier run
+        old.unlink()
     notes = []
+    n_win = max(1, min(len(mix_audio), len(base_audio)) // int(SR * ADDED_WINDOW_S))
+    if sum(round((a["end_s"] - a["start_s"]) / ADDED_WINDOW_S) for a in added) > n_win / 2:
+        notes.append(f"{mix.name} and {base.name} differ over most of their length: the base is probably not the file "
+                     "the mix was made from, so the list below is not reliable")
+        print(notes[-1])
+    left_out = max(0, len(added) - ADDED_LIMIT)
+    if left_out:
+        added = sorted(sorted(added, key=lambda a: -a["level_db"])[:ADDED_LIMIT], key=lambda a: a["start_s"])
     with tempfile.TemporaryDirectory() as tmp:
+        seen = {}
         for a in added:
             t = a["start_s"]
             png = folder / f"added_{t:05.2f}.png"
             tiles = []
             for d in (-0.2, 0, 0.2):
                 k = min(max(round((t + d) * FPS), 0), fm - 1)
-                tiles.append(label(frame(mix, k, Path(tmp) / f"f{k}.png"), f"{t + d:.2f}s"))
+                if k not in seen:
+                    seen[k] = frame(mix, k, Path(tmp) / f"f{k}.png")
+                tiles.append(label(seen[k], f"{k / FPS:.2f}s"))
             imwrite(png, np.hstack(tiles))
             a["still"] = png.relative_to(root).as_posix()
-            line = (f"added sound {t:.2f}s to {a['end_s']:.2f}s: +{a['gain_db']:.0f} dB over {base.name}, "
-                    f"{a['level_db']:.0f} dBFS, still {a['still']}")
+            line = (f"added sound {t:.2f}s to {a['end_s']:.2f}s: {a['level_db']:.0f} dBFS laid on {base.name} "
+                    f"({a['gain_db']:+.0f} dB against it), still {a['still']}")
             notes.append(line)
             print(line)
+    if left_out:
+        notes.append(f"{left_out} more added sound(s) left out: at most {ADDED_LIMIT} are listed")
+        print(notes[-1])
     for lo in lowered:
         line = (f"quieter {lo['start_s']:.2f}s to {lo['end_s']:.2f}s: -{lo['drop_db']:.0f} dB against {base.name} "
                 "(a duck or mute; information only)")
         notes.append(line)
         print(line)
     if not added and not lowered:
-        notes.append("no sound added and none lowered")
+        notes.append("no sound added and none lowered (a sound under -40 dBFS is not listed)")
         print(notes[-1])
     summary = f"{len(added)} sound(s) added by {mix.name} to {base.name}, {len(lowered)} quieter stretch(es)"
     write_report(root, f"{KIND}/{name}", "report", [],
@@ -492,7 +521,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                dry_run: bool = False, added_to: "Path | None" = None) -> "Path | None":
     """Measure the picture and sound at every cut of `cut`; returns the report folder qc/cuts/<cut stem>/
     (None for a dry run). With `blind`, any mp4 is watched whole by the reviewer with no context instead
-    (qc/cuts/<stem>_blind/)."""
+    (qc/cuts/<stem>_blind/). With `added_to` (the file the cut was mixed onto), the sounds the cut adds are listed
+    instead (qc/cuts/<stem>_added/); here a relative path is taken from the film root."""
     import cv2
     import numpy as np
 
@@ -674,6 +704,9 @@ def register(sub) -> None:
 def run(args) -> int:
     root = find_root()
     cut = Path(args.cut)
+    base = Path(args.added_to) if args.added_to else None
+    if base is not None and not base.is_absolute():
+        base = Path.cwd() / base  # like the cut: relative to the current folder
     check_cuts(root, cut if cut.is_absolute() else Path.cwd() / cut, listen=args.listen, blind=args.blind, dry_run=args.dry_run,
-               added_to=Path(args.added_to) if args.added_to else None)
+               added_to=base)
     return 0

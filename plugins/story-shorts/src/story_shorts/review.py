@@ -24,8 +24,9 @@ class Flag:
 
 
 class Reviewer(Protocol):
-    def review(self, images: list, prompt: str, schema: dict) -> dict:
-        """Studies the JPEG `images` (in order) against `prompt` and returns the JSON answer as a dict."""
+    def review(self, images: list, prompt: str, schema: dict, video_fps: "float | None" = None) -> dict:
+        """Studies the JPEG `images` (in order) against `prompt` and returns the JSON answer as a dict. `video_fps`
+        is only given by `check-cuts --blind`, whose `images` hold one video."""
         ...
 
 

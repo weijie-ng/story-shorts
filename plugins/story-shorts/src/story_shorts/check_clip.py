@@ -194,9 +194,9 @@ MAX_JUMP_FLAGS = 5
 # Calibration, one film's 83 real takes (24 fps, much of it animated on twos, so every pose change is a sharp step
 # with calm frames around it and the leading edge of a limb looks like something appearing). The first rule (2 hot
 # blocks, a clip with more than 4 such steps counted as busy) flagged 52 steps in 32 of the 83 takes and missed the
-# pop reported in #17, because that take has six such steps and the busy rule dropped them all. Every candidate was
-# then stepped through: of 87 isolated candidates (2+ hot blocks, no other such step within 0.25 s) 63 were movement,
-# 11 camera moves, 8 light changes, 1 other and 4 real pops. The 4 pops were exactly the steps whose hot blocks formed
+# pop reported in #17, because that take has six such steps and the busy rule dropped them all. The isolated candidates
+# (2+ hot blocks, no other such step within 0.25 s) were labelled from frame strips, two labels corrected by eye (the split
+# is approximate): of 87, 62 were movement, 11 camera moves, 7 light changes, 3 other and 4 real pops. The 4 pops were exactly the steps whose hot blocks formed
 # one cluster of 5 or more blocks; no movement candidate did, and steps inside a run of movement that formed such a
 # cluster (small parts of a figure or a prop moving) were all movement, hence the isolation rule. The new rule flags 4 steps in 4 takes, all
 # pops. The thresholds come from one film: a pop within 0.25 s of other sharp change is missed (common in takes that

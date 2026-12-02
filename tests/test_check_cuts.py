@@ -571,3 +571,71 @@ def test_added_to_cli_modes_and_dry_run(film, monkeypatch, capsys):
     assert main(["check-cuts", "08_exports/mix.mp4", "--added-to", "08_exports/base.mp4"]) == 0
     assert "added sound" in capsys.readouterr().out
     assert (film / "qc" / "cuts" / "mix_added" / "report.json").is_file()
+
+
+def _loud_base(seconds=5.0):
+    import numpy as np
+
+    sr = 48000
+    t = np.arange(int(seconds * sr)) / sr
+    return (0.12 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)  # about -19 dBFS everywhere, like narration
+
+
+def test_added_to_finds_a_sound_laid_under_loud_narration():
+    import numpy as np
+    from story_shorts.check_cuts import added_sounds
+
+    base = _loud_base()
+    sr = 48000
+    t = np.arange(len(base)) / sr
+    mix = base.copy()
+    m = (t >= 2.0) & (t < 2.08)
+    mix[m] += (0.08 * np.sin(2 * np.pi * 900 * t[m])).astype(np.float32)  # about -22 dBFS: under the base, not 6 dB over it
+    added, lowered = added_sounds(mix, base)
+    assert len(added) == 1 and abs(added[0]["start_s"] - 2.0) < 0.05 and lowered == []
+    assert added[0]["gain_db"] < 0 and added[0]["level_db"] > -40  # quieter than the base, and still found
+
+
+def test_added_to_does_not_list_a_sound_under_the_floor_or_a_duck_as_added():
+    from story_shorts.check_cuts import added_sounds
+
+    base = _thumps(4.0, [], base_db=-50.0)
+    quiet = _thumps(4.0, [1.0], base_db=-50.0, level_db=-46.0)  # under -40 dBFS
+    assert added_sounds(quiet, base) == ([], [])
+    loud = _loud_base(4.0)
+    ducked = loud.copy()
+    ducked[48000:96000] *= 0.2
+    added, lowered = added_sounds(ducked, loud)
+    assert added == [] and len(lowered) == 1
+
+
+def test_added_to_joins_sounds_0_06_apart_and_keeps_0_14_apart():
+    from story_shorts.check_cuts import added_sounds
+
+    base = _thumps(5.0, [], base_db=-50.0)
+    close = _thumps(5.0, [1.0, 1.10], base_db=-50.0, length=0.04)  # gap of 0.06 s between them
+    far = _thumps(5.0, [1.0, 1.18], base_db=-50.0, length=0.04)    # gap of 0.14 s
+    assert len(added_sounds(close, base)[0]) == 1
+    assert len(added_sounds(far, base)[0]) == 2
+
+
+def test_added_to_refuses_listen_and_blind_through_the_api(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*200*t)")
+    for kw in ({"blind": True}, {"listen": True}):
+        with pytest.raises(ProjectError, match="on its own"):
+            check_cuts(film, mix, added_to=base, **kw)
+
+
+def test_added_to_cli_resolves_the_base_from_the_current_folder_and_clears_old_strips(film, monkeypatch, capsys):
+    from story_shorts.cli import main
+
+    _pair(film, "0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*between(t,1.0,1.15)")
+    folder = film / "qc" / "cuts" / "mix_added"
+    folder.mkdir(parents=True)
+    (folder / "added_09.99.png").write_bytes(b"old")
+    monkeypatch.chdir(film / "08_exports")
+    assert main(["check-cuts", "mix.mp4", "--added-to", "base.mp4"]) == 0
+    assert "added sound" in capsys.readouterr().out
+    assert not (folder / "added_09.99.png").exists() and list(folder.glob("added_*.png"))

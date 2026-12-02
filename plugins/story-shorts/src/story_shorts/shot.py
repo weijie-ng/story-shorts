@@ -261,7 +261,7 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
 
 
 def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
-    """After the cap note: a warning for each dropped image of a prop that the prompt names. Advice only."""
+    """After the cap note: a warning for each dropped image of a prop that the action names. Advice only."""
     named = {d.name for d in shot_props(root, shot)}
     folders_ = {d.name: d for d in prop_dirs(root)}
     for n in dropped:
@@ -270,10 +270,10 @@ def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
             continue
         name = f"props/{parts[1]}"
         if described_in(root, folders_[parts[1]], shot.prompt):
-            print(f"warning: {shot.id} leaves out the image of {name}, which its prompt names; only its words "
+            print(f"warning: {shot.id} leaves out the image of {name}, which its action names; only its words "
                   "reach Omni")
         else:
-            print(f"warning: {shot.id} leaves out the image of {name}, which its prompt names but does not "
+            print(f"warning: {shot.id} leaves out the image of {name}, which its action names but does not "
                   "describe; Omni will draw it from the words alone. Put it earlier in \"attach\" (props are cut "
                   "last-listed first), drop a character sheet, or paste its description (see `story-shorts prompts`)")
 
