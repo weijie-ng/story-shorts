@@ -148,3 +148,28 @@ def test_flaws_file_with_a_bom_is_read_and_an_unusable_one_is_said(tmp_path):
     cut.parent.mkdir()
     cut.with_suffix(".edl.json").write_text(json.dumps({"shots": []}), encoding="utf-8")
     assert any("qc/flaws.json could not be read" in ln for ln in cut_flaw_lines(tmp_path, cut))
+
+
+def test_flaw_command_notes_a_take_the_latest_cut_does_not_use(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04", "T02", "the trunk lid floats at 2.1 s"]) == 0  # no cut yet: no note
+    assert "note:" not in capsys.readouterr().out
+    cut = film / "07_edit" / "roughcut_v3.mp4"
+    cut.parent.mkdir(exist_ok=True)
+    cut.write_bytes(b"")
+    assert main(["flaw", "S04", "T02", "again"]) == 0  # a cut without an edit list: no note
+    assert "note:" not in capsys.readouterr().out
+    cut.with_suffix(".edl.json").write_text(json.dumps({"shots": [{"id": "S04", "clip": "04_clips/S04_T01.mp4"}]}),
+                                            encoding="utf-8")
+    assert main(["flaw", "S04", "T02", "the lid again"]) == 0
+    out = capsys.readouterr().out
+    assert "logged #3" in out
+    assert "note: S04 T02 is not in roughcut_v3; the block prints it only once a cut uses that take" in out
+    assert main(["flaw", "S04", "T01", "the lid"]) == 0
+    assert "note:" not in capsys.readouterr().out
+
+
+def test_header_says_a_kept_reject_has_no_number_and_where_its_answer_goes(tmp_path):
+    _report(tmp_path, "S01_T01", **REJECT)
+    header = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
+    assert "a kept reject has no number: write its answer under ## Decisions in production.md" in header

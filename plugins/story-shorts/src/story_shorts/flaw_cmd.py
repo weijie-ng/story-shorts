@@ -5,9 +5,10 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 from datetime import date
 
-from story_shorts.known_flaws import FLAWS_FILE
+from story_shorts.known_flaws import CLIP_NAME, FLAWS_FILE, latest_cut
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -63,6 +64,24 @@ def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX) -
     return entry
 
 
+def not_in_latest_cut(root, shot: str, take: str) -> str:
+    """A note when the latest cut has an edit list and this shot and take are not among its clips, else ''."""
+    cut = latest_cut(root)
+    if cut is None:
+        return ""
+    try:
+        rows = json.loads(cut.with_suffix(".edl.json").read_text(encoding="utf-8")).get("shots")
+    except (AttributeError, OSError, ValueError):
+        return ""
+    if not isinstance(rows, list):
+        return ""
+    for r in rows:
+        m = CLIP_NAME.match(Path(r["clip"]).stem) if isinstance(r, dict) and isinstance(r.get("clip"), str) else None
+        if m and (m.group(1), m.group(2)) == (shot, take):
+            return ""
+    return f"note: {shot} {take} is not in {cut.stem}; the block prints it only once a cut uses that take"
+
+
 def answer_flaw(root, n: int, answer: str) -> dict:
     if not answer.strip():
         raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
@@ -109,4 +128,7 @@ def run(args) -> int:
         raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit]')
     e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX)
     print(f"logged #{e['n']}: {e['shot']} {e['take']} {e['kind']}")
+    note = not_in_latest_cut(root, e["shot"], e["take"])
+    if note:
+        print(note)
     return 0

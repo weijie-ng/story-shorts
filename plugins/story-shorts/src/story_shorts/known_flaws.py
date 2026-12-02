@@ -119,6 +119,11 @@ def cut_flaw_lines(root, cut) -> list:
         lines = format_known_flaws(known_flaws(root, rows if isinstance(rows, list) else []))
     except (AttributeError, OSError, ValueError):
         return []
+    return lines + unreadable_notice(root)
+
+
+def unreadable_notice(root) -> list:
+    """One notice line when qc/flaws.json exists but cannot be used, else []."""
     if unreadable_flaws(root):
-        lines = lines + [f"{FLAWS_FILE} could not be read: logged flaws are not shown (fix the file; story-shorts flaw says why)"]
-    return lines
+        return [f"{FLAWS_FILE} could not be read: logged flaws are not shown (fix the file; story-shorts flaw says why)"]
+    return []

@@ -656,3 +656,103 @@ def test_added_to_ignores_a_difference_above_4_khz_like_re_encode_noise():
     thump[m] += (0.06 * np.sin(2 * np.pi * 300 * t[m])).astype(np.float32)  # the same level, low: found
     added = added_sounds(thump, base)[0]
     assert len(added) == 1 and abs(added[0]["start_s"] - 1.0) < 0.05
+
+
+def _laid_at(mix_gain, at=2.0, hz=300.0, length=0.1, seconds=4.0):
+    """(base, mix): a 200 Hz bed and the same bed with a low burst whose own level is `mix_gain` dBFS RMS."""
+    import numpy as np
+
+    base = _loud_base(seconds)
+    t = np.arange(len(base)) / 48000
+    mix = base.copy()
+    m = (t >= at) & (t < at + length)
+    mix[m] += (10 ** (mix_gain / 20) * np.sqrt(2) * np.sin(2 * np.pi * hz * t[m])).astype(np.float32)
+    return base, mix
+
+
+def test_added_to_floor_a_low_burst_at_minus_38_is_not_listed_and_at_minus_34_is():
+    from story_shorts.check_cuts import added_sounds
+
+    assert added_sounds(*_laid_at(-38.0)[::-1])[0] == []
+    added = added_sounds(*_laid_at(-34.0)[::-1])[0]
+    assert len(added) == 1 and abs(added[0]["start_s"] - 2.0) < 0.05
+
+
+def test_added_to_lists_16_of_20_and_says_4_more_were_left_out(film, capsys):
+    from story_shorts.check_cuts import ADDED_LIMIT, check_cuts
+
+    knocks = "+".join(f"between(t,{0.5 + 0.5 * k},{0.6 + 0.5 * k})" for k in range(20))
+    mix, base = _pair(film, f"0.1*sin(2*PI*200*t)+0.3*sin(2*PI*300*t)*({knocks})", seconds=12.0)
+    data = json.loads((check_cuts(film, mix, added_to=base) / "report.json").read_text(encoding="utf-8"))
+    assert ADDED_LIMIT == 16 and len(data["added_sounds"]) == 16
+    assert "4 more added sound(s) left out: at most 16 are listed" in data["notes"]
+    assert "4 more added sound(s) left out" in capsys.readouterr().out
+
+
+def test_added_to_says_a_base_that_differs_over_most_of_the_length(film):
+    from story_shorts.check_cuts import check_cuts
+
+    mix, base = _pair(film, "0.1*sin(2*PI*500*t)")  # base is a 200 Hz bed: different audio throughout
+    notes = json.loads((check_cuts(film, mix, added_to=base) / "report.json").read_text(encoding="utf-8"))["notes"]
+    assert any("differ over most of their length" in n and "the base is probably not the file" in n for n in notes)
+
+
+def _burst_base_wav(path, seconds=12.0, seed=3):
+    """A stereo base of sharp 4 to 10 kHz noise bursts at about -20 dBFS with short voiced tones between them."""
+    import wave
+
+    import numpy as np
+
+    sr = 48000
+    rs = np.random.RandomState(seed)
+    n = int(sr * seconds)
+    x = np.zeros(n)
+    t = np.arange(n) / sr
+    pos = 0.5
+    while pos < seconds - 1:
+        a = int(pos * sr)
+        b = a + int(rs.uniform(0.04, 0.12) * sr)
+        burst = rs.normal(0, 1, b - a)
+        spec = np.fft.rfft(burst)
+        spec[(np.fft.rfftfreq(b - a, 1 / sr) < 4000) | (np.fft.rfftfreq(b - a, 1 / sr) > 10000)] = 0
+        burst = np.fft.irfft(spec, b - a)
+        burst *= 10 ** (-20 / 20) / np.sqrt((burst ** 2).mean())
+        x[a:b] += burst * np.exp(-np.arange(b - a) / (0.05 * sr))
+        v1 = b + int(rs.uniform(0.15, 0.3) * sr)
+        tt = t[b:v1]
+        x[b:v1] += 0.15 * (np.sin(2 * np.pi * 180 * tt) + 0.5 * np.sin(2 * np.pi * 360 * tt)
+                           + 0.3 * np.sin(2 * np.pi * 540 * tt)) / 1.8
+        pos = v1 / sr + rs.choice([0.08, 0.2, 0.45])
+    st = np.stack([x + rs.normal(0, 1e-3, n), x + rs.normal(0, 1e-3, n)], axis=1)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(st, -1, 1) * 32767).astype(np.int16).tobytes())
+    return path
+
+
+def _ff(*cmd):
+    import subprocess
+
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, cmd)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-500:]
+
+
+def test_added_to_a_plain_aac_re_encode_adds_nothing_and_one_laid_knock_is_the_only_sound(tmp_path):
+    from story_shorts.check_cuts import added_sounds, decode_audio
+
+    wav = _burst_base_wav(tmp_path / "base.wav")
+    base = tmp_path / "base.mp4"  # as the plugin's exports are: H.264 and AAC 192k stereo 48 kHz
+    _ff("-f", "lavfi", "-i", "testsrc2=size=180x320:rate=24:duration=12", "-i", wav, "-c:v", "libx264", "-pix_fmt",
+        "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", base)
+    again = tmp_path / "again.mp4"  # audio re-encoded, video copied, nothing added
+    _ff("-i", base, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", again)
+    assert added_sounds(decode_audio(again), decode_audio(base))[0] == []
+    laid = tmp_path / "laid.mp4"  # one 300 Hz knock at 6.0 s, laid with the ffmpeg.md recipe
+    _ff("-i", base, "-f", "lavfi", "-i", "sine=frequency=300:duration=0.12:sample_rate=48000",
+        "-filter_complex", "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=6000|6000,volume=-2dB[s];"
+        "[0:a][s]amix=inputs=2:duration=first:normalize=0[a]",
+        "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", laid)
+    added = added_sounds(decode_audio(laid), decode_audio(base))[0]
+    assert len(added) == 1 and abs(added[0]["start_s"] - 6.0) < 0.1

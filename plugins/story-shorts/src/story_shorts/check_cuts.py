@@ -34,7 +34,9 @@ it): a 20 ms window is an added sound when that is -36 dBFS or louder and the mi
 a sound laid under narration or music is found too (windows within 0.1 s joined, at most 16 listed, the loudest). The
 base must be the file the mix was made from (video copied, so the frames match); a sound quieter than -36 dBFS below
 4 kHz (a very quiet effect, a hiss, a high chime) is not listed. Both files must have the same number of video frames. Never a flag: the
-reviewer confirms the action under each sound.
+reviewer confirms the action under each sound. Limits: the band and floor were set on one film's five effects mixes, so on
+louder, sharper sound than that the re-encode can leave a short line (20 to 40 ms, "dB against it" below 0) for a sound
+nobody laid; a sound laid where the base was also lowered or muted shows only as a quieter stretch.
 
 --blind needs no edit list and measures nothing. It sends the whole file, shrunk to about 360p with its sound, and
 a prompt with the length and nothing else (no brief, script, shot list, prompts or production.md). The reply, a
@@ -68,10 +70,11 @@ ADDED_WINDOW_S = 0.02    # --added-to: RMS window
 # --added-to, measured read-only on one real film's five effects mixes (each the export plus hand-laid sounds, same
 # frame count as its export). A level difference (mix 6 dB over base) found the two hand-laid knocks in the four mixes
 # that have them and nothing else, but it cannot find a sound laid under louder narration. The full-band residual (mix
-# minus base) finds that, but on these real files the AAC re-encode left up to 3 false sounds per mix (7 in all) at -40 to -31 dBFS.
+# minus base) finds that, but on these real files the AAC re-encode left up to 3 false sounds per mix (10 in all, none in one mix) at -40 to -31 dBFS.
 # Below 4 kHz the re-encode's residual was at most -40.4 dBFS (-46 in four of the five mixes) and the knocks were -21 to
-# -24 dBFS, so the residual is low-passed at ADDED_LOWPASS_HZ and an added sound needs ADDED_FLOOR_DB: no false sound
-# on the five mixes, and every knock found.
+# -27 dBFS, so the residual is low-passed at ADDED_LOWPASS_HZ and an added sound needs ADDED_FLOOR_DB: no false sound
+# on the five mixes, and every knock found. (The knocks are 9 dB or more over the floor.) The band and floor were set on
+# that one film: on louder, sharper sound the re-encode can still leave a short line (20 to 40 ms) for a sound nobody laid.
 ADDED_GAIN_DB = 6.0      # a window this much quieter in the mix than in the base is a duck or mute (information only)
 ADDED_DUCK_FLOOR_DB = -40.0  # ... where the base is at least this loud (dBFS)
 ADDED_LOWPASS_HZ = 4000.0    # the residual is measured below this frequency

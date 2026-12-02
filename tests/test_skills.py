@@ -697,8 +697,7 @@ def test_sound_needs_a_visible_action():
     assert "Hand effects (stage 13 export)" in skill_md("reviewer")
     hand = skill_md("reviewer").split("**Hand effects (stage 13 export):**")[1].splitlines()[0]
     for need in ("check-cuts <effects mix> --added-to <the file it was mixed onto>", "(free;", "added_<time>.png",
-                 "a listed sound with no action is a must-fix for the editor", "a sound in one and not the other",
-                 "Quieter stretches (ducks and mutes) are listed for information"):
+                 "does not name is first a question for the editor", "(listed for information)"):
         assert need in hand, need
     assert "cannot list them" not in skill_md("reviewer") and "untested on real film sound" not in skill_md("reviewer")
     editor13 = section(skill_md("editor"), "Stage 13: assemble and export")
@@ -758,3 +757,18 @@ def test_logged_flaws_are_in_the_crew_skills():
     assert "story-shorts flaw <shot> <take>" in section(reviewer, "Rough cut (stage 12)")
     assert "--edit" in editor and "story-shorts flaw <shot> <take>" in editor
     assert "story-shorts flaw" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+
+
+def test_director_says_a_kept_reject_has_no_number_and_where_its_answer_goes():
+    director = " ".join(skill_md("director").split())
+    assert "A kept reject has no number: its answer goes under `## Decisions`" in director
+    assert "printed only when its shot and take are the clip the cut uses" in director
+
+
+def test_added_to_limits_are_said_where_the_reader_acts():
+    reviewer = " ".join(skill_md("reviewer").split())
+    assert "on louder, sharper sound than that the re-encode can leave a short line (20 to 40 ms" in reviewer
+    assert "first a question for the editor" in reviewer and "only once the editor confirms" in reviewer
+    assert "check each quieter stretch" in reviewer and "step the export at its time with ffmpeg stills" in reviewer
+    editor = " ".join(skill_md("editor").split())
+    assert "check each quieter stretch against your list" in editor and "for a sound you did not lay" in editor
