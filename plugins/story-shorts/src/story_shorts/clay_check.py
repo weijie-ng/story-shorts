@@ -1,0 +1,1185 @@
+"""`story-shorts check-clay <shot>`: checks on what the clay shows, from the measurement `clay` took.
+
+Blender records raw facts for every drawing of the clay (the boxes, heights and depths of the characters, from
+`blender_lib/clay_measure.py`). `clay` stores them in `qc/clay/<shot>.json`, bound to the sha256 of the clay mp4.
+The checks here run in plain Python on those facts and the shot's `clay_checks` in shots.json, so a changed
+intent is re-checked with no new render. The approval gate runs them again and never trusts a stored result.
+
+A drawing is one measured row: every odd frame on twos, every frame with `--ones`. Runs are counted in seconds
+(drawings times the step over the frame rate), so ones and twos behave the same.
+
+The numbers below come from one film and are not calibrated on labelled data. They are provisional: change a
+constant to tune a check.
+"""
+import json
+import math
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from story_shorts import clay_geometry as geo
+from story_shorts import clay_values
+from story_shorts import folders
+from story_shorts.project import ProjectError, find_root
+
+# share of a character's box inside the frame below which a drawing is not judged: a figure mostly off-screen
+# cannot be compared
+MIN_SEEN = 0.5
+SIZE_SLACK = 0.05  # ears, hops and box noise
+FACING_TOL_DEG = 25  # how far a character may turn from the planned facing (the issue's figure)
+FACING_BIN_DEG = 22.5  # half-width of a facing label
+FACING_TURN_DEG = 90.0  # readings further than this from their median say "turns between X and Y", not one facing
+MUST_SHARE = 0.25  # share of judged drawings that makes a flag must-fix
+MUST_RUN_S = 0.5  # a flagged run this long is must-fix
+SHOULD_RUN_S = 0.25  # a flagged run this long is should-fix
+DEPTH_GAP_M = 0.5  # two set objects closer in depth than this are not told apart by depth (the issue's example)
+DEPTH_RATIO_MIN = 1.25  # 0.6 m apart at 20 m looks the same
+OVERLAP_MIN = 0.15  # overlap area over the smaller box
+TOUCH_MARGIN = 0.01  # frame fraction
+MIN_DRAWINGS = 3  # a pair must hold on at least this many drawings
+TRAVEL_BODY_LENGTHS = 1.0  # the subject travels when it moves this many body lengths
+SUBJECT_MOVE_MIN = 0.25  # frame widths the subject must cross on screen
+SUBJECT_SCALE_MIN = 1.4  # approaching or leaving the lens reads as travel
+OBJECT_MOVE_MIN = 0.10  # frame widths a set object must cross for the travel to read
+TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true ratio (stage-5 warning)
+# touching or overlapping elements should differ by this much (the skills' rule); MIN_ROLE_GAP is only the floor
+# check_spec enforces
+CRAFT_GAP = 0.12
+
+VERSION = 1
+FPS = 24
+HIGH, MEDIUM = "high", "medium"  # must-fix and should-fix
+_EPS = 1e-9
+
+
+# ---------------------------------------------------------------- intents
+
+# the keys a shot's clay_checks may carry; later checks add theirs here
+INTENT_KEYS = ("sizes", "exclude", "facing", "depth")
+
+
+def _bad(where: str, text: str) -> ProjectError:
+    return ProjectError(f"{where}: clay_checks {text}")
+
+
+def _name(value, where: str, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _bad(where, f"{what} must be a character folder name (a non-empty string), not {value!r}")
+    return value.strip().lower()
+
+
+def parse_intents(raw, where: str) -> dict:
+    """The shot's `clay_checks` block, checked and normalised (names lower-case); ProjectError on a malformed one.
+    `raw` None gives the empty intents. `where` names the shot in the message.
+
+    sizes: [{"bigger": "chaser", "than": "mira", "min_ratio": 1.3, "nearer": false}]
+    exclude: ["mira_cup*"]  (object-name globs the measurement leaves out)
+    facing: {"mira": "profile_right", "chaser": {"face": "profile_right", "tolerance_deg": 30, "from_s": 0, "to_s": 4.5}}
+        (a label, a number of degrees, or an object; the window is in shot seconds)
+    depth: {"subject": "mira", "travel": true}  (both optional: the character that travels, default the one that
+        moves furthest; travel says the beat is travel or passing, which makes the depth findings must-fix)"""
+    out: dict = {"sizes": [], "exclude": [], "facing": {}, "depth": {"subject": None, "travel": False}}
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        raise _bad(where, f"must be an object, not {type(raw).__name__}")
+    for key in raw:
+        if key not in INTENT_KEYS:
+            raise _bad(where, f'has an unknown key "{key}"; the keys are {", ".join(INTENT_KEYS)}')
+    sizes = raw.get("sizes", [])
+    if not isinstance(sizes, list):
+        raise _bad(where, '"sizes" must be a list of {"bigger", "than", "min_ratio"} objects')
+    for n, entry in enumerate(sizes, 1):
+        if not isinstance(entry, dict):
+            raise _bad(where, f'"sizes" item {n} must be an object with "bigger", "than" and "min_ratio"')
+        for key in entry:
+            if key not in ("bigger", "than", "min_ratio", "nearer"):
+                raise _bad(where, f'"sizes" item {n} has an unknown key "{key}"; use bigger, than, min_ratio, nearer')
+        for key in ("bigger", "than", "min_ratio"):
+            if key not in entry:
+                raise _bad(where, f'"sizes" item {n} has no "{key}"')
+        bigger = _name(entry["bigger"], where, f'"sizes" item {n} "bigger"')
+        than = _name(entry["than"], where, f'"sizes" item {n} "than"')
+        if bigger == than:
+            raise _bad(where, f'"sizes" item {n} compares {bigger} with itself')
+        ratio = entry["min_ratio"]
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio) or ratio <= 1:
+            raise _bad(where, f'"sizes" item {n} has "min_ratio" {ratio!r}; it must be a number above 1')
+        nearer = entry.get("nearer", False)
+        if not isinstance(nearer, bool):
+            raise _bad(where, f'"sizes" item {n} has "nearer" {nearer!r}; it must be true or false')
+        out["sizes"].append({"bigger": bigger, "than": than, "min_ratio": float(ratio), "nearer": nearer})
+    exclude = raw.get("exclude", [])
+    if not isinstance(exclude, list) or not all(isinstance(g, str) and g.strip() for g in exclude):
+        raise _bad(where, '"exclude" must be a list of object-name globs, for example ["mira_cup*"]')
+    out["exclude"] = [g.strip() for g in exclude]
+    out["facing"] = _parse_facing(raw.get("facing", {}), where)
+    out["depth"] = _parse_depth(raw.get("depth", {}), where)
+    return out
+
+
+def _parse_depth(raw, where: str) -> dict:
+    """{"subject": name (lower-case) or None, "travel": bool}."""
+    if not isinstance(raw, dict):
+        raise _bad(where, '"depth" must be an object like {"subject": "mira", "travel": true}')
+    for k in raw:
+        if k not in ("subject", "travel"):
+            raise _bad(where, f'"depth" has an unknown key "{k}"; use subject, travel')
+    subject = raw.get("subject")
+    if subject is not None:
+        subject = _name(subject, where, '"depth" "subject"')
+    travel = raw.get("travel", False)
+    if not isinstance(travel, bool):
+        raise _bad(where, f'"depth" has "travel" {travel!r}; it must be true or false')
+    return {"subject": subject, "travel": travel}
+
+
+def _parse_facing(raw, where: str) -> dict:
+    """{name: {"face": degrees, "plan": the label or None, "tolerance_deg", "from_s", "to_s"}} (names lower-case)."""
+    labels = ", ".join(geo.FACING_TARGETS)
+    if not isinstance(raw, dict):
+        raise _bad(where, '"facing" must be an object of character name to a label, degrees or '
+                          '{"face", "tolerance_deg", "from_s", "to_s"}')
+    out: dict = {}
+    for key, value in raw.items():
+        name = _name(key, where, '"facing" key')
+        spec = value if isinstance(value, dict) else {"face": value}
+        for k in spec:
+            if k not in ("face", "tolerance_deg", "from_s", "to_s"):
+                raise _bad(where, f'"facing" {name} has an unknown key "{k}"; use face, tolerance_deg, from_s, to_s')
+        if "face" not in spec:
+            raise _bad(where, f'"facing" {name} has no "face"')
+        face = geo.facing_target(spec["face"])
+        if face is None:
+            raise _bad(where, f'"facing" {name} has "face" {spec["face"]!r}; use a label ({labels}) or degrees')
+        tol = spec.get("tolerance_deg", FACING_TOL_DEG)
+        if isinstance(tol, bool) or not isinstance(tol, (int, float)) or not 5 <= tol <= 90:
+            raise _bad(where, f'"facing" {name} has "tolerance_deg" {tol!r}; it must be a number from 5 to 90')
+        window = {}
+        for k in ("from_s", "to_s"):
+            v = spec.get(k)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                                  or v < 0):
+                raise _bad(where, f'"facing" {name} has "{k}" {v!r}; it must be a number of seconds, 0 or more')
+            window[k] = None if v is None else float(v)
+        if None not in window.values() and window["from_s"] >= window["to_s"]:
+            raise _bad(where, f'"facing" {name} has "from_s" {window["from_s"]:g} not before "to_s" {window["to_s"]:g}')
+        plan = None
+        if isinstance(spec["face"], str):
+            key = spec["face"].strip().lower().replace(" ", "_").replace("-", "_")
+            plan = key if key in geo.FACING_TARGETS else None
+        out[name] = {"face": face, "plan": plan, "tolerance_deg": float(tol), **window}
+    return out
+
+
+def _where(sid: str) -> str:
+    return f"{folders.PROMPTS}/shots.json: {sid}"
+
+
+def shot_intents_raw(root, sid: str):
+    """The shot's raw `clay_checks` from shots.json, None when it has none."""
+    from story_shorts.check_clip import _spec
+
+    for shot in _spec(Path(root)).get("shots", []):
+        if isinstance(shot, dict) and shot.get("id") == sid:
+            return shot.get("clay_checks")
+    return None
+
+
+def shot_intents(root, sid: str) -> "dict | None":
+    """The shot's parsed intents, None when it has no `clay_checks`; ProjectError when they are malformed."""
+    raw = shot_intents_raw(root, sid)
+    return None if raw is None else parse_intents(raw, _where(sid))
+
+
+# ---------------------------------------------------------------- flags and severity
+
+@dataclass
+class Flag:
+    id: str  # stable: "<shot>:<check>:<what>"; --override lists these
+    check: str  # "size", ...
+    severity: str  # "high" (must-fix) or "medium" (should-fix)
+    share: float  # flagged drawings over judged ones
+    longest_run_s: float
+    ranges_s: list  # [[from_s, to_s], ...] of the flagged runs
+    worst: dict  # the worst drawing: {"i", "t", ...}
+    message: str
+    fix: str = ""
+
+    @property
+    def must_fix(self) -> bool:
+        return self.severity == HIGH
+
+
+def severity(flagged: int, judged: int, longest_run_s: float) -> "str | None":
+    """"high" (must-fix) when at least MUST_SHARE of the judged drawings are flagged or the longest flagged run is
+    at least MUST_RUN_S; "medium" (should-fix) when the longest run is at least SHOULD_RUN_S; None otherwise
+    (isolated drawings are counted in the table only)."""
+    if flagged <= 0 or judged <= 0:
+        return None
+    if flagged / judged >= MUST_SHARE - _EPS or longest_run_s >= MUST_RUN_S - _EPS:
+        return HIGH
+    if longest_run_s >= SHOULD_RUN_S - _EPS:
+        return MEDIUM
+    return None
+
+
+def _t(d: dict, step_s: float, i: int, frame_start: int) -> float:
+    if isinstance(d.get("t"), (int, float)):
+        return float(d["t"])
+    if isinstance(d.get("frame"), (int, float)):
+        return (d["frame"] - frame_start) / FPS
+    return i * step_s
+
+
+def _breaks(drawings: list) -> list:
+    return [i for i in range(1, len(drawings)) if drawings[i].get("camera") != drawings[i - 1].get("camera")]
+
+
+def run_stats(flags: list, m: dict, step_s: float) -> dict:
+    """Counts for a per-drawing check. `flags` is True/False/None per drawing (None: not judged)."""
+    drawings = m.get("drawings", [])
+    fs = int(m.get("frame_start", 1))
+    found = geo.runs(flags, step_s, _breaks(drawings))
+    ranges = [[_t(drawings[a], step_s, a, fs), _t(drawings[b], step_s, b, fs) + step_s] for a, b, _s in found]
+    longest = max((s for _a, _b, s in found), default=0.0)
+    longest_range = ranges[max(range(len(found)), key=lambda k: found[k][2])] if found else None
+    return {"flagged": sum(1 for f in flags if f), "judged": sum(1 for f in flags if f is not None),
+            "longest_s": longest, "ranges": ranges, "longest_range": longest_range}
+
+
+def _fmt_range(r) -> str:
+    return f"{r[0]:.1f} s to {r[1]:.1f} s"
+
+
+def _lower(d: dict) -> dict:
+    return {str(k).lower(): v for k, v in (d or {}).items()}
+
+
+def _judgeable(c) -> bool:
+    return (isinstance(c, dict) and c.get("visible", True) and not c.get("behind") and c.get("box") is not None
+            and (c.get("seen") or 0) >= MIN_SEEN - _EPS and (c.get("h") or 0) > 0)
+
+
+def _unmeasured(m: dict, name: str) -> bool:
+    info = _lower(m.get("characters")).get(name)
+    if isinstance(info, dict):
+        return bool(info.get("unmeasured"))
+    return not any(name in _lower(d.get("chars")) for d in m.get("drawings", []))
+
+
+def _never_visible(m: dict, name: str) -> bool:
+    return not any(_lower(d.get("chars")).get(name, {}).get("visible", False) for d in m.get("drawings", []))
+
+
+def _one_or_range(stat: dict, digits: int) -> str:
+    """'0.16' when the range is one number at this precision, else '0.12-0.16'."""
+    lo, hi = f"{stat['min']:.{digits}f}", f"{stat['max']:.{digits}f}"
+    return lo if lo == hi else f"{lo}-{hi}"
+
+
+def _stat(values: list) -> "dict | None":
+    values = [v for v in values if isinstance(v, (int, float))]
+    if not values:
+        return None
+    return {"min": min(values), "median": geo.median(values), "max": max(values)}
+
+
+# ---------------------------------------------------------------- the size check (#22)
+
+def _not_in_cast(m: dict, name: str) -> bool:
+    """True when the measurement's cast does not list `name` at all (it was not asked for), as opposed to listed and
+    not found in the .blend. A measurement with no cast record cannot tell, so it says False."""
+    chars = m.get("characters")
+    return isinstance(chars, dict) and name not in _lower(chars)
+
+
+def _unmeasured_flag(sid: str, name: str, check: str, m: "dict | None" = None) -> Flag:
+    """A character named in clay_checks that was not measured. Two causes, told apart: not in the shot's cast, or in
+    the cast but not found in the .blend. The id carries the check that asked first; `evaluate_flags` keeps one
+    flag per character."""
+    if m is not None and _not_in_cast(m, name):
+        text = f"{sid}: {name} is named in clay_checks but is not in the shot's cast, so it was not measured."
+        fix = (f"List every character of the shot, {name} among them, in its \"characters\" list in shots.json (a "
+               f"list replaces the names read from the shot's text) and check that {folders.CHARACTERS}/{name}/ "
+               f"has images; then run story-shorts clay {sid} again. Or take {name} out of clay_checks.")
+    else:
+        text = f"{sid}: {name} is named in clay_checks but not found in the .blend."
+        fix = (f"Name its collection exactly like the character folder (an object `{name}_root`, or objects named "
+               f"`{name}_...`, also work): append its own collection with append_collection and rename "
+               f"the appended collection to {name} in the shot script.")
+    return Flag(f"{sid}:{check}:unmeasured:{name}", check, HIGH, 1.0, 0.0, [], {}, text, fix)
+
+
+def _invisible_flag(sid: str, name: str, check: str) -> Flag:
+    return Flag(f"{sid}:{check}:invisible:{name}", check, MEDIUM, 1.0, 0.0, [], {},
+                f"{sid}: {name} is found in the .blend but is never visible on any drawing.",
+                f"Check that {name} is in frame and not hidden for render, or take it out of clay_checks.")
+
+
+def check_size(m: dict, intents: dict, ctx: dict):
+    """Each `sizes` entry: the bigger character's box height over the other's, per drawing, against `min_ratio`."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    heights = _lower(ctx.get("heights"))
+    drawings = m.get("drawings", [])
+    flags: list = []
+    notes: list = []
+    facts: list = []
+    reported: set = set()
+    for entry in intents["sizes"]:
+        big, small, ask = entry["bigger"], entry["than"], entry["min_ratio"]
+        missing = False
+        for name in (big, small):
+            if _unmeasured(m, name):
+                missing = True
+                if name not in reported:
+                    reported.add(name)
+                    flags.append(_unmeasured_flag(sid, name, "size", m))
+            elif _never_visible(m, name):
+                missing = True
+                if name not in reported:
+                    reported.add(name)
+                    flags.append(_invisible_flag(sid, name, "size"))
+        if missing:
+            continue
+        marks: list = []
+        ratios: list = []  # (i, ratio)
+        depth_ratios: list = []
+        for i, d in enumerate(drawings):
+            chars = _lower(d.get("chars"))
+            a, b = chars.get(big), chars.get(small)
+            if not (_judgeable(a) and _judgeable(b)):
+                marks.append(None)
+                continue
+            ratio = a["h"] / b["h"]
+            ratios.append((i, ratio))
+            marks.append(ratio < ask * (1 - SIZE_SLACK))
+            if (a.get("depth_m") or 0) > 0 and (b.get("depth_m") or 0) > 0:
+                depth_ratios.append(a["depth_m"] / b["depth_m"])
+        if not ratios:
+            notes.append(f"size {big} over {small}: not judged; they are never both in frame and seen at once")
+            flags.append(Flag(f"{sid}:size:notjudged:{big}>{small}", "size", MEDIUM, 1.0, 0.0, [], {},
+                              f"{sid}: the plan's size of {big} over {small} was declared but not judged: they are "
+                              "never both in frame and at least half seen on the same drawing.",
+                              "Fix the framing, or take the size out of clay_checks."))
+            continue
+        stats = run_stats(marks, m, step_s)
+        values = [r for _i, r in ratios]
+        lo, mid, hi = min(values), geo.median(values), max(values)
+        skipped = len(drawings) - len(ratios)
+        if skipped:
+            notes.append(f"size {big} over {small}: {skipped} of {len(drawings)} drawings not judged "
+                         "(one of them behind the camera, unseen or mostly out of frame)")
+        facts.append(f"{big} reads {mid:.2f} times {small}'s height")
+        level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
+        if level is None:
+            continue
+        wi, wr = min(ratios, key=lambda p: p[1])
+        fs = int(m.get("frame_start", 1))
+        worst = {"i": wi, "t": _t(drawings[wi], step_s, wi, fs), "ratio": round(wr, 3)}
+        true_big, true_small = heights.get(big), heights.get(small)
+        if f"{lo:.2f}" != f"{hi:.2f}":
+            spread = f"{lo:.2f} to {hi:.2f} times {small}'s height, {mid:.2f} at the median"
+        else:
+            spread = f"{mid:.2f} times {small}'s height"
+        text = (f"{sid}: {big} reads {spread}, and the "
+                f"plan asks for at least {ask:g}. It is under the ask on {stats['flagged']} of {stats['judged']} "
+                f"drawings ({_fmt_range(stats['longest_range'])}).")
+        depth = geo.median(depth_ratios)
+        infeasible = False
+        if true_big and true_small:
+            true = true_big / true_small
+            infeasible = ask > true * (1 + SIZE_SLACK)
+            text += f" The true heights ({true_big:g} cm and {true_small:g} cm) give {true:.2f} at equal distance"
+            text += (f"; here {big} is {depth:.2f} times {small}'s distance from the camera." if depth else ".")
+            if infeasible:
+                text += " The ask is above the true ratio."
+        elif depth:
+            text += f" Here {big} is {depth:.2f} times {small}'s distance from the camera."
+        if infeasible:
+            fix = (f"The clay cannot reach the ask at equal distance; the plan or the ask must change first "
+                   f"(let {big} stand nearer the camera than {small}, or ask for less).")
+        else:
+            fix = (f"{big} is too far or its pose too low: move it nearer or change the pose, without breaking "
+                   f'the "never nearer than its subject" rule.')
+        flags.append(Flag(f"{sid}:size:{big}>{small}", "size", level, stats["flagged"] / stats["judged"],
+                          stats["longest_s"], stats["ranges"], worst, text, fix))
+    return flags, notes, facts
+
+
+# ---------------------------------------------------------------- the facing check (#23)
+
+def _words(label: str) -> str:
+    return label.replace("_", " ")
+
+
+def _plan_words(plan: dict) -> str:
+    return _words(plan["plan"]) if plan.get("plan") else f"{plan['face']:g} degrees"
+
+
+def _facing_phrase(deg: float) -> str:
+    """`back (median 180 deg)`, or `about 60 deg (median, between two named directions)` when no label fits."""
+    label = geo.facing_label(deg, FACING_BIN_DEG)
+    if label == "unknown":
+        return f"about {deg:.0f} deg (median, between two named directions)"
+    return f"{_words(label)} (median {deg:.0f} deg)"
+
+
+def _facing_label_word(deg: float) -> str:
+    label = geo.facing_label(deg, FACING_BIN_DEG)
+    return f"{deg:.0f} deg" if label == "unknown" else _words(label)
+
+
+def _not_judged_flag(sid: str, name: str, check: str, plan: dict, drawings: list, step_s: float, fs: int,
+                     m: dict) -> Flag:
+    """A declared facing that judged no drawing: said, not passed quietly."""
+    seen = [d for d in drawings
+            if isinstance(_lower(d.get("chars")).get(name), dict) and _lower(d["chars"])[name].get("visible")
+            and (_lower(d["chars"])[name].get("seen") or 0) >= MIN_SEEN - _EPS]
+    if not seen:
+        why = f"{name} is never at least half in frame"
+    elif not any((plan["from_s"] is None or _t(d, step_s, i, fs) >= plan["from_s"] - _EPS)
+                 and (plan["to_s"] is None or _t(d, step_s, i, fs) < plan["to_s"] - _EPS)
+                 for i, d in enumerate(drawings) if d in seen):
+        why = "the from_s / to_s window holds no drawing of it (it is outside the shot or nobody is in frame)"
+    else:
+        why = "no drawing has an angle for it (the camera is nearly overhead or its facing source nearly vertical)"
+    return Flag(f"{sid}:{check}:notjudged:{name}", check, MEDIUM, 1.0, 0.0, [], {},
+                f"{sid}: the plan's {check} for {name} was declared but not judged: {why}.",
+                "Fix the cause (the window, the framing or the facing source), or take it out of clay_checks.")
+
+
+def check_facing(m: dict, intents: dict, ctx: dict):
+    """Each `facing` entry: the character's body angle against the camera on every drawing in its window. Every
+    measured character also gets a fact line, with or without an intent."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    drawings = m.get("drawings", [])
+    fs = int(m.get("frame_start", 1))
+    plans = intents.get("facing") or {}
+    flags: list = []
+    notes: list = []
+    facts: list = []
+    names: list = []
+    for d in drawings:
+        for n in _lower(d.get("chars")):
+            if n not in names:
+                names.append(n)
+    for n in plans:
+        if n not in names:
+            names.append(n)
+    for name in names:
+        plan = plans.get(name)
+        if plan and _unmeasured(m, name):
+            flags.append(_unmeasured_flag(sid, name, "facing", m))
+            continue
+        if plan and _never_visible(m, name):
+            flags.append(_invisible_flag(sid, name, "facing"))
+            continue
+        marks: list = []
+        angles: list = []  # (i, degrees) of the drawings in the window
+        unknown = 0
+        for i, d in enumerate(drawings):
+            c = _lower(d.get("chars")).get(name)
+            if not (isinstance(c, dict) and c.get("visible") and (c.get("seen") or 0) >= MIN_SEEN - _EPS):
+                marks.append(None)
+                continue
+            deg = c.get("facing_deg")
+            if deg is None:
+                unknown += "facing_deg" in c
+                marks.append(None)
+                continue
+            t = _t(d, step_s, i, fs)
+            inside = not plan or ((plan["from_s"] is None or t >= plan["from_s"] - _EPS)
+                                  and (plan["to_s"] is None or t < plan["to_s"] - _EPS))
+            if not inside:
+                marks.append(None)
+                continue
+            angles.append((i, deg))
+            marks.append(abs(geo.ang_diff(deg, plan["face"])) > plan["tolerance_deg"] if plan else None)
+        info = _lower(m.get("characters")).get(name)
+        no_source = isinstance(info, dict) and "facing_source" in info and info["facing_source"] is None
+        if unknown and no_source and not angles:
+            notes.append(f"facing {name}: not measured; no {name}_facing, {name}_body or {name}_root object, "
+                         "and no parentless object in its collection")
+        elif unknown:
+            notes.append(f"facing {name}: {unknown} of {len(drawings)} drawings have no angle "
+                         "(the camera is nearly overhead or the facing source nearly vertical)")
+        stat = geo.angle_stats([deg for _i, deg in angles])
+        if stat is None:
+            if plan:
+                flags.append(_not_judged_flag(sid, name, "facing", plan, drawings, step_s, fs, m))
+            continue
+        if stat["spread"] > FACING_TURN_DEG:
+            facts.append(f"{name} turns between {_facing_label_word(stat['min'])} and "
+                         f"{_facing_label_word(stat['max'])} (readings from {stat['min']:.0f} to {stat['max']:.0f} deg)")
+        else:
+            either = f", within {stat['spread']:.0f} deg either side" if stat["spread"] >= 1 else ""
+            facts.append(f"{name} faces {_facing_phrase(stat['median'])}{either}")
+        if not plan:
+            continue
+        stats = run_stats(marks, m, step_s)
+        level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
+        if level is None:
+            continue
+        wi, wd = max(angles, key=lambda p: abs(geo.ang_diff(p[1], plan["face"])))
+        worst = {"i": wi, "t": _t(drawings[wi], step_s, wi, fs), "deg": round(wd, 1),
+                 "off_deg": round(abs(geo.ang_diff(wd, plan["face"])), 1)}
+        text = (f"{sid}: {name} faces {_facing_phrase(stat['median'])} and the plan "
+                f"says {_plan_words(plan)}. It is more than {plan['tolerance_deg']:g} degrees off on "
+                f"{stats['flagged']} of {stats['judged']} drawings ({_fmt_range(stats['longest_range'])}).")
+        fix = (f"Turn {name}'s body (or its `{name}_facing` empty) to face {_plan_words(plan)} (about "
+               f"{plan['face']:g} degrees; 0 faces the camera, 90 is profile facing screen right), and render again.")
+        flags.append(Flag(f"{sid}:facing:{name}", "facing", level, stats["flagged"] / stats["judged"],
+                          stats["longest_s"], stats["ranges"], worst, text, fix))
+    return flags, notes, facts
+
+
+# ---------------------------------------------------------------- the depth checks (#24): same_grey and travel
+
+def _worlds(m: dict, name: str) -> list:
+    """[(drawing index, [x, y, z] in metres)] of the character on the drawings that have its world position."""
+    out = []
+    for i, d in enumerate(m.get("drawings", [])):
+        w = _lower(d.get("chars")).get(name, {}).get("world")
+        if isinstance(w, (list, tuple)) and len(w) >= 2:
+            out.append((i, w))
+    return out
+
+
+def _net_move(worlds: list) -> float:
+    """The most the character's ground position is from where it started, in metres."""
+    if not worlds:
+        return 0.0
+    x0, y0 = worlds[0][1][0], worlds[0][1][1]
+    return max(math.hypot(w[0] - x0, w[1] - y0) for _i, w in worlds)
+
+
+def _subject(m: dict, intents: dict, sid: str):
+    """`(name, flags, why)`: the character the depth checks follow. `depth.subject` when the intent names one,
+    otherwise the measured character with the largest net move. `name` is None with a flag (named but not found
+    in the .blend, or never visible) or a `why` note (nothing to follow)."""
+    named = (intents.get("depth") or {}).get("subject")
+    if named:
+        if _unmeasured(m, named):
+            where = "is not in the shot's cast" if _not_in_cast(m, named) else "is not found in the .blend"
+            return None, [_unmeasured_flag(sid, named, "depth", m)], f"the subject {named} {where}"
+        if _never_visible(m, named):
+            return None, [_invisible_flag(sid, named, "depth")], f"the subject {named} is never visible"
+        return named, [], None
+    names: list = []
+    for d in m.get("drawings", []):
+        for n in _lower(d.get("chars")):
+            if n not in names:
+                names.append(n)
+    best = None
+    for n in names:
+        if _unmeasured(m, n) or _never_visible(m, n):
+            continue
+        move = _net_move(_worlds(m, n))
+        if best is None or move > best[1] + _EPS:
+            best = (n, move)
+    if best is None:
+        return None, [], "there is no measured character to follow"
+    return best[0], [], None
+
+
+def _masses(m: dict) -> dict:
+    """{name: set_objects entry} of the set objects that are masses and kept in the per-drawing samples."""
+    return {n: v for n, v in (m.get("set_objects") or {}).items()
+            if isinstance(v, dict) and v.get("kind") == "mass" and v.get("sampled", True) is not False}
+
+
+def _pair_marks(m: dict, subject: str, a: str, b: str):
+    """Per drawing: True when the masses `a` and `b` overlap on screen, sit at clearly different depths and the
+    subject touches one of them; False when both are on screen and it does not hold; None when one is not on
+    screen. Also the (near, far) depth-range centres of every drawing where it holds."""
+    marks: list = []
+    holding: list = []  # (i, overlap, near_centre, far_centre, near_name)
+    for i, d in enumerate(m.get("drawings", [])):
+        row = d.get("set") or {}
+        sa, sb = row.get(a), row.get(b)
+        if not all(isinstance(s, dict) and not s.get("behind") and s.get("box") is not None
+                   and isinstance(s.get("depth_range"), (list, tuple)) for s in (sa, sb)):
+            marks.append(None)
+            continue
+        ca, cb = sum(sa["depth_range"]) / 2, sum(sb["depth_range"]) / 2
+        (near, nc, nr), (far, fc, fr) = sorted([(a, ca, sa["depth_range"]), (b, cb, sb["depth_range"])],
+                                              key=lambda t: t[1])
+        overlap = geo.box_overlap(sa["box"], sb["box"])
+        gap = fr[0] - nr[1]  # near of the farther minus far of the nearer
+        ok = overlap >= OVERLAP_MIN - _EPS and gap > DEPTH_GAP_M and nc > 0 and fc / nc >= DEPTH_RATIO_MIN - _EPS
+        if ok:
+            c = _lower(d.get("chars")).get(subject)
+            sbox = c.get("box") if isinstance(c, dict) and c.get("visible", True) and not c.get("behind") else None
+            ok = sbox is not None and (geo.box_touch(sbox, sa["box"], TOUCH_MARGIN)
+                                       or geo.box_touch(sbox, sb["box"], TOUCH_MARGIN))
+        marks.append(ok)
+        if ok:
+            holding.append((i, overlap, nc, fc, near))
+    return marks, holding
+
+
+def check_same_grey(m: dict, intents: dict, ctx: dict):
+    """Pairs of set masses with the same grey (closer than the roles' minimum gap) that overlap on screen at clearly
+    different depths while the subject touches one of them: they read as one flat shape. Should-fix, or must-fix
+    when the shot's `depth.travel` is true and the run is long enough to be must-fix."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    subject, flags, _why = _subject(m, intents, sid)
+    notes: list = []
+    masses = _masses(m)
+    if subject is None or len(masses) < 2:
+        return flags, notes, []
+    travel = bool((intents.get("depth") or {}).get("travel"))
+    names = sorted(masses)
+    drawings = m.get("drawings", [])
+    fs = int(m.get("frame_start", 1))
+    for ai, a in enumerate(names):
+        for b in names[ai + 1:]:
+            ga, gb = masses[a].get("grey"), masses[b].get("grey")
+            if not (isinstance(ga, (int, float)) and isinstance(gb, (int, float))):
+                continue
+            if abs(ga - gb) >= clay_values.MIN_ROLE_GAP - 1e-9:
+                continue
+            marks, holding = _pair_marks(m, subject, a, b)
+            if len(holding) < MIN_DRAWINGS:
+                continue
+            stats = run_stats(marks, m, step_s)
+            level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
+            if level is None:
+                continue
+            level = HIGH if travel and level == HIGH else MEDIUM
+            wi, wo, _nc, _fc, wnear = max(holding, key=lambda h: h[1])
+            nears = [h[2] for h in holding]
+            fars = [h[3] for h in holding]
+            near_name = a if wnear == a else b
+            ra, rb = masses[a].get("role", ""), masses[b].get("role", "")
+            if ra == rb:
+                same = f"share one grey (role {ra})"
+            else:
+                same = f"have almost the same grey (role {ra} {ga:g}, role {rb} {gb:g})"
+            worst = {"i": wi, "t": _t(drawings[wi], step_s, wi, fs), "overlap": round(wo, 2)}
+            text = (f"{sid}: {a} and {b} {same} and overlap on {stats['flagged']} drawings "
+                    f"({_fmt_range(stats['longest_range'])}) at depths {geo.median(nears):.1f} m and "
+                    f"{geo.median(fars):.1f} m, with the subject ({subject}) touching one. "
+                    "They read as one flat shape.")
+            fix = (f"Give the nearer one ({near_name}) its own role and grey in clay-values.json, at least "
+                   f"{CRAFT_GAP:g} from every other role it overlaps (the tool's own floor is "
+                   f"{clay_values.MIN_ROLE_GAP:g}). A new role makes the other shots' approved clay stale.")
+            flags.append(Flag(f"{sid}:same_grey:{a}+{b}", "same_grey", level, stats["flagged"] / stats["judged"],
+                              stats["longest_s"], stats["ranges"], worst, text, fix))
+    return flags, notes, []
+
+
+def _segments(drawings: list) -> list:
+    """Runs of drawing indexes with one camera: a camera cut ends a segment."""
+    cuts = [0] + _breaks(drawings) + [len(drawings)]
+    return [list(range(a, b)) for a, b in zip(cuts, cuts[1:]) if b > a]
+
+
+def _centre_x(box) -> float:
+    return (box[0] + box[2]) / 2
+
+
+def check_travel(m: dict, intents: dict, ctx: dict):
+    """When the subject travels (it moves at least TRAVEL_BODY_LENGTHS body lengths), the travel has to read on
+    screen: the subject crosses SUBJECT_MOVE_MIN of the frame width, or grows or shrinks SUBJECT_SCALE_MIN times,
+    or a set mass crosses OBJECT_MOVE_MIN of it. Sums break at a camera cut. Should-fix, or must-fix when the
+    shot's `depth.travel` is true."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    drawings = m.get("drawings", [])
+    subject, _flags, why = _subject(m, intents, sid)
+    declared = any((intents.get("depth") or {}).values())  # a skipped check is only worth a note when asked for
+    if subject is None:
+        return [], [f"travel: skipped; {why}"] if declared else [], []
+    worlds = _worlds(m, subject)
+    moved = _net_move(worlds)
+    exts = (_lower(drawings[i].get("chars")).get(subject, {}).get("ext_m") for i, _w in worlds)
+    lengths = [max(e) for e in exts if isinstance(e, (list, tuple)) and e]
+    body = geo.median(lengths) or 0.0
+    if body <= 0 or moved < TRAVEL_BODY_LENGTHS * body - _EPS:
+        said = f"{moved:.1f} m" + (f", {moved / body:.1f} body lengths" if body > 0 else "")
+        return [], [f"travel: skipped; {subject} does not travel (it moves {said})"] if declared else [], []
+    facts = [f"{subject} travels {moved:.1f} m ({moved / body:.1f} body lengths)"]
+    travel = bool((intents.get("depth") or {}).get("travel"))
+    best_sub, best_scale, best_obj = 0.0, 1.0, 0.0
+    for seg in _segments(drawings):
+        xs, hs = [], []
+        for i in seg:
+            c = _lower(drawings[i].get("chars")).get(subject)
+            if isinstance(c, dict) and c.get("visible", True) and not c.get("behind") and c.get("box") is not None \
+                    and (c.get("seen") or 0) >= MIN_SEEN - _EPS and (c.get("h") or 0) > 0:
+                xs.append(_centre_x(c["box"]))
+                hs.append(c["h"])
+        if xs:
+            best_sub = max(best_sub, max(xs) - min(xs))
+            best_scale = max(best_scale, max(hs) / min(hs))
+    masses = _masses(m)
+    for name in masses:
+        for seg in _segments(drawings):
+            xs = []
+            for i in seg:
+                r = (drawings[i].get("set") or {}).get(name)
+                if isinstance(r, dict) and not r.get("behind") and r.get("box") is not None \
+                        and (r.get("seen") or 0) > 0:  # a mass wider than the frame still streams past
+                    xs.append(_centre_x(r["box"]))
+            if len(xs) >= MIN_DRAWINGS:
+                best_obj = max(best_obj, max(xs) - min(xs))
+    if best_sub >= SUBJECT_MOVE_MIN - _EPS or best_scale >= SUBJECT_SCALE_MIN - _EPS \
+            or best_obj >= OBJECT_MOVE_MIN - _EPS:
+        return [], [], facts
+    stay = (f"{sid}: {subject} travels {moved:.1f} m ({moved / body:.1f} body lengths) but stays within "
+            f"{best_sub:.2f} of the frame width")
+    if masses:
+        text = (f"{stay}, and no set object moves more than {best_obj:.2f} of the frame width. "
+                "The travel will not read.")
+        fix = "Add separate masses at several depths along the path."
+    else:
+        text = (f"{stay}, and there are no separate set objects to measure. The travel will not read.")
+        fix = "Build masses (a log, rocks, a treeline) as separate objects at several depths along the path."
+    end = _t(drawings[-1], step_s, len(drawings) - 1, int(m.get("frame_start", 1))) + step_s if drawings else 0.0
+    flag = Flag(f"{sid}:travel", "travel", HIGH if travel else MEDIUM, 1.0, end, [[0.0, end]],
+                {"moved_m": round(moved, 2), "subject_range": round(best_sub, 3), "scale": round(best_scale, 2),
+                 "set_range": round(best_obj, 3)}, text, fix)
+    return [flag], [], facts
+
+
+# the checks in the order they run: (name, fn(measure, intents, ctx) -> (flags, notes, facts))
+CHECKS: list = [("size", check_size), ("facing", check_facing), ("same_grey", check_same_grey),
+                ("travel", check_travel)]
+
+
+# ---------------------------------------------------------------- evaluate
+
+def make_ctx(root, sid: str, measure: dict) -> dict:
+    """What the checks need besides the measurement: shot id, seconds per drawing, the clay values and the true
+    heights (height_cm) of the scale line-up."""
+    from story_shorts import clay_values
+
+    spec: dict = {}
+    try:
+        spec = clay_values.load(Path(root) / clay_values.VALUES)
+    except ProjectError:
+        pass
+    heights: dict = {}
+    try:
+        from story_shorts.check_frame import lineup_heights
+
+        heights = lineup_heights(Path(root))
+    except (ProjectError, OSError, ValueError):
+        pass
+    return {"sid": sid, "step_s": step_seconds(measure), "fps": FPS, "spec": spec, "heights": heights}
+
+
+def step_seconds(measure: dict) -> float:
+    return max(1, int(measure.get("step", 2) or 2)) / FPS
+
+
+def evaluate_flags(measure: dict, intents: dict, ctx: dict):
+    """Run every check: `(flags, notes, facts)`, must-fix flags first. `ctx` needs "sid"; the rest has defaults."""
+    ctx = {"fps": FPS, "spec": {}, "heights": {}, **ctx, "step_s": step_seconds(measure)}  # the drawings own the step
+    flags: list = []
+    notes: list = []
+    facts: list = []
+    for _name, fn in CHECKS:
+        f, n, t = fn(measure, intents, ctx)
+        flags += f
+        notes += n
+        facts += t
+    seen: set = set()  # a missing character named by several checks is one flag, from the first check that asked
+    kept: list = []
+    for f in flags:
+        key = f.id.split(":unmeasured:", 1)[1] if ":unmeasured:" in f.id else None
+        if key is not None and key in seen:
+            continue
+        seen.add(key)
+        kept.append(f)
+    kept.sort(key=lambda x: (x.severity != HIGH, x.id))
+    return kept, notes, facts
+
+
+def evaluate(measure: dict, intents: dict, ctx: dict) -> dict:
+    """The `checks` block of a report: `{flags, notes, facts, evaluated_at}`, flags as dicts."""
+    flags, notes, facts = evaluate_flags(measure, intents, ctx)
+    return {"flags": [asdict(f) for f in flags], "notes": notes, "facts": facts,
+            "evaluated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+# ---------------------------------------------------------------- the report: qc/clay/<shot>.json and .md
+
+def qc_path(root, sid: str) -> Path:
+    from story_shorts.clay import clay_paths
+
+    clay_paths(root, sid)  # checks the shot id
+    return Path(root) / folders.QC / "clay" / f"{sid}.json"
+
+
+def _round(obj, places: int = 4):
+    if isinstance(obj, float):
+        return round(obj, places)
+    if isinstance(obj, dict):
+        return {k: _round(v, places) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_round(v, places) for v in obj]
+    return obj
+
+
+def _summary(m: dict) -> dict:
+    out: dict = {}
+    names: list = []
+    for d in m.get("drawings", []):
+        for n in (d.get("chars") or {}):
+            if n not in names:
+                names.append(n)
+    for n in names:
+        rows = [(d.get("chars") or {}).get(n) for d in m.get("drawings", [])]
+        rows = [c for c in rows if isinstance(c, dict) and c.get("visible", True) and not c.get("behind")]
+        out[n] = {"h": _stat([c.get("h") for c in rows]), "depth": _stat([c.get("depth_m") for c in rows])}
+        turn = geo.angle_stats([c.get("facing_deg") for c in rows if (c.get("seen") or 0) >= MIN_SEEN - _EPS])
+        if turn:
+            out[n]["facing"] = {"median": turn["median"], "label": geo.facing_label(turn["median"], FACING_BIN_DEG)}
+    return out
+
+
+def build_report(sid: str, measure: dict, *, clay_sha256: str, blend_sha256: "str | None" = None,
+                 measured_by: str = "render") -> dict:
+    """The report from the raw `frames/measure.json` dict (schema 1: frame_start, step, size, unit_scale,
+    camera_names, drawings, characters, set_objects), without checks. A measure with an "error" gives a report
+    with `measured: false` and that error."""
+    head = {"version": VERSION, "shot": sid, "measured_by": measured_by, "clay_sha256": clay_sha256,
+            "blend_sha256": blend_sha256}
+    if "error" in measure:
+        return {**head, "measured": False, "error": str(measure["error"])}
+    drawings = [dict(d) for d in measure.get("drawings", [])]
+    fs = int(measure.get("frame_start", 1))
+    step = int(measure.get("step", 2) or 2)
+    for i, d in enumerate(drawings):
+        d.setdefault("i", i)
+        if "t" not in d and "frame" in d:
+            d["t"] = (d["frame"] - fs) / FPS
+        d.setdefault("chars", {})
+        d.setdefault("set", {})
+    report = {**head, "measured": True, "frame_start": fs, "step": step, "fps": FPS,
+              "frames": measure.get("frames", len(drawings) * step), "size": measure.get("size"),
+              "unit_scale": measure.get("unit_scale", 1.0), "camera_names": measure.get("camera_names", []),
+              "characters": measure.get("characters", {}), "set_objects": measure.get("set_objects", {}),
+              "drawings": _round(drawings)}
+    report["summary"] = _round(_summary(report))
+    return report
+
+
+def _md(report: dict) -> str:
+    sid = report.get("shot", "")
+    lines = [f"# Clay checks {sid}", ""]
+    if not report.get("measured", True):
+        lines += [f"Not measured: {report.get('error', 'unknown error')}", ""]
+        return "\n".join(lines)
+    checks = report.get("checks") or {}
+    if checks.get("error"):
+        lines += [f"Not checked: {checks['error']}", ""]
+    flags = checks.get("flags", [])
+    must = [f for f in flags if f.get("severity") == HIGH]
+    lines += [f"{len(must)} must-fix, {len(flags) - len(must)} should-fix.", ""]
+    for f in flags:
+        tag = "MUST-FIX" if f.get("severity") == HIGH else "SHOULD-FIX"
+        lines.append(f"- **{tag}** [{f.get('check')}] {f.get('message')}")
+        if f.get("fix"):
+            lines.append(f"  Fix: {f['fix']}")
+    if flags:
+        lines.append("")
+    if report.get("summary"):
+        lines += ["| character | height (of frame) | depth (m) |", "|---|---|---|"]
+        for name, s in report["summary"].items():
+            lines.append(f"| {name} | {_span(s.get('h'), 3)} | {_span(s.get('depth'), 1)} |")
+        lines.append("")
+    if checks.get("facts"):
+        lines += ["Facts for the restyle prompt:", ""] + [f"- {t}" for t in checks["facts"]] + [""]
+    if checks.get("notes"):
+        lines += ["Notes:", ""] + [f"- {t}" for t in checks["notes"]] + [""]
+    return "\n".join(lines)
+
+
+def _span(s, places: int) -> str:
+    if not s:
+        return "-"
+    return f"{s['min']:.{places}f} / {s['median']:.{places}f} / {s['max']:.{places}f}"
+
+
+def write_report(root, sid: str, report: dict, checks: "dict | None" = None) -> Path:
+    """Write `qc/clay/<sid>.json` and `.md` (the reviewer's); `checks`, when given, replaces the report's. Returns
+    the .json path. Writing it never touches clay.json, so it cannot change an approval."""
+    from story_shorts.approvals import _write_json
+
+    if checks is not None:
+        report = {**report, "checks": checks}
+    path = qc_path(root, sid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(path, report)
+    path.with_suffix(".md").write_text(_md(report), encoding="utf-8", newline="\n")
+    return path
+
+
+def load_report(root, sid: str) -> "dict | None":
+    """The stored report, None when there is none; ProjectError when the file is not valid JSON."""
+    from story_shorts.approvals import _read_json
+
+    data = _read_json(qc_path(root, sid))
+    return data if isinstance(data, dict) else None
+
+
+def record_measurement(root, sid: str, measure: dict, *, clay_sha256: str,
+                       blend_sha256: "str | None" = None) -> "tuple[dict, str | None]":
+    """Build the report from a raw measure.json dict, check it against the shot's current intents and write it.
+    A measure with an "error" is written as `measured: false`. Returns `(report, warning)`: `warning` is text to
+    print after the render (the measurement error, or the malformed `clay_checks` message; the raw data is stored
+    either way and the gate refuses until the intent is fixed). Never raises ProjectError for a bad intent."""
+    report = build_report(sid, measure, clay_sha256=clay_sha256, blend_sha256=blend_sha256)
+    if not report["measured"]:
+        write_report(root, sid, report)
+        return report, f"{sid}: the clay was not measured ({report['error']}); the clay itself is fine"
+    warning = None
+    try:
+        intents = shot_intents(root, sid) or parse_intents(None, _where(sid))
+        checks = evaluate(report, intents, make_ctx(root, sid, report))
+    except ProjectError as e:
+        warning = str(e)
+        checks = {"flags": [], "notes": [], "facts": [], "error": warning, "evaluated_at": None}
+    write_report(root, sid, report, checks)
+    return {**report, "checks": checks}, warning
+
+
+# ---------------------------------------------------------------- state and gate
+
+def _sha_pair(root, sid: str) -> tuple:
+    """(sha256 recorded in clay.json, sha256 of the mp4 as it is now)."""
+    from story_shorts.approvals import _read_json, _sha256
+    from story_shorts.clay import clay_paths
+
+    p = clay_paths(root, sid)
+    try:
+        data = _read_json(p.json) or {}
+    except ProjectError:
+        data = {}
+    return data.get("sha256"), _sha256(p.mp4)
+
+
+def _look(root, sid: str) -> tuple:
+    """`(state, report, has_intents)`."""
+    raw = shot_intents_raw(root, sid)
+    has = raw is not None
+    try:
+        report = load_report(root, sid)
+    except ProjectError:
+        report = None
+    usable = report is not None and report.get("version") == VERSION and report.get("measured") is True \
+        and isinstance(report.get("drawings"), list)
+    if not usable:
+        failed = report is not None and report.get("measured") is False
+        return ("missing" if has or failed else "none"), report, has
+    recorded, actual = _sha_pair(root, sid)
+    if actual is None or report.get("clay_sha256") != actual or (recorded and report.get("clay_sha256") != recorded):
+        return "stale", report, has
+    return "fresh", report, has
+
+
+def state(root, sid: str) -> str:
+    """"none" (no report and no clay_checks for the shot), "missing" (clay_checks, or a report that says the
+    measurement failed, but no usable report), "stale" (the report was measured on another render than the mp4 now
+    there) or "fresh"."""
+    return _look(root, sid)[0]
+
+
+@dataclass
+class GateResult:
+    status: str  # "none", "missing", "stale", "fresh" or "invalid" (clay_checks malformed)
+    flags: list = field(default_factory=list)  # Flag objects, must-fix first
+    message: str = ""  # why the approval is refused, or ""
+    refuse: bool = False  # True: approve must raise ProjectError(message)
+    overridden: list = field(default_factory=list)  # ids of must-fix flags the override covers
+    warnings: list = field(default_factory=list)  # lines to print and go on
+
+
+def gate(root, sid: str, override: "str | None" = None) -> GateResult:
+    """What the checks say about approving shot `sid`'s clay. Re-evaluates from the stored raw drawings and the
+    current intents; the stored `checks` are never read. Refuses only when `clay_checks` is malformed, or the shot
+    has `clay_checks` and the report is missing or stale, or a fresh report has must-fix flags and `override` (a
+    reason text) is not given. A shot without `clay_checks` is never refused: its flags are warnings."""
+    raw = shot_intents_raw(root, sid)
+    try:
+        intents = None if raw is None else parse_intents(raw, _where(sid))
+    except ProjectError as e:
+        return GateResult("invalid", message=str(e), refuse=True)
+    status, report, has = _look(root, sid)
+    if status == "none":
+        return GateResult("none")
+    redo = f"run story-shorts clay {sid}"
+    if status in ("missing", "stale"):
+        if status == "missing":
+            error = f" ({report['error']})" if report and report.get("error") else ""
+            if has:
+                text = (f"{sid} declares clay_checks but its clay was not measured{error}; {redo}. If the measurement "
+                        "fails again, report it; after the director agrees, the shot can approve without the "
+                        f"measured checks once its clay_checks is removed from {folders.PROMPTS}/shots.json")
+            else:
+                text = f"{sid}: the clay was not measured{error}; the clay itself is fine"
+        else:
+            text = f"{sid}'s measurement was made on an older render than the clay now there; {redo}"
+        if has:
+            return GateResult(status, message=text, refuse=True)
+        return GateResult(status, warnings=[text])
+    flags, _notes, _facts = evaluate_flags(report, intents or parse_intents(None, ""), make_ctx(root, sid, report))
+    must = [f for f in flags if f.must_fix]
+    should = [f for f in flags if not f.must_fix]
+    if intents is None:
+        return GateResult("fresh", flags, warnings=[f"{f.message} {f.fix}".strip() for f in flags])
+    warnings = [f"{f.message} {f.fix}".strip() for f in should]
+    if must and not override:
+        lines = "\n".join(f"  {f.message} {f.fix}".rstrip() for f in must)
+        return GateResult("fresh", flags, refuse=True, warnings=warnings, message=(
+            f"{sid}:clay has {len(must)} must-fix check flag{'s' if len(must) != 1 else ''}:\n{lines}\n"
+            f"Fix them and run story-shorts clay {sid} again; or, only if the user decided to accept them, "
+            "approve with --override <reason>"))
+    return GateResult("fresh", flags, warnings=warnings, overridden=[f.id for f in must] if override else [])
+
+
+def override_record(result: GateResult, reason: str) -> dict:
+    """The `check_override` record for clay.json: the reason and the ids of the flags it accepts."""
+    return {"reason": reason, "flags": list(result.overridden)}
+
+
+def uncovered_now(root, sid: str) -> list:
+    """The must-fix flags (Flag objects) the shot's clay has now that the approval's recorded `check_override` does
+    not list; [] when the shot has no `clay_checks`, the report is not fresh or nothing is uncovered."""
+    from story_shorts.approvals import _read_json
+    from story_shorts.clay import clay_paths
+
+    try:
+        intents = shot_intents(root, sid)
+        status, report, _has = _look(root, sid)
+        if intents is None or status != "fresh":
+            return []
+        record = (_read_json(clay_paths(root, sid).json) or {}).get("check_override")
+    except ProjectError:
+        return []
+    flags, _notes, _facts = evaluate_flags(report, intents, make_ctx(root, sid, report))
+    return uncovered(record, flags)
+
+
+def uncovered(record, flags: list) -> list:
+    """The must-fix flags (Flag objects) a `check_override` record does not list."""
+    covered = set((record or {}).get("flags", [])) if isinstance(record, dict) else set()
+    return [f for f in flags if f.must_fix and f.id not in covered]
+
+
+# ---------------------------------------------------------------- the stage-5 warning
+
+def feasibility(true_big: float, true_small: float, ask: float) -> str:
+    """"impossible" (the ask is above what the true heights give at equal distance, with the box slack), "tight"
+    (above TIGHT_SHARE of it) or "ok"."""
+    true = true_big / true_small
+    if ask > true * (1 + SIZE_SLACK):
+        return "impossible"
+    return "tight" if ask > TIGHT_SHARE * true else "ok"
+
+
+def feasibility_warnings(root, spec: dict) -> list:
+    """`warn  S04: ...` lines for the `sizes` of each shot in `spec` (the parsed shots.json) that the true heights
+    (height_cm in the scale line-up) cannot meet, or barely can. Advisory: it never fails."""
+    from story_shorts.check_frame import lineup_heights
+
+    try:
+        heights = _lower(lineup_heights(Path(root)))
+    except (ProjectError, OSError, ValueError):
+        heights = {}
+    out: list = []
+    for shot in spec.get("shots", []):
+        if not isinstance(shot, dict) or not isinstance(shot.get("clay_checks"), dict):
+            continue
+        sid = shot.get("id")
+        try:
+            intents = parse_intents(shot["clay_checks"], _where(str(sid)))
+        except ProjectError:
+            continue
+        for e in intents["sizes"]:
+            big, small, ask = e["bigger"], e["than"], e["min_ratio"]
+            if e["nearer"]:
+                continue
+            missing = [n for n in (big, small) if n not in heights]
+            if missing:
+                out.append(f"warn  {sid}: not checked: no height_cm for {', '.join(missing)} in refs.json.")
+                continue
+            tb, ts = heights[big], heights[small]
+            verdict, true = feasibility(tb, ts, ask), tb / ts
+            if verdict == "impossible":
+                out.append(
+                    f"warn  {sid}: the plan asks {big} to read at least {ask:g} times {small}, but their true sizes "
+                    f"({tb:g} cm and {ts:g} cm) give {true:.2f}. That cannot be met at equal distance. Either let "
+                    f"{big} stand at most {true / ask:.2f} times {small}'s distance from the camera (set "
+                    '"nearer": true after the director agrees), or change the pose or the ask.')
+            elif verdict == "tight":
+                out.append(
+                    f"warn  {sid}: the plan asks {big} to read at least {ask:g} times {small} against a true "
+                    f"{true:.2f}, which leaves little room for a pose that lowers the head or lays the ears flat: "
+                    "such a pose can bring the on-screen ratio well below the true one. Check the pose before "
+                    "blocking.")
+    return out
+
+
+# ---------------------------------------------------------------- CLI
+
+def character_lines(report: dict) -> list:
+    """One line per measured character, for `clay` and `check-clay` to print:
+    "mira: height 0.36-0.40 of frame, depth 2.1-2.3 m"."""
+    out = []
+    for name, s in (report.get("summary") or {}).items():
+        h, d = s.get("h"), s.get("depth")
+        if not h:
+            out.append(f"{name}: never in frame")
+            continue
+        line = f"{name}: height {_one_or_range(h, 2)} of frame"
+        line += f", depth {_one_or_range(d, 1)} m" if d else ""
+        turn = s.get("facing")
+        if turn and turn.get("label") != "unknown":
+            line += f", facing {_words(turn['label'])} (median {turn['median']:.0f} deg)"
+        out.append(line)
+    return out
+
+
+def register(sub) -> None:
+    p = sub.add_parser("check-clay", help="Check a shot's measured clay (sizes, ...) against its clay_checks (free).")
+    p.add_argument("shot", help="the shot id, e.g. S04 (reads qc/clay/S04.json, written by `story-shorts clay S04`)")
+    p.add_argument("--json", action="store_true", help="print the report's checks, summary and header as JSON")
+
+
+def run(args) -> int:
+    root = find_root()
+    sid = args.shot
+    status, report, has = _look(root, sid)
+    redo = f"run story-shorts clay {sid}"
+    if report is None or status == "none":
+        raise ProjectError(f"{sid} has no measurement; {redo}")
+    if report.get("measured") is False:
+        raise ProjectError(f"{sid} was not measured: {report.get('error', 'unknown error')}; {redo}")
+    if status == "stale":
+        raise ProjectError(f"this was measured on an older render; {redo}")
+    if status != "fresh":
+        raise ProjectError(f"{sid} has no usable measurement; {redo}")
+    intents = shot_intents(root, sid) or parse_intents(None, _where(sid))
+    checks = evaluate(report, intents, make_ctx(root, sid, report))
+    path = write_report(root, sid, report, checks)
+    flags = checks["flags"]
+    must = [f for f in flags if f["severity"] == HIGH]
+    if args.json:
+        print(json.dumps({k: report.get(k) for k in ("shot", "clay_sha256", "step", "fps", "frames", "summary")}
+                         | {"checks": checks}, indent=2, ensure_ascii=False))
+        return 1 if must else 0
+    for line in character_lines(report):
+        print(line)
+    print(f"Clay checks {sid}: {len(must)} must-fix, {len(flags) - len(must)} should-fix "
+          f"({path.relative_to(root).as_posix()})")
+    for f in flags:
+        print(f"  {'MUST-FIX' if f['severity'] == HIGH else 'should-fix'}: {f['message']}")
+        if f.get("fix"):
+            print(f"    Fix: {f['fix']}")
+    for n in checks["notes"]:
+        print(f"  note: {n}")
+    return 1 if must else 0

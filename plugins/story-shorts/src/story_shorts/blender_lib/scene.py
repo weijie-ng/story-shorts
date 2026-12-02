@@ -34,6 +34,7 @@ EEVEE_KEY_ANGLE = 10.0  # degrees: a softish shadow edge
 # (a bare curve, such as a camera path, renders nothing)
 _ALWAYS = ("MESH", "POINTCLOUD")
 _IF_FACES = ("CURVE", "SURFACE", "META", "FONT")
+SOURCE_KEY = "story_shorts_source"  # custom property of an appended collection: the name it was appended by
 
 
 def append_collection(blend: str, name: str):
@@ -45,6 +46,7 @@ def append_collection(blend: str, name: str):
             raise ValueError(f"{path} has no collection {name!r}; it has: {', '.join(src.collections) or 'none'}")
         dst.collections = [name]
     coll = dst.collections[0]
+    coll[SOURCE_KEY] = name  # a second append is renamed `name.001`; the measurement finds it by this stamp
     scene = bpy.context.scene
     if coll.name not in scene.collection.children:
         scene.collection.children.link(coll)
@@ -74,16 +76,44 @@ def uses_dof(scene) -> bool:
     return any(c is not None and c.type == "CAMERA" and c.data.dof.use_dof for c in cams)
 
 
-def _rendered_objects(scene) -> list:
+def enable_viewport(scene) -> None:
+    """Clear "Disable in Viewports" on every object in the view layers' collections that are not excluded (and on
+    what they instance), and on every collection. The render ignores it, but the viewport depsgraph (which the
+    measurement and the animation read) leaves such objects unevaluated: at their saved pose and mesh, and with
+    a keyed `hide_render` stuck at its saved value. So this must reach objects that are hidden for render on the
+    saved frame too, not only the ones that render now. Safe: the clay render never saves the .blend."""
+    def show(o):
+        o.hide_viewport = False
+        if o.instance_type == "COLLECTION" and o.instance_collection:
+            for inner in o.instance_collection.all_objects:
+                inner.hide_viewport = False
+
+    def walk(lc):
+        if lc.exclude:
+            return
+        for o in lc.collection.objects:
+            show(o)
+        for child in lc.children:
+            walk(child)
+
+    for layer in scene.view_layers:
+        walk(layer.layer_collection)
+    for c in bpy.data.collections:
+        c.hide_viewport = False
+    bpy.context.view_layer.update()
+
+
+def _rendered_objects(scene, direct: bool = False) -> list:
     """Objects that render: not hidden from render, in a collection that is neither excluded nor hidden from
-    render in a view layer used for rendering, or inside a collection instanced by such an object."""
+    render in a view layer used for rendering, or inside a collection instanced by such an object (left out with
+    `direct`: only the objects that sit in those collections themselves)."""
     found: dict = {}
 
     def add(o):
         if o.hide_render or o.name_full in found:
             return
         found[o.name_full] = o
-        if o.instance_type == "COLLECTION" and o.instance_collection:
+        if not direct and o.instance_type == "COLLECTION" and o.instance_collection:
             for inner in o.instance_collection.all_objects:
                 add(inner)
 
@@ -99,6 +129,11 @@ def _rendered_objects(scene) -> list:
         if layer.use:
             walk(layer.layer_collection)
     return list(found.values())
+
+
+def rendered_objects(scene, direct: bool = False) -> list:
+    """Objects that render on the scene's current frame (see `_rendered_objects`)."""
+    return _rendered_objects(scene, direct)
 
 
 def _rendered_in_shot(scene) -> list:
@@ -126,6 +161,16 @@ def _has_faces(o, depsgraph) -> bool:
         return mesh is not None and len(mesh.polygons) > 0
     finally:
         ev.to_mesh_clear()
+
+
+def clay_renderable(o, depsgraph=None) -> bool:
+    """True when `o` is a kind of object the clay colours: a mesh or point cloud, or a curve, surface, metaball or
+    text that has faces. Hair curves are not (apply_clay hides them)."""
+    if o.type in _ALWAYS:
+        return True
+    if o.type in _IF_FACES:
+        return _has_faces(o, depsgraph or bpy.context.evaluated_depsgraph_get())
+    return False
 
 
 def _set_grey(o, value: float) -> None:
@@ -262,7 +307,7 @@ def apply_clay(scene, spec: dict) -> list[str]:
         if o.type == "CURVES":
             o.hide_render = True
             continue
-        if not (o.type in _ALWAYS or (o.type in _IF_FACES and _has_faces(o, depsgraph))):
+        if not clay_renderable(o, depsgraph):
             continue
         grey = clay_values.match(o.name, spec)
         if grey is None:

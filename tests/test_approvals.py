@@ -255,3 +255,18 @@ def test_editing_never_changes_flags_the_frame_but_an_older_record_is_left_alone
     (film / FRAMES).write_text(json.dumps(data), encoding="utf-8")
     edit_rule(film, "mira", "the scarf turns blue", "the scarf is gone")
     assert frame_review(film) == []
+
+
+def test_a_blank_override_reason_is_refused(film):
+    for blank in ("", "   "):
+        with pytest.raises(ProjectError, match="--override needs a reason"):
+            approve(film, "S04:clay", override=blank)
+
+
+def test_override_is_for_a_clay_only(film):
+    _frames(film)
+    with pytest.raises(ProjectError, match="--override applies only to <shot>:clay"):
+        approve(film, "S01_start", override="because")
+    assert json.loads((film / FRAMES).read_text(encoding="utf-8"))["jobs"][0].get("approved_hash") is None
+    with pytest.raises(ProjectError, match="S04 has no clay yet"):  # a clay id takes it, and still needs a render
+        approve(film, "S04:clay", override="because")

@@ -438,9 +438,10 @@ def test_run_clay_refuses_before_blender(film, monkeypatch):
 GUIDE = clay.GUIDE
 
 
-def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None):
+def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, measure=None):
     """A runner that does what render_clay.py does: grey PNG drawings and render.json in --out.
-    `claimed` overrides the frame count written to render.json."""
+    `claimed` overrides the frame count written to render.json. `measure` (a dict) is written as measure.json,
+    as render_clay.py does when it is given --measure-spec."""
 
     def runner(argv, **kw):
         tail, arg = _tail(argv)
@@ -456,9 +457,38 @@ def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None):
             {"renderer": renderer, "lighting": "studio", "frame_start": 1, "frame_end": frames,
              "frames": claimed or frames, "step": step}),
             encoding="utf-8")
+        if measure is not None:
+            (out / "measure.json").write_text(json.dumps(measure), encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0)
 
     return runner
+
+
+def _sample(h, depth=3.0):
+    return {"visible": True, "behind": False, "box": [0.4, 0.2, 0.5, 0.2 + h], "h": h, "w": 0.1, "seen": 1.0,
+            "depth_m": depth, "depth_near_m": depth - 0.1, "world": [0, depth, 0.5], "ext_m": [0.3, 0.3, 0.6],
+            "box_source": "verts"}
+
+
+def _measure(frames, mira_h=0.4, chaser_h=0.42):
+    """What render_clay.py writes to measure.json for `frames` frames on twos: mira and chaser every drawing."""
+    rows = [{"i": i, "frame": f, "t": (f - 1) / 24, "camera": "Camera",
+             "chars": {"mira": _sample(mira_h), "chaser": _sample(chaser_h)}, "set": {}}
+            for i, f in enumerate(range(1, frames + 1, 2))]
+    return {"schema": 1, "frame_start": 1, "step": 2, "size": [720, 1280], "unit_scale": 1.0,
+            "camera_names": ["Camera"], "drawings": rows, "set_objects": {},
+            "characters": {n: {"instances": [n], "facing_source": None, "found_by": "collection",
+                               "unmeasured": False} for n in ("mira", "chaser")}}
+
+
+def _plan_sizes(film, ask=1.3):
+    """shots.json with S04 listing mira and chaser, and a size ask between them."""
+    from cast import write_cast
+
+    write_cast(film, {"S04": ["mira", "chaser"]})
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][0]["clay_checks"] = {"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": ask}]}
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
 
 
 def _guide_pixels(path):
@@ -866,3 +896,278 @@ def test_the_directors_needs_review_bullet_matches_the_script_rule():
             "(`story-shorts blender run <the build script> -- <shot>`), then rendering the clay again") in bullet
     assert "it may be a helper" in bullet and "a render alone does not clear it" in bullet
     assert "after the user's yes" in bullet or "ask the user, then approve it again" in bullet
+
+
+# ---------------------------------------------------------------- the measurement and the approve gate
+
+QC = "qc/clay/S04.json"
+
+
+def _report(film):
+    return json.loads((film / QC).read_text(encoding="utf-8"))
+
+
+@pytest.mark.ffmpeg
+def test_run_clay_asks_for_a_measurement_and_stores_it_bound_to_the_clay(film):
+    from story_shorts import clay_check
+
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    argv_seen = []
+
+    def spy(argv, **kw):
+        argv_seen.append(argv)
+        return _fake_blender(27, measure=_measure(27))(argv, **kw)
+
+    clay.run_clay(film, "S04", runner=spy)
+    _, arg = _tail(argv_seen[0])
+    spec = json.loads(Path(arg("--measure-spec")).read_text(encoding="utf-8"))
+    assert spec == {"characters": ["mira", "chaser"], "exclude": []}
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    rep = _report(film)
+    assert rep["measured"] is True and rep["clay_sha256"] == data["sha256"] and rep["shot"] == "S04"
+    assert len(rep["drawings"]) == 14 and (film / "qc/clay/S04.md").is_file()
+    assert [f["check"] for f in rep["checks"]["flags"]] == ["size"] and rep["checks"]["flags"][0]["severity"] == "high"
+    assert clay_check.state(film, "S04") == "fresh"
+    assert "qc" not in json.dumps(data)  # clay.json does not name the report: writing it never touches approval
+
+
+@pytest.mark.ffmpeg
+def test_exclude_globs_reach_the_measure_spec(film):
+    _plan_sizes(film)
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][0]["clay_checks"]["exclude"] = ["mira_cup*"]
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    assert json.loads((p.frames / "measure-spec.json").read_text(encoding="utf-8"))["exclude"] == ["mira_cup*"]
+
+
+@pytest.mark.ffmpeg
+def test_a_render_without_measure_json_writes_no_report_and_raises_nothing(film):
+    _plan_sizes(film)
+    _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    assert not (film / QC).exists()
+
+
+@pytest.mark.ffmpeg
+def test_a_measurement_error_is_recorded_and_the_clay_is_still_made(film, capsys):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure={"schema": 1, "error": "RuntimeError: boom"}))
+    assert p.mp4.is_file() and p.json.is_file()
+    rep = _report(film)
+    assert rep["measured"] is False and "boom" in rep["error"]
+    assert "not measured" in capsys.readouterr().out
+    with pytest.raises(ProjectError, match="declares clay_checks but its clay was not measured.*boom"):
+        clay.approve_clay(film, "S04")
+
+
+@pytest.mark.ffmpeg
+def test_a_malformed_clay_checks_never_throws_the_render_away(film, capsys):
+    _plan_sizes(film)
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][0]["clay_checks"] = {"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": 0.5}]}
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    assert p.mp4.is_file() and _report(film)["measured"] is True
+    assert "min_ratio" in capsys.readouterr().out
+    with pytest.raises(ProjectError, match="min_ratio"):
+        clay.approve_clay(film, "S04")
+
+
+@pytest.mark.ffmpeg
+def test_approve_refuses_must_fix_and_accepts_an_override(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    with pytest.raises(ProjectError, match=r"(?s)must-fix.*chaser reads.*--override"):
+        clay.approve_clay(film, "S04")
+    with pytest.raises(ProjectError, match="must-fix"):
+        approve(film, "S04:clay")
+    assert "approved_hash" not in json.loads(p.json.read_text(encoding="utf-8"))
+    assert approve(film, "S04:clay", "the director accepts a smaller chaser").startswith("approved S04:clay")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["approved_hash"] == data["sha256"]
+    assert data["check_override"] == {"reason": "the director accepts a smaller chaser",
+                                      "flags": ["S04:size:chaser>mira"]}
+
+
+@pytest.mark.ffmpeg
+def test_the_override_survives_an_identical_render_and_not_a_different_one(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    clay.approve_clay(film, "S04", "accepted")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    assert json.loads(p.json.read_text(encoding="utf-8"))["check_override"]["reason"] == "accepted"
+    clay.run_clay(film, "S04", runner=_fake_blender(27, ground=200, measure=_measure(27)))
+    assert "check_override" not in json.loads(p.json.read_text(encoding="utf-8"))
+    assert clay.clay_state(film, "S04") == "stale"
+
+
+@pytest.mark.ffmpeg
+def test_approve_passes_a_clean_measurement_and_a_shot_without_intents(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27, chaser_h=0.6)))
+    assert approve(film, "S04:clay").startswith("approved")
+    assert "check_override" not in json.loads(p.json.read_text(encoding="utf-8"))
+    # a shot with no clay_checks is never refused: old films approve as before
+    from cast import write_cast
+
+    write_cast(film, {"S04": ["mira", "chaser"]})
+    clay.run_clay(film, "S04", runner=_fake_blender(27, ground=200, measure=_measure(27)))
+    assert approve(film, "S04:clay").startswith("approved")
+
+
+@pytest.mark.ffmpeg
+def test_approve_refuses_intents_with_no_measurement_and_a_stale_one(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    with pytest.raises(ProjectError, match="not measured.*story-shorts clay S04"):
+        clay.approve_clay(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27, chaser_h=0.6)))
+    p.mp4.write_bytes(p.mp4.read_bytes() + b"x")  # the mp4 changed under the report
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    data["sha256"] = hashlib.sha256(p.mp4.read_bytes()).hexdigest()
+    p.json.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ProjectError, match="older render.*story-shorts clay S04"):
+        clay.approve_clay(film, "S04")
+
+
+def test_override_applies_only_to_a_clay(film, monkeypatch, capsys):
+    from story_shorts.approvals import FRAMES
+
+    (film / FRAMES).parent.mkdir(parents=True, exist_ok=True)
+    (film / FRAMES).write_text(json.dumps({"jobs": [{"id": "S01_start", "out": "04_frames/a.png"}]}), encoding="utf-8")
+    with pytest.raises(ProjectError, match="--override applies only to <shot>:clay"):
+        approve(film, "S01_start", "because")
+    monkeypatch.chdir(film)
+    assert main(["approve", "S01_start", "--override", "because"]) != 0
+    assert "--override applies only to <shot>:clay" in capsys.readouterr().err
+
+
+@pytest.mark.ffmpeg
+def test_check_clay_reevaluates_after_a_shots_json_edit_without_blender(film, capsys, monkeypatch):
+    _plan_sizes(film)
+    _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    monkeypatch.chdir(film)
+    assert main(["check-clay", "S04"]) == 1
+    out = capsys.readouterr().out
+    assert "mira: height 0.40 of frame" in out and "1 must-fix" in out
+    _plan_sizes(film, ask=1.02)  # the director settles for less: no runner, no render
+    assert main(["check-clay", "S04"]) == 0
+    assert "0 must-fix" in capsys.readouterr().out
+    assert _report(film)["checks"]["flags"] == []
+    assert approve(film, "S04:clay").startswith("approved")
+
+
+@pytest.mark.ffmpeg
+def test_run_prints_the_checks_and_the_fix_first_line(film, monkeypatch, capsys):
+    _plan_sizes(film)
+    _setup_shot(film, "S04")
+    real = clay.run_clay
+    monkeypatch.setattr(clay, "run_clay", lambda root, sid, *, ones=False, runner=None:
+                        real(root, sid, ones=ones, runner=_fake_blender(27, measure=_measure(27))))
+    monkeypatch.chdir(film)
+    assert main(["clay", "S04"]) == 0
+    out = capsys.readouterr().out
+    assert "mira: height 0.40 of frame, depth 3.0 m" in out
+    assert "Clay checks S04: 1 must-fix, 0 should-fix (qc/clay/S04.json)" in out
+    assert "Fix 1 must-fix first" in out and "approve S04:clay" not in out
+
+
+@pytest.mark.ffmpeg
+def test_an_override_reason_is_stripped(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    approve(film, "S04:clay", "  the director agrees \n")
+    assert json.loads(p.json.read_text(encoding="utf-8"))["check_override"]["reason"] == "the director agrees"
+
+
+@pytest.mark.ffmpeg
+def test_a_malformed_clay_checks_ends_the_clay_output_with_the_fix_first_line(film, monkeypatch, capsys):
+    _plan_sizes(film)
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][0]["clay_checks"] = {"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": 0.5}]}
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    _setup_shot(film, "S04")
+    real = clay.run_clay
+    monkeypatch.setattr(clay, "run_clay", lambda root, sid, *, ones=False, runner=None:
+                        real(root, sid, ones=ones, runner=_fake_blender(27, measure=_measure(27))))
+    monkeypatch.chdir(film)
+    assert main(["clay", "S04"]) == 0
+    out = capsys.readouterr().out
+    last = out.strip().splitlines()[-1]
+    assert last.startswith("Fix the shot's clay_checks first (") and "min_ratio" in last and "approve refuses" in last
+    assert "after the user's yes" not in out
+
+
+@pytest.mark.ffmpeg
+def test_an_identical_render_says_when_the_approval_predates_must_fix_flags(film, monkeypatch, capsys):
+    _plan_sizes(film)
+    _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27, chaser_h=0.6)))
+    clay.approve_clay(film, "S04")  # ratio 1.5: fine against 1.3
+    _plan_sizes(film, ask=1.9)  # the plan now asks for more than the approved clay shows
+    real = clay.run_clay
+    monkeypatch.setattr(clay, "run_clay", lambda root, sid, *, ones=False, runner=None:
+                        real(root, sid, ones=ones, runner=_fake_blender(27, measure=_measure(27, chaser_h=0.6))))
+    monkeypatch.chdir(film)
+    assert main(["clay", "S04"]) == 0
+    out = capsys.readouterr().out
+    assert "Identical to the approved clay: still approved." in out
+    assert "The approval predates 1 of the must-fix flags above: it stands, but have the reviewer look at them." in out
+
+
+@pytest.mark.ffmpeg
+def test_an_unmeasured_render_does_not_inherit_the_old_measure_json(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    old = _report(film)["clay_sha256"]
+    clay.run_clay(film, "S04", runner=_fake_blender(27, ground=200))
+    new = json.loads(p.json.read_text(encoding="utf-8"))["sha256"]
+    assert new != old and not (p.frames / "measure.json").exists()
+    assert _report(film)["clay_sha256"] == old  # the old report is not bound to the new mp4
+
+
+@pytest.mark.ffmpeg
+def test_a_plain_approve_drops_an_old_override_record(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27)))
+    clay.approve_clay(film, "S04", "accepted")
+    assert "check_override" in json.loads(p.json.read_text(encoding="utf-8"))
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27, chaser_h=0.6)))  # same pixels, clean now
+    clay.approve_clay(film, "S04")
+    assert "check_override" not in json.loads(p.json.read_text(encoding="utf-8"))
+
+
+@pytest.mark.ffmpeg
+def test_an_override_on_a_clean_clay_writes_no_record(film):
+    _plan_sizes(film)
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=_measure(27, chaser_h=0.6)))
+    clay.approve_clay(film, "S04", "just in case")
+    assert "check_override" not in json.loads(p.json.read_text(encoding="utf-8"))
+
+
+@pytest.mark.ffmpeg
+def test_clay_prints_the_notes_of_the_checks(film, capsys):
+    _plan_sizes(film)
+    _setup_shot(film, "S04")
+    m = _measure(27)
+    for d in m["drawings"]:
+        d["chars"]["chaser"]["seen"] = 0.3  # never judged: a flag and a note
+    clay.run_clay(film, "S04", runner=_fake_blender(27, measure=m))
+    capsys.readouterr()
+    clay._print_checks(film, "S04")
+    out = capsys.readouterr().out
+    assert "declared but not judged" in out and "  note: size chaser over mira: not judged" in out

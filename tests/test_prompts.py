@@ -478,3 +478,142 @@ def test_the_advised_variable_name_is_one_word_for_a_folder_with_a_space(project
     build_prompts(project)
     (line,) = _unpasted(capsys)
     assert "{OLD_TRUNK}" in line and "{OLD TRUNK}" not in line
+
+
+# ---------------------------------------------------------------- clay_checks
+
+def _checked(project, clay_checks, **kw):
+    from cast import write_character
+
+    _refs(project)
+    write_character(project, "mira")
+    write_character(project, "chaser")
+    _shots(project, [_clay_shot("S01", characters=["mira", "chaser"], clay_checks=clay_checks, **kw)])
+
+
+SIZES = {"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": 1.3}]}
+
+
+def test_clay_checks_never_reaches_the_prompt_or_the_paste_scan(project, capsys):
+    _checked(project, {**SIZES, "exclude": ["mira_cup*"]})
+    assert len(build_prompts(project)) == 1
+    text = (project / "05_prompts" / "S01.md").read_text(encoding="utf-8")
+    assert "min_ratio" not in text and "mira_cup" not in text and "sizes" not in text
+    assert "clay_checks" not in capsys.readouterr().out
+
+
+def test_a_string_clay_checks_is_not_text_about_the_shot(project):
+    from story_shorts import characters
+    from story_shorts.check_clip import _spec
+
+    _checked(project, "the chaser is bigger than mira")
+    spec = _spec(project)
+    del spec["shots"][0]["characters"]
+    assert [d.name for d in characters.shot_characters(project, spec, "S01")] == []  # not read as the shot's text
+
+
+def test_a_bad_clay_checks_shape_is_an_error_before_any_file_is_written(project):
+    import pytest
+    from story_shorts.project import ProjectError
+
+    for bad in ({"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": 1}]}, {"colours": 1}, []):
+        _checked(project, bad)
+        with pytest.raises(ProjectError, match=r"shots.json: S01: clay_checks"):
+            build_prompts(project)
+        assert not (project / "05_prompts" / "S01.md").exists()
+
+
+def test_a_clay_checks_character_outside_the_shot_is_warned(project, capsys):
+    _checked(project, {"sizes": [{"bigger": "ghost", "than": "mira", "min_ratio": 1.3}]})
+    assert len(build_prompts(project)) == 1  # a warning, never an error
+    out = capsys.readouterr().out
+    assert "warn  S01: clay_checks names ghost, which is not one of the shot's characters" in out
+
+
+def test_a_frames_route_shot_with_clay_checks_is_warned(project, capsys):
+    from cast import write_character
+
+    _refs(project)
+    write_character(project, "mira")
+    _shots(project, [_shot("S01", clay_checks=SIZES)])
+    build_prompts(project)
+    assert "warn  S01: clay_checks ignored: frames route" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- stage-5 size feasibility
+
+def _lineup(root, **heights):
+    """A refs.json line-up whose items are known by image folder only (no `name`), like a real cast."""
+    items = [{"image": f"02_references/{n}/front.png", **({"height_cm": h} if h else {})}
+             for n, h in heights.items()]
+    (root / "02_references").mkdir(exist_ok=True)
+    (root / "02_references" / "refs.json").write_text(
+        json.dumps({"variables": {"PLACE": "mossy glade"}, "jobs": [{"id": "lineup", "lineup": {"items": items}}]}), encoding="utf-8")
+
+
+def _sized(project, ask, nearer=None, **heights):
+    from cast import write_character
+
+    _lineup(project, **heights)
+    write_character(project, "mira")
+    write_character(project, "chaser")
+    entry = {"bigger": "chaser", "than": "mira", "min_ratio": ask}
+    if nearer is not None:
+        entry["nearer"] = nearer
+    _shots(project, [_clay_shot("S01", characters=["mira", "chaser"], clay_checks={"sizes": [entry]})])
+
+
+def test_an_ask_above_the_true_ratio_is_warned_as_impossible(project, capsys):
+    _sized(project, 1.7, chaser=90, mira=60)
+    assert len(build_prompts(project)) == 1
+    out = capsys.readouterr().out
+    assert "warn  S01: the plan asks chaser to read at least 1.7 times mira" in out
+    assert "(90 cm and 60 cm) give 1.50" in out and "cannot be met at equal distance" in out
+    assert "at most 0.88 times mira's distance" in out and '"nearer": true' in out
+
+
+def test_an_ask_close_to_the_true_ratio_is_warned_as_tight(project, capsys):
+    _sized(project, 1.4, chaser=90, mira=60)
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert "against a true 1.50" in out and "little room for a pose" in out and "%" not in out
+
+
+def test_a_roomy_ask_is_not_warned(project, capsys):
+    _sized(project, 1.1, chaser=90, mira=60)
+    build_prompts(project)
+    assert "the plan asks" not in capsys.readouterr().out
+
+
+def test_nearer_true_silences_the_feasibility_warning(project, capsys):
+    _sized(project, 1.7, nearer=True, chaser=90, mira=60)
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert "the plan asks" not in out and "not checked" not in out
+
+
+def test_a_missing_height_is_said_not_guessed(project, capsys):
+    _sized(project, 1.7, chaser=90, mira=None)
+    assert len(build_prompts(project)) == 1
+    out = capsys.readouterr().out
+    assert "warn  S01: not checked: no height_cm for mira in refs.json." in out
+    assert "the plan asks" not in out
+
+
+def test_the_feasibility_warning_never_changes_the_exit_code(project, monkeypatch, capsys):
+    _sized(project, 1.7, chaser=90, mira=60)
+    monkeypatch.chdir(project)
+    assert main(["prompts"]) == 0
+
+
+def test_a_frames_route_shot_gets_the_ignored_warning_and_no_size_advice(project, capsys):
+    from cast import write_character
+
+    _lineup(project, chaser=90, mira=60)
+    write_character(project, "mira")
+    write_character(project, "chaser")
+    entry = {"bigger": "chaser", "than": "mira", "min_ratio": 1.7}
+    _shots(project, [_shot("S01", characters=["mira", "chaser"], clay_checks={"sizes": [entry]})])
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert "clay_checks ignored: frames route" in out and "the plan asks" not in out and "not checked" not in out
