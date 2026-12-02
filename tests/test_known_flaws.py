@@ -69,3 +69,62 @@ def test_a_start_that_is_not_a_number_never_raises(tmp_path):
         items = known_flaws(tmp_path, _rows(start=bad))
         assert items[0]["start"] == 0.0
         assert "at 0.00s" in format_known_flaws(items)[1]
+
+
+# ---- flaws logged with `story-shorts flaw` ----
+
+from story_shorts.cli import main
+
+
+def test_logged_flaws_join_the_rejects_and_format(tmp_path):
+    _report(tmp_path, "S01_T01", **REJECT)
+    (tmp_path / "qc" / "flaws.json").write_text(json.dumps([
+        {"n": 1, "shot": "S01", "take": "T01", "text": "the trunk lid floats", "kind": "must-fix", "answer": None},
+        {"n": 2, "shot": "S01", "take": "T01", "text": "trimmed over a pop", "kind": "hidden by an edit",
+         "answer": "keep it"},
+        {"n": 3, "shot": "S01", "take": "T02", "text": "other take", "kind": "must-fix", "answer": None}]),
+        encoding="utf-8")
+    items = known_flaws(tmp_path, _rows())
+    assert [x["kind"] for x in items] == ["must-fix", "hidden by an edit", "reject"]
+    lines = format_known_flaws(items)
+    assert "story-shorts flaw --answer N" in lines[0]
+    assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats [open]" in lines
+    assert "  S01 T01 hidden by an edit #2 at 4.20s: trimmed over a pop [answered: keep it]" in lines
+    assert any(ln.startswith("  S01 T01 reject 3/10 at 4.20s") for ln in lines)
+
+
+def test_unreadable_flaws_file_is_skipped(tmp_path):
+    (tmp_path / "qc").mkdir()
+    (tmp_path / "qc" / "flaws.json").write_text("{nope", encoding="utf-8")
+    assert known_flaws(tmp_path, _rows()) == []
+    (tmp_path / "qc" / "flaws.json").write_text('{"a": 1}', encoding="utf-8")
+    assert known_flaws(tmp_path, _rows()) == []
+
+
+def test_flaw_command_logs_answers_and_lists(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw"]) == 0
+    assert "no flaws logged" in capsys.readouterr().out
+    assert main(["flaw", "S04", "T02", "the trunk lid floats at 2.1 s"]) == 0
+    assert main(["flaw", "S04", "T02", "trimmed over it", "--edit"]) == 0
+    data = json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))
+    assert [(e["n"], e["kind"], e["answer"]) for e in data] == [(1, "must-fix", None), (2, "hidden by an edit", None)]
+    assert data[0]["shot"] == "S04" and data[0]["take"] == "T02" and data[0]["logged"]
+    capsys.readouterr()
+    assert main(["flaw", "--answer", "2", "keep it: the user, at the v2 export"]) == 0
+    assert main(["flaw", "--answer", "2", "no, retake"]) == 0  # replaces the earlier answer
+    assert main(["flaw", "--list"]) == 0
+    out = capsys.readouterr().out
+    assert "#1 S04 T02 must-fix: the trunk lid floats at 2.1 s [open]" in out
+    assert "[answered: no, retake]" in out and "keep it" not in out
+    assert json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))[1]["answered"]
+
+
+def test_flaw_command_errors_are_plain(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw", "bad", "T01", "x"]) == 2
+    assert main(["flaw", "S01", "take1", "x"]) == 2
+    assert main(["flaw", "--answer", "9", "yes"]) == 2
+    assert main(["flaw", "S01"]) == 2
+    err = capsys.readouterr().err
+    assert "not a shot id" in err and "not a take" in err and "no logged flaw number 9" in err

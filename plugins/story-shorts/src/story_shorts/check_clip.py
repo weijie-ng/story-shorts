@@ -15,7 +15,7 @@ from story_shorts import clay, folders, media, spend
 from story_shorts.characters import shot_model_sheets
 from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
-from story_shorts.props import HERO, named_props, prop_locked
+from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, write_report)
 from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
@@ -971,7 +971,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for r in sheets:
             images.append(jpeg(r, 768))
             layout.append(f"CHARACTER MODEL SHEETS (each character's true design): {r.parent.name}/{r.name}")
-        named = named_props(root, shot.prompt)
+        named = shot_props(root, shot)
         shown = {Path(r).resolve() for r in intended_images(root, shot)}
         heroes = [d for d in named if (d / HERO).is_file() and (d / HERO).resolve() not in shown]
         for d in heroes[:MAX_PROP_DESIGNS]:

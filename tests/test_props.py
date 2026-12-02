@@ -42,3 +42,54 @@ def test_named_props_match_whole_words_by_folder_or_display_name(tmp_path):
     assert names("The brass compass glows.") == ["brass-compass"]
     assert names("A wooden crate, and a Brass_Compass.") == ["box", "brass-compass"]
     assert names("A boxer and a compass.") == []
+
+
+# ---- a prop is matched on the shot's action, not on its camera line (#18) ----
+
+import json
+from types import SimpleNamespace
+
+from story_shorts.props import shot_action, shot_props
+
+
+def _shots(root, **fields):
+    shot = {"id": "S01", "mode": "T2V", "dur": "4s", "camera": "Close on a hand", "style": "clay",
+            "lighting": "dim", "location": "an attic", "action": "Mira stands still.", "voice": "", "sound": "",
+            "text": "", **fields}
+    f = root / "05_prompts" / "shots.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"shots": [shot]}), encoding="utf-8")
+
+
+def _camera_prop(root):
+    d = _prop(root, "camera", f"# Prop: Camera\n\n## Locked description\n> {LOCKED}\n")
+    (d / "hero.png").write_bytes(b"x")
+
+
+def _shot_for(root, prompt):
+    return SimpleNamespace(id="S01", prompt=prompt)
+
+
+def test_a_word_in_the_camera_line_does_not_name_a_prop(tmp_path):
+    _camera_prop(tmp_path)
+    _shots(tmp_path, camera="Slow camera push-in on Mira")
+    prompt = "SHOT & CAMERA: Slow camera push-in on Mira\nACTION: Mira stands still."
+    assert shot_action(tmp_path, "S01") == "Mira stands still."
+    assert shot_props(tmp_path, _shot_for(tmp_path, prompt)) == []
+
+
+def test_an_action_that_names_the_prop_matches_it(tmp_path):
+    _camera_prop(tmp_path)
+    _shots(tmp_path, action="Mira lifts the camera.")
+    assert [d.name for d in shot_props(tmp_path, _shot_for(tmp_path, "x"))] == ["camera"]
+
+
+def test_without_a_shot_list_the_whole_prompt_still_matches(tmp_path):
+    _camera_prop(tmp_path)
+    assert shot_action(tmp_path, "S01") is None
+    assert [d.name for d in shot_props(tmp_path, _shot_for(tmp_path, "a camera on a shelf"))] == ["camera"]
+    (tmp_path / "05_prompts").mkdir()
+    (tmp_path / "05_prompts" / "shots.json").write_text("{bad", encoding="utf-8")
+    assert shot_action(tmp_path, "S01") is None
+    _shots(tmp_path)
+    assert shot_action(tmp_path, "S09") is None

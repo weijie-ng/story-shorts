@@ -2,6 +2,8 @@
 
 Shared by `prompts` (it warns when an action names a prop whose description is not in the prompt), `shot` (it warns
 when the image cap drops a named prop's picture) and `check-clip` (it shows the reviewer each named prop's design)."""
+import contextlib
+import io
 import re
 from pathlib import Path
 
@@ -56,3 +58,26 @@ def described_in(root: Path, folder: Path, text: str) -> bool:
     """True when the prop's locked description (its first 40 characters) is in `text`."""
     locked = prop_locked(root, folder)
     return bool(locked) and locked[:40] in re.sub(r"\s+", " ", text)
+
+
+def shot_action(root: Path, sid: str) -> str | None:
+    """The shot's expanded action from the shot list (05_prompts/shots.json, built as `prompts` builds it).
+    None when there is no shot list, no entry for the shot, no action, or the list cannot be read."""
+    from story_shorts import prompts  # lazily: prompts imports this module
+    from story_shorts.variables import expand
+
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):  # _load warns about a missing variables file; not here
+            spec = prompts._load(Path(root), Path(prompts.SHOTS_FILE))
+        raw = next(x for x in spec["shots"] if x.get("id") == sid)
+        action = {**spec.get("defaults", {}), **raw}.get("action")
+        return expand(action, spec["variables"]) if isinstance(action, str) and action.strip() else None
+    except Exception:  # ProjectError, OSError, odd shapes, StopIteration: fall back to the whole prompt
+        return None
+
+
+def shot_props(root: Path, shot) -> list:
+    """The props a shot names: matched on its action when it has one, else on its whole prompt. Camera
+    directions and other fields never name a prop ("camera" in a camera line is not the camera prop)."""
+    action = shot_action(root, shot.id)
+    return named_props(root, action if action is not None else shot.prompt)

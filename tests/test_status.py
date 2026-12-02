@@ -223,3 +223,28 @@ def test_status_names_clay_and_frames_that_need_review(film, monkeypatch, capsys
     out = capsys.readouterr().out
     assert "S04.blend changed since the approval; render the clay again with `story-shorts clay S04`" in out
     assert all("story-shorts" in l for l in out.splitlines() if l.strip().startswith("S04"))
+
+
+def test_status_shows_the_latest_cuts_known_flaws(film, monkeypatch, capsys):
+    import json
+
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Latest cut" not in capsys.readouterr().out
+    (film / "07_edit").mkdir(exist_ok=True)
+    (film / "07_edit" / "roughcut_v1.mp4").write_bytes(b"x")
+    (film / "07_edit" / "roughcut_v2.mp4").write_bytes(b"x")
+    assert main(["status"]) == 0  # a cut without an edit list prints nothing extra
+    assert "Latest cut" not in capsys.readouterr().out
+    (film / "07_edit" / "roughcut_v2.edl.json").write_text(
+        json.dumps({"shots": [{"id": "S04", "start": 12.4, "clip": "06_generations/S04_T02_720p.mp4"}]}), encoding="utf-8")
+    (film / "qc").mkdir(exist_ok=True)
+    (film / "qc" / "flaws.json").write_text(json.dumps(
+        [{"n": 1, "shot": "S04", "take": "T02", "text": "the lid floats", "kind": "must-fix"}]), encoding="utf-8")
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Latest cut: roughcut_v2.mp4" in out and "S04 T02 must-fix #1 at 12.40s: the lid floats [open]" in out
+    (film / "qc" / "flaws.json").write_text("{bad", encoding="utf-8")
+    (film / "07_edit" / "roughcut_v2.edl.json").write_text("{bad", encoding="utf-8")
+    assert main(["status"]) == 0
+    assert "Latest cut" not in capsys.readouterr().out

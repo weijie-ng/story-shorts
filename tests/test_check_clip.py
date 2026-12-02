@@ -2025,3 +2025,17 @@ def test_review_tokens_are_stored_when_the_reviewer_reports_them_and_absent_othe
     check_clip(film_with_shots, "S01", reviewer=counted)
     data = _report(film_with_shots, "S01_T01")
     assert data["review_tokens"] == usage and "confirm_tokens" not in data
+
+
+def test_a_prop_word_only_in_the_camera_line_adds_no_design(film_with_shots):
+    _props(film_with_shots, "compass")
+    _name_props(film_with_shots, "compass")
+    _edit_spec(film_with_shots, "S01", action="Hero stands still.", camera="Push in on the compass")
+    from story_shorts.prompts import build_prompts
+
+    build_prompts(film_with_shots)
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    _, prompt = rev.calls[0]
+    assert "PROP DESIGN" not in prompt and COMPASS_DESIGN not in prompt

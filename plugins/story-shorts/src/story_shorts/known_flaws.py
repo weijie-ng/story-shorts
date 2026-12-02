@@ -1,4 +1,5 @@
-"""List the takes in a cut that the check-clip review rejected, read free from qc/clips/<SHOT>_<TAKE>.json.
+"""List the known flaws in a cut: kept takes the check-clip review rejected (qc/clips/<SHOT>_<TAKE>.json) and the
+flaws logged with `story-shorts flaw` (qc/flaws.json).
 
 The take is the one the cut's edit list names (shots[].clip), so it is the take really in the file. This only
 reads and prints: it never blocks a cut or an export.
@@ -7,8 +8,30 @@ import json
 import re
 from pathlib import Path
 
+from story_shorts import folders
+
 CLIP_NAME = re.compile(r"^(S\w+?)_(T\d+)")
 MAX_FLAW = 80
+FLAWS_FILE = "qc/flaws.json"
+
+
+def latest_cut(root) -> Path | None:
+    """The highest-numbered 07_edit/roughcut_vN.mp4, or None."""
+    found = []
+    for p in (Path(root) / folders.EDIT).glob("roughcut_v*.mp4"):
+        m = re.fullmatch(r"roughcut_v(\d+)\.mp4", p.name)
+        if m:
+            found.append((int(m.group(1)), p))
+    return max(found)[1] if found else None
+
+
+def read_flaws(root) -> list:
+    """The logged entries of qc/flaws.json; [] when the file is missing, unreadable or not a list."""
+    try:
+        data = json.loads((Path(root) / FLAWS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
 
 
 def _text(s, n=MAX_FLAW) -> str:
@@ -26,6 +49,7 @@ def known_flaws(root, rows) -> list:
     """For each edit-list row whose clip's stored check-clip verdict is reject: id, take, start (s), score, flaw.
     A missing, unreadable or odd report is skipped."""
     found = []
+    logged = read_flaws(root)
     for r in rows:
         if not isinstance(r, dict) or not isinstance(r.get("clip"), str):
             continue
@@ -33,6 +57,11 @@ def known_flaws(root, rows) -> list:
         if not m:
             continue
         item = f"{m.group(1)}_{m.group(2)}"
+        for e in logged:
+            if e.get("shot") == m.group(1) and e.get("take") == m.group(2):
+                found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
+                              "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
+                              "flaw": _text(e.get("text") or "no text"), "answer": e.get("answer") or None})
         try:
             report = json.loads((Path(root) / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -46,16 +75,34 @@ def known_flaws(root, rows) -> list:
         high = next((f.get("text") for f in flags if isinstance(f, dict) and f.get("severity") == "high"
                      and f.get("text")), None)
         found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
-                      "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given")})
+                      "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given")})
     return found
 
 
 def format_known_flaws(items) -> list:
-    """Lines to print: nothing for no items, else a header and one line per kept reject."""
+    """Lines to print: nothing for no items, else a header and one line per flaw."""
     if not items:
         return []
-    lines = ["Known flaws: kept takes the check-clip review rejected. List each to the user before they watch; "
-             "a go-ahead on spending does not accept a reject:"]
+    lines = ["Known flaws: kept takes the check-clip review rejected, and flaws logged with story-shorts flaw. "
+             "List each open one to the user before they watch, with its time; a go-ahead on spending does not "
+             "accept a flaw. Log the user's answer with story-shorts flaw --answer N:"]
     for x in items:
-        lines.append(f"  {x['id']} {x['take']} reject {x['score']}/10 at {float(x['start']):.2f}s: {_text(x['flaw'])}")
+        head = f"  {x['id']} {x['take']}"
+        at = f"at {float(x['start']):.2f}s"
+        if x.get("kind", "reject") == "reject":
+            lines.append(f"{head} reject {x['score']}/10 {at}: {_text(x['flaw'])}")
+        else:
+            state = f"[answered: {_text(x['answer'], 120)}]" if x.get("answer") else "[open]"
+            lines.append(f"{head} {x['kind']} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)} {state}")
     return lines
+
+
+def cut_flaw_lines(root, cut) -> list:
+    """The known-flaws block for a cut, from its edit list. No cut, no edit list or an unreadable one: []."""
+    if cut is None:
+        return []
+    try:
+        rows = json.loads(Path(cut).with_suffix(".edl.json").read_text(encoding="utf-8")).get("shots")
+        return format_known_flaws(known_flaws(root, rows if isinstance(rows, list) else []))
+    except (AttributeError, OSError, ValueError):
+        return []

@@ -749,3 +749,12 @@ def test_a_props_design_reaches_the_prompt_and_the_take_check():
     part = section(reviewer, "Takes (stage 11)")
     assert "**Props with a design:**" in part and "`hero.png`" in part and "(prop design)" in part
     assert "as in Props with a design" in section(reviewer, "Real catches: don't dismiss these")
+
+
+def test_logged_flaws_are_in_the_crew_skills():
+    director, reviewer, editor = skill_md("director"), skill_md("reviewer"), skill_md("editor")
+    assert 'story-shorts flaw <shot> <take> "<what, with its time>"' in director
+    assert '`--edit`' in director and "story-shorts flaw --answer N" in director
+    assert "story-shorts flaw <shot> <take>" in section(reviewer, "Rough cut (stage 12)")
+    assert "--edit" in editor and "story-shorts flaw <shot> <take>" in editor
+    assert "story-shorts flaw" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
