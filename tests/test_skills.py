@@ -791,3 +791,73 @@ def test_camera_stage_10_names_the_door_swing():
     stage10 = section(skill_md("camera"), "Every prompt")
     assert "A door that opens in the shot" in stage10
     assert "swings" in stage10 and "hinge" in stage10
+
+
+BLENDER_SKILLS = SKILLS / "layout" / "references" / "blender-skills.md"
+# each rule in the reader's own words around it; lowercase, matched against the lowercased reference
+OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one scene camera per clip",
+             "walks go to the frames route", "clay-values.json", "eyes and mouth", "append, never link",
+             "absolute output paths", "studio light", "36 mm sensor", "story-shorts blender run",
+             "skill:<skill>/<script>.py", "scenario's paid video flow", "seedance", "blender-mcp",
+             "run_in_blender.py", "bx_rig.mannequin()", "rigify", "19 unbundled", "a geometry check, never the clay",
+             "never plain python", "runs nothing paid")
+
+
+def _rules_rows() -> list[str]:
+    """The body rows of the `## Our rules win` table: lines starting with `|` after its header and separator."""
+    lines = [ln for ln in section(BLENDER_SKILLS.read_text(encoding="utf-8"), "Our rules win").splitlines()
+             if ln.startswith("|")]
+    assert len(lines) > 2 and re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", lines[1].strip()), "no table under Our rules win"
+    return lines[2:]
+
+
+def test_blender_skills_reference_is_linked_and_complete():
+    text = BLENDER_SKILLS.read_text(encoding="utf-8")
+    assert "](references/blender-skills.md)" in skill_md("layout")
+    assert "](../layout/references/blender-skills.md)" in skill_md("camera")
+    agent_body = (PLUGIN / "agents" / "layout.md").read_text(encoding="utf-8").split("---", 2)[2]
+    assert "references/blender-skills.md" in agent_body
+    for heading in ("Contents", "When to use each skill", "Our rules win", "What does not exist here",
+                    "Colour and QA renders"):
+        assert re.search(rf"^## {re.escape(heading)}\s*$", text, re.M), heading
+    vendored = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES))
+    assert len(vendored) == 15
+    for name in vendored:  # by exact name: blender-animation is inside scenario-blender-animation
+        assert re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text), name
+
+
+def test_blender_skills_reference_states_our_rules():
+    text = BLENDER_SKILLS.read_text(encoding="utf-8").lower()
+    for rule in OUR_RULES:
+        assert "`" not in rule and rule == rule.lower(), rule
+        assert rule in text, rule
+    rows = _rules_rows()
+    assert len(rows) == 11
+    assert any("tools/" in row for row in rows) and any("eyes and mouth" in row.lower() for row in rows)
+
+
+def test_quoted_vendored_rules_exist_upstream():
+    """A quote in the second column is a verbatim span (12 characters or more) of the skill column one names."""
+    quoted = 0
+    for row in _rules_rows():
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        assert len(cells) == 3, row
+        quotes = re.findall(r'"([^"]{12,})"', cells[1])
+        if not quotes:
+            continue  # a rule no vendored text contradicts
+        skill, _, place = cells[0].replace("`", "").partition(" ")
+        assert skill.startswith(VENDORED_PREFIXES) and (SKILLS / skill).is_dir(), f"{cells[0]}: no such vendored skill"
+        assert place.strip(), f"{cells[0]}: name the file the quote is in"
+        upstream = [" ".join(p.read_text(encoding="utf-8").split())
+                    for p in sorted((SKILLS / skill).rglob("*")) if p.suffix in (".md", ".py")]
+        for quote in quotes:
+            assert any(" ".join(quote.split()) in t for t in upstream), f"{skill} never says {quote!r}"
+        quoted += 1
+    assert quoted >= 5
+
+
+def test_layout_no_longer_says_the_specialists_are_missing():
+    text = skill_md("layout")
+    assert "are not bundled and the clay does not need them" not in text
+    para = _bullet(text, "- **Blender skills:**")
+    assert "skill:" in para and "references/blender-skills.md" in para and "story-shorts rules win" in para

@@ -5,6 +5,7 @@ tools: Read, Grep, Glob, Edit, Write, Bash, Monitor, Skill
 skills: [story-shorts:layout, story-shorts:composition, story-shorts:transitions, story-shorts:scenario-blender-expert, story-shorts:scenario-blender-animation, story-shorts:scenario-blender-lighting-rendering]
 ---
 You are the layout on a story-shorts film crew. Follow the preloaded skills.
+Before you load any other bundled Blender skill, read the layout skill's references/blender-skills.md: it says when to use each one, and story-shorts rules win over theirs.
 You may change only these paths:
 - `03_blender/**`
 - `qc/**`
