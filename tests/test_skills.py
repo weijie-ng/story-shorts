@@ -1,4 +1,5 @@
 """The crew skills: frontmatter, commands, links, length."""
+import json
 import re
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 
 from conftest import PLUGIN
 from story_shorts import cli
+from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.status import STAGES
 
 SKILLS = PLUGIN / "skills"
@@ -778,3 +780,84 @@ def test_camera_stage_10_names_the_door_swing():
     stage10 = section(skill_md("camera"), "Every prompt")
     assert "A door that opens in the shot" in stage10
     assert "swings" in stage10 and "hinge" in stage10
+
+
+def _h2_section(text: str, heading: str) -> str:
+    """The text under one `## heading`, its `###` subsections included, up to the next `## `."""
+    m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert m, f"no section {heading!r}"
+    return m.group(1)
+
+
+def test_layout_example_values_file_passes_check_spec():
+    """The skill's example values file is a valid colour file, and its red figure clears the colour film's 0.15
+    from the floor she stands on and the walls behind her, as the skill says."""
+    block = re.search(r"```json\n(.*?)```", section(skill_md("layout"), "The file"), re.S)
+    assert block, "no json block under ### The file"
+    spec = json.loads(block.group(1))
+    assert check_spec(spec) == [] and is_colour_film(spec)
+    rules = spec["rules"]
+    assert any("character" in r for r in rules) and any("prop" in r for r in rules)
+    assert any("grey" in r for r in rules) and any("colour" in r for r in rules)
+    value = {r["role"]: r["grey"] if "grey" in r else luma(PALETTE[r["colour"]]) for r in rules}
+    for touching in ("ground", "set"):
+        assert abs(value["mira"] - value[touching]) >= 0.15, touching
+
+
+def test_layout_palette_table_matches_the_code():
+    rows = [ln for ln in _h2_section(skill_md("layout"), "Clay values").splitlines() if ln.startswith("|")]
+    for name, rgb in PALETTE.items():
+        srgb = ", ".join(f"{c:.2f}" for c in rgb)
+        assert any(row.startswith(f"| {name} |") and srgb in row and f"{luma(rgb):.2f}" in row for row in rows), name
+
+
+def test_layout_states_the_colour_rules():
+    clay = " ".join(_h2_section(skill_md("layout"), "Clay values").split())
+    assert "at least 0.15 in brightness in a colour film" in clay
+    assert "the craft rule is 0.12" in clay and "`check-clip` sees an edge only at 0.15 or more" in clay
+    for refusal in ("one colour on two roles", "one role with two colours", "an unknown colour",
+                    "a rule with both `grey` and `colour`"):
+        assert refusal in clay, refusal
+    assert "at least 0.05 from every colour's brightness" in clay
+
+
+def test_layout_handoff_has_a_colour_legend():
+    report = _h2_section(skill_md("layout"), "Report to the director")
+    assert "red = mira, yellow = compass; set greys: floor 0.58, walls 0.22" in report
+    assert "Greys and what they mark" not in report
+
+
+# Every doc that states the grey gap rule must give the colour film's 0.15 beside it. Each doc task of the colour
+# clay sweep appends its files here.
+SWEEP_FILES = [
+    "skills/layout/SKILL.md",
+    "skills/layout/references/scripts.md",
+    "agents/layout.md",
+]
+GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
+COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
+
+
+def _units(text: str) -> list:
+    """Each Markdown list item or table row on its own, otherwise each blank-line paragraph."""
+    units = []
+    for block in re.split(r"\n\s*\n", text):
+        current = []
+        for line in block.splitlines():
+            if current and re.match(r"\s*(?:[-*] |\d+\. |\|)", line):
+                units.append("\n".join(current))
+                current = []
+            current.append(line)
+        if current:
+            units.append("\n".join(current))
+    return units
+
+
+@pytest.mark.parametrize("path", SWEEP_FILES)
+def test_clay_docs_state_the_colour_film_rule(path):
+    """A passage that states the grey gap (0.12, 12-15, 12 or more, a 12 with a gap word) also states the colour
+    film's rule. Pixel measures (grey levels) and sheet backgrounds are not the gap rule."""
+    hits = [u for u in _units((PLUGIN / path).read_text(encoding="utf-8"))
+            if GAP_RULE.search(u) and "grey levels" not in u and not ("light grey" in u and "sheet" in u)
+            and not COLOUR_FILM_RULE.search(u)]
+    assert not hits, f"{path}: the grey gap rule without the colour film's 0.15:\n" + "\n---\n".join(hits)

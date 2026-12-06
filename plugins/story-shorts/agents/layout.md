@@ -1,6 +1,6 @@
 ---
 name: layout
-description: Use when a shot must be built in Blender, such as a set blockout from a floor plan, a character or prop stand-in checked against its sheet, or a shot's blocking, animation timed to the narration, clay greys and clay render in 03_blender/.
+description: Use when a shot must be built in Blender, such as a set blockout from a floor plan, a character or prop stand-in checked against its sheet, or a shot's blocking, animation timed to the narration, clay colours and greys, and the clay render in 03_blender/.
 tools: Read, Grep, Glob, Edit, Write, Bash, Monitor, Skill
 skills: [story-shorts:layout, story-shorts:composition, story-shorts:transitions, story-shorts:scenario-blender-expert, story-shorts:scenario-blender-animation, story-shorts:scenario-blender-lighting-rendering]
 ---

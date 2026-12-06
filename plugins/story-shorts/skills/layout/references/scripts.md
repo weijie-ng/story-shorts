@@ -84,7 +84,7 @@ for side, (x0, y0, x1, y1) in walls.items():
             cut = box(f"cut_{LOC}_{side}_{i}", a - w / 2, y0 - 1, a + w / 2, y1 + 1, lo, hi)
         else:
             cut = box(f"cut_{LOC}_{side}_{i}", x0 - 1, a - w / 2, x1 + 1, a + w / 2, lo, hi)
-        cut.hide_render, cut.display_type = True, "WIRE"  # a cutter never renders, so it needs no grey
+        cut.hide_render, cut.display_type = True, "WIRE"  # a cutter never renders, so it needs no clay rule
         mod = wall.modifiers.new("opening", "BOOLEAN")
         mod.operation, mod.object = "DIFFERENCE", cut
 for it in plan.get("items", []):
@@ -171,7 +171,7 @@ PARTS = {  # part: (shape, parent, centre (x, y, z), size (x, y, z), pivot (x, y
     "arm_R": ("sphere", "body", (-150, -10, 200), (70, 70, 130), (-130, -10, 250)),
     "leg_L": ("sphere", "body", (70, -20, 35),    (90, 110, 70), (70, -20, 60)),  # soles on z = 0
     "leg_R": ("sphere", "body", (-70, -20, 35),   (90, 110, 70), (-70, -20, 60)),
-    "eye_L": ("sphere", "head", (50, -112, 450),  (30, 14, 40), None),   # its own object: its own grey
+    "eye_L": ("sphere", "head", (50, -112, 450),  (30, 14, 40), None),   # its own object: its own clay rule
     "eye_R": ("sphere", "head", (-50, -112, 450), (30, 14, 40), None),
     "mouth": ("sphere", "head", (0, -118, 395),   (50, 10, 14), None),
 }
@@ -371,7 +371,7 @@ bpy.ops.wm.save_as_mainfile(filepath=OUT)
 print(f"shot {SHOT}: frames {sc.frame_start}-{sc.frame_end}, beats {BEAT}, in {OUT}")
 ```
 
-Turn a character by its root's yaw (or by `<name>_facing`): the clay measures that yaw against the line of sight to the camera. After the render, read `qc/clay/<shot>.md`, fix each must-fix here by changing the blocking, and render again. Give each near mass its own role and grey (the `set_<location>_<key>` names do that), and keep masses as separate objects.
+Turn a character by its root's yaw (or by `<name>_facing`): the clay measures that yaw against the line of sight to the camera. After the render, read `qc/clay/<shot>.md`, fix each must-fix here by changing the blocking, and render again. Give each near mass its own role (the `set_<location>_<key>` names do that) and its own grey, or a colour for a key set piece a prompt names, and keep masses as separate objects.
 
 Character animation goes in the same script: key the parts and the root with `key()` on drawn frames, or use `bx_anim` (`key_pose`, `breakdown`) as the animation skill describes.
 
@@ -430,7 +430,7 @@ A swing round the subject changes the depth order as it turns. In testing, a swi
 
 ## A flat clay still: `flat_still.py`
 
-Renders one frame unlit, so the pixels are the exact base greys, and writes `bx_light.value_study` (desaturated, value groups, squint) for it and for the same frame of the lit clay, when `story-shorts clay` has rendered it. Compare the two: the lit one is what Omni gets. The film's values file and the .blend are not changed.
+Renders one frame unlit, so the pixels are the exact base greys and colours (a colour's luma is its brightness in the skill's palette table), and writes `bx_light.value_study` (desaturated, value groups, squint) for it and for the same frame of the lit clay, when `story-shorts clay` has rendered it. Compare the two: the lit one is what Omni gets. The film's values file and the .blend are not changed.
 Run: `story-shorts blender run tools/flat_still.py 03_blender/shots/S04/S04.blend -- 63`
 
 ```python
@@ -449,10 +449,10 @@ spec = dict(clay_values.load(os.path.join(root, clay_values.VALUES)), lighting="
 sc = bpy.context.scene
 ss.setup_output(sc, load_config(root).aspect, "360p")
 sc.frame_set(sc.frame_start)  # map the objects as the clay command does
-ss.enable_viewport(sc)  # objects hidden in the viewport still render, so they need their grey too
+ss.enable_viewport(sc)  # objects hidden in the viewport still render, so they need their rule too
 missing = ss.apply_clay(sc, spec)
 if missing:
-    sys.exit(f"no grey for: {', '.join(missing)}")
+    sys.exit(f"no clay rule for: {', '.join(missing)}")
 shot = os.path.basename(os.path.dirname(bpy.data.filepath))  # S04
 lit_dir = os.path.join(os.path.dirname(bpy.data.filepath), "clay", "frames")  # the clay command's own output, only read
 out = os.path.join(root, "qc", "clay", shot, f"flat_{frame:04d}.png")  # a test render: never beside the .blend
@@ -468,6 +468,8 @@ print(f"flat still and value studies: {out}")
 ```
 
 In the value-groups panel, two elements that fall into one group will be hard to tell apart in the restyle; eyes on a dark body are the usual case.
+
+`bx_light.value_study` weights the channels by Rec.709 (0.2126, 0.7152, 0.0722), while the clay checks and the palette's brightness use BT.601 (0.299, 0.587, 0.114), so a saturated colour reads differently in the two: red, 0.38 to the checks, reads about 0.33 in the study, and green reads 0.52 against 0.46, within 0.01 of orange there. The checks' BT.601 luma is the one that decides; read the study for its value groups, not its numbers.
 
 ## Standing on uneven ground
 
@@ -496,7 +498,7 @@ def ground_z(tree, x, y):
 
 ## Hiding fur and hair in a shot
 
-Hair curves objects (type `CURVES`) and the particle systems of greyed meshes are hidden by the clay itself. Hair cards and fur shells are not, so add this to the shot script after appending. Name the card and shell meshes one by one, from the model's object list: a word match would hide set pieces too.
+Hair curves objects (type `CURVES`) and the particle systems of the meshes it colours are hidden by the clay itself. Hair cards and fur shells are not, so add this to the shot script after appending. Name the card and shell meshes one by one, from the model's object list: a word match would hide set pieces too.
 
 ```python
 HAIR_MESHES = {"<model>_hair_cards", "<model>_fur_shell"}  # this model's card and shell objects
