@@ -1125,3 +1125,56 @@ def test_director_route_change_names_colour_shape_lines():
     text = " ".join(skill_md("director").split())
     assert "no clay-colour or grey-shape lines in the action" in text
     assert "Changing a role's grey or colour in `03_blender/clay-values.json` means rendering every shot that uses it again" in text
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+ONE_SHOT = "One continuous shot, no jump cuts."
+
+
+def test_camera_every_prompt_follows_the_omni_reference():
+    text = _flat(section(skill_md("camera"), "Every prompt"))
+    assert "references/omni-prompting.md" in text
+    assert "Mira says: " in text and "Mira thinks: " in text
+    assert "no quotation marks" in text
+    assert "quoted line becomes the colon form" in text
+    assert "never go in a prompt" in text and "laid over the cut" in text
+    assert "The narrator says: <line>" in text
+    assert "exact words in quotes" in text
+    assert "Positive wording" in text
+    for neg in ("No dialogue", "No music", "No extra sound effects"):
+        assert neg in text
+    assert "at most two characters" in text and "three images" in text
+    assert "outside the quotes" not in text
+
+
+def test_camera_frames_prompts_end_with_one_continuous_shot():
+    text = _flat(section(skill_md("camera"), "Prompts for `frames` shots"))
+    assert ONE_SHOT in text
+    assert "camera field ends with" in text
+
+
+def test_camera_move_row_uses_the_word_map():
+    row = next(l for l in skill_md("camera").splitlines() if l.startswith("| Move |"))
+    assert "omni-prompting.md" in row and "word map" in row
+
+
+def test_the_negatives_claim_is_not_a_fact():
+    camera = _flat(skill_md("camera"))
+    assert "Negatives are ignored" not in camera
+    assert "a negative tends to draw what it names" in camera
+    assert "Google's two pages disagree" in camera
+
+
+def test_route_change_step_3_ends_the_camera_field_with_one_continuous_shot():
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    assert ONE_SHOT in para
+
+
+def test_narration_styles_voice_blocks_use_the_colon_form():
+    text = (SKILLS / "director" / "references" / "narration-styles.md").read_text(encoding="utf-8")
+    assert 'says: "' not in text
+    assert "says: <line>" in text
+    assert "outside the quotes" not in text
