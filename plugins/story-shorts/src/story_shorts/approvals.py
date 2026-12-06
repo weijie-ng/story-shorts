@@ -229,13 +229,20 @@ def frame_review(root: Path) -> list[str]:
             for r in review_reasons(root, j["inputs"], approve_id=j["id"])]
 
 
-def approve(root: Path, item_id: str) -> str:
-    """Mark a frame (frames.json) approved, with the sha256 of its image; `<shot>:clay` approves the shot's clay."""
+def approve(root: Path, item_id: str, override: str | None = None) -> str:
+    """Mark a frame (frames.json) approved, with the sha256 of its image; `<shot>:clay` approves the shot's clay
+    (`override` is the user's reason for accepting must-fix clay checks; it applies to the clay only)."""
     root = Path(root)
+    if override is not None:
+        override = override.strip()
+        if not override:
+            raise ProjectError("--override needs a reason: the user's words for accepting the must-fix flags")
     if item_id.endswith(":clay"):
         from story_shorts.clay import approve_clay  # clay imports this module
 
-        return approve_clay(root, item_id[: -len(":clay")])
+        return approve_clay(root, item_id[: -len(":clay")], override)
+    if override is not None:
+        raise ProjectError("--override applies only to <shot>:clay")
     data = _read_json(root / FRAMES)
     jobs = (data or {}).get("jobs", [])
     job = next((j for j in jobs if j.get("id") == item_id), None)

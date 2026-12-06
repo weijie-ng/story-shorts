@@ -1,0 +1,773 @@
+"""The Blender half of the clay measurement: render_clay.py --measure-spec writes measure.json.
+
+Everything here runs headless Blender (marked `blender`). Stand-in .blends and a shot .blend are built in a tmp dir
+from generic names: a thin box per character, appended through the real append_collection."""
+import hashlib
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from story_shorts import blender as bl
+from story_shorts import clay
+from story_shorts.project import ProjectError
+
+def _have_blender():
+    try:
+        bl.find_blender(None)
+        return True
+    except ProjectError:
+        return False
+
+
+pytestmark = [pytest.mark.blender, pytest.mark.skipif(not _have_blender(), reason="no Blender found")]
+
+BOX = """
+import bpy
+def clear():
+    for o in list(bpy.data.objects):
+        bpy.data.objects.remove(o, do_unlink=True)
+    for c in list(bpy.data.collections):
+        bpy.data.collections.remove(c)
+def box(name, h, x=0.0, y=0.0, w=0.3, coll=None):
+    # a thin box, feet on z = 0, so its projection is the analytic one
+    hw, hd = w / 2, 0.01
+    v = [(-hw, -hd, 0), (hw, -hd, 0), (hw, hd, 0), (-hw, hd, 0), (-hw, -hd, h), (hw, -hd, h), (hw, hd, h), (-hw, hd, h)]
+    f = [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(v, [], f)
+    o = bpy.data.objects.new(name, me)
+    o.location = (x, y, 0)
+    (coll or bpy.context.scene.collection).objects.link(o)
+    return o
+def character(name, h):
+    c = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(c)
+    box(name + "_body", h, coll=c)
+    return c
+"""
+
+STANDINS = BOX + """
+import sys
+out = sys.argv[sys.argv.index('--') + 1]
+for name, h in (("mira", 0.60), ("chaser", 0.90)):
+    clear()
+    character(name, h)
+    bpy.ops.wm.save_as_mainfile(filepath=f"{out}/{name}.blend")
+"""
+
+SHOT = BOX + """
+import json, math, sys
+from story_shorts.blender_lib import scene as clay_scene
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+mira = clay_scene.append_collection(f"{out}/mira.blend", "mira")
+mira.name = "cast_a"  # renamed away from the folder name: only the stamp finds it
+chaser = clay_scene.append_collection(f"{out}/chaser.blend", "chaser")
+chaser2 = clay_scene.append_collection(f"{out}/chaser.blend", "chaser")  # renamed chaser.001
+chaser2.hide_render = True
+for o in mira.objects: o.location = (0, 0, 0)
+for o in chaser.objects: o.location = (1.0, 2.0, 0)
+for o in chaser2.objects: o.location = (5.0, 2.0, 0)
+stamps = {c.name: c.get(clay_scene.SOURCE_KEY) for c in (mira, chaser, chaser2)}
+json.dump(stamps, open(f"{out}/stamps.json", "w"))
+# a keyed hide_render on the chaser: hidden on frames 5 to 8
+cb = chaser.objects[0]
+for fr, hide in ((1, False), (5, True), (9, False)):
+    cb.hide_render = hide
+    cb.keyframe_insert("hide_render", frame=fr)
+# hero: a hand-built collection (no stamp) that walks back past the camera
+hero = bpy.data.collections.new("hero")
+sc.collection.children.link(hero)
+hb = box("hero_body", 1.0, x=-1.0, coll=hero)
+hb.location.y = 0.0
+hb.keyframe_insert("location", frame=1)
+hb.location.y = -12.0
+hb.keyframe_insert("location", frame=24)
+# edge: loose objects named edge_*, half out of the right side of the frame at depth 6 (half width 2.16 m)
+box("edge_body", 0.5, x=2.16, y=0.0, w=0.3)
+def cam(name, y):
+    c = bpy.data.objects.new(name, bpy.data.cameras.new(name))
+    sc.collection.objects.link(c)
+    c.location = (0, y, 1)
+    c.rotation_euler = (math.radians(90), 0, 0)
+    return c
+c1, c2 = cam("Cam1", -6.0), cam("Cam2", -3.0)
+sc.camera = c1
+m1, m2 = sc.timeline_markers.new("a", frame=1), sc.timeline_markers.new("b", frame=13)
+m1.camera, m2.camera = c1, c2
+sc.frame_start, sc.frame_end = 1, 24
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/shot.blend")
+"""
+
+PROJECTION = """
+import json, sys, bpy
+from bpy_extras.object_utils import world_to_camera_view
+from story_shorts.blender_lib import clay_measure, scene as clay_scene
+out = sys.argv[sys.argv.index('--') + 1]
+sc = bpy.context.scene
+clay_scene.setup_output(sc, "16:9", "360p")
+sc.frame_set(1)
+ctx = clay_measure.begin(sc, f"{out}/spec.json", {}, 2)
+row = clay_measure.sample(ctx, 1)
+ref = []
+for o in [o for o in sc.objects if o.name.startswith("hero_body")]:
+    for v in o.data.vertices:
+        p = world_to_camera_view(sc, sc.camera, o.matrix_world @ v.co)
+        ref.append((p.x, 1.0 - p.y, p.z))
+xs, ys = [r[0] for r in ref], [r[1] for r in ref]
+json.dump({"box": row["chars"]["hero"]["box"], "ref": [min(xs), min(ys), max(xs), max(ys)],
+           "depth": row["chars"]["hero"]["depth_m"], "ref_depth": sum(r[2] for r in ref) / len(ref)}, open(f"{out}/projection.json", "w"))
+"""
+
+FORCED = """
+import importlib.util, sys
+from story_shorts.blender_lib import clay_measure
+def boom(ctx, local):
+    raise RuntimeError("forced measurement failure")
+clay_measure.sample = boom
+args = sys.argv[sys.argv.index('--') + 1:]
+spec = importlib.util.spec_from_file_location("render_clay_under_test", args[0])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sys.exit(mod.main(args[1:]))
+"""
+
+VALUES = {"background": 0.85, "lighting": "flat", "rules": [
+    {"match": "mira*", "role": "hero", "grey": 0.12}, {"match": "chaser*", "role": "chase", "grey": 0.3},
+    {"match": "hero*", "role": "extra", "grey": 0.5}, {"match": "edge*", "role": "rock", "grey": 0.65}]}
+SPEC = {"characters": ["mira", "chaser", "hero", "edge", "nobody"], "exclude": []}
+FOCAL_MM, SENSOR_MM = 50.0, 36.0
+
+
+def _run(tmp, script_text, name, blend=None, args=()):
+    script = tmp / name
+    script.write_text(script_text, encoding="utf-8")
+    return bl.run_blender(None, script, blend, [str(a) for a in args])
+
+
+def _render(tmp, out, extra=(), script=None):
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json", *extra]
+    if script is None:
+        return bl.run_blender(None, clay.SCRIPT, tmp / "shot.blend", [str(a) for a in args])
+    return bl.run_blender(None, tmp / "forced.py", tmp / "shot.blend", [str(clay.SCRIPT), *[str(a) for a in args]])
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_measure")
+    assert _run(tmp, STANDINS, "standins.py", None, [tmp.as_posix()]) == 0
+    assert _run(tmp, SHOT, "shot.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps(VALUES), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps(SPEC), encoding="utf-8")
+    (tmp / "forced.py").write_text(FORCED, encoding="utf-8")
+    out = tmp / "run"
+    assert _render(tmp, out, ["--measure-spec", tmp / "spec.json"]) == 0
+    return tmp, out, json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def _h(size, height, depth):
+    """Frame fraction (of the height) of a vertical extent `height` at `depth`, 50 mm lens on a 36 mm sensor."""
+    return height * (FOCAL_MM / SENSOR_MM * size[0]) / depth / size[1]
+
+
+def _close(a, b, tol=0.03):
+    return abs(a - b) <= tol * abs(b)
+
+
+def test_measure_json_sits_beside_render_json(built):
+    tmp, out, m = built
+    assert (out / "render.json").is_file() and (out / "measure.json").is_file()
+    assert len(list(out.glob("clay_*.png"))) == 12
+    assert m["schema"] == 1 and m["frame_start"] == 1 and m["step"] == 2 and m["size"] == [640, 360]
+    assert m["unit_scale"] == 1.0 and m["camera_names"] == ["Cam1", "Cam2"]
+    assert [d["frame"] for d in m["drawings"]] == list(range(1, 24, 2))
+    assert [d["i"] for d in m["drawings"]] == list(range(12))
+    assert m["drawings"][3]["t"] == pytest.approx(6 / 24, abs=1e-3)
+    assert m["set_objects"] == {}
+
+
+def test_no_measure_spec_writes_no_measure_json(built):
+    tmp, _, _ = built
+    out = tmp / "plain"
+    assert _render(tmp, out) == 0
+    assert (out / "render.json").is_file() and not (out / "measure.json").exists()
+    assert len(list(out.glob("clay_*.png"))) == 12
+
+
+def test_characters_are_found_by_stamp_name_or_prefix(built):
+    tmp, _, m = built
+    assert json.loads((tmp / "stamps.json").read_text()) == {"cast_a": "mira", "chaser": "chaser",
+                                                              "chaser.001": "chaser"}
+    ch = m["characters"]
+    assert ch["mira"]["found_by"] == "stamp" and ch["mira"]["instances"] == ["cast_a"]
+    assert ch["chaser"]["found_by"] == "stamp" and ch["chaser"]["instances"] == ["chaser", "chaser.001"]
+    assert "first (chaser)" in ch["chaser"]["note"]
+    assert ch["hero"]["found_by"] == "collection" and ch["edge"]["found_by"] == "prefix"
+    assert ch["nobody"]["unmeasured"] is True and ch["nobody"]["instances"] == []
+    assert all(not ch[n]["unmeasured"] for n in ("mira", "chaser", "hero", "edge"))
+    assert "nobody" not in m["drawings"][0]["chars"]
+
+
+def test_height_depth_and_ratio_match_the_analytic_projection(built):
+    _, _, m = built
+    d0 = m["drawings"][0]
+    assert d0["camera"] == "Cam1"
+    mira, chaser = d0["chars"]["mira"], d0["chars"]["chaser"]
+    assert _close(mira["h"], _h(m["size"], 0.60, 6.0)) and _close(chaser["h"], _h(m["size"], 0.90, 8.0))
+    assert mira["depth_m"] == pytest.approx(6.0, abs=0.01) and chaser["depth_m"] == pytest.approx(8.0, abs=0.01)
+    assert mira["visible"] and not mira["behind"] and mira["seen"] == pytest.approx(1.0)
+    assert _close(chaser["h"] / mira["h"], (0.90 / 8.0) / (0.60 / 6.0))
+    assert mira["box_source"] == "verts"
+    assert mira["world"][2] == pytest.approx(0.30, abs=0.01) and mira["ext_m"][2] == pytest.approx(0.60, abs=0.01)
+    assert mira["depth_near_m"] == pytest.approx(5.99, abs=0.02)
+    assert 0.0 < mira["box"][1] < mira["box"][3] < 1.0 and mira["box"][0] < 0.5 < mira["box"][2]
+
+
+def test_a_marker_bound_camera_is_used_from_its_drawing(built):
+    _, _, m = built
+    rows = m["drawings"]
+    assert [r["camera"] for r in rows] == ["Cam1"] * 6 + ["Cam2"] * 6
+    mira = rows[6]["chars"]["mira"]  # local frame 13, the marker's frame
+    assert mira["depth_m"] == pytest.approx(3.0, abs=0.01)
+    assert _close(mira["h"], _h(m["size"], 0.60, 3.0))
+    assert rows[6]["chars"]["chaser"]["depth_m"] == pytest.approx(5.0, abs=0.01)
+
+
+def test_a_keyed_hide_render_drawing_is_not_visible(built):
+    _, _, m = built
+    visible = [r["chars"]["chaser"]["visible"] for r in m["drawings"]]
+    assert visible[:2] == [True, True] and visible[2:4] == [False, False] and visible[4] is True
+    hidden = m["drawings"][2]["chars"]["chaser"]
+    assert hidden["box"] is None and hidden["h"] is None and hidden["behind"] is False
+    assert m["drawings"][2]["chars"]["mira"]["visible"] is True
+
+
+def test_a_character_behind_the_camera_has_no_box(built):
+    _, _, m = built
+    first, last = m["drawings"][0]["chars"]["hero"], m["drawings"][-1]["chars"]["hero"]
+    assert first["behind"] is False and first["box"] is not None
+    assert last["behind"] is True and last["box"] is None and last["h"] is None and last["seen"] is None
+    assert last["visible"] is True and last["depth_m"] < 0
+
+
+def test_a_character_half_out_of_frame_is_partly_seen(built):
+    _, _, m = built
+    edge = m["drawings"][0]["chars"]["edge"]
+    assert 0.3 < edge["seen"] < 0.7 and edge["box"][2] > 1.0
+    assert m["drawings"][6]["chars"]["edge"]["seen"] < 0.05  # the nearer second camera: entirely out of frame
+
+
+def test_the_projection_agrees_with_world_to_camera_view(built):
+    tmp, _, _ = built
+    assert bl.run_blender(None, _script(tmp, PROJECTION, "projection.py"), tmp / "shot.blend", [tmp.as_posix()]) == 0
+    r = json.loads((tmp / "projection.json").read_text())
+    assert r["box"] == pytest.approx(r["ref"], abs=2e-3)
+    assert r["depth"] == pytest.approx(r["ref_depth"], abs=1e-2)
+
+
+def _script(tmp, text, name):
+    p = tmp / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_a_measurement_exception_still_renders(built):
+    tmp, _, _ = built
+    out = tmp / "forced_run"
+    assert _render(tmp, out, ["--measure-spec", tmp / "spec.json"], script=True) == 0
+    assert len(list(out.glob("clay_*.png"))) == 12 and (out / "render.json").is_file()
+    data = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    assert data["schema"] == 1 and "forced measurement failure" in data["error"] and "drawings" not in data
+
+
+def test_an_unreadable_measure_spec_still_renders(built):
+    tmp, _, _ = built
+    out = tmp / "bad_spec"
+    assert _render(tmp, out, ["--measure-spec", tmp / "no-such-spec.json"]) == 0
+    assert len(list(out.glob("clay_*.png"))) == 12
+    assert "error" in json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- end to end: run_clay, the report and the gate
+
+E2E_SHOT = BOX + """
+import math, sys
+from story_shorts.blender_lib import scene as clay_scene
+out, blend = sys.argv[sys.argv.index('--') + 1:]
+clear()
+sc = bpy.context.scene
+clay_scene.append_collection(f"{out}/mira.blend", "mira")
+chaser = clay_scene.append_collection(f"{out}/chaser.blend", "chaser")
+for o in chaser.objects:
+    o.location = (1.0, 2.0, 0)  # 2 m behind mira: it reads about 1.07 times mira's height, the plan asks 1.3
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 6
+bpy.ops.wm.save_as_mainfile(filepath=blend)
+"""
+
+
+@pytest.mark.ffmpeg
+def test_run_clay_measures_gates_and_rechecks_without_blender(film, tmp_path, monkeypatch):
+    """The real chain: Blender measures during the render, the report is bound to the mp4, approve refuses a
+    clay that misses the plan, an override is recorded, and a changed plan is re-checked with no Blender."""
+    from cast import write_cast
+    from story_shorts.approvals import approve
+
+    stand = tmp_path / "standins"
+    stand.mkdir()
+    assert _run(tmp_path, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    write_cast(film, {"S04": ["mira", "chaser"]})
+    shots = film / "05_prompts" / "shots.json"
+
+    def plan(ask):
+        spec = json.loads(shots.read_text(encoding="utf-8"))
+        spec["shots"][0]["clay_checks"] = {"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": ask}]}
+        shots.write_text(json.dumps(spec), encoding="utf-8")
+
+    plan(1.3)
+    p = clay.clay_paths(film, "S04")
+    p.blend.parent.mkdir(parents=True, exist_ok=True)
+    assert _run(tmp_path, E2E_SHOT, "e2e_shot.py", None, [stand.as_posix(), p.blend.as_posix()]) == 0
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(VALUES), encoding="utf-8")
+
+    mp4 = clay.run_clay(film, "S04")
+    sha = hashlib.sha256(mp4.read_bytes()).hexdigest()
+    rep = json.loads((film / "qc/clay/S04.json").read_text(encoding="utf-8"))
+    assert rep["measured"] is True and rep["clay_sha256"] == sha and rep["measured_by"] == "render"
+    assert rep["characters"]["mira"]["found_by"] == "stamp" and len(rep["drawings"]) == 3
+    ratio = rep["drawings"][0]["chars"]["chaser"]["h"] / rep["drawings"][0]["chars"]["mira"]["h"]
+    assert ratio == pytest.approx((0.90 / 8.0) / (0.60 / 6.0), rel=0.03)
+    [flag] = rep["checks"]["flags"]
+    assert flag["id"] == "S04:size:chaser>mira" and flag["severity"] == "high"
+
+    with pytest.raises(ProjectError, match="must-fix"):
+        approve(film, "S04:clay")
+    approve(film, "S04:clay", "the director accepts a smaller chaser")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["approved_hash"] == sha
+    assert data["check_override"] == {"reason": "the director accepts a smaller chaser", "flags": [flag["id"]]}
+
+    def no_blender(*a, **k):
+        raise AssertionError("check-clay must not start Blender")
+
+    monkeypatch.setattr(bl, "run_blender", no_blender)
+    monkeypatch.chdir(film)
+    plan(1.02)
+    from story_shorts.cli import main
+
+    assert main(["check-clay", "S04"]) == 0
+    rep = json.loads((film / "qc/clay/S04.json").read_text(encoding="utf-8"))
+    assert rep["checks"]["flags"] == [] and rep["clay_sha256"] == sha
+
+
+# ---------------------------------------------------------------- facing (#23)
+
+FACING_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+def linear(o):
+    for layer in o.animation_data.action.layers:
+        for strip in layer.strips:
+            for cb in strip.channelbags:
+                for fc in cb.fcurves:
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = 'LINEAR'
+def empty(name, coll, parent=None, y=0.0, yaw=0.0):
+    e = bpy.data.objects.new(name, None)
+    coll.objects.link(e)
+    e.parent = parent
+    e.location = (0, 0 if parent else y, 0)
+    e.rotation_euler = (0, 0, math.radians(yaw))
+    return e
+def walker(name, y, root_yaw=0.0, with_root=True):
+    # <name>_root (an empty, local -Y forward) with the <name>_body mesh under it, both at (0, y, 0)
+    c = bpy.data.collections.new(name)
+    sc.collection.children.link(c)
+    body = box(name + "_body", 0.5, coll=c)
+    if with_root:
+        root = empty(name + "_root", c, y=y, yaw=root_yaw)
+        body.parent = root
+    else:
+        body.location = (0, y, 0)
+    return c, body
+walker("mira", 0.0, 90.0)       # yaw +90 about Z: -Y becomes +X, profile facing screen right
+walker("chaser", 2.0, -90.0)    # profile left
+c, body = walker("hero", 4.0, 0.0)   # the root says front, the facing empty says +90 and wins
+empty("hero_facing", c, parent=body.parent, yaw=90.0)
+c, body = walker("rock", 6.0, 0.0)   # the turn is keyed on the body only
+body.rotation_euler = (0, 0, 0)
+body.keyframe_insert("rotation_euler", frame=1)
+body.rotation_euler = (0, 0, math.radians(90))
+body.keyframe_insert("rotation_euler", frame=12)
+linear(body)
+c, body = walker("pal", 8.0, 0.0, with_root=False)   # no root and no facing: the body alone carries it
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+cam.keyframe_insert("location", frame=1)
+cam.location = (6, -6, 1)
+cam.keyframe_insert("location", frame=12)
+linear(cam)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/facing.blend")
+"""
+
+
+@pytest.fixture(scope="module")
+def faced(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_facing")
+    assert _run(tmp, FACING_SHOT, "facing_shot.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "flat", "rules": [
+        {"match": "*", "role": "any", "grey": 0.4}]}), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["mira", "chaser", "hero", "rock", "pal", "nobody"],
+                                               "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "facing.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def _angle(m, name, i=0):
+    c = m["drawings"][i]["chars"][name]
+    return c["facing_deg"], c["facing_label"]
+
+
+def test_root_yaw_plus_and_minus_90_give_profile_right_and_left(faced):
+    assert _angle(faced, "mira") == (pytest.approx(90, abs=0.1), "profile_right")
+    assert _angle(faced, "chaser") == (pytest.approx(-90, abs=0.1), "profile_left")
+    assert faced["characters"]["mira"]["facing_source"] == "mira_body"  # the body comes before the root; it carries the root yaw too
+    assert faced["characters"]["chaser"]["facing_source"] == "chaser_body"
+
+
+def test_a_facing_empty_overrides_the_root(faced):
+    assert _angle(faced, "hero") == (pytest.approx(90, abs=0.1), "profile_right")
+    assert faced["characters"]["hero"]["facing_source"] == "hero_facing"
+
+
+def test_a_turn_keyed_on_the_body_only_is_picked_up(faced):
+    from story_shorts import clay_geometry as geo
+
+    assert faced["characters"]["rock"]["facing_source"] == "rock_body"
+    rows = faced["drawings"]
+    got = [d["chars"]["rock"]["facing_deg"] for d in rows]
+    assert got[0] == pytest.approx(0, abs=0.1)
+    for d, g in zip(rows, got):  # the body yaw is keyed 0 to 90 over frames 1 to 12, the camera moves along x
+        k = (d["frame"] - 1) / 11
+        yaw = math.radians(90 * k)
+        want = geo.facing_deg((math.sin(yaw), -math.cos(yaw), 0), (0, 6, 0), (6 * k, -6, 1))
+        assert g == pytest.approx(want, abs=0.3)
+    assert got[-1] > got[0] + 40
+
+
+def test_a_character_with_no_root_uses_its_body_and_a_missing_one_is_unmeasured(faced):
+    assert faced["characters"]["pal"]["facing_source"] == "pal_body"
+    assert faced["characters"]["nobody"]["unmeasured"] and faced["characters"]["nobody"]["facing_source"] is None
+
+
+def test_a_moving_camera_changes_the_angle_between_drawings(faced):
+    from story_shorts import clay_geometry as geo
+
+    rows = faced["drawings"]
+    assert _angle(faced, "pal", 0)[0] == pytest.approx(0, abs=0.1)
+    cam_x = 6 * (rows[-1]["frame"] - 1) / 11  # linear from 0 at frame 1 to 6 at frame 12
+    expected = geo.facing_deg((0, -1, 0), (0, 8, 0), (cam_x, -6, 1))
+    assert _angle(faced, "pal", len(rows) - 1)[0] == pytest.approx(expected, abs=0.3)
+    assert expected < -10  # the camera swung right, so the body now reads turned to its left
+
+
+# ---------------------------------------------------------------- the set: kinds and masses (#24)
+
+SET_SHOT = BOX + """
+import math, sys, bmesh
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+character("mira", 0.60)
+def slab(name, w, d, h, x, y, z=0.0):
+    # a box w wide (x), d deep (y), h high (z) with its feet at z, centred on x, y
+    o = box(name, h, x=x, y=y, w=w)
+    for v in o.data.vertices:
+        v.co.y *= d / 0.02
+    o.location.z = z
+    return o
+def plane(name, size, y=0.0, z=0.0):
+    me = bpy.data.meshes.new(name)
+    h = size / 2
+    me.from_pydata([(-h, -h, 0), (h, -h, 0), (h, h, 0), (-h, h, 0)], [], [(0, 1, 2, 3)])
+    o = bpy.data.objects.new(name, me)
+    o.location = (0, y, z)
+    sc.collection.objects.link(o)
+    return o
+plane("floor_big", 40.0)             # flat and wide: ground by shape, though its role is not ground
+plane("lawn_patch", 1.0, y=-1.0)     # small, so only its role says ground
+slab("log_a", 3.0, 0.4, 1.0, 0.0, -2.0)    # 4 m from the camera, covers the lower frame
+slab("rock_a", 1.0, 1.0, 1.0, 0.0, 3.0)    # 9 m, behind the log; the log and the rock share a grey
+slab("stump_a", 0.5, 0.5, 1.0, 0.0, 3.0)   # same place as the rock, another role and grey
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=8, radius=100.0)
+me = bpy.data.meshes.new("sky_dome")
+bm.to_mesh(me)
+sky = bpy.data.objects.new("sky_dome", me)
+sc.collection.objects.link(sky)
+kite = slab("kite_a", 0.4, 0.4, 0.4, -1.5, 0.0, z=1.5)  # keyed across the frame
+kite.keyframe_insert("location", frame=1)
+kite.location.x = 1.5
+kite.keyframe_insert("location", frame=12)
+slab("tag_flag", 0.4, 0.4, 0.4, 1.0, -1.0)    # named in the exclude globs
+slab("ghost_a", 0.4, 0.4, 0.4, -1.0, -1.0)     # its rule says measure false
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/set.blend")
+"""
+
+SET_VALUES = {"background": 0.85, "lighting": "flat", "rules": [
+    {"match": "mira*", "role": "hero", "grey": 0.12},
+    {"match": "floor*", "role": "set", "grey": 0.5}, {"match": "lawn*", "role": "ground", "grey": 0.4},
+    {"match": "log*", "role": "set", "grey": 0.5}, {"match": "rock*", "role": "set", "grey": 0.5},
+    {"match": "stump*", "role": "post", "grey": 0.7}, {"match": "sky*", "role": "sky", "grey": 0.95},
+    {"match": "kite*", "role": "prop", "grey": 0.3}, {"match": "tag*", "role": "tag", "grey": 0.2},
+    {"match": "ghost*", "role": "ghost", "grey": 0.25, "measure": False}]}
+
+
+@pytest.fixture(scope="module")
+def set_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_set")
+    assert _run(tmp, SET_SHOT, "set_shot.py", None, [tmp.as_posix()]) == 0
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps(SET_VALUES), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["mira"], "exclude": ["tag*"]}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "set.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def test_the_set_is_classified_into_kinds(set_measure):
+    objs = set_measure["set_objects"]
+    kinds = {k: v["kind"] for k, v in objs.items()}
+    assert kinds == {"floor_big": "ground", "lawn_patch": "ground", "log_a": "mass", "rock_a": "mass",
+                     "stump_a": "mass", "sky_dome": "backdrop", "kite_a": "moving", "tag_flag": "excluded",
+                     "ghost_a": "excluded"}
+    assert objs["log_a"]["role"] == "set" and objs["log_a"]["grey"] == 0.5 and objs["stump_a"]["role"] == "post"
+    assert 2.5 < objs["kite_a"]["moved_m"] <= 3.0  # keyed 3 m over frames 1 to 12, drawn to frame 11
+    assert objs["log_a"]["moved_m"] == pytest.approx(0.0, abs=0.001) and objs["tag_flag"]["moved_m"] is None
+    assert "mira" not in objs  # a character is not a set object
+
+
+def test_only_masses_are_sampled_per_drawing(set_measure):
+    for d in set_measure["drawings"]:
+        assert sorted(d["set"]) == ["log_a", "rock_a", "stump_a"]
+    log = set_measure["drawings"][0]["set"]["log_a"]
+    assert set(log) == {"box", "seen", "depth_range", "behind"} and log["behind"] is False
+    assert log["depth_range"][0] == pytest.approx(3.8, abs=0.02) and log["depth_range"][1] == pytest.approx(4.2, abs=0.02)
+    rock = set_measure["drawings"][0]["set"]["rock_a"]
+    assert rock["depth_range"] == pytest.approx([8.5, 9.5], abs=0.02)
+    l, t, r, b = log["box"]
+    assert l < 0.0 and r > 1.0 and 0.45 < t < 0.55 and b > 1.0  # 3 m wide at 4 m: wider than the frame
+    assert log["seen"] < 1.0
+
+
+def test_a_same_grey_pair_is_flagged_and_a_different_role_pair_is_not(set_measure):
+    from story_shorts import clay_check as cc
+
+    m = set_measure
+    flags, _notes, _facts = cc.evaluate_flags(m, cc.parse_intents(None, "w"), {"sid": "S04"})
+    grey = [f for f in flags if f.check == "same_grey"]
+    assert [f.id for f in grey] == ["S04:same_grey:log_a+rock_a"]
+    assert "share one grey (role set)" in grey[0].message and "mira" in grey[0].message
+    assert not any("stump_a" in f.id for f in flags)  # post (0.7) is nowhere near set (0.5)
+
+
+SCALE_BLEND = """
+import sys, bpy
+out = sys.argv[sys.argv.index('--') + 1]
+bpy.context.scene.unit_settings.scale_length = 2.0
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/set2.blend")
+"""
+
+
+def test_the_unit_scale_turns_blender_units_into_metres(set_measure, tmp_path_factory):
+    """The same scene with scale_length 2.0: every metre value doubles, every frame fraction stays."""
+    tmp = tmp_path_factory.mktemp("clay_scale")
+    assert _run(tmp, SET_SHOT, "set_shot.py", None, [tmp.as_posix()]) == 0
+    assert _run(tmp, SCALE_BLEND, "scale.py", tmp / "set.blend", [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps(SET_VALUES), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["mira"], "exclude": ["tag*"]}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "set2.blend", [str(a) for a in args]) == 0
+    m2 = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    m1 = set_measure
+    assert m2["unit_scale"] == 2.0 and m1["unit_scale"] == 1.0
+    a, b = m1["drawings"][0], m2["drawings"][0]
+    assert b["chars"]["mira"]["depth_m"] == pytest.approx(2 * a["chars"]["mira"]["depth_m"], rel=0.01)
+    assert b["chars"]["mira"]["ext_m"] == pytest.approx([2 * v for v in a["chars"]["mira"]["ext_m"]], rel=0.01)
+    assert b["chars"]["mira"]["world"] == pytest.approx([2 * v for v in a["chars"]["mira"]["world"]], rel=0.01, abs=0.01)
+    assert b["chars"]["mira"]["h"] == pytest.approx(a["chars"]["mira"]["h"], rel=0.01)
+    assert b["set"]["log_a"]["depth_range"] == pytest.approx([2 * v for v in a["set"]["log_a"]["depth_range"]], rel=0.01)
+    assert m2["set_objects"]["kite_a"]["moved_m"] == pytest.approx(2 * m1["set_objects"]["kite_a"]["moved_m"], rel=0.01)
+
+
+VIEWPORT_OFF = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+def walker(name, coll, vp_object):
+    b = box(name + "_body", 0.6, x=-1.0, coll=coll)
+    b.keyframe_insert("location", frame=1)
+    b.location.x = 1.0
+    b.keyframe_insert("location", frame=12)
+    b.hide_viewport = vp_object
+    b.location.x = 0.0  # the saved pose differs from both keys
+    return b
+walker("vpobj", None, True)
+cc = bpy.data.collections.new("vpcoll")
+sc.collection.children.link(cc)
+walker("vpcoll", cc, False)
+cc.hide_viewport = True
+c = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(c)
+c.location = (0, -6, 1)
+c.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = c
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/vp.blend")
+"""
+
+
+def test_objects_and_collections_disabled_in_viewports_are_measured_as_rendered(built):
+    tmp, _, _ = built
+    assert _run(tmp, VIEWPORT_OFF, "vp.py", None, [tmp.as_posix()]) == 0
+    (tmp / "vp_values.json").write_text(json.dumps({"background": 0.85, "lighting": "flat", "rules": [
+        {"match": "vp*", "role": "extra", "grey": 0.5}]}), encoding="utf-8")
+    (tmp / "vp_spec.json").write_text(json.dumps({"characters": ["vpobj", "vpcoll"], "exclude": []}), encoding="utf-8")
+    out = tmp / "vp_run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "vp_values.json",
+            "--measure-spec", tmp / "vp_spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "vp.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    assert m.get("error") is None
+    for name in ("vpobj", "vpcoll"):
+        first, last = (m["drawings"][i]["chars"][name] for i in (0, -1))
+        assert first["world"][0] < -0.5 and last["world"][0] > 0.5, name
+        assert first["box"][0] < 0.4 and last["box"][0] > 0.6, name
+
+
+KEYED_HIDDEN = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+b = box("kb_body", 0.6)
+b.hide_viewport = True
+for fr, hide in ((1, True), (5, False)):  # hidden for render at first, shown from frame 5
+    b.hide_render = hide
+    b.keyframe_insert("hide_render", frame=fr)
+b.location.x = -1.0
+b.keyframe_insert("location", frame=1)
+b.location.x = 1.0
+b.keyframe_insert("location", frame=12)
+b.location.x = 0.0  # the saved pose differs from both keys
+b.hide_render = True  # the saved value
+c = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(c)
+c.location = (0, -6, 1)
+c.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = c
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/kb.blend")
+"""
+
+
+def test_an_object_hidden_in_the_viewport_and_shown_for_render_later_is_greyed_and_measured(built):
+    from PIL import Image
+
+    tmp, _, _ = built
+    assert _run(tmp, KEYED_HIDDEN, "kb.py", None, [tmp.as_posix()]) == 0
+    (tmp / "kb_values.json").write_text(json.dumps({"background": 0.85, "lighting": "flat", "rules": [
+        {"match": "kb*", "role": "extra", "grey": 0.5}]}), encoding="utf-8")
+    (tmp / "kb_spec.json").write_text(json.dumps({"characters": ["kb"], "exclude": []}), encoding="utf-8")
+    out = tmp / "kb_run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "kb_values.json",
+            "--measure-spec", tmp / "kb_spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "kb.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    assert m.get("error") is None
+    seen = [d["chars"]["kb"]["visible"] for d in m["drawings"]]
+    assert seen[:2] == [False, False] and all(seen[2:])  # frames 1 and 3 hidden, from frame 5 on drawn
+    xs = [d["chars"]["kb"]["world"][0] for d in m["drawings"][2:]]
+    assert xs[0] < -0.2 and xs[-1] > 0.8  # evaluated on every drawing, not stuck at the saved pose
+    at = round(320 + 148 * xs[2])  # frame 9: inside the box, 6 m away
+    grey = Image.open(out / "clay_0009.png").convert("RGB").getpixel((at, 285))
+    assert abs(grey[0] - round(0.5 * 255)) <= 3  # greyed, not left at Workbench's default colour
+    assert Image.open(out / "clay_0001.png").convert("RGB").getpixel((320, 285))[0] == round(0.85 * 255)
+
+
+INSTANCED = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+src = bpy.data.collections.new("rocksrc")  # not in the scene: it renders only through its instances
+box("rock_a", 1.0, w=1.0, coll=src)
+for name, x, y in (("inst_a", -2.0, 3.0), ("inst_b", 2.0, 6.0)):
+    e = bpy.data.objects.new(name, None)
+    e.instance_type = "COLLECTION"
+    e.instance_collection = src
+    e.location = (x, y, 0)
+    sc.collection.objects.link(e)
+c = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(c)
+c.location = (0, -6, 1)
+c.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = c
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/inst.blend")
+"""
+
+
+def test_collection_instances_are_measured_each_where_they_stand(built):
+    tmp, _, _ = built
+    assert _run(tmp, INSTANCED, "inst.py", None, [tmp.as_posix()]) == 0
+    (tmp / "inst_values.json").write_text(json.dumps({"background": 0.85, "lighting": "flat", "rules": [
+        {"match": "rock*", "role": "set", "grey": 0.5}]}), encoding="utf-8")
+    (tmp / "inst_spec.json").write_text(json.dumps({"characters": [], "exclude": []}), encoding="utf-8")
+    out = tmp / "inst_run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "inst_values.json",
+            "--measure-spec", tmp / "inst_spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "inst.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    assert m.get("error") is None
+    assert sorted(m["set_objects"]) == ["inst_a/rock_a", "inst_b/rock_a"]  # no phantom mass at the source
+    assert all(v["kind"] == "mass" for v in m["set_objects"].values())
+    row = m["drawings"][0]["set"]
+    assert sorted(row) == ["inst_a/rock_a", "inst_b/rock_a"]
+    assert row["inst_a/rock_a"]["depth_range"] == pytest.approx([9.0, 9.0], abs=0.05)
+    assert row["inst_b/rock_a"]["depth_range"] == pytest.approx([12.0, 12.0], abs=0.05)
+    assert row["inst_a/rock_a"]["box"][0] < 0.5 < row["inst_b/rock_a"]["box"][2]
+    assert row["inst_a/rock_a"]["box"][2] < row["inst_b/rock_a"]["box"][0]  # side by side

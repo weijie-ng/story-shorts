@@ -31,7 +31,8 @@ You build each shot in Blender and render its clay: one flat base grey per eleme
 | `03_blender/clay-values.json` | you | object-name patterns to role and grey, for the whole film |
 | `03_blender/shots/<shot>/clay/` | `story-shorts clay` | `frames/`, `<shot>_clay.mp4`, `clay.json`, `<shot>_clay_sheet.png` |
 | `qc/standins/<name>.json`, `.md` and overlays | `story-shorts check-standin` | the silhouette report; read it, never edit it |
-| `qc/standins/`, `qc/clay/`, `qc/locations/` | you | your own test renders, crops and comparison views; nothing reads them again |
+| `qc/clay/<shot>.json`, `.md` | `story-shorts clay`, `story-shorts check-clay` | the measured clay report (sizes, facing, same-grey overlap, parallax); read it, never edit it |
+| `qc/standins/`, `qc/clay/`, `qc/locations/` | you | your own test renders, crops and comparison views; nothing reads them again. The clay's report files in `qc/clay/` are the commands' own |
 
 ## Running Blender
 
@@ -50,7 +51,7 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 | Set blockout | `bx_audit.deliverable(parts, profile="render", ground=0.0)`: no floating or inside-out parts, no z-fighting (ignore its no-material warnings; the clay colours objects itself) | each view camera's render beside the matching reference view |
 | Stand-in | `story-shorts check-standin <name>`: every checked view at or above the threshold | the front and side overlays, and the eye line against the sheet |
 | Blocking | beat frames against `timing.json`; `bx_anim.staging_report`; the chaser depth check | stills on the beats, or a playblast (`bx_review.playblast`) |
-| Clay | the clay command's refusals; the neighbour gaps | the contact sheet against the camera plan; the flat and lit value studies from `flat_still.py` |
+| Clay | the clay command's refusals and its measured report (`qc/clay/<shot>.md`); the neighbour gaps | the contact sheet against the camera plan; the flat and lit value studies from `flat_still.py` |
 
 ## Stage 7: set blockouts
 
@@ -60,7 +61,7 @@ One blockout per location that a `blender` shot uses: `03_blender/locations/<loc
 - **Simple solid boxes**, one object per piece the story or the camera needs. Merge clutter into one mass or leave it out: a small detail in clay comes back as something else. Openings are cut with hidden boolean cutters, which never render and need no grey.
 - **Names carry the role:** `set_<location>_<key>` with the plan's keys, so one clay rule covers a kind of piece across every set.
 - **One collection, `SET_<location>`,** so shots append it by name. Put the view cameras in it as reference cameras; shots delete them and add their own.
-- **Outdoors:** a ground big enough to fill every camera's view, a few masses for landmarks, and the sky left to the clay's background grey. Travel reads only against things the subject passes, so put separate masses at several depths along any path.
+- **Outdoors:** a ground big enough to fill every camera's view, a few masses for landmarks, and the sky left to the clay's background grey. Ground and sky are not counted as masses. Travel reads only against things the subject passes, so put separate masses (a log, a rock, a treeline) at several depths along any path, each its own object (one merged set mesh reports "no separate set objects") with its own role and grey, so two near masses never share a grey. A treeline wider than the frame still counts as a mass on every drawing where any of it is on screen.
 - **Gate:** render each view camera at the film's shape and compare it with `establishing.png` and the views, wall by wall (a reverse angle swaps left and right). The art designer owns the look; you match the layout.
 
 ## Stage 8: stand-ins
@@ -84,7 +85,8 @@ One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/
 
 ### Set up the shot
 
-- **Append, never link,** the set and the stand-ins with `append_collection`: the clay must recolour every object, and a linked one cannot take its grey.
+- **Append, never link,** the set and the stand-ins with `append_collection`: the clay must recolour every object, and a linked one cannot take its grey. Append a character's own collection (its stand-in's, or a user model's, whatever it is called), then rename the appended collection to the character's folder name in the shot script: the measurement finds the character by that name, and a character it cannot find is a must-fix flag (one per name, even when several checks name it; the flag says whether the name is missing from the shot's `characters` list in `shots.json` or not found in the .blend). A `<name>_root` object or `<name>_...` objects also work. Never edit a user's file to rename anything. A set piece instanced from a collection is measured per instance and reported as `<instancer>/<object>`.
+- **Body facing is measured.** It is the yaw of `<name>_facing` (an empty, local −Y forward) when the stand-in has one, else of `<name>_body`, `<name>_root` or the collection's first parentless object. A model that cannot carry its yaw gets an empty `<name>_facing`.
 - **24 fps, frames 1 to `dur` × 24** (a `"5s"` shot is 1–120). Whole seconds mean the clay needs no padding, which would freeze the last frame. Clips run 3–15 s, and `story-shorts shot` refuses clay outside that. If the action needs a different length, ask the director: the camera owns `dur`, and the cut is timed to the narration.
 - **One scene camera per shot.** A camera switch inside the clip is a cut Omni cannot see; cuts belong between shots.
 - **Save on the first frame.** The clay maps the objects that render on the file's current frame.
@@ -99,7 +101,7 @@ One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/
 ### Staging rules the restyle taught
 
 - **Frame characters large.** Omni enlarges a small character partway through a shot and drops detail it cannot read. Check the subject's height in frame with `bx_anim.staging_report` against the camera plan and the composition plan's positions. Read its flags with judgement: some are written for animation tests.
-- **Keep a chaser at or behind the subject's depth** from the camera, on every drawn frame. A chaser 0.65 m nearer the camera filled the frame and the chase stopped reading. Camera moves change depth order: a swing round the subject can carry the camera past the chaser, so choose the swing's side and direction to keep it behind, and measure the depth per drawn frame across the whole move (the chaser check in the scripts reference), not in a top view.
+- **Keep a chaser at or behind the subject's depth** from the camera, on every drawn frame, unless the plan sets `"nearer": true` for a bigger ask (the director agreed): then the chaser may be nearer and the size check decides. A chaser 0.65 m nearer the camera filled the frame and the chase stopped reading. Camera moves change depth order: a swing round the subject can carry the camera past the chaser, so choose the swing's side and direction to keep it behind, and measure the depth per drawn frame across the whole move (the chaser check in the scripts reference), not in a top view.
 - **Props are simple and attached the same way in every shot:** parented to the same part (hand, mouth, back) with the same offset, with a thick, visible attachment and the prop hung clear of the body. A carried prop moved between mouth and hands across restyles when the attachment was unclear.
 - **Walks go to the `frames` route.** A walk restyled from an animatic came back as a biped: a body that rocks and bobs reads to Omni as walking legs. When a shot is mostly a walk or other travel on legs, don't block it; tell the director it belongs on the `frames` route.
 - **The last pose matches the next shot's first** wherever the camera plans a chain or a match.
@@ -142,8 +144,9 @@ Choose the greys with the composition skill's [clay-values.md](../composition/re
 - A grey is the composition scale divided by 100 (0 black, 1 white). `background` is the world behind everything: sky or void.
 - `match` is a case-insensitive name pattern, and **the first matching rule wins**, so put narrow patterns (eyes, mouth) before broad ones (the character, the set).
 - **Every rendered mesh must match a rule,** or the clay render stops and names the objects. The check covers every frame of the shot, so an object keyed visible after the saved frame needs a rule too. Blender's hair curves objects (type `CURVES`) and particle systems (on greyed meshes) are hidden for you. Hair cards are not: hide them in the shot file. In a test, particle hair rendered as a fuzz ball over the face and hid the eyes.
+- A rule may carry `"measure": false` (for example `{"match": "set_*_sky", "role": "sky", "grey": 0.78, "measure": false}`): the object is greyed as usual but left out of the set measurement. Use it for a ground, a backdrop or a prop that is no mass.
 - The command refuses two roles closer than 0.05 (the background counts as a role), a role with two greys, and greys outside 0–1. Because the file is film-wide, its roles are the film's grey palette: elements meant to share a grey share a role, through several rules.
-- **The 0.05 floor is the tool's; the craft rule is 0.12.** Any two elements that touch or overlap in frame differ by at least 0.12 (12 on the composition scale). The tool cannot see which elements touch, so check it on the frames yourself.
+- **The 0.05 floor is the tool's; the craft rule is 0.12.** Any two elements that touch or overlap in frame differ by at least 0.12 (12 on the composition scale). `story-shorts check-clay` flags two set masses that share a grey, overlap in frame at different depths and touch the subject, but it cannot see every touching pair, so check the rest on the frames yourself.
 - **To change one shot's grey,** give that shot's object a different name and role. Never change a role that approved clay of other shots uses without telling the director: re-rendering them makes them stale.
 
 ### Choosing greys for this pipeline
@@ -152,7 +155,7 @@ Choose the greys with the composition skill's [clay-values.md](../composition/re
 - **Hide fur, fibres and hair cards** in every shot, including a user model's.
 - **Same element, same grey, in every shot of a scene**, so the restyle treats it as one thing. Consistent names make the file do this for you.
 - **A night or dark scene stays readable in clay.** The darkness comes from the prompt, the references and the art designer's light state; the clay carries the separations. Keep the gaps; don't sink the whole clay into one dark band.
-- **Judge the gaps on the lit clay, not on the file's numbers.** `"lighting": "studio"` (the default, and the tested recipe: Workbench studio light, object colour, cavity and shadows) shades each element around its base grey, and the shift depends on which way a surface faces. In a test, a camera-facing table with a base of 0.72 rendered at about 0.79, while the 0.85 character in front of it rendered at 0.67–0.77 and merged into it; a 0.40 floor seen from low down rendered at about 0.22, a few points from the 0.22 chaser standing on it. The example above is the fix that test needed: a darker set, and a lighter base for the floor under the dark chaser, which then rendered at about 0.35–0.42. Under a light subject, the fix goes the other way: a darker floor. The example's sky and ground are only 0.10 apart in the file, which works because a floor seen from low down renders far darker than the sky; with a high camera looking down, separate them more. `"flat"` renders the exact base greys; to read them, render a flat still with `flat_still.py` (scripts reference), which also makes a value study of the lit frame, instead of changing the film's file.
+- **Judge the gaps on the lit clay, not on the file's numbers.** `"lighting": "studio"` (the default, and the tested recipe: Workbench studio light, object colour, cavity and shadows) shades each element around its base grey, and the shift depends on which way a surface faces. In a test, a camera-facing table with a base of 0.72 rendered at about 0.79, while the 0.85 character in front of it rendered at 0.67–0.77 and merged into it; a 0.40 floor seen from low down rendered at about 0.22, a few points from the 0.22 chaser standing on it. The example above is the fix that test needed: a darker set, and a lighter base for the floor under the dark chaser, which then rendered at about 0.35–0.42. Under a light subject, the fix goes the other way: a darker floor. The example's background and ground are only 0.10 apart in the file, which works because a floor seen from low down renders far darker than the sky; with a high camera looking down, separate them more. `"flat"` renders the exact base greys; to read them, render a flat still with `flat_still.py` (scripts reference), which also makes a value study of the lit frame, instead of changing the film's file.
 
 ### Fixing a merge the reviewer flagged
 
@@ -163,6 +166,7 @@ A pair can pass 0.12 in the file and still merge in the lit clay. Measure the fl
 Run `story-shorts clay <shot>` (or `story-shorts clay <shot> --ones` for fast action). It:
 - checks `clay-values.json`, then refuses a missing shot file, a scene without a camera or any unmapped object, naming each;
 - renders at 720p in the film's shape: Workbench with the values file's lighting, or EEVEE when the camera has depth of field; motion blur and compositing are off;
+- measures every drawn frame (character boxes, depths, facing, set masses) into `qc/clay/<shot>.json` and `.md`, then checks them against the shot's `clay_checks` and prints each flag: a must-fix is a size, a turn, a missing character or a same-grey overlap or missing parallax the plan declared. `story-shorts check-clay <shot>` re-reads the report after a plan edit, with no render. If the approved clay is unchanged but the report now has must-fix flags the approval did not list, `story-shorts clay` prints "The approval predates N of the must-fix flags above: it stands, but have the reviewer look at them." If the shot's `clay_checks` is malformed it says to fix it first, and approve refuses until then;
 - encodes the drawings at 24 fps (each held two frames on twos), pads to whole seconds and records `real_s` and `padded_s` in `clay/clay.json`;
 - writes `clay/<shot>_clay_sheet.png`, with 2.39 guide lines when the film is letterboxed (the guides are never in the clay itself);
 - says whether the result is still approved, replaces approved clay (stale until approved again), or is new.
@@ -179,7 +183,8 @@ Shot S__ clay self-check
 - [ ] Each beat on its frame against timing.json (tiles are labelled with their frame; time = (frame - 1) / 24 s)
 - [ ] Subject where the composition plan puts it; key shapes out of the 9:16 UI zones or inside the 2.39 band
 - [ ] Key shapes about 4% in from every edge: Omni enlarges its input a few percent, centred
-- [ ] Subject large in frame; chaser at or behind the subject's depth on every drawn frame
+- [ ] `qc/clay/<shot>.md` read: every must-fix that blocking can fix is fixed and rendered again (not listed as a deviation); a same-grey fix is a role change in `clay-values.json` (film-wide, so other shots' approved clay goes stale) and an infeasible size flag means the plan or the ask must change, so both go to the director; should-fix fixed or reported; the hand-off quotes the measured size ratio and facing
+- [ ] Subject large in frame; chaser at or behind the subject's depth on every drawn frame, unless the plan sets `nearer`
 - [ ] No tile where the camera is inside or grazing a set piece (a flat dark or light tile mid-move)
 - [ ] Touching elements at least 0.12 apart, on lit frames too; subject-to-ground gap fits the level
 - [ ] Eyes and mouth read on every character; no fur, hair or particle fuzz; nothing pure white that shouldn't be
@@ -198,13 +203,14 @@ Camera move: swings from behind the hero to front-on, 0.4-2.6 s (frames 11-63)
 Beats: 0.4 s the hero looks up (line L07 starts); 2.6 s the chaser rises behind her (L08)
 Light changes: a shadow mass sweeps the ground 3.0-4.0 s, blocked stronger than it should look
 Greys and what they mark: hero 0.85, chaser 0.22, eyes and mouth 0.08, ground 0.60, set 0.40, sky 0.70
+Measured in the clay (facts lines of qc/clay/S04.md): the chaser reads 1.35 times the hero's height; the hero faces profile right (median 87 deg)
 Props: the lantern hangs from the hero's right hand by a thick loop, as in S02-S03
 In-shot transition: none (or: rack focus 2.0-2.6 s; or: wipe peak cover at frame 87, finish in the edit)
 Self-check: all lines pass (or: what failed and what was changed)
 For the director: S06 is mostly a walk, so it belongs on the frames route; anything the user must decide
 ```
 
-The camera turns the move, the beats, the light changes, the greys and the attachments into the restyle prompt, so give each in plain words with its times. Spend nothing; report "US$0, all local" as your spend.
+The camera turns the move, the beats, the light changes, the greys, the measured size and facing and the attachments into the restyle prompt, so give each in plain words with its times. Spend nothing; report "US$0, all local" as your spend.
 
 Your report is your final message, as text. Also keep a copy for the camera and the reviewer, named `handoff.md`, in the folder of what you built: `03_blender/shots/<shot>/handoff.md` for a shot; for a set or a stand-in, `<name>-handoff.md` beside its `.blend`. Never write a file called `report.md`: the harness refuses it.
 

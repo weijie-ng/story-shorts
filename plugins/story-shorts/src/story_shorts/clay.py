@@ -10,6 +10,7 @@ what Omni receives; `clay.json` records its real length so the restyled take can
 Approval hashes the mp4 (`approve <shot>:clay`). The clay is stale when the mp4's bytes differ from the approved
 ones; re-rendered identical pixels encode to identical bytes and stay approved.
 """
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -168,11 +169,8 @@ def review_clay(root) -> list[str]:
             for line in clay_review(root, sid, route=True)]
 
 
-def clay_inputs(root, sid: str) -> dict:
-    """What shot `sid`'s clay is built from, with sha256s: the rule sections and the stand-in of each of the shot's
-    characters (found by characters.shot_characters, as check-clip finds them), the shot's .blend and the scripts in
-    the shot's folder (build_script_keys). The two shared scripts (build_standin.py, build_set.py) are not recorded:
-    their effect is in the stand-in .blend and the shot's .blend."""
+def _shot_character_names(root, sid: str) -> list[str]:
+    """The folder names of shot `sid`'s characters, found by characters.shot_characters as check-clip finds them."""
     from story_shorts import characters
     from story_shorts.check_clip import _spec
     from story_shorts.shotfile import parse_shot
@@ -182,9 +180,20 @@ def clay_inputs(root, sid: str) -> dict:
         prompt = parse_shot(root, sid).prompt
     except ProjectError:  # no prompt file: the shot's row in shots.json still lists its characters
         prompt = ""
-    dirs = characters.shot_characters(root, _spec(root), sid, prompt)
-    keys = (character_keys(root, dirs, standins=True) + [_rel(root, clay_paths(root, sid).blend)]
-            + build_script_keys(root, sid))
+    return [d.name for d in characters.shot_characters(root, _spec(root), sid, prompt)]
+
+
+def clay_inputs(root, sid: str) -> dict:
+    """What shot `sid`'s clay is built from, with sha256s: the rule sections and the stand-in of each of the shot's
+    characters (found by characters.shot_characters, as check-clip finds them), the shot's .blend and the scripts in
+    the shot's folder (build_script_keys). The two shared scripts (build_standin.py, build_set.py) are not recorded:
+    their effect is in the stand-in .blend and the shot's .blend."""
+    from story_shorts import characters
+
+    root = Path(root)
+    keys = (character_keys(root, [Path(root) / characters.CHARACTERS / n for n in _shot_character_names(root, sid)],
+                          standins=True)
+            + [_rel(root, clay_paths(root, sid).blend)] + build_script_keys(root, sid))
     return record_inputs(root, keys)
 
 
@@ -193,8 +202,14 @@ def stale_clay(root) -> list[str]:
     return [sid for sid in _shot_dirs(root) if clay_state(root, sid) == "stale"]
 
 
-def approve_clay(root, sid: str) -> str:
-    """Record the sha256 of the clay mp4 as approved in clay.json."""
+def approve_clay(root, sid: str, override: str | None = None) -> str:
+    """Record the sha256 of the clay mp4 as approved in clay.json.
+
+    The clay checks (clay_check.gate) can refuse: a shot with `clay_checks` needs a fresh measurement, and must-fix
+    flags refuse unless `override` (the user's reason) accepts them; the flag ids and the reason are recorded as
+    `check_override`. A shot without `clay_checks` is never refused by the checks: its flags are printed."""
+    from story_shorts import clay_check
+
     p = clay_paths(root, sid)
     data = _load(root, p)
     digest = _sha256(p.mp4)
@@ -203,8 +218,17 @@ def approve_clay(root, sid: str) -> str:
     if data.get("sha256") and digest != data["sha256"]:
         raise ProjectError(f"{_rel(root, p.mp4)} changed after the clay render, so clay.json no longer describes it; "
                            f"run story-shorts clay {sid} again")
+    result = clay_check.gate(root, sid, override)
+    if result.refuse:
+        raise ProjectError(result.message)
+    for line in result.warnings:
+        print(f"warn  {line}")
     data["approved_hash"] = digest
     data["inputs"] = clay_inputs(root, sid)
+    if override and result.overridden:
+        data["check_override"] = clay_check.override_record(result, override)
+    else:
+        data.pop("check_override", None)
     _write_json(p.json, data)
     return f"approved {sid}:clay: {_rel(root, p.mp4)}"
 
@@ -237,8 +261,47 @@ def contact_sheet(images, out: Path, *, letterbox: str | None = None) -> Path:
 
 def _clear_frames(frames: Path) -> None:
     if frames.is_dir():
-        for old in [*frames.glob("clay_*.png"), frames / "render.json"]:
+        for old in [*frames.glob("clay_*.png"), frames / "render.json", frames / "measure.json",
+                    frames / "measure-spec.json"]:
             old.unlink(missing_ok=True)
+
+
+def _write_measure_spec(root, sid: str, frames: Path) -> Path:
+    """`frames/measure-spec.json`: the characters to measure and the exclude globs of the shot's `clay_checks`.
+    A problem reading either is printed and never stops the render: the measurement then lacks it."""
+    from story_shorts import clay_check
+
+    names: list[str] = []
+    exclude: list[str] = []
+    try:
+        names = _shot_character_names(root, sid)
+        raw = clay_check.shot_intents_raw(root, sid)
+        if isinstance(raw, dict) and isinstance(raw.get("exclude"), list):
+            exclude = [g for g in raw["exclude"] if isinstance(g, str) and g.strip()]
+    except ProjectError as e:
+        print(f"warn  {sid}: the clay measurement cannot read the shot's characters ({e})")
+    frames.mkdir(parents=True, exist_ok=True)
+    path = frames / "measure-spec.json"
+    path.write_text(json.dumps({"characters": names, "exclude": exclude}, indent=1), encoding="utf-8")
+    return path
+
+
+def _record_measurement(root, sid: str, p: ClayPaths, data: dict) -> None:
+    """Store `frames/measure.json` as qc/clay/<sid>.json, bound to the clay just written. No measure.json (a render
+    that did not measure) writes nothing. A measurement error or a malformed `clay_checks` is a printed warning:
+    the render is never thrown away."""
+    from story_shorts import clay_check
+
+    try:
+        measure = _read_json(p.frames / "measure.json")
+    except ProjectError as e:
+        measure = {"error": str(e)}
+    if not isinstance(measure, dict):
+        return
+    _report, warning = clay_check.record_measurement(
+        root, sid, measure, clay_sha256=data["sha256"], blend_sha256=_sha256(p.blend))
+    if warning:
+        print(f"warn  {warning}")
 
 
 def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
@@ -254,7 +317,9 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
     cfg = load_config(root)
     require_ffmpeg()  # before a render that can take minutes
     _clear_frames(p.frames)
-    args = ["--out", p.frames.resolve(), "--aspect", cfg.aspect, "--res", CLAY_RES, "--values", values.resolve()]
+    spec_file = _write_measure_spec(root, sid, p.frames)
+    args = ["--out", p.frames.resolve(), "--aspect", cfg.aspect, "--res", CLAY_RES, "--values", values.resolve(),
+            "--measure-spec", spec_file.resolve()]
     if ones:
         args.append("--ones")
     kw = {} if runner is None else {"runner": runner}
@@ -299,7 +364,10 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
                 mine = [k for k in data["inputs"] if isinstance(k, str) and (
                     k == blend or (rebuilt and _is_script(root, sid, k)))]
                 data["inputs"] = {**data["inputs"], **record_inputs(root, mine)}
+                if "check_override" in old:  # the same clay, so the user's acceptance of its flags still holds
+                    data["check_override"] = old["check_override"]
     _write_json(p.json, data)
+    _record_measurement(root, sid, p, data)
     return p.mp4
 
 
@@ -312,6 +380,8 @@ def register(sub) -> None:
 
 
 def run(args) -> int:
+    from story_shorts import clay_check
+
     root = find_root()
     mp4 = run_clay(root, args.shot, ones=args.ones)
     p = clay_paths(root, args.shot)
@@ -319,9 +389,19 @@ def run(args) -> int:
     print(f"Clay {args.shot}: {_rel(root, mp4)} ({data.get('real_s', 0):.2f} s, padded to {data.get('padded_s')} s; "
           f"{data.get('renderer')}, {data.get('lighting')} lighting, on {'ones' if args.ones else 'twos'})")
     print(f"Contact sheet: {_rel(root, p.sheet)}")
+    must = _print_checks(root, args.shot)
+    bad = _intent_problem(root, args.shot)
+    approve = (f"Fix the shot's clay_checks first ({bad}); approve refuses until then." if bad else
+               f"Fix {must} must-fix first (the blocking, a size, a turn or a grey), then render again with "
+               f"`story-shorts clay {args.shot}`." if must else
+               f"Check the sheet against the camera plan; after the user's yes: story-shorts approve {args.shot}:clay")
     state = clay_state(root, args.shot)
     if state == "approved":
         print("Identical to the approved clay: still approved.")
+        late = len(clay_check.uncovered_now(root, args.shot))
+        if late:
+            print(f"The approval predates {late} of the must-fix flags above: it stands, but have the reviewer "
+                  "look at them.")
     elif state == "review":
         print("Identical to the approved clay, but it was built from inputs that changed:")
         for line in clay_review(root, args.shot):
@@ -332,10 +412,52 @@ def run(args) -> int:
                   "shows nothing of the change: run the shot's build script again to rebuild the .blend, the way "
                   f"layout runs it (`story-shorts blender run <the build script> -- {args.shot}`), then render the "
                   f"clay again with `story-shorts clay {args.shot}`.")
-        if not blend_only_review(root, args.shot):
+        if must or bad:
+            print(approve)
+        elif not blend_only_review(root, args.shot):
             print(f"Have the reviewer check it against the change; after the user's yes: story-shorts approve {args.shot}:clay")
     else:
         if state == "stale":
             print("This replaces approved clay; it needs approving again.")
-        print(f"Check the sheet against the camera plan; after the user's yes: story-shorts approve {args.shot}:clay")
+        print(approve)
     return 0
+
+
+def _intent_problem(root, sid: str) -> "str | None":
+    """The ProjectError text when the shot's `clay_checks` is malformed, else None."""
+    from story_shorts import clay_check
+
+    try:
+        clay_check.shot_intents(root, sid)
+    except ProjectError as e:
+        return str(e)
+    return None
+
+
+def _print_checks(root, sid: str) -> int:
+    """Print what the measurement found (one line per character, then the check flags); returns the number of
+    must-fix flags. Prints nothing when the render was not measured."""
+    from story_shorts import clay_check
+
+    try:
+        report = clay_check.load_report(root, sid)
+    except ProjectError:
+        return 0
+    if not report or report.get("measured") is not True:
+        return 0
+    for line in clay_check.character_lines(report):
+        print(line)
+    checks = report.get("checks") or {}
+    flags = checks.get("flags", [])
+    must = [f for f in flags if f.get("severity") == clay_check.HIGH]
+    if checks.get("error"):
+        return 0  # the malformed clay_checks message was printed with the render
+    print(f"Clay checks {sid}: {len(must)} must-fix, {len(flags) - len(must)} should-fix "
+          f"({_rel(root, clay_check.qc_path(root, sid))})")
+    for f in flags:
+        print(f"  {'must-fix' if f.get('severity') == clay_check.HIGH else 'should-fix'}: {f['message']}")
+        if f.get("fix"):
+            print(f"    Fix: {f['fix']}")
+    for note in checks.get("notes", []):
+        print(f"  note: {note}")
+    return len(must)

@@ -10,6 +10,7 @@ base colour as pixel brightness, from 0 (black) to 1 (white): the composition sk
 - "studio" (the default) lights the clay so form reads: each element is shaded around its base grey, lighter
   where the key light hits it and darker in cavities and shadows, so its pixels are not exactly its grey.
 - "flat" renders unlit, so the grey set here is the grey in the pixels (handy for checking values).
+A rule may also carry `"measure": false`: the clay checks (`check-clay`) leave that object out of the set measurement.
 
 No bpy here: the CLI and the tests import this module outside Blender, and the Blender scripts import it inside.
 """
@@ -54,6 +55,21 @@ def match(name: str, spec: dict) -> float | None:
     """The grey of the first rule whose pattern matches `name` (case-insensitive), or None."""
     rule = _rule(name, spec)
     return None if rule is None else float(rule["grey"])
+
+
+def role_of(name: str, spec: dict) -> "tuple[str, float] | None":
+    """`(role, grey)` of the first rule whose pattern matches `name` (case-insensitive), or None."""
+    rule = _rule(name, spec)
+    if rule is None:
+        return None
+    return str(rule.get("role", "")), float(rule["grey"])
+
+
+def rule_measured(name: str, spec: dict) -> bool:
+    """False when the rule that matches `name` has `"measure": false` (the clay checks leave the object out of
+    the set measurement); True otherwise, also when no rule matches."""
+    rule = _rule(name, spec)
+    return rule is None or rule.get("measure", True) is not False
 
 
 def unmapped(names: list[str], spec: dict) -> list[str]:
