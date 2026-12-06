@@ -34,8 +34,8 @@ LIGHTINGS = ("studio", "flat")
 # ratio per colour, in the order below): Workbench 0.85 0.77 0.76 0.78 0.81 0.76, EeVee 1.01 0.94 0.93 0.94 0.97 0.93.
 # Red, green, orange and yellow sit below the 0.9 cap because Workbench's highlights clipped them; orange and green
 # moved apart so orange reads orange, not gold. Red's green and blue are 0.24, so it keeps the brightness of 0.41
-# that the layout skill's example needs (0.15 from its 0.25 walls). No navy or pink: they cannot keep their names
-# and the 0.05 spacing.
+# that the layout skill's example needs (0.15 from its 0.25 walls). A navy and a pink are optional; neither was
+# tried, so whether they fit these constraints is not known.
 PALETTE: dict[str, tuple[float, float, float]] = {
     "blue": (0.10, 0.20, 0.80),
     "purple": (0.45, 0.15, 0.65),
