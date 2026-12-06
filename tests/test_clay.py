@@ -173,18 +173,22 @@ def _spec(*rules, background=0.95):
 
 
 def test_mixed_file_passes():
+    """The layout skill's example values file. The set is 0.22, not 0.25: with the calibrated red (0.38) a 0.25
+    set would leave Mira 0.13 from it, under the colour film's 0.15."""
     spec = {"background": 0.70, "lighting": "studio", "rules": [
         {"match": "*_eye_*", "role": "eyes", "grey": 0.08},
         {"match": "*_mouth*", "role": "eyes", "grey": 0.08},
         {"match": "mira_*", "role": "mira", "colour": "red", "character": "mira"},
         {"match": "compass*", "role": "compass", "colour": "yellow", "prop": "compass"},
         {"match": "set_*_floor", "role": "ground", "grey": 0.58},
-        {"match": "set_*", "role": "set", "grey": 0.25}]}
+        {"match": "set_*", "role": "set", "grey": 0.22}]}
     assert clay_values.check_spec(spec) == []
     luma = clay_values.luma
     for colour in ("red", "yellow"):
-        assert abs(luma(PAL[colour]) - 0.25) >= 0.05 and abs(luma(PAL[colour]) - 0.58) >= 0.05
+        assert abs(luma(PAL[colour]) - 0.22) >= 0.05 and abs(luma(PAL[colour]) - 0.58) >= 0.05
     assert abs(luma(PAL["yellow"]) - 0.70) >= 0.05
+    for touching in (0.22, 0.58):  # Mira against the walls behind her and the floor she stands on
+        assert abs(luma(PAL["red"]) - touching) >= 0.15, touching
 
 
 def test_equal_luma_colour_and_grey_fail_the_floor():
