@@ -328,7 +328,8 @@ def test_route_change_lists_every_step():
         "frame jobs": "(2) add the start (and end) frame jobs to `04_frames/frames.json`",
         "no restyle opening": "no `{RESTYLE}` opening",
         "clay variable": "{<LOC>_CLAY}",
-        "action tie-lines": "The light grey ... is ...",
+        "grey tie-lines": "The light grey ... is ...",
+        "colour tie-lines": "The red ... is ...",
         "prompts": "(4) run `story-shorts prompts`",
         "to the director": "report the new prompt to the director, who shows it to the user and gets the user's yes",
         "frames made": "(5) stage 9 makes and approves the start (and end) frames",
@@ -838,6 +839,7 @@ SWEEP_FILES = [
     "skills/composition/references/diagnosis.md",
     "skills/art-designer/SKILL.md",
     "skills/art-designer/references/STANDARDS.md",
+    "skills/camera/SKILL.md",
 ]
 GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
 COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
@@ -948,3 +950,28 @@ def test_clay_materials_name_set_greys_and_coloured_props():
                  "A switch from grey to colour",
                  "rewrite the restyle sentence and every clay materials paragraph"):
         assert need in clay, need
+
+
+COLOUR_TIE_LINE = "The red figure is Mira, and she looks exactly like the reference images of Mira:"
+GREY_TIE_LINE = "The light grey girl is Mira, and she looks exactly like the reference images of Mira:"
+
+
+def test_camera_tie_lines_follow_the_films_clay_kind():
+    """A tie-line names the colour the values file's rule gives (read from layout's legend), with a plain shape word,
+    one per character and the same in every shot; a grey film keeps its grey line. The colour clay and its tie-lines
+    are untested, so the first take tests them; the built example and the shots.json example use the colour form."""
+    camera = skill_md("camera")
+    restyle = section(camera, "Restyle prompts for")
+    flat = " ".join(restyle.split())
+    for need in (COLOUR_TIE_LINE, GREY_TIE_LINE,
+                 "the values file's rule", "the colour legend in layout's `handoff.md`", "never invent",
+                 "a plain shape word", "One tie-line per character", "the same colour in every shot",
+                 "Three things were not part of the tested restyle", "the colour clay and its tie-lines",
+                 "first 360p take", "together with the colour sentence", "route pilot"):
+        assert need in flat, need
+    action = next(ln for ln in restyle.splitlines() if ln.startswith("ACTION: "))
+    assert action.startswith("ACTION: " + COLOUR_TIE_LINE), action
+    assert "The yellow ball is the compass from its reference image;" in action
+    shots = json.loads(re.search(r"```json\n(.*?)```", camera, re.S).group(1))["shots"]
+    s04 = next(s for s in shots if s["id"] == "S04")
+    assert s04["action"].startswith(COLOUR_TIE_LINE + " {MIRA}"), s04["action"]
