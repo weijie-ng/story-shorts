@@ -625,6 +625,16 @@ def test_a_same_grey_pair_is_flagged_and_a_different_role_pair_is_not(set_measur
     assert not any("stump_a" in f.id for f in flags)  # post (0.7) is nowhere near set (0.5)
 
 
+def test_a_same_role_colour_pair_is_flagged_by_colour(colour_set_measure):
+    from story_shorts import clay_check as cc
+
+    flags, _notes, _facts = cc.evaluate_flags(colour_set_measure, cc.parse_intents(None, "w"),
+                                              {"sid": "S04", "spec": COLOUR_SET_VALUES})
+    grey = [f for f in flags if f.check == "same_grey"]
+    assert [f.id for f in grey] == ["S04:same_grey:log_a+rock_a"]
+    assert "share one colour (role set, green)" in grey[0].message and "0.15" in grey[0].fix
+
+
 SCALE_BLEND = """
 import sys, bpy
 out = sys.argv[sys.argv.index('--') + 1]
