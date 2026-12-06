@@ -49,9 +49,9 @@ One heading per light state the story needs, and one per light change inside a s
 > <where the light comes from, its colour and strength, where its patches and shadows fall, what stays dark>
 
 ## Clay materials
-Before stage 10, once layout has given this set its greys: one phrase per element, named by its grey and place in the clay, then what it really is. One paragraph per set; leave out the characters and the props they carry. The camera pastes it unchanged into LOCATION for every `blender` shot here.
+Before stage 10, once layout has given this set its colours and greys: one phrase per element, named by its shade or colour and place in the clay, then what it really is. One paragraph per set; leave out the characters and the props they carry. The camera pastes it unchanged into LOCATION for every `blender` shot here.
 
-> <one phrase per element, named by its grey and place in the clay: "the mid-grey floor is worn wide floorboards, dark honey brown; ...">
+> <one phrase per element, named by its shade or colour and place in the clay: "the mid-grey floor is worn wide floorboards, dark honey brown; the blue box under the round window is ...">
 
 ## Used in shots
 - S0_

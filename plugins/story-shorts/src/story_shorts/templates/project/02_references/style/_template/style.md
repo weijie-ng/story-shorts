@@ -25,9 +25,9 @@ For video prompts only. Still images have no motion, so the generator doesn't re
 > <e.g. animated on twos with a slight stop-motion stutter / smooth fluid character animation / handheld camera with gentle sway>
 
 ## Restyle sentence
-The opening of every `blender` shot's restyle prompt; `shots.json` pastes it as `{RESTYLE}`. Copy the sentence from the art-designer skill (stage 2) word for word and change only `<the locked style>`, to the style family's short name.
+The opening of every `blender` shot's restyle prompt; `shots.json` pastes it as `{RESTYLE}`. Copy the sentence from the art-designer skill (stage 2) word for word and change only `<the locked style>`, to the style family's short name. The skill has two forms: the colour-coded sentence for a film whose clay uses colour rules (the default for a new film) and the grey clay sentence for a grey film.
 
-> <the restyle sentence from the art-designer skill, with the style family's short name for its locked style>
+> <the colour-coded or grey clay restyle sentence from the art-designer skill, with the style family's short name for its locked style>
 
 ## Palette
 | Colour | Used for |
