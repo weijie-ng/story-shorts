@@ -52,7 +52,7 @@ Pick one main pattern per shot and at most two supporting ones. More than that d
 | Mirror reflection | a divided self, a double | two copies of the subject, one in a frame; the mirror a different grey from the wall. Avoid identical greys on the reflection and its twin |
 | Darkened background (low key) | a monologue, a key detail, an emotional beat | ground dark (15-30), subject light. Level 3-4 |
 | Selective highlight | a face, hands, a key prop | one small light area on a dark ground; everything else at the ground grey. Needs the darkened background as a base |
-| Colour block division | a stylised interior, two zones in a space | two or three large flat areas of different greys, the subject straddling or inside one |
+| Colour block division | a stylised interior, two zones in a space | two or three large flat areas of different brightness (or colours of different brightness in a colour film), the subject straddling or inside one |
 | Shallow depth of field | a close-up, a portrait | Look (blur and bokeh come from the prompt). Clay: keep the subject's ground clean and flat so the blur reads well |
 | Colonnade rhythm | ritual, fate, authority | repeating vertical forms in near-equal greys, one figure in contrast. W: natural. V: columns recede up the frame |
 | Neon reflections | a city night, a cyber look | Look. Clay: a dark ground, a few small lighter planes for signs; keep the subject's grey clear of them |
