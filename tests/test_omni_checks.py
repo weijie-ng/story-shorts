@@ -1,11 +1,13 @@
 """The advisory checks `story-shorts prompts` prints for Google's Omni guidance (story_shorts.omni_checks)."""
+import json
 import re
 from pathlib import Path
 
 import pytest
 
+from cast import edit_rule, write_character
 from conftest import PLUGIN
-from helpers import _clay_shot, _refs, _shot, _shots
+from helpers import _clay_shot, _prop, _refs, _shot, _shots
 from story_shorts import omni_checks, prompts
 from story_shorts.cli import main
 from story_shorts.omni_checks import MOVE, camera_move_gap
@@ -21,6 +23,8 @@ MARK = {
     4: "camera field names",
     5: 'camera field does not say "One continuous shot, no jump cuts."',
     6: "Google's guide allows two, up to three images each",
+    7: "the restyle sentence says",
+    8: "clay-values.json",
 }
 
 
@@ -159,3 +163,208 @@ def test_non_path_attach_entries_and_non_text_fields_do_not_crash(project, monke
     _shots(project, [_clay_shot("S01", camera=None, sound=5), _shot("S02", camera=["x"], voice=None, location=7)])
     spec = prompts._load(project, Path(prompts.SHOTS_FILE))
     assert omni_checks.warnings(project, spec) == []  # a field that is not text is skipped, never an error
+
+
+# ---------------------------------------------------------------- checks 7 and 8: the clay's colour against the prompt
+
+GREY_SENTENCE = ("This grey clay video is a finished animation that has no materials yet. Turn it into a painted look "
+                 "by giving every shape its real materials, colours and light, and keep every shape, its position and "
+                 "size, every movement and its timing, the framing and the camera move exactly as in this video.")
+COLOUR_SENTENCE = ("This colour-coded clay video is a finished animation that has no materials yet; each colour only "
+                   "labels a character or object, and the grey shapes are the set. Turn it into a painted look by "
+                   "giving every shape its real materials, colours and light, and keep every shape, its position and "
+                   "size, every movement and its timing, the framing and the camera move exactly as in this video.")
+NEITHER_SENTENCE = GREY_SENTENCE.replace("This grey clay video", "This clay video")
+GREY_RULES = [{"match": "mira_*", "role": "mira", "grey": 0.41, "character": "mira"},
+              {"match": "set_*", "role": "set", "grey": 0.25}]
+COLOUR_RULES = [{"match": "mira_*", "role": "mira", "colour": "red", "character": "mira"},
+                {"match": "compass*", "role": "compass", "colour": "yellow", "prop": "compass"},
+                {"match": "set_*", "role": "set", "grey": 0.25}]
+COLOUR_SAYS_GREY = ("warn  S04: the clay is colour-coded but the restyle sentence says grey clay; "
+                    "ask the art designer to rewrite the sentence (stage 2)")
+GREY_SAYS_COLOUR = ("warn  S04: the clay is grey but the restyle sentence says colour-coded clay; "
+                    "ask the art designer to rewrite the sentence (stage 2)")
+NO_TIE_MIRA = 'warn  S04: action has no "The red ... is Mira" tie-line for Mira (red in clay-values.json)'
+NO_TIE_COMPASS = ('warn  S04: action has no "The yellow ... is Compass" tie-line for Compass '
+                  "(yellow in clay-values.json)")
+
+
+def _values(root, rules):
+    path = root / "03_blender" / "clay-values.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"background": 0.7, "rules": rules}), encoding="utf-8")
+
+
+def _clay_json(root, sid, **kw):
+    path = root / "03_blender" / "shots" / sid / "clay" / "clay.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"shot": sid, "real_s": 4.5, **kw}), encoding="utf-8")
+
+
+def _film(root, rules=None):
+    """refs.json, the character mira (her heading says Mira), the prop compass, and the values file when `rules`."""
+    _refs(root)
+    write_character(root, "mira")
+    edit_rule(root, "mira", "# Character: mira", "# Character: Mira")
+    _prop(root, "compass", "Compass", "A brass compass with a cracked glass lid.")
+    if rules is not None:
+        _values(root, rules)
+
+
+RESTYLED_CAMERA = "{RESTYLE} Medium shot, static."
+
+
+def _restyled(sid, **kw):
+    """A Blender shot whose camera starts with the restyle sentence (the RESTYLE variable), as the camera skill
+    writes it."""
+    return _clay_shot(sid, camera=RESTYLED_CAMERA, **kw)
+
+
+def _row7(values, clay_json, sentence, expected, route="blender", name=None):
+    return pytest.param(values, clay_json, sentence, expected, route, id=name)
+
+
+CHECK_7 = [
+    _row7(GREY_RULES, {"clay_kind": "colour"}, GREY_SENTENCE, COLOUR_SAYS_GREY, name="colour-clay-grey-sentence"),
+    _row7(COLOUR_RULES, {"clay_kind": "grey"}, COLOUR_SENTENCE, GREY_SAYS_COLOUR, name="grey-clay-colour-sentence"),
+    _row7(None, {"clay_kind": "colour"}, COLOUR_SENTENCE, None, name="colour-clay-colour-sentence"),
+    _row7(None, {"clay_kind": "grey"}, GREY_SENTENCE, None, name="grey-clay-grey-sentence"),
+    _row7(COLOUR_RULES, {}, COLOUR_SENTENCE, GREY_SAYS_COLOUR, name="clay-json-without-the-key-is-grey"),
+    _row7(COLOUR_RULES, None, GREY_SENTENCE, COLOUR_SAYS_GREY, name="no-clay-json-colour-values-file"),
+    _row7(COLOUR_RULES, "{not json", GREY_SENTENCE, COLOUR_SAYS_GREY, name="unreadable-clay-json-colour-values-file"),
+    _row7(GREY_RULES, None, COLOUR_SENTENCE, GREY_SAYS_COLOUR, name="no-clay-json-grey-values-file"),
+    _row7(COLOUR_RULES, None, COLOUR_SENTENCE, None, name="no-clay-json-colour-values-file-agrees"),
+    _row7(None, None, GREY_SENTENCE, None, name="no-values-file-no-clay-json-grey-sentence"),
+    _row7(None, None, COLOUR_SENTENCE, None, name="no-values-file-no-clay-json-colour-sentence"),
+    _row7(COLOUR_RULES, {"clay_kind": "colour"}, NEITHER_SENTENCE, None, name="neither-phrase-colour-clay"),
+    _row7(COLOUR_RULES, {"clay_kind": "grey"}, NEITHER_SENTENCE, None, name="neither-phrase-grey-clay"),
+    _row7(None, {"clay_kind": "colour"}, GREY_SENTENCE, None, route="frames", name="frames-shot"),
+]
+
+
+@pytest.mark.parametrize("values, clay_json, sentence, expected, route", CHECK_7)
+def test_check_7_compares_the_clay_colour_with_the_restyle_sentence(project, monkeypatch, capsys,
+                                                                      values, clay_json, sentence, expected, route):
+    _film(project, values)
+    if isinstance(clay_json, dict):
+        _clay_json(project, "S04", **clay_json)
+    elif clay_json is not None:  # text that is not JSON: unreadable, so the values file decides
+        _clay_json(project, "S04")
+        (project / "03_blender/shots/S04/clay/clay.json").write_text(clay_json, encoding="utf-8")
+    shot = _restyled("S04") if route == "blender" else _shot("S04", camera=RESTYLED_CAMERA)
+    _shots(project, [shot], variables={"RESTYLE": sentence})
+    assert len(build_prompts(project)) == 1
+    assert _lines_with(_out(capsys), MARK[7]) == ([expected] if expected else [])
+    if expected:
+        monkeypatch.chdir(project)
+        assert main(["prompts"]) == 0
+        assert expected in _out(capsys).splitlines()
+
+
+def test_a_half_switched_film_warns_shot_by_shot(project, monkeypatch, capsys):
+    _film(project, COLOUR_RULES)
+    _clay_json(project, "S01", clay_kind="colour")
+    _clay_json(project, "S02", clay_kind="grey")  # rendered before the film switched to colour
+    _shots(project, [_restyled("S01"), _restyled("S02")], variables={"RESTYLE": COLOUR_SENTENCE})
+    expected = GREY_SAYS_COLOUR.replace("S04", "S02")
+    assert len(build_prompts(project)) == 2
+    assert _lines_with(_out(capsys), MARK[7]) == [expected]
+    monkeypatch.chdir(project)
+    assert main(["prompts"]) == 0
+    assert expected in _out(capsys).splitlines()
+
+
+def _row8(action, expected, values=COLOUR_RULES, clay_json=None, attach=None, name=None):
+    return pytest.param(values, clay_json, action, attach, expected, id=name)
+
+
+GHOST = {"match": "ghost_*", "role": "ghost", "colour": "blue", "character": "ghost"}
+GHOST_LINE = ('warn  S04: clay-values.json rule "ghost_*" names character ghost, which has no folder '
+              "02_references/characters/ghost")
+CHECK_8 = [
+    _row8("The red figure is Mira, and she looks exactly like the reference images of Mira: a small figure.", None,
+          name="tie-line"),
+    _row8("Mira stands.", NO_TIE_MIRA, name="no-tie-line"),
+    _row8("The blue figure is Mira.", "warn  S04: action calls Mira's shape blue, but clay-values.json makes it red",
+          name="wrong-colour"),
+    _row8("The old door is next to Mira. The red figure is Mira.", None, name="non-palette-match-then-tie-line"),
+    _row8("The old door is next to Mira.", NO_TIE_MIRA, name="non-palette-match-alone"),
+    _row8("The door is open and the red figure is Mira.", None, name="tie-line-inside-a-non-palette-match"),
+    _row8("The yellow ball is the compass from its reference image; it hangs from a cord.", None,
+          name="prop-tie-line"),
+    _row8("The small yellow ball is the compass from its reference image.", None, name="colour-word-second"),
+    _row8("The small red ball is the compass.",
+          "warn  S04: action calls Compass's shape red, but clay-values.json makes it yellow",
+          name="colour-word-second-wrong-colour"),
+    _row8("The compass hangs from her hand.", NO_TIE_COMPASS, name="prop-no-tie-line"),
+    _row8("Hero walks.", NO_TIE_COMPASS, attach=["props/compass/hero"], name="prop-attached-only"),
+    _row8("The red figure is Mira.", GHOST_LINE, values=COLOUR_RULES + [GHOST], name="ghost-rule-without-a-folder"),
+    _row8("Mira stands.", [NO_TIE_MIRA, GHOST_LINE], values=COLOUR_RULES + [GHOST],
+          name="ghost-rule-after-the-shots-own-check-8"),
+    _row8("Mira stands.", None, values=GREY_RULES, name="grey-film"),
+    _row8("Mira stands.", None, values=None, clay_json={"clay_kind": "colour"}, name="no-values-file"),
+]
+
+
+@pytest.mark.parametrize("values, clay_json, action, attach, expected", CHECK_8)
+def test_check_8_tie_lines_give_each_shape_its_rule_colour(project, monkeypatch, capsys,
+                                                           values, clay_json, action, attach, expected):
+    _film(project, values)
+    if clay_json is not None:
+        _clay_json(project, "S04", **clay_json)
+    sentence = GREY_SENTENCE if values == GREY_RULES else COLOUR_SENTENCE
+    s03 = _shot("S03")  # a frames shot first: the film's warnings go with the first Blender shot
+    s04 = _restyled("S04", action=action, **({"attach": attach} if attach else {}))
+    s05 = _restyled("S05", action="The old tree sways in the wind.")  # names no character or prop
+    _shots(project, [s03, s04, s05], variables={"RESTYLE": sentence})
+    expected = [expected] if isinstance(expected, str) else expected or []
+    assert len(build_prompts(project)) == 3
+    assert _lines_with(_out(capsys), MARK[8]) == expected  # in this order; a film warning comes once
+    if expected:
+        monkeypatch.chdir(project)
+        assert main(["prompts"]) == 0
+        printed = _out(capsys).splitlines()
+        assert all(line in printed for line in expected)
+
+
+def test_only_the_shots_own_characters_are_checked(project, capsys):
+    _film(project, COLOUR_RULES + [{"match": "pip_*", "role": "pip", "colour": "blue", "character": "pip"}])
+    write_character(project, "pip")
+    _shots(project, [_restyled("S04", action="The red figure is Mira."), _restyled("S05", action="Pip waves.")],
+           variables={"RESTYLE": COLOUR_SENTENCE})
+    assert len(build_prompts(project)) == 2
+    assert _lines_with(_out(capsys), MARK[8]) == [
+        'warn  S05: action has no "The blue ... is pip" tie-line for pip (blue in clay-values.json)']
+
+
+def test_a_hyphenated_folder_matches_its_spoken_name(project, capsys):
+    _refs(project)
+    _values(project, [{"match": "compass*", "role": "compass", "colour": "yellow", "prop": "brass-compass"}])
+    _prop(project, "brass-compass", "<Name>", "A brass compass with a cracked glass lid.")  # no name in the heading
+
+    def tie_warnings(action, **kw):
+        _shots(project, [_restyled("S04", action=action, **kw)], variables={"RESTYLE": COLOUR_SENTENCE})
+        assert len(build_prompts(project)) == 1
+        return _lines_with(_out(capsys), MARK[8])
+
+    assert tie_warnings("The yellow ball is the brass compass from its reference image; it hangs from a cord.") == []
+    assert tie_warnings("The yellow ball is the ball.", attach=["props/brass-compass/hero"]) == [
+        'warn  S04: action has no "The yellow ... is brass compass" tie-line for brass compass '
+        "(yellow in clay-values.json)"]
+    _prop(project, "brass-compass", "Pocket watch", "A brass compass with a cracked glass lid.")
+    assert tie_warnings("The yellow ball is the pocket watch.") == []  # the prop.md heading is a spoken name too
+    assert tie_warnings("The red ball is the pocket watch.") == [
+        "warn  S04: action calls Pocket watch's shape red, but clay-values.json makes it yellow"]
+
+
+def test_a_malformed_values_file_is_quiet(project, monkeypatch, capsys):
+    _film(project)
+    monkeypatch.chdir(project)
+    # read as they stand, the first would make a grey film (check 7 on the colour sentence), the second a colour film
+    # (check 7 on the grey sentence, check 8 on Mira)
+    for rules, sentence in (("mira_*", COLOUR_SENTENCE), ([5, COLOUR_RULES[0]], GREY_SENTENCE)):
+        _values(project, rules)
+        _shots(project, [_restyled("S04", action="Mira stands.")], variables={"RESTYLE": sentence})
+        assert main(["prompts"]) == 0
+        out = _out(capsys)
+        assert _lines_with(out, MARK[7]) == [] and _lines_with(out, MARK[8]) == [], rules
