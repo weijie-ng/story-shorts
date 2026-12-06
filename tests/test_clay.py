@@ -612,10 +612,10 @@ def test_run_clay_refuses_before_blender(film, monkeypatch):
 GUIDE = clay.GUIDE
 
 
-def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, measure=None):
+def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, measure=None, clay_kind=None):
     """A runner that does what render_clay.py does: grey PNG drawings and render.json in --out.
     `claimed` overrides the frame count written to render.json. `measure` (a dict) is written as measure.json,
-    as render_clay.py does when it is given --measure-spec."""
+    as render_clay.py does when it is given --measure-spec. `clay_kind` is written to render.json when given."""
 
     def runner(argv, **kw):
         tail, arg = _tail(argv)
@@ -627,10 +627,11 @@ def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, m
             im = Image.new("RGB", size, (ground,) * 3)
             im.paste((31, 31, 31), (size[0] // 4, size[1] // 4, size[0] // 2, size[1] // 2))
             im.save(out / f"clay_{local:04d}.png")
-        (out / "render.json").write_text(json.dumps(
-            {"renderer": renderer, "lighting": "studio", "frame_start": 1, "frame_end": frames,
-             "frames": claimed or frames, "step": step}),
-            encoding="utf-8")
+        info = {"renderer": renderer, "lighting": "studio", "frame_start": 1, "frame_end": frames,
+                "frames": claimed or frames, "step": step}
+        if clay_kind is not None:
+            info["clay_kind"] = clay_kind
+        (out / "render.json").write_text(json.dumps(info), encoding="utf-8")
         if measure is not None:
             (out / "measure.json").write_text(json.dumps(measure), encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0)
@@ -671,6 +672,33 @@ def _guide_pixels(path):
 
 
 @pytest.mark.ffmpeg
+def test_run_clay_records_a_colour_clay(film):
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, clay_kind="colour"))
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["clay_kind"] == "colour" and clay.clay_kind(data) == "colour"
+
+
+def test_clay_kind_reads_old_and_odd_records_as_grey():
+    for data in (None, {}, {"clay_kind": "grey"}, {"clay_kind": "plaid"}):
+        assert clay.clay_kind(data) == "grey", data
+
+
+@pytest.mark.ffmpeg
+def test_grey_clay_approved_before_this_change_stays_approved(film):
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    clay.approve_clay(film, "S04")
+    record = json.loads(p.json.read_text(encoding="utf-8"))
+    del record["clay_kind"]  # as a clay.json written before clay_kind existed
+    p.json.write_text(json.dumps(record), encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "approved"
+    clay.run_clay(film, "S04", runner=_fake_blender(27))  # identical pixels
+    assert clay.clay_state(film, "S04") == "approved"
+    assert json.loads(p.json.read_text(encoding="utf-8"))["clay_kind"] == "grey"
+
+
+@pytest.mark.ffmpeg
 def test_run_clay_with_fake_frames(film, monkeypatch, capsys):
     p = _setup_shot(film, "S04", aspect="16:9", letterbox=True)
     (p.dir / "frames").mkdir(parents=True)
@@ -679,7 +707,7 @@ def test_run_clay_with_fake_frames(film, monkeypatch, capsys):
     assert mp4 == p.mp4
     data = json.loads(p.json.read_text(encoding="utf-8"))
     assert data == {"shot": "S04", "real_s": 1.125, "padded_s": 2, "fps": 24, "frames": 27,
-                    "renderer": "workbench", "lighting": "studio",
+                    "renderer": "workbench", "lighting": "studio", "clay_kind": "grey",
                     "sha256": hashlib.sha256(mp4.read_bytes()).hexdigest()}
     assert media.clip_frames(mp4) == 48 and media.clip_size(mp4) == (1280, 720)
     assert media.whole_seconds(mp4) == 2
@@ -812,7 +840,7 @@ def test_render_clay_live(film, dof, renderer):
     p = _build_live_shot(film, "S01", dof=dof)
     mp4 = clay.run_clay(film, "S01")
     data = json.loads(p.json.read_text(encoding="utf-8"))
-    assert data["renderer"] == renderer and data["lighting"] == "flat"
+    assert data["renderer"] == renderer and data["lighting"] == "flat" and data["clay_kind"] == "grey"
     assert data["frames"] == 30 and data["real_s"] == 1.25
     assert data["padded_s"] == 2 and media.whole_seconds(mp4) == 2
     assert media.clip_frames(mp4) == 48 and media.clip_size(mp4) == (720, 1280)
@@ -969,6 +997,7 @@ def test_render_clay_live_colour(film, dof):
     clay.run_clay(film, "S01")
     render = json.loads((p.dir / "frames" / "render.json").read_text(encoding="utf-8"))
     assert render["clay_kind"] == "colour"
+    assert json.loads(p.json.read_text(encoding="utf-8"))["clay_kind"] == "colour"
     im = Image.open(p.dir / "frames" / "clay_0001.png").convert("RGB")
     grey = im.convert("L")
     for xy, name in (((168, 640), "red"), ((552, 640), "green")):

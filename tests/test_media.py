@@ -124,3 +124,20 @@ def test_matches_aspect(tmp_path):
     wide = make_clip(tmp_path / "w.mp4", size=(320, 180))
     assert media.matches_aspect(tall, "9:16") and not media.matches_aspect(wide, "9:16")
     assert media.matches_aspect(wide, "16:9") and not media.matches_aspect(tall, "16:9")
+
+
+@pytest.mark.parametrize("name", ["red", "yellow"])
+def test_colour_survives_the_h264_encode(tmp_path, name):
+    """A flat palette colour keeps its channels (within 2 of 255, measured) and its brightness through the clay's H.264 encode."""
+    from PIL import Image
+
+    from story_shorts.clay_values import PALETTE
+
+    want = tuple(round(255 * c) for c in PALETTE[name])
+    src = tmp_path / "flat.png"
+    Image.new("RGB", (64, 64), want).save(src)
+    mp4 = media.encode_images([src], tmp_path / "flat.mp4")
+    got = Image.open(media.frame_at(mp4, tmp_path / "got.png", 0.0)).convert("RGB")
+    px = got.getpixel((32, 32))
+    assert all(abs(g - w) <= 2 for g, w in zip(px, want)), (name, want, px)
+    assert abs(got.convert("L").getpixel((32, 32)) - Image.new("RGB", (1, 1), want).convert("L").getpixel((0, 0))) <= 3

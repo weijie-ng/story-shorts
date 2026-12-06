@@ -111,7 +111,7 @@ def whole_seconds(clip, tol: float = 0.1) -> int:
     return n
 
 
-# H.264 for clay and trims: near-lossless greys, no metadata that changes between runs
+# H.264 for clay and trims: near-lossless flat colours, no metadata that changes between runs
 _H264 = ["-c:v", "libx264", "-preset", "slow", "-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
 _STABLE = ["-map_metadata", "-1", "-fflags", "+bitexact"]
 
