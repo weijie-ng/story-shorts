@@ -100,7 +100,7 @@ In the shot itself, keep talking faces out: a wide shot, the character from behi
 VOICE: <Character>, facing the camera, says: <line>
 Delivery: <tone, pace, emotion>. <locked character voice>.
 ```
-Write the line with a colon and **no quotation marks**, and the delivery in its own sentence. Google advises this because quoted words can be drawn as text in the video ([veo3ai](https://www.veo3ai.io/blog/veo-3-text-to-speech-voiceover-guide-2026)). Use one speaker per shot and add "no overlapping speakers" ([Magic Hour](https://magichour.ai/blog/how-to-prompt-for-speaking-in-veo-3), [veo3ai native audio](https://veo3ai.io/blog/veo-3-native-audio-prompt-guide-2026)).
+Write the line with a colon and **no quotation marks**, and the delivery in its own sentence. Google advises this because quoted words can be drawn as text in the video ([Google Cloud best practices](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/best-practice)). Use one speaker per shot and add "no overlapping speakers" ([Magic Hour](https://magichour.ai/blog/how-to-prompt-for-speaking-in-veo-3), [veo3ai native audio](https://veo3ai.io/blog/veo-3-native-audio-prompt-guide-2026)).
 
 **Inner monologue (`THOUGHT`)**
 ```

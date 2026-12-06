@@ -444,6 +444,16 @@ def test_omni_prompting_names_the_tested_differences():
     assert _item_row(rows, "Seed")["Mark"] == "**follow**"
 
 
+def test_the_task_row_states_its_evidence_as_the_field_results_do():
+    """google-flow-omni.md's field results say "35 restyle takes, nearly all sent without the edit task"; the
+    task row must not claim all of them were."""
+    source = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "35 restyle takes, nearly all sent without the edit task" in source
+    task = _item_row(_item_rows(_omni_prompting()), "The `task` parameter")["What we do"]
+    assert "35 restyle takes, nearly all sent without it," in task
+    assert "35 restyle takes sent without it" not in task
+
+
 def test_google_flow_omni_links_the_reference():
     text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
     assert "](omni-prompting.md)" in text
@@ -1150,6 +1160,28 @@ def test_camera_every_prompt_follows_the_omni_reference():
     assert "outside the quotes" not in text
 
 
+# The sound negatives the plugin's own prompt text uses: the camera skill, the prompt template and narration-styles.
+SOUND_NEGATIVES = ("No dialogue, no voice-over.", "No music", "No extra sound effects", "No overlapping speakers",
+                   "No words")
+
+
+def test_negatives_are_for_sound_and_name_every_one_the_prompts_use():
+    """The positive-wording rule allows negatives for sound only and names each one the template ships, in the
+    camera skill and in the reference's Negatives row, so neither forbids the template's own audio lines."""
+    template = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md")
+    template = _flat(template.read_text(encoding="utf-8"))
+    for neg in ("No dialogue, no voice-over.", "No overlapping speakers.", "No words.", "No music."):
+        assert neg in template, neg
+    (rule,) = [l for l in section(skill_md("camera"), "Every prompt").splitlines()
+               if l.startswith("- **Positive wording.**")]
+    negatives = _item_row(_item_rows(_omni_prompting()), "Negatives")["What we do"]
+    for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
+        assert "The only negatives are" not in text, where
+        assert "only for sound" in text, where
+        for neg in SOUND_NEGATIVES:
+            assert neg in text, (where, neg)
+
+
 def test_camera_frames_prompts_end_with_one_continuous_shot():
     text = _flat(section(skill_md("camera"), "Prompts for `frames` shots"))
     assert ONE_SHOT in text
@@ -1178,6 +1210,19 @@ def test_narration_styles_voice_blocks_use_the_colon_form():
     assert 'says: "' not in text
     assert "says: <line>" in text
     assert "outside the quotes" not in text
+
+
+GOOGLE_BEST_PRACTICES = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/best-practice"
+
+
+def test_narration_styles_cites_google_for_googles_advice():
+    """The sentence that says Google advises the colon form links Google's own best-practices page, not a
+    third-party blog."""
+    text = (SKILLS / "director" / "references" / "narration-styles.md").read_text(encoding="utf-8")
+    (sentence,) = [s for s in re.split(r"(?<=\.) (?=[A-Z])", text) if "Google advises" in s]
+    assert GOOGLE_BEST_PRACTICES in sentence
+    assert "veo3ai" not in sentence
+    assert GOOGLE_BEST_PRACTICES in _omni_prompting()  # the same page the reference's Dialogue row quotes
 
 
 REFERENCE_LINK = "../camera/references/omni-prompting.md"
