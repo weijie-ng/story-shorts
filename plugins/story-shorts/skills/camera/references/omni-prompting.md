@@ -84,7 +84,7 @@ Our words, from the camera skill's Move row, beside Google's for the same move. 
 | `crane` | `crane` | a straight lift with a level view is Google's `pedestal` |
 | `orbit` | `arc` | round the subject |
 | `swing round` | `arc` | part of an orbit, as in the S04 example |
-| `whip pan` | `whip pan` | made in the edit, not by Omni (a tested difference): the clay render turns motion blur off, so layout blocks a fast pan ending on a clean frame and the editor builds the blur |
+| `whip pan` | `whip pan` | made in the edit, not by Omni (the clay has no motion blur): layout blocks a fast pan ending on a clean frame and the editor builds the blur, a recipe not yet tested (editor skill) |
 | `rack focus` | `rack focus` | built with depth of field in the clay; in testing the crossover landed about 0.3 s early |
 | none | `zoom` | Google's own word: test at 360p first |
 | none | `handheld` | Google's own word: test at 360p first |
