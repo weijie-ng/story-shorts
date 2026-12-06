@@ -67,6 +67,15 @@ CASES = [
     pytest.param(4, _clay_shot("S01", camera="Push in, then it holds still."),
                  _clay_shot("S01", camera="Slow push in from 0.4 s to 2.6 s."), "camera field names a move but no time",
                  id="4-move-then-hold-no-time"),
+    pytest.param(4, _clay_shot("S01", camera="Medium shot. Slow and steady."),
+                 _clay_shot("S01", camera="The camera cranes up over her between 0.5 s and 3.0 s."),
+                 "camera field names no camera move", id="4-cranes-up-is-a-move"),
+    pytest.param(4, _clay_shot("S01", camera="Medium shot. Slow and steady."),
+                 _clay_shot("S01", camera="The camera stays fixed on her."), "camera field names no camera move",
+                 id="4-fixed-is-static"),
+    pytest.param(4, _clay_shot("S01", camera="The camera is pushing in on her."),
+                 _clay_shot("S01", camera="The camera is dollying in on her between 0.4 s and 2.6 s."),
+                 "camera field names a move but no time", id="4-gerund-move-no-time"),
     pytest.param(5, _shot("S01", camera="Slow push in."),
                  _shot("S01", camera="Slow push in. One continuous shot, no jump cuts."), MARK[5], id="5-frames"),
     pytest.param(5, _shot("S01", camera="Slow push in."), _clay_shot("S01", camera="Slow push in."), MARK[5],
@@ -140,6 +149,22 @@ def test_the_camera_skills_built_s04_example_passes_check_4(project, capsys):
     assert len(build_prompts(project)) == 1
     assert _lines_with(_out(capsys), MARK[4]) == []
     assert "SHOT & CAMERA: This grey clay video is" in (project / "05_prompts" / "S04.md").read_text(encoding="utf-8")
+
+
+INFLECTED_MOVES = ["cranes up", "craning up", "pushing in", "pulling out", "orbiting", "swinging round", "arcing",
+                   "trucking", "dollying in", "pedestals up", "punch in", "punches in"]
+
+
+@pytest.mark.parametrize("move", INFLECTED_MOVES)
+def test_inflected_word_map_moves_are_moves_that_need_times(move):
+    assert camera_move_gap(f"The camera {move} between 0.5 s and 3.0 s.") is None
+    assert camera_move_gap(f"The camera {move}.") == "names a move but no time"
+
+
+@pytest.mark.parametrize("camera", ["The camera stays fixed on her.", "The camera is holding still.",
+                                    "The camera is staying still."])
+def test_holding_still_words_need_no_time(camera):
+    assert camera_move_gap(camera) is None
 
 
 def test_every_word_of_the_reference_word_map_is_a_move_word():

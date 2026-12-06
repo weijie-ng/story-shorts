@@ -20,11 +20,14 @@ QUOTE = re.compile(r'["“”]')  # straight and curly double quotes; an apostro
 # The art designer's restyle sentence, grey or colour. It says "camera move", and the locked style's short name is
 # spliced into it ("an aerial documentary look"), so it is taken out before the camera field is read for a move.
 RESTYLE_SENTENCE = re.compile(r"This (?:grey|colou?r-coded) clay video is .*?exactly as in this video\.", re.S | re.I)
-# The camera word map's moves (ours and Google's): holding still needs no time, any other move needs its times.
-STATIC = re.compile(r"\b(?:static|locked[- ]off|holds? still|stays? still|no camera move)\b", re.I)
-NONSTATIC = re.compile(r"\b(?:pans?|panning|tilts?|tilting|dolly|dollies|trucks?|pedestal|zoom(?:s|ing)?|crane|aerial"
-                       r"|handheld|whip pan|arcs?|push(?:es)? in|push-in|pulls? out|tracks?|tracking|orbits?"
-                       r"|swings? (?:round|around)|rack focus|focus pulls?)\b", re.I)
+# The camera word map's moves (ours and Google's), in the forms a prompt writes them ("cranes up", "pushing in"):
+# holding still needs no time, any other move needs its times.
+STATIC = re.compile(r"\b(?:static|fixed|locked[- ]off|hold(?:s|ing)? still|stay(?:s|ing)? still|no camera move)\b",
+                    re.I)
+NONSTATIC = re.compile(r"\b(?:pans?|panning|tilts?|tilting|dolly(?:ing)?|dollies|truck(?:s|ing)?|pedestals?"
+                       r"|zoom(?:s|ing)?|cran(?:e|es|ing)|aerial|handheld|whip pan|arc(?:s|ing)?"
+                       r"|push(?:es|ing)? in|push-in|punch(?:es|ing)? in|pull(?:s|ing)? out|tracks?|tracking"
+                       r"|orbit(?:s|ing)?|swing(?:s|ing)? (?:round|around)|rack focus|focus pulls?)\b", re.I)
 MOVE = re.compile(f"{STATIC.pattern}|{NONSTATIC.pattern}", re.I)
 TIME = re.compile(r"\b\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?)\b", re.I)
 ONE_SHOT = re.compile(r"one continuous shot|no jump cuts", re.I)
