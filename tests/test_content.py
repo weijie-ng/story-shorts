@@ -326,3 +326,41 @@ def test_clay_materials_template_names_colours_and_places():
     paragraph = next(ln for ln in _after_heading(attic, "## Clay materials").splitlines() if ln.startswith("> "))
     assert "the blue box under the round window" in paragraph
     assert paragraph.count(";") == 2  # still three elements
+
+
+def test_no_file_claims_that_prompts_reads_the_template(tmp_path):
+    import inspect
+    import re
+
+    import story_shorts.prompts
+
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    claude = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    readme = (PLUGIN.parent.parent / "README.md").read_text(encoding="utf-8")
+    for name, text in (("CLAUDE.md", claude), ("README.md", readme)):
+        assert not re.search(r"story-shorts prompts`\s+reads it", text), name
+        assert "(read by `story-shorts prompts`)" not in text, name
+        assert "a guide for the camera; no command reads it" in text, name
+    line = next(ln for ln in claude.splitlines() if "S01.md" in ln and "generated" in ln)
+    assert "prompt-template.md" not in line and "generated from `shots.json`" in line
+    assert "the fields of 05_prompts/prompt-template.md" not in inspect.getdoc(story_shorts.prompts)
+
+
+def test_the_prompt_template_is_a_pointer():
+    import re
+
+    path = PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md"
+    text = path.read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 30
+    assert "## VOICE" in text and "## Edits" in text
+    assert "omni-prompting.md" in text and "story-shorts:camera" in text
+    fields = ["SHOT & CAMERA", "STYLE", "LIGHTING", "LOCATION", "ACTION", "VOICE", "SOUND", "ON-SCREEN TEXT"]
+    at = [text.index(f + ":") for f in fields]
+    assert at == sorted(at)
+    for row in ("`DLG`", "`THOUGHT`", "`SOUND`", "`VO`"):
+        assert row in text, row
+    assert "says: <line>" in text and "thinks: <line>" in text and '"<line>"' not in text
+    assert "No dialogue, no voice-over." in text
+    assert "outside the quotes" not in text
+    assert re.search(r"guide for the camera; no command reads", text)

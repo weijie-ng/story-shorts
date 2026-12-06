@@ -1,6 +1,7 @@
 """`story-shorts prompts`: build the Flow prompt for every shot, 05_prompts/S01.md, S02.md, ...
 
-Each shot in shots.json fills the fields of 05_prompts/prompt-template.md. "{NAME}" is replaced
+Each shot in shots.json becomes the eight labelled fields of its prompt (05_prompts/prompt-template.md
+is a guide for the camera; no command reads it). "{NAME}" is replaced
 from the variables file (default 02_references/refs.json) plus shots.json's own "variables", and
 "@file.md#Heading" reads the quoted (> ...) lines under that heading. Anything under a file's
 "## Takes" heading (the take log) is kept when the file is rebuilt.
