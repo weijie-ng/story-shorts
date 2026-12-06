@@ -828,6 +828,27 @@ def test_layout_handoff_has_a_colour_legend():
     assert "Greys and what they mark" not in report
 
 
+def test_grey_films_keep_a_legend_and_grey_rules():
+    """A grey film's handoff lists every role's grey (the camera's grey tie-lines are built from it), and a
+    character or prop added to a grey film gets a grey rule, since one colour rule turns the film into colour."""
+    report = " ".join(_h2_section(skill_md("layout"), "Report to the director").split())
+    m = re.search(r"In a grey film the legend lists every role's grey instead: `Grey legend: ([^`]+)`", report)
+    assert m, "no grey film legend"
+    legend = re.fullmatch(r"mira ([\d.]+), compass ([\d.]+); set greys: floor ([\d.]+), walls ([\d.]+); "
+                          r"eyes and mouth ([\d.]+), background ([\d.]+)", m.group(1))
+    assert legend, m.group(1)
+    mira, compass, floor, walls, eyes, background = (float(v) for v in legend.groups())
+    spec = {"background": background, "rules": [{"match": f"{role}*", "role": role, "grey": grey} for role, grey in
+            (("eyes", eyes), ("mira", mira), ("compass", compass), ("floor", floor), ("walls", walls))]}
+    assert check_spec(spec) == [] and not is_colour_film(spec)
+    assert "the colour or grey legend (the tie-lines take their colours or greys from it)" in report
+    clay = " ".join(_h2_section(skill_md("layout"), "Clay values").split())
+    assert ("In a grey film every new rule is a grey rule, for a character or prop added later too: "
+            "one colour rule is already the switch.") in clay
+    restyle = " ".join(section(skill_md("camera"), "Restyle prompts for").split())
+    assert "the colours or greys and what each marks" in restyle
+
+
 # Every doc that states the grey gap rule must give the colour film's 0.15 beside it. Each doc task of the colour
 # clay sweep appends its files here.
 SWEEP_FILES = [
@@ -986,8 +1007,10 @@ def test_reviewer_checks_colours_and_values():
     clay = section(text, "Clay (stage 9)")
     bullet = next(ln for ln in clay.splitlines() if ln.startswith("- **Colours and values:**"))
     assert not any(ln.startswith("- **Greys:**") for ln in clay.splitlines())
-    for need in ("at least 0.15 apart on the lit tiles in a colour film", "12 in a grey film",
-                 "a value study on request", "each colour means one role in every shot",
+    # both gaps on the 0-1 scale (not 12 pixel levels), and the value study for either film
+    for need in ("at least 0.15 apart on the lit tiles in a colour film (0.12 in a grey film),",
+                 "by a value study on request: ask layout for one when two look close;",
+                 "each colour means one role in every shot",
                  "matches layout's legend", "`format=gray` is the tool's BT.601 luma"):
         assert need in bullet, need
     assert "the colours and greys of the render, not the current file" in clay
