@@ -877,3 +877,17 @@ def test_playblast_advice_keeps_the_object_colours():
     para = next(p for p in reference.split("\n\n") if p.startswith("**Never use blockout's playblast.**"))
     for avoid in ("Material colour type", "`CUT_`", "`B.solid_view()`", "headless playblast never reads it"):
         assert avoid in para, avoid
+
+
+def test_credits_cover_every_vendored_skill():
+    credits = (PLUGIN / "CREDITS.md").read_text(encoding="utf-8")
+    for folder in sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES)):
+        assert re.search(r"(?<![\w-])" + re.escape(folder) + r"(?![\w-])", credits), f"CREDITS.md never names {folder}"
+    for needle in ("b1354d7893b63bc0667f6b4bcae0f0ee1eaac99d", "9e2c3aa216bafc7561287b1dcd3a40a09e69f508",
+                   "Copyright (c) 2026 EL4CTEO", "Copyright (c) 2026 Scenario Inc.", "_bpyx.py", "1.4.2"):
+        assert needle in credits, needle
+    assert "copied unchanged" in credits.lower()
+    assert re.search(r"scenario-blender-blockout[^\n]*2026-10-16", credits)
+    assert "EL4CTEO" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
+    assert "blender-core" in readme and "scenario-blender-blockout" in readme
