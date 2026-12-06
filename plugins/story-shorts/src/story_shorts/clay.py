@@ -355,7 +355,7 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
     old = _load(root, p) or {}
     data = {"shot": sid, "real_s": real_s, "padded_s": padded_s, "fps": FPS, "frames": frames,
             "renderer": info["renderer"], "lighting": info.get("lighting", "studio"),
-            "clay_kind": "colour" if info.get("clay_kind") == "colour" else "grey", "sha256": _sha256(p.mp4)}
+            "clay_kind": clay_kind(info), "sha256": _sha256(p.mp4)}
     if old.get("approved_hash"):
         data["approved_hash"] = old["approved_hash"]
         if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
