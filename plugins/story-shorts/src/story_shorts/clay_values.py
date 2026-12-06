@@ -214,7 +214,7 @@ def check_spec(spec: dict) -> list[str]:
                 problems.append(f"rule {i} ({role}): {key} {rule[key]!r} is not a plain folder name "
                                 "(letters, digits, _ and -)")
         colour = rule["colour"] if has_colour else None
-        grey = luma(PALETTE[colour]) if has_colour else float(rule["grey"])
+        grey = _rule_grey(rule)
         if not 0 <= grey <= 1:
             problems.append(f"rule {i} ({role}): grey {_fmt(grey)} is outside 0-1 (0 black, 1 white)")
             continue
