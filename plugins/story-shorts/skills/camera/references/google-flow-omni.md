@@ -1,6 +1,6 @@
 # Google Flow · Omni
 
-What Omni can do, what a restyle of clay keeps and loses, and what to plan around. `story-shorts prompts` builds each shot's prompt from `05_prompts/shots.json`; how to write the fields is in the camera skill, stage 10.
+What Omni can do, what a restyle of clay keeps and loses, and what to plan around. `story-shorts prompts` builds each shot's prompt from `05_prompts/shots.json`; how to write the fields is in the camera skill, stage 10. What to write in a prompt, item by item, is in [omni-prompting.md](omni-prompting.md).
 
 ## Contents
 
@@ -35,7 +35,7 @@ What Omni can do, what a restyle of clay keeps and loses, and what to plan aroun
 
 **Not documented by Google:** the maximum number of reference images in the Flow web app, the best resolution for a reference image, and voice-sample specs. Prices and limits change: check the pages below before quoting a number to the user.
 
-Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [Flow models & features](https://support.google.com/flow/answer/16352836?hl=en) · [Edit videos in Flow](https://support.google.com/flow/answer/16935718?hl=en) · [Nereo Omni guide](https://www.nereo.io/blog/google-flow-omni) · [Roo Omni prompting guide](https://roo.beehiiv.com/p/google-omni-prompting-guide-every-technique-that-actually-works)
+Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [DeepMind Omni prompt guide](https://deepmind.google/models/gemini-omni/prompt-guide/) · [Google Cloud video best practices](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/best-practice) · [Google Cloud edit videos](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/edit-videos) · [Google Cloud video prompt guide](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/video-gen-prompt-guide) · [Flow models & features](https://support.google.com/flow/answer/16352836?hl=en) · [Edit videos in Flow](https://support.google.com/flow/answer/16935718?hl=en) · [Nereo Omni guide](https://www.nereo.io/blog/google-flow-omni) · [Roo Omni prompting guide](https://roo.beehiiv.com/p/google-omni-prompting-guide-every-technique-that-actually-works)
 
 ## Restyling clay (the blender route)
 
@@ -98,7 +98,7 @@ Omni makes every clip on its own: it never sees the clip before it. References k
 - Omni generates dialogue, voice-over, ambience, music and sound effects from the one prompt ([Roo](https://roo.beehiiv.com/p/google-omni-prompting-guide-every-technique-that-actually-works)). If you leave sound out of the prompt, it still invents some, so always fill the SOUND line.
 - It fades each clip's sound in over about 0.75 s. The editor's smooth cut carries the outgoing sound over the join.
 - A voice is only as consistent as its description. Paste the locked voice word for word every time; even then, consistency isn't guaranteed. A narrated film records its narration once, outside Omni, and lays it over the cut, so its takes carry no voice (`narration-styles.md` in the `story-shorts:director` skill).
-- Budget about 2–3 spoken words per second of clip. One speaker per shot; delivery notes outside the quotes.
+- Budget about 2–3 spoken words per second of clip. One speaker per shot, written `Mira says: <line>` with no quotation marks (quoted words can appear on screen), and the delivery in its own sentence. This is Google's colon form, untested on clay ([omni-prompting.md](omni-prompting.md)).
 
 ## Text on screen
 

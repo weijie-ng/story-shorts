@@ -8,6 +8,7 @@ import pytest
 from conftest import PLUGIN
 from story_shorts import cli
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
+from story_shorts.prompts import FIELDS
 from story_shorts.status import STAGES
 
 SKILLS = PLUGIN / "skills"
@@ -379,6 +380,81 @@ def test_omni_fidelity_is_a_claim_not_a_fact():
         text = skill_md(name)
         assert not OMNI_KEEPS.search(text), name
         assert "but keeps the motion of a clip" not in text
+
+
+OMNI_PROMPTING = SKILLS / "camera" / "references" / "omni-prompting.md"
+MARKS = ("**follow**", "**tested difference**", "**Google conflicts**", "**untested on our route**")
+
+
+def _omni_prompting() -> str:
+    assert OMNI_PROMPTING.is_file(), "no skills/camera/references/omni-prompting.md"
+    return OMNI_PROMPTING.read_text(encoding="utf-8")
+
+
+def _item_rows(text: str) -> list:
+    """{column name: cell} for each row of the table under `## The items`."""
+    lines = [line for line in section(text, "The items").splitlines() if line.startswith("|")]
+    assert len(lines) > 2, "no table under ## The items"
+    header, *body = ([cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines[:1] + lines[2:])
+    assert all(len(cells) == len(header) for cells in body), "a row of ## The items has the wrong number of cells"
+    return [dict(zip(header, cells)) for cells in body]
+
+
+def _item_row(rows: list, item: str) -> dict:
+    found = [row for row in rows if row["Item"].startswith(item)]
+    assert len(found) == 1, f"{len(found)} rows of ## The items start with {item!r}"
+    return found[0]
+
+
+def test_omni_prompting_reference_shape():
+    """Google's guidance item by item, each with one mark, mapped onto the eight fields, dated and sourced."""
+    text = _omni_prompting()
+    assert re.search(r"^## Contents\s*$", text, re.M) and "- [" in section(text, "Contents")
+    assert "Checked 2026-12-07" in text
+    for host in ("ai.google.dev/gemini-api/docs/omni", "deepmind.google", "cloud.google.com"):
+        assert host in text, host
+    rows = _item_rows(text)
+    for row in rows:
+        assert [m for m in MARKS if m in row["Mark"]] == [row["Mark"]], row["Item"]
+    assert {row["Mark"] for row in rows} == set(MARKS)
+    assert sum(text.count(m) for m in MARKS) == len(rows), "a bold mark outside the Mark column"
+    fields = section(text, "Mapped onto the eight fields")
+    for _key, label in FIELDS:
+        assert label in fields, label
+    assert not OMNI_KEEPS.search(text)
+
+
+def test_omni_prompting_names_the_tested_differences():
+    """Where our tests beat Google's generic advice, the rows say so; the two conflicts quote both pages."""
+    text = _omni_prompting()
+    rows = _item_rows(text)
+    tested = " ".join(" ".join(row.values()) for row in rows if row["Mark"] == "**tested difference**")
+    for need in ('task = "edit"', "camera move", "second half", "only as a guide for movement"):
+        assert need in tested, need
+    assert "2-3%" in tested or "2-3 %" in tested
+    negatives = _item_row(rows, "Negatives")
+    assert negatives["Mark"] == "**Google conflicts**"
+    assert "Cloud" in " ".join(negatives.values()) and "AI Studio" in " ".join(negatives.values())
+    cap = [row for row in rows if "MAX_IMAGES" in " ".join(row.values())]
+    assert len(cap) == 1 and cap[0]["Mark"] == "**Google conflicts**"
+    assert "up to 6" in " ".join(cap[0].values()) and "2 for" in " ".join(cap[0].values())
+    dialogue = _item_row(rows, "Dialogue")
+    assert dialogue["Mark"] == "**untested on our route**"
+    assert "we follow Google's colon form" in dialogue["What we do"]
+    assert _item_row(rows, "Seed")["Mark"] == "**follow**"
+
+
+def test_google_flow_omni_links_the_reference():
+    text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "](omni-prompting.md)" in text
+    sources = [line for line in text.splitlines() if line.startswith("Sources:")]
+    assert len(sources) == 1
+    for need in ("deepmind.google", "cloud.google.com", "nereo.io", "roo.beehiiv.com"):
+        assert need in sources[0], need
+    assert "outside the quotes" not in text
+    assert "`Mira says: <line>`" in text
+    for pinned in ("720p", "360p tests", "Field results (December 2026", "not yet measured", "Files API"):
+        assert pinned in text, pinned
 
 
 def test_pilot_passes_on_confirmed_flags_only():

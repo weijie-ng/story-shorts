@@ -292,7 +292,7 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
 
 ## Omni behaviour to plan for
 
-[google-flow-omni.md](references/google-flow-omni.md) has the detail. The ones that shape every plan:
+[google-flow-omni.md](references/google-flow-omni.md) has the detail, and [omni-prompting.md](references/omni-prompting.md) has Google's prompting advice, item by item, with what our tests changed. The ones that shape every plan:
 - **It is meant to keep the clay's shapes, motion, beat timing, framing and camera move (how well is not yet measured),** but keeps the move only when the prompt names it, brings light changes through weaker, and redraws anything the clay doesn't draw clearly as its own generic idea.
 - **It enlarges every input 2.2-2.8 %, centred,** and fades each clip's sound in over about 0.75 s. The editor's smooth cut eases both; don't fight them in prompts.
 - **It never sees the previous clip.** Camera position, set state, light and sizes can jump at a cut: chain `frames` shots inside a scene, block matches across `blender` shots, and cut hard where the place changes.
