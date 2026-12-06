@@ -1,5 +1,7 @@
 # Film shapes: vertical, widescreen, 2.39
 
+Note: In a colour film, "grey" in this file means the element's brightness (the luma of its colour), and a gap in grey is a gap in brightness. The colour film's touching and plane gap is 15, where a grey film's is 12.
+
 ## Contents
 - Choose once, block for it
 - Vertical 9:16

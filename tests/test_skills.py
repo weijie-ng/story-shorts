@@ -833,6 +833,9 @@ SWEEP_FILES = [
     "skills/layout/SKILL.md",
     "skills/layout/references/scripts.md",
     "agents/layout.md",
+    "skills/composition/SKILL.md",
+    "skills/composition/references/clay-values.md",
+    "skills/composition/references/diagnosis.md",
 ]
 GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
 COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
@@ -861,3 +864,34 @@ def test_clay_docs_state_the_colour_film_rule(path):
             if GAP_RULE.search(u) and "grey levels" not in u and not ("light grey" in u and "sheet" in u)
             and not COLOUR_FILM_RULE.search(u)]
     assert not hits, f"{path}: the grey gap rule without the colour film's 0.15:\n" + "\n---\n".join(hits)
+
+
+def _composition(name: str) -> str:
+    return " ".join((SKILLS / "composition" / name).read_text(encoding="utf-8").split())
+
+
+def test_composition_premise_is_colour_labels_value_edges():
+    why = section((SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8"),
+                  "Why values matter here")
+    why = " ".join(why.split())
+    assert "the clay labels identity with colour; brightness still carries edges and the focal hierarchy" in why
+    assert "the clay offers no colour" not in why
+    assert "The clay carries value and shape only" not in skill_md("composition")
+
+
+def test_composition_gives_both_gap_rules():
+    values = (SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8")
+    thresholds = section(values, "Thresholds")
+    for pair in ("Touching or overlapping elements", "Each depth plane against the next"):
+        row = next(r for r in thresholds.splitlines() if pair in r)
+        assert "12" in row and "15" in row and "colour film" in row and "grey film" in row, row
+    flat = _composition("references/clay-values.md")
+    assert "the clay comparison sees an edge only at 0.15 or more" in flat
+    assert "hue alone gives no edge" in flat and "equal-brightness colours fuse" in flat
+
+
+def test_diagnosis_has_the_equal_brightness_colour_row():
+    rows = [r for r in (SKILLS / "composition" / "references" / "diagnosis.md").read_text(encoding="utf-8").splitlines()
+            if r.startswith("| Two coloured elements fuse although their colours differ")]
+    assert len(rows) == 1
+    assert "equal brightness" in rows[0] and "0.15" in rows[0]

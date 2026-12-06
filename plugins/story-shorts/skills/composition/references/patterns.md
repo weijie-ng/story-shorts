@@ -1,5 +1,7 @@
 # Pattern catalogue
 
+Note: In a colour film, "grey" in this file means the element's brightness (the luma of its colour), and a gap in grey is a gap in brightness. The colour film's touching and plane gap is 15, where a grey film's is 12.
+
 ## Contents
 - How to read the tables
 - Foundation patterns (16)
@@ -43,7 +45,7 @@ Pick one main pattern per shot and at most two supporting ones. More than that d
 | Backlit silhouette | entrance, exit, secrecy, restraint | Clay: a dark subject on a light ground, simple outline. Look: rim light in the prompt. The outline must be readable on its own |
 | Window side light | introspection, solitude, a quiet face | Clay: a light patch on the side of the face region and a darker wall. Look: window light in the prompt and light state |
 | Rainy night reflections | night city, noir, a lonely walk | Look. Clay: a lighter ground plane with a darker figure so the reflection has something to mirror |
-| Warm-cool contrast | conflict between two parties, reunion | Look (colour). Clay: also give the two sides different greys so the split survives |
+| Warm-cool contrast | conflict between two parties, reunion | Look (colour). Clay: also give the two sides different brightness so the split survives |
 | Enveloping fog | the unknown, danger approaching, softened edges | Clay: far planes lighter and closer to the ground grey, with a gap of only 8-10 between far planes. Look: fog in the prompt |
 | Corridor perspective | institutional dread, a long approach | one-point converging lines, small figure at the end. Walls and floor in different greys. V: a tall corridor |
 | Peeking through a gap | spying, a secret found | a narrow opening of a different grey; the subject small inside it; foreground masses quiet |
