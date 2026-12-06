@@ -50,7 +50,7 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 |---|---|---|
 | Set blockout | `bx_audit.deliverable(parts, profile="render", ground=0.0)`: no floating or inside-out parts, no z-fighting (ignore its no-material warnings; the clay colours objects itself) | each view camera's render beside the matching reference view |
 | Stand-in | `story-shorts check-standin <name>`: every checked view at or above the threshold | the front and side overlays, and the eye line against the sheet |
-| Blocking | beat frames against `timing.json`; `bx_anim.staging_report`; the chaser depth check | stills on the beats, or a playblast (`bx_review.playblast`) |
+| Blocking | beat frames against `timing.json`; `bx_anim.staging_report`; the chaser depth check | stills on the beats, or a playblast in the Object colour type (`bx_review.playblast(out_path, color_type="OBJECT")`; its default, Material, hides the object colours) |
 | Clay | the clay command's refusals and its measured report (`qc/clay/<shot>.md`); the neighbour gaps | the contact sheet against the camera plan; the flat and lit value studies from `flat_still.py` |
 
 ## Stage 7: set blockouts

@@ -861,3 +861,19 @@ def test_layout_no_longer_says_the_specialists_are_missing():
     assert "are not bundled and the clay does not need them" not in text
     para = _bullet(text, "- **Blender skills:**")
     assert "skill:" in para and "references/blender-skills.md" in para and "story-shorts rules win" in para
+
+
+def test_playblast_advice_keeps_the_object_colours():
+    """bx_review.playblast defaults to the Material colour type, which hides the clay's object colours, and
+    blockout's playblast keeps that default: every playblast layout gives passes the Object colour type."""
+    upstream = (SKILLS / "scenario-blender-expert" / "scripts" / "bx_review.py").read_text(encoding="utf-8")
+    assert re.search(r'def playblast\([^)]*color_type="MATERIAL"\)', upstream)
+    reference = BLENDER_SKILLS.read_text(encoding="utf-8")
+    for name, text in (("blender-skills.md", reference), ("layout SKILL.md", skill_md("layout"))):
+        calls = re.findall(r"bx_review\.playblast(\([^)]*\))?", text)
+        assert calls, f"{name} names no playblast"
+        for call in calls:
+            assert 'color_type="OBJECT"' in call, f"{name}: bx_review.playblast{call} keeps the Material default"
+    para = next(p for p in reference.split("\n\n") if p.startswith("**Never use blockout's playblast.**"))
+    for avoid in ("Material colour type", "`CUT_`", "`B.solid_view()`", "headless playblast never reads it"):
+        assert avoid in para, avoid

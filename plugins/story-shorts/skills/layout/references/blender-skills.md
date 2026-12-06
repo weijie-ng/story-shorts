@@ -48,7 +48,7 @@ Each row quotes, word for word, a vendored rule that contradicts ours, and gives
 
 **Never run blockout's stage builder on a film `.blend`.** Its examples harness (`start()` in `scripts/examples/ex_common.py`) builds from factory startup and deletes every object in the file first. Build sets and shots from layout's own templates in [scripts.md](scripts.md).
 
-**Never use blockout's playblast.** Previs sets the Object colour type, as our clay does; blockout's playblast needs the Material colour type (`B.solid_view()`), which shows none of the clay's object colours. For a blocking review, use what the layout skill names: stills on the beats, or `bx_review.playblast`.
+**Never use blockout's playblast.** Blockout renders it with scenario-blender-expert's playblast function and no colour type, so it keeps the function's default, the Material colour type, and its cuts follow the `CUT_` markers bound to its cameras. Material shows none of the clay's object colours, and a clip of ours has one scene camera and no `CUT_` markers. For a blocking review, render stills on the beats, or pass the Object colour type, as previs does and as our clay uses: `bx_review.playblast(out_path, color_type="OBJECT")`, with `out_path` an absolute path under `qc/clay/`. Never call `B.solid_view()` for it: it sets the colour type of open viewports only (Material unless told otherwise), and a headless playblast never reads it.
 
 ## What does not exist here
 
