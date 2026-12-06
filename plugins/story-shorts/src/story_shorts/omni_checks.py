@@ -162,7 +162,10 @@ def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None,
     if kind == "colour" and SAYS_GREY.search(whole):
         out.append(f"the clay is colour-coded but the restyle sentence says grey clay; {REWRITE}")
     elif kind == "grey" and SAYS_COLOUR.search(whole):
-        out.append(f"the clay is grey but the restyle sentence says colour-coded clay; {REWRITE}")
+        # In a colour film the sentence is right and this shot's clay predates the switch: a render records colour.
+        fix = (f"the film is colour now, so have layout render the clay again with `story-shorts clay {sid}` "
+               "(stage 9) and the user approve it again") if ties is not None else REWRITE
+        out.append(f"the clay is grey but the restyle sentence says colour-coded clay; {fix}")
     action = texts.get("action")
     if ties is None or action is None:
         return out

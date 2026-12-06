@@ -184,6 +184,10 @@ COLOUR_SAYS_GREY = ("warn  S04: the clay is colour-coded but the restyle sentenc
                     "ask the art designer to rewrite the sentence (stage 2)")
 GREY_SAYS_COLOUR = ("warn  S04: the clay is grey but the restyle sentence says colour-coded clay; "
                     "ask the art designer to rewrite the sentence (stage 2)")
+# In a colour film the colour sentence is right: grey clay there predates the switch (spec 5.7), so render it again.
+GREY_CLAY_IN_COLOUR_FILM = ("warn  S04: the clay is grey but the restyle sentence says colour-coded clay; the film is "
+                            "colour now, so have layout render the clay again with `story-shorts clay S04` (stage 9) "
+                            "and the user approve it again")
 NO_TIE_MIRA = 'warn  S04: action has no "The red ... is Mira" tie-line for Mira (red in clay-values.json)'
 NO_TIE_COMPASS = ('warn  S04: action has no "The yellow ... is Compass" tie-line for Compass '
                   "(yellow in clay-values.json)")
@@ -226,10 +230,15 @@ def _row7(values, clay_json, sentence, expected, route="blender", name=None):
 
 CHECK_7 = [
     _row7(GREY_RULES, {"clay_kind": "colour"}, GREY_SENTENCE, COLOUR_SAYS_GREY, name="colour-clay-grey-sentence"),
-    _row7(COLOUR_RULES, {"clay_kind": "grey"}, COLOUR_SENTENCE, GREY_SAYS_COLOUR, name="grey-clay-colour-sentence"),
+    _row7(COLOUR_RULES, {"clay_kind": "grey"}, COLOUR_SENTENCE, GREY_CLAY_IN_COLOUR_FILM,
+          name="grey-clay-colour-sentence"),
+    _row7(GREY_RULES, {"clay_kind": "grey"}, COLOUR_SENTENCE, GREY_SAYS_COLOUR,
+          name="grey-clay-colour-sentence-grey-film"),
+    _row7(None, {"clay_kind": "grey"}, COLOUR_SENTENCE, GREY_SAYS_COLOUR,
+          name="grey-clay-colour-sentence-no-values-file"),
     _row7(None, {"clay_kind": "colour"}, COLOUR_SENTENCE, None, name="colour-clay-colour-sentence"),
     _row7(None, {"clay_kind": "grey"}, GREY_SENTENCE, None, name="grey-clay-grey-sentence"),
-    _row7(COLOUR_RULES, {}, COLOUR_SENTENCE, GREY_SAYS_COLOUR, name="clay-json-without-the-key-is-grey"),
+    _row7(COLOUR_RULES, {}, COLOUR_SENTENCE, GREY_CLAY_IN_COLOUR_FILM, name="clay-json-without-the-key-is-grey"),
     _row7(COLOUR_RULES, None, GREY_SENTENCE, COLOUR_SAYS_GREY, name="no-clay-json-colour-values-file"),
     _row7(COLOUR_RULES, "{not json", GREY_SENTENCE, COLOUR_SAYS_GREY, name="unreadable-clay-json-colour-values-file"),
     _row7(GREY_RULES, None, COLOUR_SENTENCE, GREY_SAYS_COLOUR, name="no-clay-json-grey-values-file"),
@@ -266,7 +275,7 @@ def test_a_half_switched_film_warns_shot_by_shot(project, monkeypatch, capsys):
     _clay_json(project, "S01", clay_kind="colour")
     _clay_json(project, "S02", clay_kind="grey")  # rendered before the film switched to colour
     _shots(project, [_restyled("S01"), _restyled("S02")], variables={"RESTYLE": COLOUR_SENTENCE})
-    expected = GREY_SAYS_COLOUR.replace("S04", "S02")
+    expected = GREY_CLAY_IN_COLOUR_FILM.replace("S04", "S02")
     assert len(build_prompts(project)) == 2
     assert _lines_with(_out(capsys), MARK[7]) == [expected]
     monkeypatch.chdir(project)
