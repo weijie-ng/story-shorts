@@ -50,6 +50,22 @@ def blender_version(exe: Path, *, runner=subprocess.run) -> tuple[int, int]:
     return int(m[1]), int(m[2])
 
 
+_SKILL_FORM = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9_-]+\.py)")
+
+
+def resolve_skill_script(script: str, plugin_root: Path = PLUGIN_ROOT) -> str:
+    """`skill:<skill>/<script>.py` -> the bundled script's path; any other text is returned unchanged."""
+    if not script.startswith("skill:"):
+        return script
+    m = _SKILL_FORM.fullmatch(script[len("skill:"):])
+    if not m:
+        raise ProjectError(f"{script}: expected skill:<skill>/<script>.py, with a plain skill name and script file name")
+    path = plugin_root / "skills" / m[1] / "scripts" / m[2]
+    if not path.is_file():
+        raise ProjectError(f"{script}: no such bundled script, looked for {path}")
+    return str(path)
+
+
 def script_paths() -> list[Path]:
     paths = [Path(__file__).resolve().parent.parent]
     paths += sorted(PLUGIN_ROOT.glob("skills/scenario-blender-*/scripts"))
@@ -75,7 +91,7 @@ def run_blender(root, script, blend=None, args=(), *, runner=subprocess.run) -> 
 def register(sub) -> None:
     p = sub.add_parser("blender", help="Find and run Blender headless.")
     bsub = p.add_subparsers(dest="blender_command", metavar="<run|path>")
-    r = bsub.add_parser("run", help="Run a Python script in headless Blender; args after -- go to the script.")
+    r = bsub.add_parser("run", help="Run a Python script in headless Blender, or skill:<skill>/<script>.py for a bundled skill's script; args after -- go to the script.")
     r.add_argument("script")
     r.add_argument("blend", nargs="?")
     bsub.add_parser("path", help="Print the Blender executable and version.")
@@ -93,5 +109,5 @@ def run(args) -> int:
         print(f"{exe}  (Blender {major}.{minor})")
         return 0
     if args.blender_command == "run":
-        return run_blender(root, args.script, args.blend, args.passthrough)
+        return run_blender(root, resolve_skill_script(args.script), args.blend, args.passthrough)
     raise ProjectError("usage: story-shorts blender <run|path>")

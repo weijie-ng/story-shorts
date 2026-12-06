@@ -89,6 +89,18 @@ def test_commands_exist():
     assert len(found) > 20  # the skills really do name the commands
 
 
+def _own_flags(cmd: str, rest: str) -> list[str]:
+    """The flags a command's own parser must know: for `blender`, what follows ` -- ` goes to the script."""
+    if cmd == "blender":
+        rest = rest.split(" -- ", 1)[0]
+    return re.findall(r"(?<![\w-])(--[a-z][\w-]*)", rest)
+
+
+def test_own_flags_stop_at_the_script_arguments():
+    assert _own_flags("blender", "run skill:blender-asset-qa/qa_check.py f.blend -- --json --no-such-flag") == []
+    assert _own_flags("clay", "S01 --bogus") == ["--bogus"]
+
+
 def test_command_flags_exist():
     parser, _ = cli._build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
