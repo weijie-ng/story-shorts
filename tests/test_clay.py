@@ -988,6 +988,8 @@ def test_render_clay_live_studio_colour(film, dof):
                                           {"match": "cubeb*", "role": "rock", "colour": "yellow"}]}
     p = _build_live_shot(film, "S01", dof=dof, spec=spec)
     clay.run_clay(film, "S01")
+    render = json.loads((p.dir / "frames" / "render.json").read_text(encoding="utf-8"))
+    assert render["clay_kind"] == "colour"
     px = np.asarray(Image.open(p.dir / "frames" / "clay_0001.png").convert("L"), dtype=int)
     background = round(0.55 * 255)
     assert abs(px[100, 360] - background) <= 3
