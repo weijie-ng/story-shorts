@@ -1,24 +1,36 @@
 """The plugin's skills and agents: frontmatter, preloads, ownership, no personal content."""
 import re
+import sys
 from pathlib import Path
 
-from conftest import PLUGIN
+from conftest import PLUGIN, VENDORED_PREFIXES
 
 SKILLS = PLUGIN / "skills"
 AGENTS = PLUGIN / "agents"
 CREW = ["art-designer", "camera", "layout", "editor", "reviewer"]
 SKILL_DIRS = ["art-designer", "camera", "composition", "director", "editor", "layout", "reviewer",
-              "scenario-blender-animation", "scenario-blender-expert", "scenario-blender-lighting-rendering",
+              "scenario-blender-animation", "scenario-blender-blockout", "scenario-blender-expert",
+              "scenario-blender-lighting-rendering", "scenario-blender-previs-storyboard", "scenario-blender-rigging",
               "storycraft", "transitions"]
 # Generic signs of one person's machine. Personal words (names, details of your own films) go one per line in
 # tests/personal-words.txt, which git ignores, so the list itself never reaches the repository.
 FORBIDDEN = ["c:/users", "c:" + chr(92) + "users", "downloads/gflow-cli"]
+GENERIC = list(FORBIDDEN)
 PERSONAL_WORDS = Path(__file__).with_name("personal-words.txt")
 if PERSONAL_WORDS.is_file():
     FORBIDDEN += [w.strip().lower() for w in PERSONAL_WORDS.read_text(encoding="utf-8").splitlines()
                   if w.strip() and not w.strip().startswith("#")]
 # (path relative to the plugin, word): vendored third-party files where a generic word is harmless
 ALLOWED = set()
+# vendored folders where a word from the personal list is harmless (a generic word never is)
+VENDORED_PERSONAL_OK = ("skills/scenario-blender-rigging/",)
+
+
+def _hits(rel: str, text: str) -> list[tuple[str, str]]:
+    """(rel, word) for each forbidden word in `text` (already lowercased) of the plugin file `rel` (posix)."""
+    return [(rel, w) for w in FORBIDDEN
+            if w in text and (rel, w) not in ALLOWED
+            and not (w not in GENERIC and rel.startswith(VENDORED_PERSONAL_OK))]
 
 
 def split(path):
@@ -48,6 +60,27 @@ def test_skill_frontmatter():
         assert re.fullmatch(r"[a-z0-9-]{1,64}", meta["name"]), path
         assert 1 <= len(meta["description"]) <= 1024, path
         assert len(body.splitlines()) < 500, path
+
+
+def test_vendored_skills_are_lf():
+    for folder in sorted(SKILLS.iterdir()):
+        if not folder.name.startswith(VENDORED_PREFIXES):
+            continue
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            data = path.read_bytes()
+            if b"\0" in data[:8192]:
+                continue
+            assert b"\r\n" not in data, f"{path.relative_to(PLUGIN).as_posix()} has CRLF line ends"
+
+
+def test_vendored_personal_exemption_is_for_personal_words_only(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "FORBIDDEN", GENERIC + ["zzword"])
+    assert _hits("skills/scenario-blender-rigging/SKILL.md", "a zzword here") == []
+    assert _hits("skills/camera/SKILL.md", "a zzword here") == [("skills/camera/SKILL.md", "zzword")]
+    assert _hits("skills/scenario-blender-rigging/SKILL.md", "downloads/gflow-cli")
+    assert _hits("skills/scenario-blender-rigging/SKILL.md", "c:/users")
 
 
 def test_agents_preload_existing_skills():
@@ -129,15 +162,15 @@ def test_no_personal_content_in_plugin():
             continue
         scanned.add(rel.as_posix())
         text = data.decode("utf-8", errors="replace").lower()
-        hits += [(rel.as_posix(), w) for w in FORBIDDEN if w in text and (rel.as_posix(), w) not in ALLOWED]
+        hits += _hits(rel.as_posix(), text)
     assert {"bin/story-shorts", "bin/story-shorts-python", "hooks/session-start", "uv.lock"} <= scanned
     assert hits == []
 
 
 def test_long_references_have_contents():
     for path in sorted(SKILLS.glob("*/references/*.md")):
-        if path.parent.parent.name.startswith("scenario-blender-"):
-            continue  # vendored unchanged from scenario-labs/skills (MIT)
+        if path.parent.parent.name.startswith(VENDORED_PREFIXES):
+            continue  # vendored unchanged from upstream (MIT)
         text = path.read_text(encoding="utf-8")
         if len(text.splitlines()) > 100:
             assert re.search(r"^#{2,3} Contents\s*$", text, re.M), f"{path.name} needs a contents section"

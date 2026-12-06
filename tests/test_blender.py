@@ -50,6 +50,12 @@ def test_script_paths_include_package_parent():
     assert Path(bl.__file__).resolve().parent.parent in [p.resolve() for p in bl.script_paths()]
 
 
+def test_script_paths_cover_the_vendored_scenario_skills():
+    names = {p.parent.name for p in bl.script_paths()[1:]}
+    assert {"scenario-blender-blockout", "scenario-blender-previs-storyboard", "scenario-blender-rigging",
+            "scenario-blender-animation", "scenario-blender-expert", "scenario-blender-lighting-rendering"} <= names
+
+
 def test_cli_passes_args_after_dashes(monkeypatch):
     seen = {}
 
@@ -99,6 +105,21 @@ def test_blender_scripts_importable(tmp_path):
         "import bx_audit\n"
         "import story_shorts.blender_lib.scene\n"
         "open(sys.argv[sys.argv.index('--') + 1], 'w').write('ok')\n",
+        encoding="utf-8",
+    )
+    assert bl.run_blender(None, script, None, [str(out.resolve())]) == 0
+    assert out.read_text() == "ok"
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_vendored_scenario_modules_import(tmp_path):
+    out = tmp_path / "imported.txt"
+    script = tmp_path / "imp.py"
+    script.write_text(
+        "import sys\n"
+        "import bx_blockout, bx_kits, bx_previs, bx_rig\n"
+        "open(sys.argv[sys.argv.index('--') + 1], 'w').write('ok')",
         encoding="utf-8",
     )
     assert bl.run_blender(None, script, None, [str(out.resolve())]) == 0

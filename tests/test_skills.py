@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PLUGIN
+from conftest import PLUGIN, VENDORED_PREFIXES
 from story_shorts import cli
 from story_shorts.status import STAGES
 
@@ -22,12 +22,13 @@ def skill_md(name: str) -> str:
 
 
 def all_docs() -> dict:
-    """Every Markdown file our own skills ship: path -> text. The scenario-blender-* skills are vendored
-    unchanged from scenario-labs/skills (MIT), so our flag and link rules do not apply to them."""
+    """Every Markdown file our own skills ship: path -> text. The scenario-blender-* skills (scenario-labs/skills)
+    and the blender-* skills (EL4CTEO/blender-skills) are vendored unchanged (both MIT), so our flag and link
+    rules do not apply to them."""
     docs = {
         p: p.read_text(encoding="utf-8")
         for p in sorted(SKILLS.rglob("*.md"))
-        if not p.relative_to(SKILLS).parts[0].startswith("scenario-blender-")
+        if not p.relative_to(SKILLS).parts[0].startswith(VENDORED_PREFIXES)
     }
     return docs
 
