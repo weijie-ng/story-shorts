@@ -3,9 +3,10 @@
     blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json [--ones] [--measure-spec FILE]
 
 Writes DIR/clay_<local frame>.png for every drawing (odd local frames, on twos; every frame with --ones) and
-DIR/render.json ({"renderer", "lighting", "frame_start", "frame_end", "frames", "step"}). The shot's frame range is the
-scene's frame_start to frame_end; local frame 1 is frame_start. Exits 1 without rendering when an object that
-renders on any frame of the shot has no grey in the values file, or the values file has problems.
+DIR/render.json ({"renderer", "lighting", "frame_start", "frame_end", "frames", "step", "clay_kind"}; "clay_kind" is
+"colour" when any object took a colour rule, else "grey"). The shot's frame range is the scene's frame_start to
+frame_end; local frame 1 is frame_start. Exits 1 without rendering when an object that
+renders on any frame of the shot has no rule in the values file, or the values file has problems.
 With --measure-spec ({"characters": [...], "exclude": [...]}) it also writes DIR/measure.json: what the camera sees
 of each character on every drawing (blender_lib/clay_measure.py). A measurement error is recorded in that file
 ({"schema": 1, "error": ...}) and never fails the render.
@@ -73,7 +74,7 @@ def main(argv: list[str]) -> int:
     clay_scene.enable_viewport(scene)
     missing = clay_scene.apply_clay(scene, spec)
     if missing:
-        return _fail(f"no clay grey for {len(missing)} object(s): {', '.join(missing)}. Add a rule for each to "
+        return _fail(f"no clay rule for {len(missing)} object(s): {', '.join(missing)}. Add a rule for each to "
                      f"{os.path.basename(a.values)}, or hide it from render if it should not be in the clay")
 
     out = os.path.abspath(a.out)
@@ -98,7 +99,7 @@ def main(argv: list[str]) -> int:
         bpy.ops.render.render(write_still=True)
     info = {"renderer": RENDERERS.get(scene.render.engine, scene.render.engine.lower()),
             "lighting": clay_values.lighting(spec), "frame_start": start, "frame_end": end,
-            "frames": end - start + 1, "step": step}
+            "frames": end - start + 1, "step": step, "clay_kind": scene[clay_scene.CLAY_KIND_KEY]}
     with open(os.path.join(out, "render.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
     if a.measure_spec:
