@@ -25,6 +25,28 @@ def make_clip(path, seconds=2.0, size=(180, 320), freeze_tail=0.0, audio=True, a
     return path
 
 
+def make_color_clip(path, colors, seconds=1.0, size=(180, 320)) -> Path:
+    """A small synthetic mp4 made of flat colours (ffmpeg colour names), one after the other for equal parts of
+    `seconds`, with a sine track. One colour name makes a clip of one colour."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    colors = [colors] if isinstance(colors, str) else list(colors)
+    w, h = size
+    part = seconds / len(colors)
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    for c in colors:
+        cmd += ["-f", "lavfi", "-i", f"color=c={c}:size={w}x{h}:rate=24:duration={part}"]
+    cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"]
+    n = len(colors)
+    graph = "".join(f"[{i}:v]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]"
+    cmd += ["-filter_complex", graph, "-map", "[v]", "-map", f"{n}:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "48000", str(path)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-500:])
+    return path
+
+
 def _encode(cmd, path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

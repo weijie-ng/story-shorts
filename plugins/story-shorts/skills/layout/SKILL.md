@@ -57,7 +57,7 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 
 One blockout per location that a `blender` shot uses: `03_blender/locations/<location>.blend`, built by `03_blender/locations/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the view cameras (C1, C2, ...) of the plan, to gate the blockout. A camera labelled with a `frames` shot's id is a composition note for its start frame: the set template skips it, and a `blender` shot's own camera is built in stage 9.
 
-- **Build from `floor-plan.json`**, in metres: Blender X = x / 100 and Y = −y / 100, so the far wall sits at Y = 0, the room runs toward −Y and floor-plan cameras with aim 0 look along +Y. Heights come from `location.md`; the plan has none.
+- **Build from `floor-plan.json`**, in metres: Blender X = x / 100 and Y = −y / 100, so the far wall sits at Y = 0, the room runs toward −Y and floor-plan cameras with aim 0 look along +Y. Heights come from `location.md`; the plan has none. Build each door as the plan swings it: the leaf hinged on the plan's `hinge` side, opening `in` or `out` as `swing` says, in the set and in every shot that opens it.
 - **Simple solid boxes**, one object per piece the story or the camera needs. Merge clutter into one mass or leave it out: a small detail in clay comes back as something else. Openings are cut with hidden boolean cutters, which never render and need no grey.
 - **Names carry the role:** `set_<location>_<key>` with the plan's keys, so one clay rule covers a kind of piece across every set.
 - **One collection, `SET_<location>`,** so shots append it by name. Put the view cameras in it as reference cameras; shots delete them and add their own.

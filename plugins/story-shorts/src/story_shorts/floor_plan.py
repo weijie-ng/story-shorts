@@ -8,7 +8,11 @@ build() returns two drawings of the same plan:
 Spec (see 02_references/locations/_template/floor-plan.json):
   room      {"width", "depth", "wall"}  interior size; x runs right, y runs down,
             origin = inside top-left corner; the top wall is the far wall
-  openings  [{"wall": top|bottom|left|right, "at", "width", "kind": window|door, "label", "key"}]
+  openings  [{"wall": top|bottom|left|right, "at", "width", "kind": window|door, "label", "key",
+              "swing": in|out, "hinge": left|right}]
+            a door may say which way it opens: "swing" in (into the room) or out, and "hinge" left or right
+            as seen from inside the room, facing the door's wall. Give both or neither. The plan draws the
+            open leaf and the arc it sweeps; door_notes() lists a door that has neither.
   items     [{"kind": rect|bed|hatch|bulb|circles, "label", "key", ...}]
   guides    [{"from": [x, y], "to": [x, y], "label", "label_pos"}]  dashed lines (ridge, headroom)
   cameras   [{"label", "x", "y", "aim" (0 = toward top wall, 90 = right), "fov", "reach", "color"}]
@@ -21,13 +25,15 @@ import json
 import math
 from html import escape
 
+from story_shorts.project import ProjectError
+
 MARGIN = 75  # cm of paper around the room
 WALL, FLOOR, GRID, INK = "#3d3a36", "#efe3cf", "#dccbb0", "#3b332b"
 
 
 class SvgCanvas:
-    def __init__(self, w, h, ppc):
-        self.w, self.h, self.ppc, self.out = w, h, ppc, []
+    def __init__(self, w, h, ppc, margin=MARGIN):
+        self.w, self.h, self.ppc, self.margin, self.out = w, h, ppc, margin, []
 
     def _style(self, fill, stroke, sw, dash, opacity):
         s = f'fill="{fill or "none"}"'
@@ -65,23 +71,23 @@ class SvgCanvas:
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{round(self.w * self.ppc)}" '
             f'height="{round(self.h * self.ppc)}" viewBox="0 0 {self.w} {self.h}">'
             f'<rect width="{self.w}" height="{self.h}" fill="#fbf9f4"/>'
-            f'<g transform="translate({MARGIN} {MARGIN})">' + "".join(self.out) + "</g></svg>"
+            f'<g transform="translate({self.margin} {self.margin})">' + "".join(self.out) + "</g></svg>"
         )
 
 
 class RasterCanvas:
     """Same drawing calls as SvgCanvas, rendered with Pillow. Text is skipped on purpose."""
 
-    def __init__(self, w, h, ppc):
+    def __init__(self, w, h, ppc, margin=MARGIN):
         from PIL import Image, ImageColor, ImageDraw
 
         self.Image, self.ImageColor, self.ImageDraw = Image, ImageColor, ImageDraw
-        self.ppc = ppc
+        self.ppc, self.margin = ppc, margin
         self.img = Image.new("RGBA", (round(w * ppc), round(h * ppc)), "#fbf9f4")
         self.d = ImageDraw.Draw(self.img)
 
     def P(self, x, y):
-        return ((x + MARGIN) * self.ppc, (y + MARGIN) * self.ppc)
+        return ((x + self.margin) * self.ppc, (y + self.margin) * self.ppc)
 
     def W(self, sw):
         return max(1, round(sw * self.ppc))
@@ -121,6 +127,67 @@ class RasterCanvas:
 
     def text(self, *args, **kwargs):
         pass
+
+
+SWINGS, HINGES = ("in", "out"), ("left", "right")
+
+
+def door_swing(spec, o):
+    """(hinge, tip, arc) of a door opening that has "swing" and "hinge", in plan cm: the hinge point on the wall face
+    (inner face for a swing in, outer face for a swing out), the tip of the leaf opened 90 degrees, and the points
+    of the quarter circle the leaf sweeps from the closed leaf's end to that tip."""
+    W, D = spec["room"]["width"], spec["room"]["depth"]
+    T = spec["room"].get("wall", 12)
+    a, w, wall, inward = o["at"], o["width"], o["wall"], o["swing"] == "in"
+    # the middle of the opening on the wall's inner face, a unit step into the room, and a unit step to the
+    # viewer's left when facing the wall
+    middle, into, left = {
+        "top": ((a, 0), (0, 1), (-1, 0)), "bottom": ((a, D), (0, -1), (1, 0)),
+        "left": ((0, a), (1, 0), (0, 1)), "right": ((W, a), (-1, 0), (0, -1))}[wall]
+    sign = 1 if o["hinge"] == "left" else -1
+    toward_other = (-left[0] * sign, -left[1] * sign)  # from the hinge across the opening
+    off = 0 if inward else T  # the outer face lies one wall thickness beyond the inner
+    hinge = [middle[i] + left[i] * sign * w / 2 - into[i] * off for i in (0, 1)]
+    s = (into[0] if inward else -into[0], into[1] if inward else -into[1])
+    tip = (hinge[0] + s[0] * w, hinge[1] + s[1] * w)
+    arc = [(hinge[0] + w * (math.cos(th) * toward_other[0] + math.sin(th) * s[0]),
+            hinge[1] + w * (math.cos(th) * toward_other[1] + math.sin(th) * s[1]))
+           for th in (math.pi / 2 * i / 8 for i in range(9))]
+    return tuple(hinge), tip, arc
+
+
+def _draw_door_swing(c, spec, o):
+    hinge, tip, arc = door_swing(spec, o)
+    for p, q in zip(arc, arc[1:]):
+        c.line(*p, *q, "#8a7760", 0.5, dash=(2, 1.5))
+    c.line(*hinge, *arc[0], INK, 0.6)  # the closed leaf
+    c.line(*hinge, *tip, INK, 1.4)  # the open leaf
+    c.circle(*hinge, 1.6, fill=INK)
+
+
+def _door_name(o) -> str:
+    return o.get("key") or o.get("label") or f"{o.get('wall', '?')} wall door"
+
+
+def validate(spec) -> None:
+    """A door's swing and hinge must be given together, from the allowed words. ProjectError otherwise."""
+    for o in spec.get("openings", []):
+        if o.get("kind", "window") != "door" or ("swing" not in o and "hinge" not in o):
+            continue
+        name = _door_name(o)
+        if o.get("swing") not in SWINGS or o.get("hinge") not in HINGES:
+            raise ProjectError(
+                f'floor plan: door "{name}" needs "swing" ({" or ".join(SWINGS)}) and "hinge" ({" or ".join(HINGES)}) '
+                f'together, got swing {o.get("swing")!r}, hinge {o.get("hinge")!r}')
+
+
+def door_notes(spec) -> list:
+    """One line for each door that says neither which way it swings nor which side it hangs on: without them nothing
+    checks that every shot of the room opens it the same way."""
+    return [f'door "{_door_name(o)}" has no "swing" (in or out) and no "hinge" (left or right, seen from inside facing '
+            "its wall): record both so every shot opens it the same way"
+            for o in spec.get("openings", [])
+            if o.get("kind", "window") == "door" and "swing" not in o and "hinge" not in o]
 
 
 def _label(c, x, y, w, h, s):
@@ -220,6 +287,8 @@ def _draw(spec, c, annotate):
             if o.get("kind", "window") == "window":
                 c.line(x0 + T / 2, a - w / 2, x0 + T / 2, a + w / 2, "#5aa9d6", 1.6)
             ty = a
+        if o.get("kind", "window") == "door" and o.get("swing") in SWINGS and o.get("hinge") in HINGES:
+            _draw_door_swing(c, spec, o)
         if annotate and o.get("label"):
             if wall in ("top", "bottom"):
                 c.text(a, ty, o["label"], size=6)
@@ -279,10 +348,14 @@ def check(spec, resolve):
 def build(spec_path, resolve=None, ppc=4):
     """-> (svg_text, PIL image, list of layout-check warnings)"""
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    validate(spec)
     W, D = spec["room"]["width"], spec["room"]["depth"]
-    size = (W + 2 * MARGIN, D + 2 * MARGIN)
-    svg = SvgCanvas(*size, ppc)
+    # paper for a door that opens outward: its leaf and arc reach one door width beyond the wall
+    margin = max([MARGIN] + [math.ceil(o["width"] + spec["room"].get("wall", 12) + 6) for o in spec.get("openings", [])
+                             if o.get("kind", "window") == "door" and o.get("swing") == "out"])
+    size = (W + 2 * margin, D + 2 * margin)
+    svg = SvgCanvas(*size, ppc, margin)
     _draw(spec, svg, annotate=True)
-    raster = RasterCanvas(*size, ppc)
+    raster = RasterCanvas(*size, ppc, margin)
     _draw(spec, raster, annotate=False)
     return svg.render(), raster.img.convert("RGB"), check(spec, resolve)
