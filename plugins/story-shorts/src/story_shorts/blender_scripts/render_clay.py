@@ -4,9 +4,10 @@
 
 Writes DIR/clay_<local frame>.png for every drawing (odd local frames, on twos; every frame with --ones) and
 DIR/render.json ({"renderer", "lighting", "frame_start", "frame_end", "frames", "step", "clay_kind"}; "clay_kind" is
-"colour" when any object took a colour rule, else "grey"). The shot's frame range is the scene's frame_start to
-frame_end; local frame 1 is frame_start. Exits 1 without rendering when an object that
-renders on any frame of the shot has no rule in the values file, or the values file has problems.
+"colour" when any rule in the values file has a colour, even on a shot where no rendered object took one, else
+"grey"). The shot's frame range is the scene's frame_start to frame_end; local frame 1 is frame_start. Exits 1
+without rendering when an object that renders on any frame of the shot has no rule in the values file, or the values
+file has problems.
 With --measure-spec ({"characters": [...], "exclude": [...]}) it also writes DIR/measure.json: what the camera sees
 of each character on every drawing (blender_lib/clay_measure.py). A measurement error is recorded in that file
 ({"schema": 1, "error": ...}) and never fails the render.

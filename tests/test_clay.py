@@ -976,13 +976,18 @@ def test_apply_clay_takes_colour_rules(film):
 
 @pytest.mark.blender
 @pytest.mark.skipif(not _have_blender(), reason="no Blender found")
-def test_apply_clay_kind_is_grey_when_no_object_took_a_colour_rule(film):
+def test_apply_clay_kind_is_colour_when_no_object_took_a_colour_rule(film):
+    """The kind is the values file's: a colour film's set-only shot is colour clay, as the film's restyle sentence
+    says, so the restyle check stays quiet on it after its render as before."""
     spec = {"background": 0.85, "lighting": "flat", "rules": [
         {"match": "cubea*", "role": "hero", "grey": 0.12},
         {"match": "late*", "role": "rock", "grey": 0.45},
         {"match": "nothing_*", "role": "x", "colour": "red"}]}
     assert clay_values.is_colour_film(spec)
-    assert _run_traps(film, spec)["kind"] == "grey"
+    got = _run_traps(film, spec)
+    assert got["missing"] == []
+    assert got["furry_colour"] == _f32([clay_values.linear(0.12)] * 3)  # no object took the colour rule
+    assert got["kind"] == "colour"
 
 
 LIVE_COLOUR_SPEC = {"background": 0.70, "lighting": "flat", "rules": [

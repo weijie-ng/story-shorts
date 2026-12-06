@@ -293,8 +293,8 @@ def apply_clay(scene, spec: dict) -> list[str]:
     Each object that renders on any frame of the shot, mesh (or curve, surface, metaball or text with faces), gets
     its rule's colour (or grey) as its object colour, one uniform base colour per element; hair curves and particle systems are
     hidden (fur and fibres read as noise in clay); the background is the values file's background grey; the view
-    transform is Standard. The scene's CLAY_KIND_KEY is "colour" when any object that took a rule had a colour,
-    else "grey".
+    transform is Standard. The scene's CLAY_KIND_KEY is the kind of the values file the render used: "colour" when
+    any rule has a colour (clay_values.is_colour_film), even on a shot where no rendered object took one, else "grey".
     Renderer: Workbench with object colours, or EEVEE with one object-colour material on every object when the
     camera has depth of field (Workbench depth of field does not render headless).
     Lighting (the values file's "lighting"):
@@ -306,7 +306,6 @@ def apply_clay(scene, spec: dict) -> list[str]:
     depsgraph = bpy.context.evaluated_depsgraph_get()
     missing: list[str] = []
     flat = []
-    coloured = False
     for o in _rendered_in_shot(scene):
         if o.type == "CURVES":
             o.hide_render = True
@@ -322,13 +321,13 @@ def apply_clay(scene, spec: dict) -> list[str]:
             rgb = (g, g, g)
         else:
             rgb = clay_values.linear_rgb(look.srgb)
-            coloured = True
         _set_colour(o, rgb)  # the base colour; studio lighting shades around it
         for m in o.modifiers:  # particle hair renders as fuzz around the grey
             if m.type == "PARTICLE_SYSTEM":
                 m.show_render = False
         flat.append(o)
-    scene[CLAY_KIND_KEY] = "colour" if coloured else "grey"
+    # The film's kind, not the shot's: a colour film's set-only shot is colour clay too, as its restyle sentence says
+    scene[CLAY_KIND_KEY] = "colour" if clay_values.is_colour_film(spec) else "grey"
     vs = scene.view_settings
     vs.view_transform, vs.look, vs.exposure, vs.gamma = "Standard", "None", 0.0, 1.0
     vs.use_curve_mapping = False
