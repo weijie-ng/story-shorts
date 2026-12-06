@@ -109,7 +109,7 @@ def test_command_flags_exist():
             if cmd not in sub.choices:
                 continue
             known = set(sub.choices[cmd]._option_string_actions)
-            for flag in re.findall(r"(?<![\w-])(--[a-z][\w-]*)", rest):
+            for flag in _own_flags(cmd, rest):
                 assert flag in known, f"{path.name}: `story-shorts {cmd}` has no {flag}"
 
 
