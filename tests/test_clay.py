@@ -158,6 +158,113 @@ def test_unknown_colour_in_a_rule_raises_project_error():
     assert "red" in str(e.value)
 
 
+# ---------------------------------------------------------------- check_spec with colour rules
+
+def above(name, d=0.01):
+    return round(clay_values.luma(PAL[name]) + d, 3)
+
+
+def below(name, d=0.01):
+    return round(clay_values.luma(PAL[name]) - d, 3)
+
+
+def _spec(*rules, background=0.95):
+    return {"background": background, "rules": list(rules)}
+
+
+def test_mixed_file_passes():
+    spec = {"background": 0.70, "lighting": "studio", "rules": [
+        {"match": "*_eye_*", "role": "eyes", "grey": 0.08},
+        {"match": "*_mouth*", "role": "eyes", "grey": 0.08},
+        {"match": "mira_*", "role": "mira", "colour": "red", "character": "mira"},
+        {"match": "compass*", "role": "compass", "colour": "yellow", "prop": "compass"},
+        {"match": "set_*_floor", "role": "ground", "grey": 0.58},
+        {"match": "set_*", "role": "set", "grey": 0.25}]}
+    assert clay_values.check_spec(spec) == []
+    luma = clay_values.luma
+    for colour in ("red", "yellow"):
+        assert abs(luma(PAL[colour]) - 0.25) >= 0.05 and abs(luma(PAL[colour]) - 0.58) >= 0.05
+    assert abs(luma(PAL["yellow"]) - 0.70) >= 0.05
+
+
+def test_equal_luma_colour_and_grey_fail_the_floor():
+    [problem] = clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "colour": "blue"}, {"match": "b*", "role": "wall", "grey": above("blue")}))
+    assert "hero" in problem and "wall" in problem and "at least 0.05" in problem
+    [problem] = clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "colour": "red"}, {"match": "b*", "role": "set", "grey": below("red")}))
+    assert "hero" in problem and "set" in problem and "at least 0.05" in problem
+
+
+def test_one_colour_on_two_roles_fails():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "fox", "colour": "red"})) == [
+        'colour red is on roles mira and fox; one colour must mean one role, so "the red figure" means one thing']
+
+
+def test_one_role_with_two_colours_fails():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "mira", "colour": "blue"})) == [
+        "role mira has two colours (red and blue); give each role one colour"]
+
+
+def test_role_with_a_colour_rule_and_a_grey_rule_fails():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "mira", "grey": 0.3})) == [
+        "role mira has two colours (red and grey 0.3); give each role one colour"]
+
+
+def test_two_rules_may_share_a_role_and_a_colour():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "mira", "colour": "red"})) == []
+
+
+@pytest.mark.parametrize("bad", ["crimson", "Red", "#ff0000", None, 3])
+def test_unknown_or_miscased_colour_fails(bad):
+    [problem] = clay_values.check_spec(_spec({"match": "a*", "role": "mira", "colour": bad}))
+    assert problem.startswith("rule 1 (mira): unknown colour ") and repr(bad) in problem
+    assert "blue" in problem and "yellow" in problem
+
+
+def test_rule_with_both_grey_and_colour_fails():
+    assert clay_values.check_spec(_spec({"match": "a*", "role": "mira", "colour": "red", "grey": 0.3})) == [
+        "rule 1 (mira): has both grey and colour; a colour fixes its own brightness, "
+        "so give a rule one or the other"]
+
+
+@pytest.mark.parametrize("key", ["character", "prop"])
+@pytest.mark.parametrize("fixed", [{"colour": "red"}, {"grey": 0.3}])
+def test_character_and_prop_must_be_plain_folder_names(key, fixed):
+    for ok in ("mira", "mira-2", "Mira_3"):
+        assert clay_values.check_spec(_spec({"match": "a*", "role": "mira", key: ok, **fixed})) == []
+    for bad in ("a/b", "..", "", "mira smith", "mira.png", "mira\n", 3):
+        [problem] = clay_values.check_spec(_spec({"match": "a*", "role": "mira", key: bad, **fixed}))
+        assert problem == (f"rule 1 (mira): {key} {bad!r} is not a plain folder name "
+                           "(letters, digits, _ and -)")
+
+
+def test_colour_rule_needs_match_and_role():
+    [problem] = clay_values.check_spec(_spec({"colour": "red"}))
+    assert problem == "rule 1: needs match (a name pattern), role and a colour name"
+
+
+def test_grey_only_messages_are_unchanged():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "grey": 0.1}, {"match": "b*", "role": "hero", "grey": 0.3})) == [
+        "role hero has two greys (0.1 and 0.3); give each role one grey"]
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "grey": 0.12}, {"match": "b*", "role": "chaser", "grey": 0.15})) == [
+        "roles hero (0.12) and chaser (0.15) are 0.03 apart; roles must differ by at least 0.05 (5 on the "
+        "composition skill's 0-100 scale), or the clay cannot tell them apart. Move one, or make them one role"]
+    assert clay_values.check_spec(_spec({"match": "a*", "role": "hero"})) == [
+        "rule 1: needs match (a name pattern), role and grey (0-1)"]
+
+
+def test_background_stays_a_number():
+    [problem] = clay_values.check_spec({"background": {"colour": "red"}, "rules": []})
+    assert problem == "background: {'colour': 'red'} is not a number; use a grey from 0 (black) to 1 (white)"
+
+
 # ---------------------------------------------------------------- whole-second media
 
 @pytest.mark.ffmpeg

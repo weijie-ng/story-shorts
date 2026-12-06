@@ -18,6 +18,7 @@ No bpy here: the CLI and the tests import this module outside Blender, and the B
 """
 import fnmatch
 import json
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -161,18 +162,25 @@ def _fmt(grey: float) -> str:
     return f"{grey:g}"
 
 
+def _look_text(colour: str | None, grey: float) -> str:
+    return colour if colour is not None else f"grey {_fmt(grey)}"
+
+
 def check_spec(spec: dict) -> list[str]:
     """Problems with a values file, worded after the composition skill's clay-values reference; [] when fine.
 
-    Checks: a background grey; lighting "studio" or "flat" when given; each rule has match, role and grey; every
-    grey within 0-1; one grey per role; no two roles (the background counts as one) closer than MIN_ROLE_GAP.
-    Which elements touch is the layout's call (the skill's neighbour rule); this check cannot see it.
+    Checks: a background grey; lighting "studio" or "flat" when given; each rule has match, role and either a grey
+    or a colour (never both); a colour is a PALETTE name; one colour means one role; one look per role; `character`
+    and `prop` are plain folder names; every grey within 0-1; no two roles (the background counts as one) closer than
+    MIN_ROLE_GAP in brightness, a colour standing for its palette brightness.
+    Which elements touch is the layout's call (the skill's neighbour rule); this check cannot see it. It never
+    touches the film folder.
     """
     problems: list[str] = []
     if spec.get("lighting", "studio") not in LIGHTINGS:
         problems.append(f'lighting: {spec["lighting"]!r} is not valid; use "studio" (lit, the default) '
                         'or "flat" (unlit, exact greys)')
-    greys: dict[str, float] = {}
+    looks: dict[str, tuple[str | None, float]] = {}  # role -> (colour or None, brightness)
     background = spec.get("background")
     if background is None:
         problems.append("background: missing; set the grey of the ground behind every element (0 black, 1 white)")
@@ -181,24 +189,51 @@ def check_spec(spec: dict) -> list[str]:
     elif not 0 <= background <= 1:
         problems.append(f"background: grey {_fmt(background)} is outside 0-1 (0 black, 1 white)")
     else:
-        greys["background"] = float(background)
+        looks["background"] = (None, float(background))
     rules = spec.get("rules")
     if not isinstance(rules, list):
         return problems + ['rules: missing; list rules as {"match": "<name pattern>", "role": "<role>", "grey": 0.12}']
+    colours: dict[str, str] = {}  # colour -> the role that owns it
     for i, rule in enumerate(rules, 1):
+        has_colour = isinstance(rule, dict) and "colour" in rule
         if not (isinstance(rule, dict) and isinstance(rule.get("match"), str) and isinstance(rule.get("role"), str)
-                and _is_grey(rule.get("grey"))):
-            problems.append(f"rule {i}: needs match (a name pattern), role and grey (0-1)")
+                and (has_colour or _is_grey(rule.get("grey")))):
+            problems.append(f"rule {i}: needs match (a name pattern), role and "
+                            + ("a colour name" if has_colour else "grey (0-1)"))
             continue
-        role, grey = rule["role"], float(rule["grey"])
+        role = rule["role"]
+        if has_colour and "grey" in rule:
+            problems.append(f"rule {i} ({role}): has both grey and colour; a colour fixes its own brightness, "
+                            "so give a rule one or the other")
+            continue
+        if has_colour and not (isinstance(rule["colour"], str) and rule["colour"] in PALETTE):
+            problems.append(f"rule {i} ({role}): unknown colour {rule['colour']!r}; use one of: {', '.join(PALETTE)}")
+            continue
+        for key in ("character", "prop"):
+            if key in rule and not (isinstance(rule[key], str) and re.fullmatch(r"[A-Za-z0-9_-]+", rule[key])):
+                problems.append(f"rule {i} ({role}): {key} {rule[key]!r} is not a plain folder name "
+                                "(letters, digits, _ and -)")
+        colour = rule["colour"] if has_colour else None
+        grey = luma(PALETTE[colour]) if has_colour else float(rule["grey"])
         if not 0 <= grey <= 1:
             problems.append(f"rule {i} ({role}): grey {_fmt(grey)} is outside 0-1 (0 black, 1 white)")
             continue
-        if role in greys and greys[role] != grey:
-            problems.append(f"role {role} has two greys ({_fmt(greys[role])} and {_fmt(grey)}); give each role one grey")
+        if colour is not None and colours.get(colour, role) != role:
+            problems.append(f"colour {colour} is on roles {colours[colour]} and {role}; one colour must mean one "
+                            f'role, so "the {colour} figure" means one thing')
             continue
-        greys.setdefault(role, grey)
-    roles = sorted(greys.items(), key=lambda kv: kv[1])
+        if role in looks and looks[role] != (colour, grey):
+            (c0, g0) = looks[role]
+            if c0 is None and colour is None:
+                problems.append(f"role {role} has two greys ({_fmt(g0)} and {_fmt(grey)}); give each role one grey")
+            else:
+                problems.append(f"role {role} has two colours ({_look_text(c0, g0)} and {_look_text(colour, grey)}); "
+                                "give each role one colour")
+            continue
+        looks.setdefault(role, (colour, grey))
+        if colour is not None:
+            colours[colour] = role
+    roles = sorted(((r, g) for r, (_, g) in looks.items()), key=lambda kv: kv[1])
     for (a, ga), (b, gb) in zip(roles, roles[1:]):
         gap = round(gb - ga, 6)
         if gap < MIN_ROLE_GAP:
