@@ -3,11 +3,11 @@
 Make a short AI film by talking to Claude Code. The plugin adds:
 
 - skills: `director` (the 14-stage workflow), `art-designer`, `camera`, `layout`, `editor`, `reviewer`,
-  `storycraft`, `composition`, `transitions`, and twelve Blender skills (`scenario-blender-expert`,
-  `scenario-blender-animation`, `scenario-blender-lighting-rendering`, `scenario-blender-blockout`, `scenario-blender-previs-storyboard`,
-  `scenario-blender-rigging`, and `blender-core`, `blender-animation`, `blender-character-rigging`,
-  `blender-simulation`, `blender-rendering`, `blender-asset-qa`, `blender-scene-setup`, `blender-environment-kits`,
-  `blender-geometry-nodes`);
+  `storycraft`, `composition`, `transitions`, and fifteen Blender skills: six from scenario-labs
+  (`scenario-blender-expert`, `scenario-blender-animation`, `scenario-blender-lighting-rendering`,
+  `scenario-blender-blockout`, `scenario-blender-previs-storyboard`, `scenario-blender-rigging`) and nine from EL4CTEO
+  (`blender-core`, `blender-animation`, `blender-character-rigging`, `blender-simulation`, `blender-rendering`,
+  `blender-asset-qa`, `blender-scene-setup`, `blender-environment-kits`, `blender-geometry-nodes`);
 - agents: `art-designer`, `camera`, `layout`, `editor`, `reviewer`;
 - a SessionStart hook that, in a film folder, tells Claude to load the director and run `story-shorts status`;
 - the `story-shorts` command, put on PATH through `bin/`.

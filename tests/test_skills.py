@@ -800,7 +800,7 @@ OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one 
              "absolute output paths", "studio light", "36 mm sensor", "story-shorts blender run",
              "skill:<skill>/<script>.py", "scenario's paid video flow", "seedance", "blender-mcp",
              "run_in_blender.py", "bx_rig.mannequin()", "rigify", "19 unbundled", "a geometry check, never the clay",
-             "never plain python", "runs nothing paid")
+             "never plain python", "runs nothing paid", "a skill is bundled only if", "even one the skill tool lists")
 
 
 def _rules_rows() -> list[str]:
@@ -831,6 +831,7 @@ def test_blender_skills_reference_states_our_rules():
     for rule in OUR_RULES:
         assert "`" not in rule and rule == rule.lower(), rule
         assert rule in text, rule
+    assert "if the skill tool does not list a skill, it is not bundled" not in text  # a user-level skill is listed too
     rows = _rules_rows()
     assert len(rows) == 11
     assert any("tools/" in row for row in rows) and any("eyes and mouth" in row.lower() for row in rows)
@@ -854,6 +855,21 @@ def test_quoted_vendored_rules_exist_upstream():
             assert any(" ".join(quote.split()) in t for t in upstream), f"{skill} never says {quote!r}"
         quoted += 1
     assert quoted >= 5
+
+
+def test_qa_check_runs_with_the_render_profile():
+    """qa_check's default profile is game, which makes inverted normals, scale, UVs and weights errors: every
+    example passes render after ` -- `, and the running paragraph says so."""
+    source = (SKILLS / "blender-asset-qa" / "scripts" / "qa_check.py").read_text(encoding="utf-8")
+    assert 'add_argument("--profile", default="game"' in source and re.search(r'^\s*"render":\s*dict\(', source, re.M)
+    reference = BLENDER_SKILLS.read_text(encoding="utf-8")
+    for name, text in (("blender-skills.md", reference), ("layout SKILL.md", skill_md("layout"))):
+        runs = [span for span in code_spans(text) if COMMAND.search(span) and "qa_check.py" in span]
+        assert runs, f"{name} gives no qa_check example"
+        for span in runs:
+            assert "--profile render" in span.partition(" -- ")[2], f"{name}: `{span}` runs the game profile"
+    para = next(p for p in reference.split("\n\n") if p.startswith("**Running a skill's script.**"))
+    assert "render profile" in para and "game profile" in para
 
 
 def test_layout_no_longer_says_the_specialists_are_missing():
@@ -890,4 +906,7 @@ def test_credits_cover_every_vendored_skill():
     assert re.search(r"scenario-blender-blockout[^\n]*2026-10-16", credits)
     assert "EL4CTEO" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
     readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
-    assert "blender-core" in readme and "scenario-blender-blockout" in readme
+    vendored = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES))
+    for folder in vendored:
+        assert re.search(r"(?<![\w-])" + re.escape(folder) + r"(?![\w-])", readme), f"README.md never names {folder}"
+    assert len(vendored) == 15 and "fifteen Blender skills" in " ".join(readme.split())
