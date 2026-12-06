@@ -130,3 +130,14 @@ def test_find_config_path_that_does_not_exist_names_the_key(tmp_path):
     cfg = SimpleNamespace(blender={"path": str(tmp_path / "no" / "blender.exe")})
     with pytest.raises(ProjectError, match=r"\[blender\] path.*does not exist"):
         bl.find_blender(cfg)
+
+
+def test_no_module_name_repeats_on_the_script_path():
+    """Two folders on the script path must not offer the same module or package name."""
+    names = []
+    for folder in bl.script_paths():
+        names += [p.stem for p in folder.glob("*.py")]
+        names += [p.parent.name for p in folder.glob("*/__init__.py")]
+    assert [n for n in set(names) if names.count(n) > 1] == []
+    for own in ("bx_blockout", "bx_kits", "bx_previs", "bx_rig"):
+        assert names.count(own) == 1, own

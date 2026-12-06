@@ -8,8 +8,10 @@ from conftest import PLUGIN, VENDORED_PREFIXES
 SKILLS = PLUGIN / "skills"
 AGENTS = PLUGIN / "agents"
 CREW = ["art-designer", "camera", "layout", "editor", "reviewer"]
-SKILL_DIRS = ["art-designer", "camera", "composition", "director", "editor", "layout", "reviewer",
-              "scenario-blender-animation", "scenario-blender-blockout", "scenario-blender-expert",
+SKILL_DIRS = ["art-designer", "blender-animation", "blender-asset-qa", "blender-character-rigging",
+              "blender-core", "blender-environment-kits", "blender-geometry-nodes", "blender-rendering",
+              "blender-scene-setup", "blender-simulation", "camera", "composition", "director", "editor", "layout",
+              "reviewer", "scenario-blender-animation", "scenario-blender-blockout", "scenario-blender-expert",
               "scenario-blender-lighting-rendering", "scenario-blender-previs-storyboard", "scenario-blender-rigging",
               "storycraft", "transitions"]
 # Generic signs of one person's machine. Personal words (names, details of your own films) go one per line in
@@ -21,9 +23,9 @@ if PERSONAL_WORDS.is_file():
     FORBIDDEN += [w.strip().lower() for w in PERSONAL_WORDS.read_text(encoding="utf-8").splitlines()
                   if w.strip() and not w.strip().startswith("#")]
 # (path relative to the plugin, word): vendored third-party files where a generic word is harmless
-ALLOWED = set()
+ALLOWED = {("skills/blender-core/scripts/run_in_blender.py", "c:/users")}
 # vendored folders where a word from the personal list is harmless (a generic word never is)
-VENDORED_PERSONAL_OK = ("skills/scenario-blender-rigging/",)
+VENDORED_PERSONAL_OK = ("skills/scenario-blender-rigging/", "skills/blender-character-rigging/")
 
 
 def _hits(rel: str, text: str) -> list[tuple[str, str]]:
@@ -81,6 +83,19 @@ def test_vendored_personal_exemption_is_for_personal_words_only(monkeypatch):
     assert _hits("skills/camera/SKILL.md", "a zzword here") == [("skills/camera/SKILL.md", "zzword")]
     assert _hits("skills/scenario-blender-rigging/SKILL.md", "downloads/gflow-cli")
     assert _hits("skills/scenario-blender-rigging/SKILL.md", "c:/users")
+
+
+def test_vendored_exemptions_are_narrow():
+    assert ALLOWED == {("skills/blender-core/scripts/run_in_blender.py", "c:/users")}
+    assert _hits("skills/camera/SKILL.md", "c:/users")
+    assert _hits("skills/blender-core/scripts/other.py", "c:/users")
+    assert _hits("skills/blender-core/SKILL.md", "downloads/gflow-cli")
+
+
+def test_the_nine_bpyx_copies_are_identical():
+    copies = sorted(SKILLS.glob("blender-*/scripts/_bpyx.py"))
+    assert len(copies) == 9
+    assert len({c.read_bytes() for c in copies}) == 1
 
 
 def test_agents_preload_existing_skills():
