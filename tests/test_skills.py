@@ -1178,3 +1178,49 @@ def test_narration_styles_voice_blocks_use_the_colon_form():
     assert 'says: "' not in text
     assert "says: <line>" in text
     assert "outside the quotes" not in text
+
+
+REFERENCE_LINK = "../camera/references/omni-prompting.md"
+
+
+def _restyle_step_text(text: str) -> str:
+    """Step 4 of art-designer stage 2, up to the next numbered step."""
+    i = text.index("4. Write `## Restyle sentence`")
+    m = re.search(r"^\d+\. ", text[i + 1:], re.M)
+    return text[i:i + 1 + m.start()] if m else text[i:]
+
+
+def test_art_designer_restyle_step_points_to_the_reference():
+    step = _restyle_step_text(skill_md("art-designer"))
+    before_quote = step.split("\n   > ")[0]
+    assert REFERENCE_LINK in before_quote
+    assert "second half stays word for word" in before_quote
+    assert "tested difference" in before_quote
+    assert "simple prompts" in before_quote
+
+
+def test_reviewer_checks_the_prompt_before_blaming_the_take():
+    text = skill_md("reviewer")
+    assert "check these five, each a must-fix" in text
+    para = _paragraph(text, "**Check the prompt before the take.**")
+    assert REFERENCE_LINK in para
+    assert "05_prompts/<shot>.md" in para
+    for case in ("a cut in a `frames` shot", "words on screen from a spoken line", "a third character"):
+        assert case in para
+    for rule in ("One continuous shot, no jump cuts.", "colon form", "two-character limit"):
+        assert rule in para
+    assert "the camera's fix" in para
+    assert "must-fix" not in para
+    assert text.index("- **Props with a design:**") < text.index("**Check the prompt before the take.**")
+
+
+def test_the_restyle_sentences_second_half_is_unchanged():
+    half = (
+        "keep every shape, its position and size, every movement and its timing, "
+        "the framing and the camera move exactly as in this video"
+    )
+    assert half in skill_md("art-designer")
+    assert half in (SKILLS / "camera" / "references" / "omni-prompting.md").read_text(encoding="utf-8")
+    camera = skill_md("camera")
+    assert "The camera move and the key beats, in words, with their times" in camera
+    assert "edit task" in camera
