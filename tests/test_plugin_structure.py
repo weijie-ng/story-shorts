@@ -3,6 +3,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 from conftest import PLUGIN, VENDORED_PREFIXES
 
 SKILLS = PLUGIN / "skills"
@@ -64,17 +66,47 @@ def test_skill_frontmatter():
         assert len(body.splitlines()) < 500, path
 
 
+def _eol_problems(listing: str) -> list[str]:
+    """One line per file in `git ls-files --eol -z` output that is not LF in the index (a file with no line end at
+    all is fine) or lacks the `text eol=lf` attribute. The working-tree column is not read."""
+    problems = []
+    for entry in filter(None, listing.split("\0")):
+        info, _, path = entry.partition("\t")
+        index, attr = info.split()[0], info.partition("attr/")[2].strip()
+        if index not in ("i/lf", "i/none") or attr != "text eol=lf":
+            problems.append(f"{path}: {index}, attr/{attr}; expected i/lf and attr/text eol=lf")
+    return problems
+
+
+def test_eol_problems_reads_the_index_and_the_attribute_only():
+    assert _eol_problems("i/lf    w/crlf  attr/text eol=lf      \tskills/a.md\0"
+                         "i/none  w/none  attr/text eol=lf      \tskills/__init__.py\0") == []
+    for info in ("i/crlf  w/crlf  attr/text eol=lf      ", "i/mixed w/mixed attr/text eol=lf      ",
+                 "i/lf    w/lf    attr/                 ", "i/-text w/-text attr/text eol=lf      "):
+        assert _eol_problems(f"{info}\tskills/b.md\0") == [f"skills/b.md: {info.split()[0]}, "
+                                                             f"attr/{info.partition('attr/')[2].strip()}; "
+                                                             "expected i/lf and attr/text eol=lf"]
+
+
 def test_vendored_skills_are_lf():
-    for folder in sorted(SKILLS.iterdir()):
-        if not folder.name.startswith(VENDORED_PREFIXES):
-            continue
-        for path in sorted(folder.rglob("*")):
-            if not path.is_file() or "__pycache__" in path.parts:
-                continue
-            data = path.read_bytes()
-            if b"\0" in data[:8192]:
-                continue
-            assert b"\r\n" not in data, f"{path.relative_to(PLUGIN).as_posix()} has CRLF line ends"
+    """What the repository enforces, not this checkout's bytes: every vendored file is LF in the index and has the
+    `text eol=lf` attribute, so a fresh checkout writes LF everywhere. A clone made before the attribute existed
+    keeps the CRLF its working tree already had (a merge does not rewrite unchanged blobs); that is harmless and
+    not tested here."""
+    import subprocess
+
+    repo = PLUGIN.parents[1]
+    if not (repo / ".git").exists():
+        pytest.skip("not a git checkout")
+    for folder in sorted(p for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES)):
+        try:
+            r = subprocess.run(["git", "ls-files", "--eol", "-z", "--", folder.relative_to(repo).as_posix()],
+                               cwd=repo, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            pytest.skip("git cannot be run here")
+        listing = r.stdout.decode("utf-8")
+        assert listing, f"{folder.name} has no file in the index"
+        assert _eol_problems(listing) == [], folder.name
 
 
 def test_vendored_personal_exemption_is_for_personal_words_only(monkeypatch):
