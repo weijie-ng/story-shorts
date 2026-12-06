@@ -469,7 +469,7 @@ print(f"flat still and value studies: {out}")
 
 In the value-groups panel, two elements that fall into one group will be hard to tell apart in the restyle; eyes on a dark body are the usual case.
 
-`bx_light.value_study` weights the channels by Rec.709 (0.2126, 0.7152, 0.0722), while the clay checks and the palette's brightness use BT.601 (0.299, 0.587, 0.114), so a saturated colour reads differently in the two: red, 0.38 to the checks, reads about 0.33 in the study, and green reads 0.52 against 0.46, within 0.01 of orange there. The checks' BT.601 luma is the one that decides; read the study for its value groups, not its numbers.
+`bx_light.value_study` weights the channels by Rec.709 (0.2126, 0.7152, 0.0722), while the clay checks and the palette's brightness use BT.601 (0.299, 0.587, 0.114), so a saturated colour reads differently in the two: red, 0.41 to the checks, reads about 0.36 in the study, and green reads 0.52 against 0.46, within 0.01 of orange there. The checks' BT.601 luma is the one that decides; read the study for its value groups, not its numbers.
 
 ## Standing on uneven ground
 

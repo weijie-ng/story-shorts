@@ -138,10 +138,10 @@ Choose the values with the composition skill's [clay-values.md](../composition/r
    {"match": "mira_*", "role": "mira", "colour": "red", "character": "mira"},
    {"match": "compass*", "role": "compass", "colour": "yellow", "prop": "compass"},
    {"match": "set_*_floor", "role": "ground", "grey": 0.58},
-   {"match": "set_*", "role": "set", "grey": 0.22}]}
+   {"match": "set_*", "role": "set", "grey": 0.25}]}
 ```
 
-Its brightness order is eyes 0.08, walls 0.22, red 0.38, floor 0.58, background 0.70 and yellow 0.75, every pair at least 0.05 apart. Mira, in red, is 0.16 from the walls behind her and 0.20 from the floor she stands on, so both clear 0.15 (below). The yellow compass is far from her red and 0.17 above the floor, but only 0.05 above the background: fine in a room, where walls stand behind it, wrong for a compass seen against open sky.
+Its brightness order is eyes 0.08, walls 0.25, red 0.41, floor 0.58, background 0.70 and yellow 0.75, every pair at least 0.05 apart. Mira, in red, is 0.16 from the walls behind her and 0.17 from the floor she stands on, so both clear 0.15 (below). The yellow compass is far from her red and 0.17 above the floor, but only 0.05 above the background: fine in a room, where walls stand behind it, wrong for a compass seen against open sky.
 
 - A rule carries a `grey` or a `colour`, never both. A grey is the composition scale divided by 100 (0 black, 1 white). A colour is a name from the palette below, in lower case.
 - `"character"` and `"prop"` give the folder name the rule stands for (the character's or prop's folder under `02_references/`), as a plain folder name: letters, digits, `_` and `-`. The prompt checks read them, so give one to each colour rule for a character or a prop.
@@ -163,12 +163,12 @@ The colours are fixed in code, in `story_shorts.clay_values` (`PALETTE`); this t
 |---|---|---|
 | blue | 0.10, 0.20, 0.80 | 0.24 |
 | purple | 0.45, 0.15, 0.65 | 0.30 |
-| red | 0.80, 0.20, 0.20 | 0.38 |
+| red | 0.80, 0.24, 0.24 | 0.41 |
 | green | 0.20, 0.65, 0.20 | 0.46 |
 | orange | 0.80, 0.47, 0.05 | 0.52 |
 | yellow | 0.80, 0.82, 0.30 | 0.75 |
 
-The table only keeps the tool's 0.05 spacing; the 0.15 rule is per shot, for elements that touch. Never give blue and purple (0.06 apart) to two characters who touch; red is 0.14 from both blue and orange, also short.
+The table only keeps the tool's 0.05 spacing; the 0.15 rule is per shot, for elements that touch. Never give blue and purple (0.06 apart), or red and green (0.06), to two characters who touch; red is 0.11 from both purple and orange, also short.
 
 ### Choosing colours and greys for this pipeline
 
@@ -177,7 +177,7 @@ The table only keeps the tool's 0.05 spacing; the 0.15 rule is per shot, for ele
 - **Hide fur, fibres and hair cards** in every shot, including a user model's.
 - **Same element, same colour or grey, in every shot of a scene**, so the restyle treats it as one thing; in a colour film a colour means one element in every shot of the film. Consistent names make the file do this for you.
 - **A night or dark scene stays readable in clay.** The darkness comes from the prompt, the references and the art designer's light state; the clay carries the separations. Keep the gaps; don't sink the whole clay into one dark band.
-- **Judge the gaps on the lit clay, not on the file's numbers.** `"lighting": "studio"` (the default, and the tested recipe: Workbench studio light, object colour, cavity and shadows) shades each element around its base value, and the shift depends on which way a surface faces. In a test with grey clay, a camera-facing table with a base of 0.72 rendered at about 0.79, while the 0.85 character in front of it rendered at 0.67–0.77 and merged into it; a 0.40 floor seen from low down rendered at about 0.22, a few points from the 0.22 chaser standing on it. The fix that test needed was a darker set (0.40) and a lighter floor under the dark chaser (0.60), which then rendered at about 0.35–0.42. Under a light subject, the fix goes the other way: a darker floor. In a colour film the light shifts each channel, so each colour's brightness moves by its own amount: on lit test cubes, Workbench rendered blue at 0.85 of its palette brightness, purple and red at 0.77, green at 0.78, orange at 0.81 and yellow at 0.76, and EEVEE (depth of field) at 0.93–1.01 (the comment above `PALETTE` keeps these ratios). A ground close to the background, 0.12 below it in the example, works because a floor seen from low down renders far darker than the sky; with a high camera looking down, separate them more. `"flat"` renders the exact base greys and colours; to read them, render a flat still with `flat_still.py` (scripts reference), which also makes a value study of the lit frame, instead of changing the film's file.
+- **Judge the gaps on the lit clay, not on the file's numbers.** `"lighting": "studio"` (the default, and the tested recipe: Workbench studio light, object colour, cavity and shadows) shades each element around its base value, and the shift depends on which way a surface faces. In a test with grey clay, a camera-facing table with a base of 0.72 rendered at about 0.79, while the 0.85 character in front of it rendered at 0.67–0.77 and merged into it; a 0.40 floor seen from low down rendered at about 0.22, a few points from the 0.22 chaser standing on it. The fix that test needed was a darker set (0.40) and a lighter floor under the dark chaser (0.60), which then rendered at about 0.35–0.42. Under a light subject, the fix goes the other way: a darker floor. In a colour film the light shifts each channel, so each colour's brightness moves by its own amount: on lit test cubes, Workbench rendered blue at 0.85 of its palette brightness, purple at 0.77, red at 0.76, green at 0.78, orange at 0.81 and yellow at 0.76, and EEVEE (depth of field) at 0.93–1.01 (the comment above `PALETTE` keeps these ratios). A ground close to the background, 0.12 below it in the example, works because a floor seen from low down renders far darker than the sky; with a high camera looking down, separate them more. `"flat"` renders the exact base greys and colours; to read them, render a flat still with `flat_still.py` (scripts reference), which also makes a value study of the lit frame, instead of changing the film's file.
 
 ### Fixing a merge the reviewer flagged
 
@@ -224,7 +224,7 @@ Shot S04 (blender route): 03_blender/shots/S04/clay/S04_clay.mp4, 5.0 s (sent as
 Camera move: swings from behind Mira to front-on, 0.4-2.6 s (frames 11-63)
 Beats: 0.4 s Mira looks up (line L07 starts); 2.6 s she raises the compass (L08)
 Light changes: a shadow mass sweeps the ground 3.0-4.0 s, blocked stronger than it should look
-Colour legend: red = mira, yellow = compass; set greys: floor 0.58, walls 0.22; eyes and mouth 0.08, background 0.70
+Colour legend: red = mira, yellow = compass; set greys: floor 0.58, walls 0.25; eyes and mouth 0.08, background 0.70
 Measured in the clay (facts lines of qc/clay/S04.md): Mira faces profile right (median 87 deg)
 Props: the compass hangs from Mira's right hand by a thick loop, as in S02-S03
 In-shot transition: none (or: rack focus 2.0-2.6 s; or: wipe peak cover at frame 87, finish in the edit)

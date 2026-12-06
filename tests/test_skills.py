@@ -823,7 +823,7 @@ def test_layout_states_the_colour_rules():
 
 def test_layout_handoff_has_a_colour_legend():
     report = _h2_section(skill_md("layout"), "Report to the director")
-    assert "red = mira, yellow = compass; set greys: floor 0.58, walls 0.22" in report
+    assert "red = mira, yellow = compass; set greys: floor 0.58, walls 0.25" in report
     assert "Greys and what they mark" not in report
 
 
