@@ -836,6 +836,8 @@ SWEEP_FILES = [
     "skills/composition/SKILL.md",
     "skills/composition/references/clay-values.md",
     "skills/composition/references/diagnosis.md",
+    "skills/art-designer/SKILL.md",
+    "skills/art-designer/references/STANDARDS.md",
 ]
 GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
 COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
@@ -895,3 +897,54 @@ def test_diagnosis_has_the_equal_brightness_colour_row():
             if r.startswith("| Two coloured elements fuse although their colours differ")]
     assert len(rows) == 1
     assert "equal brightness" in rows[0] and "0.15" in rows[0]
+
+
+RESTYLE_SECOND_HALF = ("by giving every shape its real materials, colours and light, and keep every shape, its position "
+                       "and size, every movement and its timing, the framing and the camera move exactly as in this video.")
+GREY_RESTYLE = ("This grey clay video is a finished animation that has no materials yet; each shade of grey marks a "
+                "different material. Turn it into <the locked style> " + RESTYLE_SECOND_HALF)
+
+
+def _restyle_step() -> str:
+    """Stage 2 step 4 of the art-designer skill, from its first line to the next numbered step."""
+    m = re.search(r"^4\. Write `## Restyle sentence`.*?(?=^\d+\. )", skill_md("art-designer"), re.S | re.M)
+    assert m, "no step 4 (Write `## Restyle sentence`) in stage 2"
+    return m.group(0)
+
+
+def test_restyle_sentences_share_the_tested_second_half():
+    """Both forms keep the tested second half word for word; the grey one is unchanged; the colour one cannot be
+    taken for the grey one (Part C's check tells them apart by "colour-coded" and "grey clay")."""
+    quotes = re.findall(r"^\s*>\s*(.+)$", _restyle_step(), re.M)
+    assert len(quotes) == 2, quotes
+    for quote in quotes:
+        assert quote.endswith(RESTYLE_SECOND_HALF), quote
+    colour = [q for q in quotes if q.startswith("This colour-coded clay video")]
+    grey = [q for q in quotes if q.startswith("This grey clay video")]
+    assert grey == [GREY_RESTYLE] and len(colour) == 1, quotes
+    assert "only labels" in colour[0] and "grey clay video" not in colour[0]
+
+
+def test_art_designer_says_which_sentence_a_film_uses():
+    step = " ".join(_restyle_step().split())
+    for need in ("must match the film's clay kind",
+                 "has any `colour` rule uses the colour sentence",
+                 "keeps the grey sentence",
+                 "a new film starts with the colour sentence",
+                 "tests the colour sentence and the colour tie-lines together"):
+        assert need in step, need
+    assert "first 360p take" in step and "route pilot" in step
+
+
+def test_clay_materials_name_set_greys_and_coloured_props():
+    # sliced by hand: the section's example block holds a `## Clay materials` line, where section() would stop
+    text = skill_md("art-designer")
+    start = text.index("## Before stage 10: the clay materials")
+    clay = " ".join(text[start:text.index("\n## Changing a reference", start)].split())
+    for need in ("the blue box is the trunk",
+                 "leave out the characters and the props they carry",
+                 "into LOCATION for every shot in the set",
+                 "Characters are tied once, in ACTION",
+                 "A switch from grey to colour",
+                 "rewrite the restyle sentence and every clay materials paragraph"):
+        assert need in clay, need

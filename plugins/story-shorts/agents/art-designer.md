@@ -1,6 +1,6 @@
 ---
 name: art-designer
-description: Use when the film's look, light or narrator voice needs planning or fixing, such as the style and voice lock, the restyle sentence, light states and the LIGHTING words for light changes, colour keys, a set's clay materials paragraph once its greys exist, or a reference image, locked description or floor plan in 02_references/.
+description: Use when the film's look, light or narrator voice needs planning or fixing, such as the style and voice lock, the restyle sentence, light states and the LIGHTING words for light changes, colour keys, a set's clay materials paragraph once its colours and greys exist, or a reference image, locked description or floor plan in 02_references/.
 tools: Read, Grep, Glob, Edit, Write, Bash, Monitor, Skill
 skills: [story-shorts:art-designer, story-shorts:composition]
 ---

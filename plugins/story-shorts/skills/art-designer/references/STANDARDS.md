@@ -30,14 +30,14 @@ Each step is generated *from* the approved image of the step before it.
 | **Location** | Establishing / key art | Master camera view, no people: the look layout matches in Blender | `locations/<name>/establishing.png` | the film's |
 | | Floor plan (**required**) | Exact plan in cm: walls, openings, furniture, a camera wedge for every view. Drawn by the script from data, never by the image model | `floor-plan.json` → `floor-plan.svg` (annotated, for people) + `floor-plan.png` (no text, for image jobs) | any |
 | | Light states (text) | One quoted paragraph per lighting state (source, colour, where the light and shadow fall) and per light change inside a shot, pasted into LIGHTING | `location.md`, under `## Lighting states used` | – |
-| | Clay materials (text) | What each grey in the set's clay is, by its grey and place, pasted into LOCATION; written once the set's greys exist | `location.md`, `## Clay materials` | – |
+| | Clay materials (text) | What each set grey and each coloured set prop in the clay is, by its shade or colour and place, pasted into LOCATION; written once the set's colours and greys exist | `location.md`, `## Clay materials` | – |
 | | Reverse angle | Looking back the other way: left and right swap | `reverse-angle.png` | the film's |
 | | Scale view | Establishing angle with the character standing in it | `scale-view.png` | the film's |
 | | Location sheet | The four above, assembled by the script | `location-sheet.png` | wide |
 | | Color keys | Same view under each lighting state | `color-keys.png` | 16:9 |
 | **All** | Scale line-up / size comparison | Characters and key props at true size on one floor line | `02_references/scale-lineup.png` | wide |
 | **Style** | Style lock (text) | Rendering description appended to every prompt | `style/style.md` | – |
-| | Restyle sentence (text) | The tested opening of every clay restyle prompt, with the style family's short name | `style/style.md`, `## Restyle sentence` | – |
+| | Restyle sentence (text) | The tested opening of every clay restyle prompt, with the style family's short name. It names the clay's colour scheme (colour-coded clay, or grey clay in a grey film); that grey is the clay's, and the sheets' backgrounds stay plain light grey in both | `style/style.md`, `## Restyle sentence` | – |
 | | Style frame | The film's look, no characters | `style/style-frame.png` | the film's |
 | | Style guide / art bible | Palette, materials, lighting | `style/style-guide.png` | 16:9 |
 | | Start / end frames | First and last image of a `frames` shot (the camera's) | `04_frames/S01_start.png` | the film's |
