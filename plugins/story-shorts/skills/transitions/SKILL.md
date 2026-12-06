@@ -112,8 +112,8 @@ A choice made in the camera plan changes what the layout agent blocks, so decide
 
 **Layout agent (Blender)**
 - Blocks the in-shot transition: the occluder, the focus pull, the whip, the camera path into a dark surface.
-- Keeps the occluder or dark surface a flat clay grey that is distinct from every other element's grey, so Omni sees a shape and not a hole.
-- For a match cut, the two matched elements (say a lantern disc and a moon) get the same clay grey as each other, distinct from everything else, so Omni treats them as one shape.
+- Keeps the occluder or dark surface a flat colour or grey that nothing else uses, at least 0.15 from its neighbours in a colour film, so Omni sees a shape and not a hole.
+- For a match cut, the two matched elements (say a lantern disc and a moon) share one role, so the same colour and brightness (or their own grey), distinct from everything else, so Omni treats them as one shape.
 - For a clip-pair match, builds both clips from one shared blocking: same screen position, size, angle and motion for the matched element. Renders a still of the last frame of A and the first frame of B side by side to check.
 - Keeps the transition inside the clip's length, with a clean frame at each end for the editor.
 
@@ -148,7 +148,7 @@ A choice made in the camera plan changes what the layout agent blocks, so decide
 
 1. Moment: two images rhyme (graphic match, idea match). No dissolve, because a hard cut on a matched shape is the point.
 2. Build place: across two clips. Camera agent plans a pair: last frame of S08 has the lantern disc centred, filling about a fifth of the frame width; first frame of S09 has the moon centred at the same size and the same screen position.
-3. Layout agent blocks both clips with the disc at one shared position, size and a slow drift in the same direction; the cave and the sky stay separate flat greys, the disc a third grey so Omni treats it as one object.
+3. Layout agent blocks both clips with the disc at one shared position, size and a slow drift in the same direction; the cave and the sky stay separate flat greys, the disc a third colour or grey so Omni treats it as one object.
 4. Omni restyles each clip alone. Check the pair: shape, centre, size within a few percent, brightness, edge softness, motion direction. If the disc is off by more than a few percent, fix in order of cost: (a) `edit.reframe` the clip whose disc is smaller (`zoom` only enlarges; `anchor_y` is the point that stays put), an edit that costs no generation, but a zoom past about 12% visibly softens a 720p take; (b) if that is not enough, or for the colour gap, take the next route from the mismatch file (hide or separate the join, then regenerate) and give the reason. Regenerating one clip with its prompt pushed toward the other's colour temperature is a paid retake, so it is the last of these. A colour gap can be motivated (cool moonlight against warm lantern is the story) or pulled closer; do not ignore it. A size gap a reframe can close is not a retake.
 5. Editor hard-cuts on the frame where the two discs coincide. Sound: the lantern's hum carries over the cut and fades into night wind (match sound or sound bridge).
 6. Budget: 1 visible transition.

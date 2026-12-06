@@ -49,7 +49,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** a visual rhyme; time passing; a metaphor that two things are alike.
 - **Not when:** the viewer needs a plain factual boundary and the match implies a false equivalence. [GMS] Not when the two shapes are close but not close enough; a near-miss reads as an error.
 - **Budget:** visible. One or two per film; the best one is the one the film is built around.
-- **Built:** across two clips. Camera plans the pair, with the matched element named and its target screen position, size and motion. Layout blocks both clips from one shared placement and gives the matched element its own grey. Omni restyles each alone. Editor hard-cuts on the frame where the shapes coincide, or uses a very short dissolve if time has passed. Both are checked side by side.
+- **Built:** across two clips. Camera plans the pair, with the matched element named and its target screen position, size and motion. Layout blocks both clips from one shared placement and gives the matched element its own colour or grey. Omni restyles each alone. Editor hard-cuts on the frame where the shapes coincide, or uses a very short dissolve if time has passed. Both are checked side by side.
 - **AI risk:** high. The match element can differ in size, edge softness, colour or position after two separate restyles. Handle: chain B from A's last frame when the pipeline allows; plan for a near match; check shape, centre, size (within a few percent) and brightness; nudge one clip with `edit.reframe`; fall back to the hide or separate route.
 
 ### Match on action
@@ -89,7 +89,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** "look at this"; a plot-relevant object.
 - **Not when:** the detail is not clear at phone size.
 - **Budget:** quiet. As the story needs.
-- **Built:** across two clips. Camera plans the size jump. Layout blocks the insert with the object in the same position and the same grey as in the wide. Editor cuts in.
+- **Built:** across two clips. Camera plans the size jump. Layout blocks the insert with the object in the same position and the same colour or grey as in the wide. Editor cuts in.
 - **AI risk:** medium; the object can change colour or shape between the wide and the insert. Handle: give the object a reference attached to the insert clip.
 
 ### Cross-cutting (parallel action)
@@ -194,16 +194,16 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** a smooth change of time or place, a hidden cut. It does not call attention to itself.
 - **Not when:** the object has no reason to pass the camera; a dark coat crossing the frame once is a convention, but a random pillar is a trick.
 - **Budget:** visible. One or two per film.
-- **Built:** in the shot and across clips. Camera plans the occluder (who or what) and the direction of travel. Layout builds the occluder as its own flat grey, crossing the lens in A, and starts B with a matching occluder crossing out, with the same direction, brightness and shape. The shorter the cover, the better. [Videomaker] Editor cuts while the frame is covered.
+- **Built:** in the shot and across clips. Camera plans the occluder (who or what) and the direction of travel. Layout builds the occluder as its own flat colour or grey, crossing the lens in A, and starts B with a matching occluder crossing out, with the same direction, brightness and shape. The shorter the cover, the better. [Videomaker] Editor cuts while the frame is covered.
 - **AI risk:** high. Omni may restyle the occluder differently in each clip, change its colour or its edge, or lose it. Handle: check that the occluder is the same colour in the last frame of A and the first of B; if not, use a dip or a hard cut.
-- Omni: partly kept (tested on one 5 s clay clip, 360p). Timing and direction carried: the occluder crossed on the clay's frames, about 3 frames late. Full-frame cover did not: Omni redrew the occluder with a flared, branching shape, peak cover 82% against 100% in the clay, and it entered earlier than in the clay. So never cut on an in-shot cover alone. Make the occluder much wider than the frame, flat-edged, the same grey as nothing else, name "fills the whole frame, no gaps" in the prompt, and finish the cover with a dip or an edit-built wipe at the peak frame.
+- Omni: partly kept (tested on one 5 s clay clip, 360p). Timing and direction carried: the occluder crossed on the clay's frames, about 3 frames late. Full-frame cover did not: Omni redrew the occluder with a flared, branching shape, peak cover 82% against 100% in the clay, and it entered earlier than in the clay. So never cut on an in-shot cover alone. Make the occluder much wider than the frame, flat-edged, a colour or grey nothing else uses, name "fills the whole frame, no gaps" in the prompt, and finish the cover with a dip or an edit-built wipe at the peak frame.
 
 ### Push into darkness or texture, and out of it
 - **What:** the camera moves into a dark surface (a coat, a doorway, a shadow) or a texture, filling the frame, and the next shot emerges from a similar surface. [NFS: iconic invisible cuts]
 - **Signals:** a hidden cut; a continuous feel across a place or time change; a descent into a mind or a memory.
 - **Not when:** the surfaces are not close in colour; the cut then jumps.
 - **Budget:** visible. One or two per film.
-- **Built:** in the shot and across clips. Camera plans the move and the two surfaces as a pair. Layout builds both clips with the surface filling the frame at the end of A and at the start of B in the same grey, and moves the camera away from it in B. Editor cuts at the darkest frame.
+- **Built:** in the shot and across clips. Camera plans the move and the two surfaces as a pair. Layout builds both clips with the surface filling the frame at the end of A and at the start of B in the same colour or grey, and moves the camera away from it in B. Editor cuts at the darkest frame.
 - **AI risk:** medium to high. Omni may relight the dark surface or show a texture that differs between the clips. Handle: hold the full-dark frame for 3 to 6 frames so a dip is available as the fallback.
 - Omni: untested. Test it on one short 360p clay clip before a film relies on it.
 
@@ -246,7 +246,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** a time passage (day to night), a place change, a breath of space between scenes.
 - **Not when:** the sky is not a shared element; the two skies must be similar in colour and brightness, or the cut is obvious.
 - **Budget:** visible. Once.
-- **Built:** in the shot and across two clips. Camera plans the sky frame as a pair. Layout blocks two tilts with the sky as one flat grey in both. Editor cuts on the empty sky frame, which can carry a dissolve for a time jump.
+- **Built:** in the shot and across two clips. Camera plans the sky frame as a pair. Layout blocks two tilts with the sky as one flat colour or grey in both. Editor cuts on the empty sky frame, which can carry a dissolve for a time jump.
 - **AI risk:** medium to high. The sky restyle may differ in colour and cloud shape between clips. A fast tilt may smear. Handle: a slow tilt; allow the cut or dissolve to hide a change in sky.
 - Omni: untested. Test it on one short 360p clay clip before a film relies on it.
 
@@ -255,7 +255,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** a move into another space (a different place or time), a descent into a scene.
 - **Not when:** the opening has no story link (a random window).
 - **Budget:** visible. Once.
-- **Built:** in the shot and across clips. Camera plans the opening and its shape. Layout blocks the move with the opening in one flat grey, with the camera passing its edge, and starts B from a matching opening. Editor cuts as the opening fills the frame.
+- **Built:** in the shot and across clips. Camera plans the opening and its shape. Layout blocks the move with the opening in one flat colour or grey, with the camera passing its edge, and starts B from a matching opening. Editor cuts as the opening fills the frame.
 - **AI risk:** high. Omni can fill the opening with the wrong space or redraw its edge. Handle: block the opening as a dark or bright frame fill so the cut can happen at a clean frame.
 - Omni: untested. Test it on one short 360p clay clip before a film relies on it.
 

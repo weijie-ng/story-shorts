@@ -840,6 +840,9 @@ SWEEP_FILES = [
     "skills/art-designer/SKILL.md",
     "skills/art-designer/references/STANDARDS.md",
     "skills/camera/SKILL.md",
+    "skills/reviewer/SKILL.md",
+    "skills/transitions/SKILL.md",
+    "skills/transitions/references/catalogue.md",
 ]
 GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
 COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
@@ -975,3 +978,31 @@ def test_camera_tie_lines_follow_the_films_clay_kind():
     shots = json.loads(re.search(r"```json\n(.*?)```", camera, re.S).group(1))["shots"]
     s04 = next(s for s in shots if s["id"] == "S04")
     assert s04["action"].startswith(COLOUR_TIE_LINE + " {MIRA}"), s04["action"]
+
+
+def test_reviewer_checks_colours_and_values():
+    text = skill_md("reviewer")
+    clay = section(text, "Clay (stage 9)")
+    bullet = next(ln for ln in clay.splitlines() if ln.startswith("- **Colours and values:**"))
+    assert not any(ln.startswith("- **Greys:**") for ln in clay.splitlines())
+    for need in ("at least 0.15 apart on the lit tiles in a colour film", "12 in a grey film",
+                 "a value study on request", "each colour means one role in every shot",
+                 "matches layout's legend", "`format=gray` is the tool's BT.601 luma"):
+        assert need in bullet, need
+    assert "the colours and greys of the render, not the current file" in clay
+
+
+def test_reviewer_sends_a_take_in_the_clays_flat_colour_to_the_camera():
+    takes = " ".join(section(skill_md("reviewer"), "A `blender` take against its clay").split())
+    for need in ("A take that keeps a clay colour (a flat red figure)", "\"only labels\" did not land",
+                 "the fix is the prompt (camera), not layout"):
+        assert need in takes, need
+
+
+def test_transitions_match_cut_uses_one_colour_and_brightness():
+    text = " ".join(skill_md("transitions").split())
+    for need in ("share one role, so the same colour and brightness (or their own grey), distinct from everything else",
+                 "a flat colour or grey that nothing else uses, at least 0.15 from its neighbours in a colour film"):
+        assert need in text, need
+    catalogue = (SKILLS / "transitions" / "references" / "catalogue.md").read_text(encoding="utf-8")
+    assert "same colour or grey" in catalogue
