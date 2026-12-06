@@ -843,6 +843,7 @@ SWEEP_FILES = [
     "skills/reviewer/SKILL.md",
     "skills/transitions/SKILL.md",
     "skills/transitions/references/catalogue.md",
+    "skills/director/SKILL.md",
 ]
 GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
 COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
@@ -1006,3 +1007,22 @@ def test_transitions_match_cut_uses_one_colour_and_brightness():
         assert need in text, need
     catalogue = (SKILLS / "transitions" / "references" / "catalogue.md").read_text(encoding="utf-8")
     assert "same colour or grey" in catalogue
+
+
+def test_director_offers_the_switch_to_colour_with_its_cost():
+    text = " ".join(section(skill_md("director"), "9 Blocking and clay").split())
+    assert "Switching a grey film to colour clay" in text
+    for need in ("the director's offer", "the user's choice", "a new values file",
+                 "rewriting the restyle sentence and every clay-materials paragraph",
+                 "re-rendering every `blender` shot", "approving every clay again",
+                 "no money, but every clay approval",
+                 "the first render of any shot after the values file changes is colour",
+                 "shots not rendered again stay approved on grey clay",
+                 "the prompts check warns shot by shot"):
+        assert need in text, need
+
+
+def test_director_route_change_names_colour_shape_lines():
+    text = " ".join(skill_md("director").split())
+    assert "no clay-colour or grey-shape lines in the action" in text
+    assert "Changing a role's grey or colour in `03_blender/clay-values.json` means rendering every shot that uses it again" in text
