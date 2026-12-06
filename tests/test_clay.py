@@ -1,4 +1,5 @@
 """Clay values, the clay render (fake and live Blender), whole-second media and clay approval."""
+import colorsys
 import hashlib
 import json
 import subprocess
@@ -89,6 +90,72 @@ def test_load_values(tmp_path):
         clay_values.load(path)
     path.write_text(json.dumps(SPEC), encoding="utf-8")
     assert clay_values.load(path) == SPEC
+
+
+# ---------------------------------------------------------------- colour values
+
+PAL = clay_values.PALETTE
+MIXED = {"background": 0.85, "rules": [
+    {"match": "mira_eye*", "role": "eyes", "grey": 0.02},
+    {"match": "mira_*", "role": "mira", "colour": "red"},
+]}
+
+
+def test_palette_constraints():
+    for name, rgb in PAL.items():
+        assert name.isalpha() and name.islower() and name.isascii(), name
+        assert all(0 <= c <= 1 for c in rgb) and max(rgb) <= 0.9, name
+        assert colorsys.rgb_to_hsv(*rgb)[1] >= 0.5, name
+    lumas = sorted(clay_values.luma(rgb) for rgb in PAL.values())
+    assert lumas[0] >= 0.15 and lumas[-1] <= 0.85
+    assert all(round(b - a, 6) >= 0.05 for a, b in zip(lumas, lumas[1:]))
+    assert {"blue", "purple", "red", "green", "orange", "yellow"} <= set(PAL)
+
+
+def test_luma_is_bt601_on_encoded_values():
+    assert clay_values.luma((1, 0, 0)) == pytest.approx(0.299)
+    assert clay_values.luma((0, 1, 0)) == pytest.approx(0.587)
+    assert clay_values.luma((0, 0, 1)) == pytest.approx(0.114)
+    assert clay_values.luma((1, 1, 1)) == pytest.approx(1)
+
+
+def test_colour_rules_resolve_to_their_palette_luma():
+    red = clay_values.luma(PAL["red"])
+    assert clay_values.match("Mira_Body", MIXED) == red
+    assert clay_values.role_of("Mira_Body", MIXED) == ("mira", red)
+    assert clay_values.unmapped(["mira_a", "tree"], MIXED) == ["tree"]
+
+
+def test_grey_rules_are_untouched_by_look_of():
+    assert clay_values.look_of("Hero_Body", SPEC) == clay_values.Look("hero", 0.12, None, (0.12, 0.12, 0.12))
+    assert clay_values.look_of("Tree", SPEC) is None
+    assert clay_values.look_of("Hero_Eye.L", SPEC).role == "eyes"  # the first matching rule wins
+
+
+def test_look_of_colour():
+    red = clay_values.luma(PAL["red"])
+    assert clay_values.look_of("Mira_Body", MIXED) == clay_values.Look("mira", red, "red", PAL["red"])
+
+
+def test_linear_rgb_converts_each_channel():
+    lin = clay_values.linear_rgb(PAL["red"])
+    assert lin == tuple(clay_values.linear(c) for c in PAL["red"])
+    assert lin != (clay_values.linear(clay_values.luma(PAL["red"])),) * 3
+    assert clay_values.linear_rgb((0.3, 0.3, 0.3)) == (clay_values.linear(0.3),) * 3
+
+
+def test_is_colour_film():
+    assert not clay_values.is_colour_film(SPEC)
+    assert not clay_values.is_colour_film({})
+    assert not clay_values.is_colour_film({"rules": "x"})
+    assert clay_values.is_colour_film(MIXED)
+    assert clay_values.is_colour_film({"rules": [{"match": "a*", "role": "r", "colour": None}]})
+
+
+def test_unknown_colour_in_a_rule_raises_project_error():
+    with pytest.raises(ProjectError, match="crimson") as e:
+        clay_values.match("a", {"rules": [{"match": "a*", "role": "r", "colour": "crimson"}]})
+    assert "red" in str(e.value)
 
 
 # ---------------------------------------------------------------- whole-second media

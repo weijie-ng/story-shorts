@@ -4,7 +4,9 @@
 
     {"background": 0.85, "lighting": "studio", "rules": [{"match": "hero*", "role": "hero", "grey": 0.12}]}
 
-Patterns are fnmatch patterns, matched case-insensitively; the first matching rule wins. A grey is an element's
+A rule carries either a `grey` or a `colour` (a name from PALETTE, such as "red"); a colour rule stands for its
+palette brightness wherever a grey is read. It may also carry `character` or `prop`, a folder name that ties the
+element to a character or prop folder. Patterns are fnmatch patterns, matched case-insensitively; the first matching rule wins. A grey is an element's
 base colour as pixel brightness, from 0 (black) to 1 (white): the composition skill's 0-100 scale divided by 100.
 `lighting` is optional:
 - "studio" (the default) lights the clay so form reads: each element is shaded around its base grey, lighter
@@ -17,6 +19,7 @@ No bpy here: the CLI and the tests import this module outside Blender, and the B
 import fnmatch
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 from story_shorts import folders
 from story_shorts.project import ProjectError
@@ -24,6 +27,42 @@ from story_shorts.project import ProjectError
 VALUES = f"{folders.BLENDER}/clay-values.json"
 MIN_ROLE_GAP = 0.05  # roles closer than this cannot be told apart in the clay
 LIGHTINGS = ("studio", "flat")
+
+# Colour name to encoded sRGB (0-1). Constraints: no channel above 0.9 (lit highlights clip), saturation of at
+# least 0.5, lumas from 0.15 to 0.85 and at least 0.05 apart. Starting values, to be calibrated on a lit render.
+PALETTE: dict[str, tuple[float, float, float]] = {
+    "blue": (0.10, 0.20, 0.80),
+    "purple": (0.45, 0.15, 0.65),
+    "red": (0.90, 0.20, 0.20),
+    "green": (0.30, 0.75, 0.30),
+    "orange": (0.90, 0.60, 0.10),
+    "yellow": (0.90, 0.90, 0.30),
+}
+
+
+def luma(rgb: tuple[float, float, float]) -> float:
+    """BT.601 brightness of an encoded sRGB colour, the weights every clay check uses."""
+    r, g, b = rgb
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+
+def _rule_grey(rule: dict) -> float:
+    """A rule's grey: its own `grey`, or the palette brightness of its `colour`."""
+    if "colour" not in rule:
+        return float(rule["grey"])
+    return luma(_palette_rgb(rule["colour"]))
+
+
+def _palette_rgb(colour) -> tuple[float, float, float]:
+    if not isinstance(colour, str) or colour not in PALETTE:
+        raise ProjectError(f"unknown colour {colour!r}; use one of: {', '.join(PALETTE)}")
+    return PALETTE[colour]
+
+
+def is_colour_film(spec: dict) -> bool:
+    """True when any rule carries a `colour` key (also `null`, which check_spec reports as an unknown colour)."""
+    rules = spec.get("rules")
+    return isinstance(rules, list) and any(isinstance(r, dict) and "colour" in r for r in rules)
 
 
 def load(path) -> dict:
@@ -33,7 +72,7 @@ def load(path) -> dict:
         spec = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ProjectError(
-            f"{path.name} not found ({path}); write it with a grey per role, for example "
+            f"{path.name} not found ({path}); write it with a grey or colour per role, for example "
             '{"background": 0.85, "rules": [{"match": "hero*", "role": "hero", "grey": 0.12}]}'
         ) from None
     except json.JSONDecodeError as e:
@@ -54,7 +93,7 @@ def _rule(name: str, spec: dict) -> dict | None:
 def match(name: str, spec: dict) -> float | None:
     """The grey of the first rule whose pattern matches `name` (case-insensitive), or None."""
     rule = _rule(name, spec)
-    return None if rule is None else float(rule["grey"])
+    return None if rule is None else _rule_grey(rule)
 
 
 def role_of(name: str, spec: dict) -> "tuple[str, float] | None":
@@ -62,7 +101,28 @@ def role_of(name: str, spec: dict) -> "tuple[str, float] | None":
     rule = _rule(name, spec)
     if rule is None:
         return None
-    return str(rule.get("role", "")), float(rule["grey"])
+    return str(rule.get("role", "")), _rule_grey(rule)
+
+
+class Look(NamedTuple):
+    """What a clay rule paints: its role, brightness, colour name (None for a grey rule) and encoded sRGB."""
+    role: str
+    grey: float
+    colour: str | None
+    srgb: tuple[float, float, float]
+
+
+def look_of(name: str, spec: dict) -> Look | None:
+    """The Look of the first rule whose pattern matches `name` (case-insensitive), or None."""
+    rule = _rule(name, spec)
+    if rule is None:
+        return None
+    role = str(rule.get("role", ""))
+    if "colour" in rule:
+        rgb = _palette_rgb(rule["colour"])
+        return Look(role, luma(rgb), rule["colour"], rgb)
+    grey = float(rule["grey"])
+    return Look(role, grey, None, (grey, grey, grey))
 
 
 def rule_measured(name: str, spec: dict) -> bool:
@@ -85,6 +145,12 @@ def lighting(spec: dict) -> str:
 def linear(grey: float) -> float:
     """The scene-linear value that shows as `grey` under the Standard view transform (the sRGB curve)."""
     return grey / 12.92 if grey <= 0.04045 else ((grey + 0.055) / 1.055) ** 2.4
+
+
+def linear_rgb(srgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    """The scene-linear triple that shows as `srgb` under the Standard view transform."""
+    r, g, b = srgb
+    return linear(r), linear(g), linear(b)
 
 
 def _is_grey(value) -> bool:
