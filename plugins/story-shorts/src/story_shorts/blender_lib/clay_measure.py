@@ -16,7 +16,8 @@ the scene's unit scale, so metres. A character is `behind` when every vertex is 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
 the end `classify` gives each a kind (`excluded`, `ground`, `moving`, `backdrop` or `mass`) and only the masses
 stay in the per-drawing `set` samples: `{box, seen, depth_range [near, far], behind}`, from the 8 bound_box corners.
-`set_objects[name]` holds `role`, `grey`, `kind` and `moved_m`. An object a collection instance puts in the shot is
+`set_objects[name]` holds `role`, `grey` (the effective luma), `colour` (a palette name or None), `kind` and
+`moved_m`. An object a collection instance puts in the shot is
 measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there.
 """
 import fnmatch
@@ -194,7 +195,7 @@ def _object_points(o, dg):
 
 
 def _parts(ctx, found) -> list:
-    """The character's objects that render on this frame, take a clay grey and match no exclude glob."""
+    """The character's objects that render on this frame, take a clay rule and match no exclude glob."""
     return [o for o in found["parts_fn"]()
             if o.name_full in ctx.rendered and o.type != "CURVES" and not _excluded(ctx, o)
             and clay_scene.clay_renderable(o, ctx.dg)]
@@ -305,11 +306,11 @@ def _track(ctx, o, key=None):
     rec = None
     if (o.name_full not in _cast_objects(ctx) and o.type != "CURVES"
             and clay_scene.clay_renderable(o, ctx.dg)):
-        found = clay_values.role_of(o.name, ctx.spec)
-        if found is not None:
+        look = clay_values.look_of(o.name, ctx.spec)
+        if look is not None:
             excluded = _excluded(ctx, o) or not clay_values.rule_measured(o.name, ctx.spec)
-            rec = {"role": found[0], "grey": found[1], "excluded": excluded, "ext": None, "centres": [],
-                   "rows": {}}
+            rec = {"role": look.role, "grey": look.grey, "colour": look.colour, "excluded": excluded,
+                   "ext": None, "centres": [], "rows": {}}
     ctx.set_track[key] = rec
     return rec
 
@@ -406,7 +407,8 @@ def classify(ctx) -> dict:
     for name, rec in sorted(ctx.set_track.items()):
         if rec is None:
             continue
-        entry = {"role": rec["role"], "grey": rec["grey"], "kind": "excluded", "moved_m": None}
+        entry = {"role": rec["role"], "grey": rec["grey"], "colour": rec["colour"], "kind": "excluded",
+                 "moved_m": None}
         objs[name] = entry
         if rec["excluded"]:
             continue
