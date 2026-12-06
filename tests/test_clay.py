@@ -999,6 +999,82 @@ def test_render_clay_live_studio_colour(film, dof):
     assert a.mean() < b.mean()  # blue is darker than yellow
 
 
+BUILD_SWATCHES = """
+import math, sys, bpy
+out, dof, names = sys.argv[sys.argv.index('--') + 1:]
+names = names.split(',')
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene
+step = 1.2
+for i, name in enumerate(names):
+    x = (i - (len(names) - 1) / 2) * step
+    bpy.ops.mesh.primitive_cube_add(size=0.9, location=(x, 0, 0), rotation=(math.radians(25), 0, math.radians(35)))
+    bpy.context.object.name = 'swatch_' + name
+cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))
+sc.collection.objects.link(cam)
+cam.location = (0, -10, 0)
+cam.rotation_euler = (math.radians(90), 0, 0)
+cam.data.type = 'ORTHO'
+cam.data.ortho_scale = (len(names) * step + 0.4) * 1280 / 720  # the frame is 720 wide, ortho_scale spans its long side
+cam.data.dof.use_dof = dof == '1'
+cam.data.dof.focus_distance = 10
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 1
+bpy.ops.wm.save_as_mainfile(filepath=out)
+"""
+
+
+def _build_swatch_shot(film, sid, names, dof):
+    """One lit cube per palette name in a row, each ruled by its own colour, on a 0.95 background."""
+    spec = {"background": 0.95, "rules": [{"match": f"swatch_{n}*", "role": n, "colour": n} for n in names]}
+    assert clay_values.check_spec(spec) == []
+    p = clay.clay_paths(film, sid)
+    p.blend.parent.mkdir(parents=True, exist_ok=True)
+    script = film / "build_swatches.py"
+    script.write_text(BUILD_SWATCHES, encoding="utf-8")
+    assert bl.run_blender(film, script, None, [p.blend, "1" if dof else "0", ",".join(names)]) == 0
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(spec), encoding="utf-8")
+    return p
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof", [False, True], ids=["workbench", "eevee"])
+def test_palette_survives_studio_lighting(film, dof, capsys):
+    """Under the default studio light every palette colour keeps its brightness order and its hue, stays
+    saturated and does not clip. (That each swatch reads as its plain name is judged by eye, not here.)"""
+    names = list(clay_values.PALETTE)
+    p = _build_swatch_shot(film, "S01", names, dof)
+    clay.run_clay(film, "S01")
+    rgb = np.asarray(Image.open(p.dir / "frames" / "clay_0001.png").convert("RGB"), dtype=int)
+    background = round(0.95 * 255)
+    region = (np.abs(rgb - background) > 6).any(axis=2)
+    width = rgb.shape[1]
+    ratios, lit = {}, {}
+    with capsys.disabled():
+        for i, name in enumerate(names):
+            lo, hi = round(width * i / len(names)), round(width * (i + 1) / len(names))
+            mask = np.zeros_like(region)
+            mask[:, lo:hi] = region[:, lo:hi]
+            pixels = rgb[mask]
+            assert pixels.shape[0] > 2000, name
+            assert (pixels >= 254).any(axis=1).mean() < 0.01, f"{name}: lit highlights clip"
+            mean = pixels.mean(axis=0) / 255
+            lit[name] = clay_values.luma(tuple(mean))
+            ratios[name] = lit[name] / clay_values.luma(clay_values.PALETTE[name])
+            hue, sat, _ = colorsys.rgb_to_hsv(*mean)
+            want_hue = colorsys.rgb_to_hsv(*clay_values.PALETTE[name])[0]
+            gap = abs(hue - want_hue)
+            assert min(gap, 1 - gap) <= 0.05, f"{name}: lit hue {hue:.3f} drifted from {want_hue:.3f}"
+            assert sat >= 0.4, f"{name}: lit saturation {sat:.2f} is too low"
+            print(f"{'eevee' if dof else 'workbench'} {name}: lit/base luma ratio {ratios[name]:.3f}")
+    by_lit = sorted(names, key=lambda n: lit[n])
+    by_palette = sorted(names, key=lambda n: clay_values.luma(clay_values.PALETTE[n]))
+    assert by_lit == by_palette, f"lit order {by_lit} differs from palette order {by_palette}"
+
+
 # ---------------------------------------------------------------- the scripts a clay was built from
 
 SHOT_SCRIPT = "03_blender/shots/S04/build_S04.py"
