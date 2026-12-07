@@ -22,14 +22,21 @@ QUOTE = re.compile(r'["“”]')  # straight and curly double quotes; an apostro
 RESTYLE_SENTENCE = re.compile(r"This (?:grey|colou?r-coded) clay video is .*?exactly as in this video\.", re.S | re.I)
 # The camera word map's moves (ours and Google's), in the forms a prompt writes them ("cranes up", "pushing in"):
 # holding still needs no time, any other move needs its times.
-STATIC = re.compile(r"\b(?:static|fixed|locked[- ]off|hold(?:s|ing)? still|stay(?:s|ing)? still|no camera move)\b",
-                    re.I)
+# "fixed" counts only beside the camera ("fixed wide shot", "camera: fixed"), not in a beat ("her eyes stay fixed").
+STATIC = re.compile(r"\b(?:static|fixed(?:[ -][\w-]+){0,2}[ -](?:camera|frame|framing|shot|angle|close-up)"
+                    r"|(?:camera|frame|framing|shot|angle)(?:\s+(?:is|stays?|remains?))?\s*[:,]?\s+fixed"
+                    r"|locked[- ]off|hold(?:s|ing)? still|stay(?:s|ing)? still|no camera move)\b", re.I)
 NONSTATIC = re.compile(r"\b(?:pans?|panning|tilts?|tilting|dolly(?:ing)?|dollies|truck(?:s|ing)?|pedestals?"
                        r"|zoom(?:s|ing)?|cran(?:e|es|ing)|aerial|handheld|whip pan|arc(?:s|ing)?"
                        r"|push(?:es|ing)? in|push-in|punch(?:es|ing)? in|pull(?:s|ing)? out|tracks?|tracking"
                        r"|orbit(?:s|ing)?|swing(?:s|ing)? (?:round|around)|rack focus|focus pulls?)\b", re.I)
 MOVE = re.compile(f"{STATIC.pattern}|{NONSTATIC.pattern}", re.I)
-TIME = re.compile(r"\b\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?)\b", re.I)
+# A time is a number with seconds. A bare "70s" or "1990s" is a decade: a bare two-digit multiple of ten counts only
+# after at, for, by, to, from, until or between, or inside a timecode ("[0-10s]"). 100s to 999s count as times.
+TIME = re.compile(r"(?<![\w'\u2019.])(?:\d+(?:\.\d+)?\s*(?:sec|secs|seconds?)|\d+(?:\.\d+)?\s+s|\d+\.\d+s"
+                  r"|(?:\d|\d[1-9]|\d{3})s)\b"
+                  r"|(?:(?<=\bat )|(?<=\bfor )|(?<=\bby )|(?<=\bto )|(?<=\bfrom )|(?<=\buntil )"
+                  r"|(?<=\bbetween )|(?<=\[\d-)|(?<=\[\d\d-))\d0s\b", re.I)
 ONE_SHOT = re.compile(r"one continuous shot|no jump cuts", re.I)
 _CHARACTER_REF = re.compile(r"characters/([^/]+)/[^/]+")  # an "attach" entry that is one of a character's images
 _PROP_REF = re.compile(r"props/([^/]+)/[^/]+")  # an "attach" entry that is one of a prop's images
@@ -42,7 +49,8 @@ REWRITE = "ask the art designer to rewrite the sentence (stage 2)"
 
 def camera_move_gap(camera: str) -> str | None:
     """What a camera field lacks once the restyle sentence is taken out: "names no camera move", or "names a move but
-    no time" (a move other than holding still needs its times). None when it lacks neither."""
+    no time" (a move other than holding still needs its times). None when it lacks neither. Words are read with
+    single spaces between them, as `warnings` collapses them."""
     rest = RESTYLE_SENTENCE.sub(" ", camera)
     if not MOVE.search(rest):
         return "names no camera move"
@@ -158,8 +166,9 @@ def _missing_folders(root, values: dict):
 
 def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None, ties: dict | None) -> list[str]:
     """Checks 7 and 8 on one Blender shot. 7: the restyle sentence says grey clay on colour clay, or colour-coded
-    clay on grey clay. 8 (`ties` is None unless this is a colour film): each of the shot's characters and props that
-    a rule gives a colour needs a tie-line in the action with that colour ("The red figure is Mira")."""
+    clay on grey clay. 8 (`ties` is None unless this is a colour film; skipped for a shot whose own clay is grey):
+    each of the shot's characters and props that a rule gives a colour needs a tie-line in the action with that
+    colour ("The red figure is Mira")."""
     out = []
     kind, whole = _clay_kind(root, sid, values), " ".join(texts.values())
     if kind == "colour" and SAYS_GREY.search(whole):
@@ -170,7 +179,7 @@ def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None,
                "(stage 9) and the user approve it again") if ties is not None else REWRITE
         out.append(f"the clay is grey but the restyle sentence says colour-coded clay; {fix}")
     action = texts.get("action")
-    if ties is None or action is None:
+    if ties is None or action is None or kind == "grey":  # a grey shot: check 7 says to render it again
         return out
     attach = shot.get("attach")
     entries = [e for e in attach if isinstance(e, str)] if isinstance(attach, list) else []
@@ -205,11 +214,13 @@ def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None,
 def _tie_line_colours(action: str, names: list[str]) -> list[list[str]]:
     """The palette colours of each tie-line in `action` for a character or prop called any of `names` (a folder
     name's - and _ read as spaces). A tie-line: "the", one to four words, "is" or "are", then the name within 40
-    characters with no . or : between ("The small red ball is the compass"). A match whose words hold no palette
-    colour ("The old door is next to Mira") is left out. Matches may overlap, so one never hides the next."""
+    characters with no . or : and no other is or are between ("The small red ball is the compass"). A match whose
+    words hold no palette colour ("The old door is next to Mira") is left out. Matches may overlap, so one never
+    hides the next."""
     pattern = "|".join(_words(n) for n in names if re.search(r"\w", n))
     if not pattern:
         return []
-    tie = re.compile(rf"\bthe\b(?=((?:\s+[\w-]+){{1,4}}?)\s+(?:is|are)\b[^.:]{{0,40}}?\b(?:{pattern})\b)", re.I)
+    tie = re.compile(rf"\bthe\b(?=((?:\s+[\w-]+){{1,4}}?)\s+(?:is|are)\b"
+                     rf"(?:(?!\b(?:is|are)\b)[^.:]){{0,40}}?\b(?:{pattern})\b)", re.I)
     found = ([w.lower() for w in m.group(1).split() if w.lower() in clay_values.PALETTE] for m in tie.finditer(action))
     return [colours for colours in found if colours]
