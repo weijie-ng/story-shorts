@@ -805,7 +805,9 @@ OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one 
              "take the host's clay value", "a rule for the source collection or object does nothing",
              "the clay does not refuse a source with no rule", "separate real objects named for their role",
              "keeps the change only with its save option", "run them again after every rebuild",
-             "only with aspect 1", "never with aspect 9/16", "clamps the lens to 14–85 mm")
+             "only with aspect 1", "never with aspect 9/16", "clamps the lens to 14–85 mm",
+             "that holds for the workbench clay only", "blender's default light grey",
+             "in a shot with depth of field scatter nothing and instance nothing")
 
 
 def _rules_rows() -> list[str]:
@@ -853,11 +855,15 @@ def _use_rows() -> list[str]:
 def test_blender_skills_cloth_scatter_and_lens_advice_matches_the_vendored_code():
     """sim_setup's bake option only steps the frames (no ptcache bake), so the clay on twos draws an unbaked cloth
     at rest; scatter.py excludes its source collection, so scattered pieces draw in the target's value with no
-    refusal; lens_for_coverage divides the 36 mm by the aspect and clamps at 85 mm. The rows say so."""
+    refusal, but only in the Workbench clay: with depth of field the clay renders in EEVEE and gives its material
+    only to objects with a rule, so the pieces keep their source's own; lens_for_coverage divides the 36 mm by the
+    aspect and clamps at 85 mm. The rows say so."""
     sim = (SKILLS / "blender-simulation" / "scripts" / "sim_setup.py").read_text(encoding="utf-8")
     assert "if rigid and to_keys" in sim and "ptcache" not in sim
     assert "lc.exclude = True" in (SKILLS / "blender-environment-kits" / "scripts" / "scatter.py").read_text(
         encoding="utf-8")
+    clay = (PLUGIN / "src" / "story_shorts" / "blender_lib" / "scene.py").read_text(encoding="utf-8")
+    assert "if uses_dof(scene):\n        _eevee(scene, flat, lit, background)" in clay  # flat: the objects with a rule
     blockout = (SKILLS / "scenario-blender-blockout" / "scripts" / "bx_blockout.py").read_text(encoding="utf-8")
     assert "sensor_height = sensor_width / aspect" in blockout and "hi=85.0" in blockout
     text = BLENDER_SKILLS.read_text(encoding="utf-8")
@@ -869,10 +875,11 @@ def test_blender_skills_cloth_scatter_and_lens_advice_matches_the_vendored_code(
     (kit_row,) = [r for r in rows if "story-shorts:blender-environment-kits" in r]
     (gn_row,) = [r for r in rows if "story-shorts:blender-geometry-nodes" in r]
     for row in (kit_row, gn_row):
-        assert "host's value" in row, row
+        assert "host's value" in row and "Workbench clay" in row and "depth of field" in row, row
     assert "trees or rocks scattered" not in kit_row
     para = next(p for p in text.split("\n\n") if p.startswith("**Scattered and instanced pieces"))
-    for needle in ("scatter.py", "gn_builder.py", "export-points option", "the ground's value"):
+    for needle in ("scatter.py", "gn_builder.py", "export-points option", "the ground's value",
+                   "Workbench clay only", "depth of field", "EEVEE", "realize option"):
         assert needle in para, needle
     run = next(p for p in text.split("\n\n") if p.startswith("**Running a skill's script.**"))
     assert "save option" in run and "rebuild" in run
