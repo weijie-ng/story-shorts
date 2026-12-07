@@ -1022,6 +1022,8 @@ def test_composition_colours_characters_and_props_not_the_set():
     assert "one named colour) per element" not in text
     assert "a colour for each character and prop" in " ".join(skill_md("layout").split())
     assert "The set stays in neutral greys" in skill_md("layout")  # already true on main: layout is the reference
+    assert "its own role and grey or colour" not in steps
+    assert "its own role and grey or colour" not in " ".join(skill_md("layout").split())
 
 
 def test_composition_gives_both_gap_rules():
