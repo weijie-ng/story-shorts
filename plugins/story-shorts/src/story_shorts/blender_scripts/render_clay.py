@@ -7,7 +7,7 @@ DIR/render.json ({"renderer", "lighting", "frame_start", "frame_end", "frames", 
 "colour" when any rule in the values file has a colour, even on a shot where no rendered object took one, else
 "grey"). The shot's frame range is the scene's frame_start to frame_end; local frame 1 is frame_start. Exits 1
 without rendering when an object that renders on any frame of the shot has no rule in the values file, or the values
-file has problems.
+file has problems, or a collection instance draws objects with different clay values.
 With --measure-spec ({"characters": [...], "exclude": [...]}) it also writes DIR/measure.json: what the camera sees
 of each character on every drawing (blender_lib/clay_measure.py). A measurement error is recorded in that file
 ({"schema": 1, "error": ...}) and never fails the render.
@@ -73,7 +73,10 @@ def main(argv: list[str]) -> int:
 
     clay_scene.setup_output(scene, a.aspect, a.res)
     clay_scene.enable_viewport(scene)
-    missing = clay_scene.apply_clay(scene, spec)
+    try:
+        missing = clay_scene.apply_clay(scene, spec)
+    except clay_scene.ClayError as e:
+        return _fail(str(e))
     if missing:
         return _fail(f"no clay rule for {len(missing)} object(s): {', '.join(missing)}. Add a rule for each to "
                      f"{os.path.basename(a.values)}, or hide it from render if it should not be in the clay")
