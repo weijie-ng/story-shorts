@@ -1173,6 +1173,21 @@ def test_camera_every_prompt_follows_the_omni_reference():
     assert "outside the quotes" not in text
 
 
+def test_camera_three_characters_keep_every_sheet_and_pose():
+    text = _flat(section(skill_md("camera"), "Every prompt"))
+    assert "The attach rule wins" in text
+    assert "three or more characters" in text
+    assert "every character's sheet first, then its closest pose, as the 6-image cap allows" in text
+    assert "one 360p test" in text and "restage" in text
+    row = _item_row(_item_rows(_omni_prompting()), "Reference images")["What we do"]
+    assert "the attach rule wins" in row
+    assert "every character's sheet first, then closest poses, as the 6-image cap allows" in row
+    assert "restage" in row and "one 360p test" in row
+    para = _paragraph(skill_md("reviewer"), "**Check the prompt before the take.**")
+    assert "a third character" in para and "two-character limit" in para
+    assert "three or more" in para and "no more than two characters' references" not in para
+
+
 # The sound negatives the plugin's own prompt text uses: the camera skill, the prompt template and narration-styles.
 SOUND_NEGATIVES = ("No dialogue, no voice-over.", "No music", "No extra sound effects", "No overlapping speakers",
                    "No words")
@@ -1193,6 +1208,22 @@ def test_negatives_are_for_sound_and_name_every_one_the_prompts_use():
         assert "only for sound" in text, where
         for neg in SOUND_NEGATIVES:
             assert neg in text, (where, neg)
+
+
+def test_the_shipped_non_sound_negatives_are_named_as_exceptions():
+    from story_shorts.backends import ROLES_REFS
+
+    style = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "02_references" / "style" / "_template"
+             / "style.md").read_text(encoding="utf-8")
+    assert "No text, no watermark, no logos." in style and "Do not copy their backgrounds" in ROLES_REFS
+    (rule,) = [l for l in section(skill_md("camera"), "Every prompt").splitlines()
+               if l.startswith("- **Positive wording.**")]
+    negatives = _item_row(_item_rows(_omni_prompting()), "Negatives")["What we do"]
+    for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
+        assert "deliberate exceptions" in text, where
+        assert "No text, no watermark, no logos." in text, where
+        assert "Do not copy their backgrounds" in text, where
+        assert "paid test take" in text, where
 
 
 def test_camera_frames_prompts_end_with_one_continuous_shot():

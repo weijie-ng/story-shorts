@@ -88,7 +88,8 @@ CASES = [
                  id="5-not-on-a-blender-shot"),
     pytest.param(6, _shot("S01", attach=_chars("a/x", "b/x", "c/x")), _shot("S01", attach=_chars("a/x", "b/x")),
                  "references from 3 characters (a: 1 image, b: 1 image, c: 1 image); Google's guide allows two, "
-                 "up to three images each (the plugin still sends up to 6)", id="6-three-characters"),
+                 "up to three images each (the plugin still sends up to 6); the camera skill says to keep each character's "
+                 "sheet and pose and take one 360p test first", id="6-three-characters"),
     pytest.param(6, _shot("S01", attach=_chars("a/1", "a/2", "a/3", "a/4")),
                  _shot("S01", attach=_chars("a/1", "a/2", "a/3")), "references from 1 character (a: 4 images)",
                  id="6-four-images"),

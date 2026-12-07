@@ -112,7 +112,8 @@ def _problems(shot: dict, texts: dict, route: str):
     if len(refs) > 2 or any(n > 3 for n in refs.values()):
         listed = ", ".join(f"{name}: {n} image{'s' if n != 1 else ''}" for name, n in refs.items())
         yield (f"references from {len(refs)} character{'s' if len(refs) != 1 else ''} ({listed}); "
-               "Google's guide allows two, up to three images each (the plugin still sends up to 6)")
+               "Google's guide allows two, up to three images each (the plugin still sends up to 6); "
+               "the camera skill says to keep each character's sheet and pose and take one 360p test first")
 
 
 def _values(root) -> dict | None:

@@ -13,7 +13,7 @@ Claude loads this file in every session in this folder. It says where each file 
 | `02_references/` | 2, 6, 7 | art designer | `style/`, `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
 | `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
-| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md`, and `S01.md`, `S02.md` and so on; a shot's optional `clay_checks` (what the clay must measure) is in `shots.json` | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve` |
+| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on; a shot's optional `clay_checks` (what the clay must measure) is in `shots.json` | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape | `check-clip`, `cut` |
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
@@ -31,7 +31,6 @@ Claude loads this file in every session in this folder. It says where each file 
 
 ## Looks unused, is needed
 
-- `05_prompts/prompt-template.md`: a guide for the camera; no command reads it, and it is safe to ignore.
 - `01_story/brief.md`: `check-cuts` reads its first paragraph.
 - `.story-shorts/`: the spend log, and the budget cap's reservations while a paid command runs. Neither file is edited by hand.
 - `08_exports/` and `qc/cuts/`: empty until stages 12 and 13 write into them.

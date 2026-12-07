@@ -347,6 +347,41 @@ def test_no_file_claims_that_prompts_reads_the_template(tmp_path):
     assert "the fields of 05_prompts/prompt-template.md" not in inspect.getdoc(story_shorts.prompts)
 
 
+def test_the_prompt_template_is_not_listed_as_looking_unused(tmp_path):
+    root = tmp_path / "film"
+    init_project(root, title="Blank")
+    claude = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    readme = (PLUGIN.parent.parent / "README.md").read_text(encoding="utf-8")
+    assert "prompt-template.md" not in claude.split("## Looks unused, is needed", 1)[1]
+    assert "prompt-template.md" not in readme.split("Some files look unused and are needed:", 1)[1].split("\n\n", 1)[0]
+    for name, text in (("CLAUDE.md", claude), ("README.md", readme)):
+        row = next(ln for ln in text.splitlines() if ln.startswith("| `05_prompts/`"))
+        assert "`prompt-template.md` (a guide for the camera; no command reads it)" in row, name
+
+
+def test_the_prompt_template_labels_the_blender_form_and_has_a_frames_form():
+    path = PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md"
+    text = path.read_text(encoding="utf-8")
+    (frames,) = [ln for ln in text.splitlines() if ln.startswith("This is the `blender` form.")]
+    assert "A `frames` shot's camera field has no `{RESTYLE}`" in frames
+    assert frames.endswith("One continuous shot, no jump cuts.`")
+    assert text.count("{RESTYLE}") == 2  # the blender block, and the sentence that says a frames shot has none
+
+
+def test_the_prompt_template_thought_row_matches_narration_styles():
+    import re
+
+    template = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md")
+    template = template.read_text(encoding="utf-8").replace("<her>", "her")
+    styles = (PLUGIN / "skills" / "director" / "references" / "narration-styles.md").read_text(encoding="utf-8")
+    (form,) = re.findall(r"VOICE: (<Character>'s inner voice is heard as a voice-over while her mouth stays closed\. "
+                         r"<Character> thinks: <line>)", styles)
+    assert form in template
+    assert "Their mouth stays closed" not in template
+    script = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "01_story" / "script.md")
+    assert "inner voice is heard as a voice-over while her mouth stays closed" in script.read_text(encoding="utf-8")
+
+
 def test_the_prompt_template_is_a_pointer():
     import re
 

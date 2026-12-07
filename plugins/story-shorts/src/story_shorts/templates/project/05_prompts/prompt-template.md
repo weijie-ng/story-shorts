@@ -13,13 +13,15 @@ SOUND:          <ambience>. <one sound effect, timed to the action>. <music, or 
 ON-SCREEN TEXT: none
 ```
 
+This is the `blender` form. A `frames` shot's camera field has no `{RESTYLE}`; it reads `<the start frame's shot size, height and angle>. <one camera move, with its times>. One continuous shot, no jump cuts.`
+
 ## VOICE
 
 | Type | Paste |
 |---|---|
 | `VO`, `NONE` | `No dialogue, no voice-over.` |
 | `DLG` | `<Character>, facing the camera, says: <line>. Delivery: <tone, pace>. <locked character voice>. No overlapping speakers.` |
-| `THOUGHT` | `<Character> thinks: <line>. Their mouth stays closed.` |
+| `THOUGHT` | `<Character>'s inner voice is heard as a voice-over while <her> mouth stays closed. <Character> thinks: <line>` |
 | `SOUND` | `<Character> <gasps / squeaks / growls> softly. No words.` |
 
 ## Edits
