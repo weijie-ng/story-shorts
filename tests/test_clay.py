@@ -892,6 +892,92 @@ def test_render_clay_live_refuses_unmapped(film, capfd):
     assert not p.mp4.exists() and not list((p.dir / "frames").glob("clay_*.png"))
 
 
+BUILD_INSTANCES = """
+import math, sys, bpy
+out, dof, linked, mixed = sys.argv[sys.argv.index('--') + 1:]
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene
+props = bpy.data.collections.new('PropSet')
+if linked == '1':
+    sc.collection.children.link(props)
+def cube(name, x, z):
+    bpy.ops.mesh.primitive_cube_add(size=0.9, location=(x, 0, z), rotation=(math.radians(25), 0, math.radians(35)))
+    o = bpy.context.object
+    o.name = name
+    for c in list(o.users_collection):
+        c.objects.unlink(o)
+    props.objects.link(o)
+cube('prop_a', 0.0, 0.0)
+if mixed == '1':
+    cube('prop_b', 0.0, 1.5)
+for name, x in (('inst_a', -0.9), ('inst_b', 0.9)):
+    e = bpy.data.objects.new(name, None)
+    e.instance_type = 'COLLECTION'
+    e.instance_collection = props
+    e.location = (x, 0, 0)
+    sc.collection.objects.link(e)
+cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))
+sc.collection.objects.link(cam)
+cam.location = (0, -10, 0)
+cam.rotation_euler = (math.radians(90), 0, 0)
+cam.data.type = 'ORTHO'
+cam.data.ortho_scale = 6
+cam.data.dof.use_dof = dof == '1'
+cam.data.dof.focus_distance = 10
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 30
+bpy.ops.wm.save_as_mainfile(filepath=out)
+"""
+
+INSTANCE_SPEC = {"background": 0.85, "lighting": "flat",
+                 "rules": [{"match": "prop_*", "role": "prop", "grey": 0.45}]}
+
+
+def _build_instance_shot(film, sid, *, dof=False, linked=False, mixed=False, spec=INSTANCE_SPEC):
+    p = clay.clay_paths(film, sid)
+    p.blend.parent.mkdir(parents=True, exist_ok=True)
+    script = film / "build_instances.py"
+    script.write_text(BUILD_INSTANCES, encoding="utf-8")
+    args = [p.blend, "1" if dof else "0", "1" if linked else "0", "1" if mixed else "0"]
+    assert bl.run_blender(film, script, None, args) == 0
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(spec), encoding="utf-8")
+    return p
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof", [False, True], ids=["workbench", "eevee"])
+@pytest.mark.parametrize("linked", [False, True], ids=["unlinked", "linked"])
+def test_render_clay_live_draws_instanced_objects_in_their_own_value(film, dof, linked):
+    """An object a collection instance draws takes its own rule's value, not the instancing empty's white."""
+    p = _build_instance_shot(film, "S01", dof=dof, linked=linked)
+    clay.run_clay(film, "S01")
+    im = Image.open(p.dir / "frames" / "clay_0001.png").convert("L")
+    want = round(0.45 * 255)
+    assert abs(im.getpixel((168, 640)) - want) <= 2  # inst_a
+    assert abs(im.getpixel((552, 640)) - want) <= 2  # inst_b
+    if linked:
+        assert abs(im.getpixel((360, 640)) - want) <= 2  # the collection's own objects, drawn where they stand
+    assert abs(im.getpixel((360, 100)) - round(0.85 * 255)) <= 2  # background
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_render_clay_live_refuses_a_mixed_instance(film, capfd):
+    spec = {"background": 0.85, "lighting": "flat", "rules": [
+        {"match": "prop_a*", "role": "a", "grey": 0.6}, {"match": "prop_b*", "role": "b", "grey": 0.2}]}
+    p = _build_instance_shot(film, "S01", mixed=True, spec=spec)
+    with pytest.raises(ProjectError, match="clay render of S01 failed"):
+        clay.run_clay(film, "S01")
+    err = capfd.readouterr().err
+    assert "inst_a instances objects with different clay values" in err and "append_collection" in err
+    assert "no clay rule" not in err
+    assert not p.mp4.exists() and not list((p.dir / "frames").glob("clay_*.png"))
+
+
 TRAPS = """
 import json, math, sys, bpy
 out, values, report = sys.argv[sys.argv.index('--') + 1:]
@@ -988,6 +1074,122 @@ def test_apply_clay_kind_is_colour_when_no_object_took_a_colour_rule(film):
     assert got["missing"] == []
     assert got["furry_colour"] == _f32([clay_values.linear(0.12)] * 3)  # no object took the colour rule
     assert got["kind"] == "colour"
+
+
+INSTANCES = """
+import json, math, sys, bpy
+out, values, report, linked, nested = sys.argv[sys.argv.index('--') + 1:]
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene
+def cube(name, z, coll):
+    bpy.ops.mesh.primitive_cube_add(size=0.9, location=(0, 0, z))
+    o = bpy.context.object
+    o.name = name
+    for c in list(o.users_collection):
+        c.objects.unlink(o)
+    coll.objects.link(o)
+def empty(name, coll, target):
+    e = bpy.data.objects.new(name, None)
+    e.instance_type = 'COLLECTION'
+    e.instance_collection = target
+    coll.objects.link(e)
+trees = bpy.data.collections.new('Trees')
+cube('prop_tree', 0.0, trees)
+cube('prop_rock', 1.5, trees)
+if linked == '1':
+    sc.collection.children.link(trees)
+if nested == '1':
+    outer = bpy.data.collections.new('Outer')
+    cube('prop_bush', 3.0, outer)
+    empty('inner_inst', outer, trees)
+    empty('outer_inst', sc.collection, outer)
+else:
+    empty('inst_0', sc.collection, trees)
+    empty('inst_1', sc.collection, trees)
+cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))
+sc.collection.objects.link(cam)
+cam.location, cam.rotation_euler = (0, -10, 0.75), (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start = sc.frame_end = 1
+bpy.ops.wm.save_as_mainfile(filepath=out)
+from story_shorts import clay_values
+from story_shorts.blender_lib import scene as ss
+try:
+    missing = ss.apply_clay(sc, clay_values.load(values))
+    error = None
+except ss.ClayError as e:
+    missing, error = None, str(e)
+json.dump({"missing": missing, "error": error,
+           "colours": {o.name: list(o.color)[:3] for o in sc.objects if o.type == 'EMPTY'}},
+          open(report, 'w'))
+"""
+
+
+def _run_instances(film, spec, *, linked=False, nested=False):
+    values = film / "values.json"
+    values.write_text(json.dumps(spec), encoding="utf-8")
+    script, report = film / "instances.py", film / "report.json"
+    script.write_text(INSTANCES, encoding="utf-8")
+    args = [film / "instances.blend", values, report, "1" if linked else "0", "1" if nested else "0"]
+    assert bl.run_blender(film, script, None, args) == 0
+    return json.loads(report.read_text(encoding="utf-8"))
+
+
+def _prop_spec(*rules):
+    return {"background": 0.85, "lighting": "flat",
+            "rules": [{"match": m, "role": "r%d" % i, "grey": g} for i, (m, g) in enumerate(rules)]}
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("linked", [False, True], ids=["source_unlinked", "source_linked"])
+def test_apply_clay_gives_an_instancing_empty_the_value_of_what_it_draws(film, linked):
+    """Workbench and EEVEE draw an instanced object in its instancer's colour, so the empty takes the value."""
+    got = _run_instances(film, _prop_spec(("prop_*", 0.6)), linked=linked)
+    assert got["error"] is None and got["missing"] == []
+    grey = _f32([clay_values.linear(0.6)] * 3)
+    assert got["colours"] == {"inst_0": grey, "inst_1": grey}
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_apply_clay_gives_an_instancing_empty_a_colour(film):
+    spec = {"background": 0.70, "lighting": "flat", "rules": [{"match": "prop_*", "role": "prop", "colour": "red"}]}
+    got = _run_instances(film, spec)
+    assert got["error"] is None
+    for name in ("inst_0", "inst_1"):
+        assert got["colours"][name] == pytest.approx(clay_values.linear_rgb(clay_values.PALETTE["red"]), abs=1e-4)
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_apply_clay_refuses_an_instance_whose_objects_differ(film):
+    got = _run_instances(film, _prop_spec(("prop_tree*", 0.6), ("prop_rock*", 0.2)))
+    assert got["missing"] is None
+    for want in ("inst_0 instances objects with different clay values", "inst_1 instances", "prop_tree grey 0.6",
+                 "prop_rock grey 0.2", "append the collection (append_collection)"):
+        assert want in got["error"]
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_apply_clay_reads_a_nested_instance_through_to_its_outer_empty(film):
+    mixed = _run_instances(film, _prop_spec(("prop_tree*", 0.6), ("prop_bush*", 0.2), ("prop_rock*", 0.6)),
+                           nested=True)
+    assert "outer_inst instances objects with different clay values" in mixed["error"]
+    same = _run_instances(film, _prop_spec(("prop_*", 0.6)), nested=True)
+    assert same["error"] is None
+    assert same["colours"]["outer_inst"] == _f32([clay_values.linear(0.6)] * 3)
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_apply_clay_reports_missing_rules_before_mixed_instances(film):
+    """Guards the order of the two errors: a missing rule is reported first, and the mixed-value refusal waits
+    for the next run (this holds before the fix too)."""
+    got = _run_instances(film, _prop_spec(("prop_tree*", 0.6)))
+    assert got["missing"] == ["prop_rock"] and got["error"] is None
 
 
 LIVE_COLOUR_SPEC = {"background": 0.70, "lighting": "flat", "rules": [

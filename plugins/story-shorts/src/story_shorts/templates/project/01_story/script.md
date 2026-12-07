@@ -16,7 +16,7 @@ One line each, copied from `brief.md`.
 |---|---|---|
 | `VO` | Narrator, never on screen | `narration.json` at stage 4, recorded by `story-shorts narrate` and laid over the cut; the take's VOICE line says `No dialogue, no voice-over.` |
 | `DLG` | A character speaks on screen | Spoken in the take: `<Character>, facing the camera, says: "..."`, delivery outside the quotes |
-| `THOUGHT` | A character's inner voice | Spoken in the take: `<Character>'s inner voice is heard as a voice-over; her mouth stays closed.` + line (test at 360p) |
+| `THOUGHT` | A character's inner voice | Spoken in the take: `<Character>'s inner voice is heard as a voice-over while her mouth stays closed. <Character> thinks: <line>` (test at 360p) |
 | `SOUND` | Non-word vocal sound | In the take: `<Character> squeaks / gasps / growls softly. No words.` |
 | `TEXT` | On-screen text | Added in the edit, never in a prompt |
 | `NONE` | No voice in this shot | `No dialogue, no voice-over.` |

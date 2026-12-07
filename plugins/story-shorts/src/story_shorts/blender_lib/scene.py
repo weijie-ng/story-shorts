@@ -38,6 +38,10 @@ SOURCE_KEY = "story_shorts_source"  # custom property of an appended collection:
 CLAY_KIND_KEY = "story_shorts_clay_kind"  # custom property of the scene apply_clay painted: "colour" or "grey"
 
 
+class ClayError(RuntimeError):
+    """The clay cannot draw this scene correctly; the message says what to change."""
+
+
 def append_collection(blend: str, name: str):
     """Append collection `name` from `blend` (a copy, not a link, so its objects can be edited) into the
     current scene. Returns the appended collection."""
@@ -135,6 +139,21 @@ def _rendered_objects(scene, direct: bool = False) -> list:
 def rendered_objects(scene, direct: bool = False) -> list:
     """Objects that render on the scene's current frame (see `_rendered_objects`)."""
     return _rendered_objects(scene, direct)
+
+
+def _instanced_objects(top) -> list:
+    """Every object a collection-instancing object draws, through instances inside instances. `hide_render` is
+    not looked at: the caller keeps the objects that render."""
+    found: dict = {}
+    stack = [top]
+    while stack:
+        o = stack.pop()
+        if o.instance_type == "COLLECTION" and o.instance_collection:
+            for inner in o.instance_collection.all_objects:
+                if inner.name_full not in found:
+                    found[inner.name_full] = inner
+                    stack.append(inner)
+    return list(found.values())
 
 
 def _rendered_in_shot(scene) -> list:
@@ -302,11 +321,15 @@ def apply_clay(scene, spec: dict) -> list[str]:
       an even ambient. Lit renders shade around the base grey, so pixels are not exactly the grey.
     - "flat": unlit (Workbench flat, or EEVEE emission), so a grey of 0.12 renders as pixel 31.
     Unmapped objects keep their colour; the caller refuses to render while any are listed.
+    An object a collection instance draws takes its instancer's colour, so the empty gets the one value of the
+    objects it draws; when they differ, ClayError is raised (when no object is unmapped).
     """
     depsgraph = bpy.context.evaluated_depsgraph_get()
     missing: list[str] = []
     flat = []
-    for o in _rendered_in_shot(scene):
+    painted: dict = {}
+    rendered = _rendered_in_shot(scene)
+    for o in rendered:
         if o.type == "CURVES":
             o.hide_render = True
             continue
@@ -321,11 +344,29 @@ def apply_clay(scene, spec: dict) -> list[str]:
             rgb = (g, g, g)
         else:
             rgb = clay_values.linear_rgb(look.srgb)
+        painted[o.name_full] = (rgb, look.colour or f"grey {look.grey:g}")
         _set_colour(o, rgb)  # the base colour; studio lighting shades around it
         for m in o.modifiers:  # particle hair renders as fuzz around the grey
             if m.type == "PARTICLE_SYSTEM":
                 m.show_render = False
         flat.append(o)
+    # An instanced object is drawn in its instancer's object colour, in Workbench and in the EEVEE material
+    # alike, and the outermost instancer's when instances nest. So the instancing empty takes the one value of
+    # everything it draws, and a collection with several values cannot be drawn.
+    mixed: list[str] = []
+    for top in rendered:
+        if top.instance_type != "COLLECTION" or not top.instance_collection:
+            continue
+        values: dict = {}  # rounded rgb -> (rgb, label, first object name)
+        for inner in _instanced_objects(top):
+            got = painted.get(inner.name_full)
+            if got is not None:
+                values.setdefault(tuple(round(c, 6) for c in got[0]), (*got, inner.name))
+        if len(values) == 1:
+            _set_colour(top, next(iter(values.values()))[0])
+        elif len(values) > 1:
+            shown = ", ".join(f"{name} {label}" for _, label, name in values.values())
+            mixed.append(f"{top.name} instances objects with different clay values ({shown})")
     # The film's kind, not the shot's: a colour film's set-only shot is colour clay too, as its restyle sentence says
     scene[CLAY_KIND_KEY] = "colour" if clay_values.is_colour_film(spec) else "grey"
     vs = scene.view_settings
@@ -342,4 +383,8 @@ def apply_clay(scene, spec: dict) -> list[str]:
         _eevee(scene, flat, lit, background)
     else:
         _workbench(scene, lit, background)
+    if mixed and not missing:  # a missing rule is refused first; the next run reports these
+        raise ClayError("; ".join(mixed) + ". A collection instance draws all its objects in one colour: "
+                        "append the collection (append_collection) instead of instancing it, "
+                        "or give those objects one value")
     return sorted(set(missing))

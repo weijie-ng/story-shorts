@@ -10,6 +10,7 @@ ROLES_TWO = ("The first attached image is the opening frame of this shot and the
              "closing frame: begin exactly on the first image and end exactly on the second.")
 ROLES_ONE = "The attached image is the opening frame of this shot: begin exactly on it."
 # After the frames of a Frames shot, on the Gemini API: its character and prop references (Flow's Frames mode can't take them)
+# Its "Do not copy" is a deliberate negative: the camera skill's positive-wording rule names it as an exception.
 ROLES_REFS = ("The other attached images are references only, for how the characters and props look: keep their "
               "shapes, head-to-body proportions, colours and materials exactly as in them. Do not copy their "
               "backgrounds, framing or poses, and never show them as pictures in the video.")

@@ -904,6 +904,13 @@ def test_layout_example_values_file_passes_check_spec():
         assert abs(value["mira"] - value[touching]) >= 0.15, touching
 
 
+def test_layout_example_says_the_attic_examples_are_not_this_values_file():
+    clay = " ".join(_h2_section(skill_md("layout"), "Clay values").split())
+    assert "The art designer's and the camera's attic examples are not this values file" in clay
+    assert "blue cannot sit beside these 0.25 walls" in clay
+    assert "only red or yellow clears both by 0.15" in clay
+
+
 def test_layout_palette_table_matches_the_code():
     rows = [ln for ln in _h2_section(skill_md("layout"), "Clay values").splitlines() if ln.startswith("|")]
     for name, rgb in PALETTE.items():
@@ -1007,6 +1014,18 @@ def test_composition_premise_is_colour_labels_value_edges():
     assert "The clay carries value and shape only" not in skill_md("composition")
 
 
+def test_composition_colours_characters_and_props_not_the_set():
+    steps = " ".join((SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8").split())
+    assert "give each character and prop one plain colour name; the set stays in neutral greys" in steps
+    text = _composition("SKILL.md")
+    assert "a named colour for each character and prop" in text
+    assert "one named colour) per element" not in text
+    assert "a colour for each character and prop" in " ".join(skill_md("layout").split())
+    assert "The set stays in neutral greys" in skill_md("layout")  # already true on main: layout is the reference
+    assert "its own role and grey or colour" not in steps
+    assert "its own role and grey or colour" not in " ".join(skill_md("layout").split())
+
+
 def test_composition_gives_both_gap_rules():
     values = (SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8")
     thresholds = section(values, "Thresholds")
@@ -1076,6 +1095,21 @@ def test_clay_materials_name_set_greys_and_coloured_props():
         assert need in clay, need
 
 
+def test_art_designer_attic_example_does_not_pair_blue_with_darker_grey():
+    """Blue is 0.24 bright: against 0.25 walls (a 'darker grey') it fuses. The example's walls are a pale grey."""
+    text = skill_md("art-designer")
+    start = text.index("## Before stage 10: the clay materials")
+    clay = text[start:text.index("\n## Changing a reference", start)]
+    example = next(ln for ln in clay.splitlines() if ln.startswith("> "))
+    assert "the blue box is the trunk" in example
+    assert "darker grey" not in example and "the pale grey walls" in example
+    attic = (PLUGIN / "src/story_shorts/templates/example/02_references/locations/example_attic/location.md"
+             ).read_text(encoding="utf-8")
+    paragraph = next(ln for ln in section(attic, "Clay materials").splitlines() if ln.startswith("> "))
+    assert "the blue box under the round window" in paragraph and "darker grey" not in paragraph
+    assert "the pale grey slopes" in paragraph
+
+
 COLOUR_TIE_LINE = "The red figure is Mira, and she looks exactly like the reference images of Mira:"
 GREY_TIE_LINE = "The light grey girl is Mira, and she looks exactly like the reference images of Mira:"
 
@@ -1113,6 +1147,13 @@ def test_reviewer_checks_colours_and_values():
                  "matches layout's legend", "`format=gray` is the tool's BT.601 luma"):
         assert need in bullet, need
     assert "the colours and greys of the render, not the current file" in clay
+
+
+def test_reviewer_flags_a_coloured_set_in_a_colour_film():
+    clay = section(skill_md("reviewer"), "Clay (stage 9)")
+    bullet = " ".join(next(ln for ln in clay.splitlines() if ln.startswith("- **Colours and values:**")).split())
+    assert "in a colour film the set is grey" in bullet
+    assert "a coloured floor, wall or other set mass that is not a named prop is a finding for layout" in bullet
 
 
 def test_reviewer_sends_a_take_in_the_clays_flat_colour_to_the_camera():
@@ -1173,6 +1214,21 @@ def test_camera_every_prompt_follows_the_omni_reference():
     assert "outside the quotes" not in text
 
 
+def test_camera_three_characters_keep_every_sheet_and_pose():
+    text = _flat(section(skill_md("camera"), "Every prompt"))
+    assert "The attach rule wins" in text
+    assert "three or more characters" in text
+    assert "every character's sheet first, then its closest pose, as the 6-image cap allows" in text
+    assert "one 360p test" in text and "restage" in text
+    row = _item_row(_item_rows(_omni_prompting()), "Reference images")["What we do"]
+    assert "the attach rule wins" in row
+    assert "every character's sheet first, then closest poses, as the 6-image cap allows" in row
+    assert "restage" in row and "one 360p test" in row
+    para = _paragraph(skill_md("reviewer"), "**Check the prompt before the take.**")
+    assert "a third character" in para and "two-character limit" in para
+    assert "three or more" in para and "no more than two characters' references" not in para
+
+
 # The sound negatives the plugin's own prompt text uses: the camera skill, the prompt template and narration-styles.
 SOUND_NEGATIVES = ("No dialogue, no voice-over.", "No music", "No extra sound effects", "No overlapping speakers",
                    "No words")
@@ -1193,6 +1249,22 @@ def test_negatives_are_for_sound_and_name_every_one_the_prompts_use():
         assert "only for sound" in text, where
         for neg in SOUND_NEGATIVES:
             assert neg in text, (where, neg)
+
+
+def test_the_shipped_non_sound_negatives_are_named_as_exceptions():
+    from story_shorts.backends import ROLES_REFS
+
+    style = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "02_references" / "style" / "_template"
+             / "style.md").read_text(encoding="utf-8")
+    assert "No text, no watermark, no logos." in style and "Do not copy their backgrounds" in ROLES_REFS
+    (rule,) = [l for l in section(skill_md("camera"), "Every prompt").splitlines()
+               if l.startswith("- **Positive wording.**")]
+    negatives = _item_row(_item_rows(_omni_prompting()), "Negatives")["What we do"]
+    for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
+        assert "deliberate exceptions" in text, where
+        assert "No text, no watermark, no logos." in text, where
+        assert "Do not copy their backgrounds" in text, where
+        assert "paid test take" in text, where
 
 
 def test_camera_frames_prompts_end_with_one_continuous_shot():
@@ -1294,7 +1366,9 @@ OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one 
              "never plain python", "runs nothing paid", "a skill is bundled only if", "even one the skill tool lists",
              "bake and to-keys options together", "bake the cache for real", "draws the cloth at rest",
              "take the host's clay value", "a rule for the source collection or object does nothing",
-             "the clay does not refuse a source with no rule", "separate real objects named for their role",
+             "the clay does not refuse a source with no rule", "comes back with it",
+             "keep the source collection outside", "inherits it", "show_render = false", "the render profile, always",
+             "separate real objects named for their role",
              "keeps the change only with its save option", "run them again after every rebuild",
              "only with aspect 1", "never with aspect 9/16", "clamps the lens to 14–85 mm",
              "that holds for the workbench clay only", "blender's default light grey",
@@ -1331,7 +1405,7 @@ def test_blender_skills_reference_states_our_rules():
         assert rule in text, rule
     assert "if the skill tool does not list a skill, it is not bundled" not in text  # a user-level skill is listed too
     rows = _rules_rows()
-    assert len(rows) == 11
+    assert len(rows) == 12
     assert any("tools/" in row for row in rows) and any("eyes and mouth" in row.lower() for row in rows)
 
 
@@ -1372,6 +1446,7 @@ def test_blender_skills_cloth_scatter_and_lens_advice_matches_the_vendored_code(
     for needle in ("scatter.py", "gn_builder.py", "export-points option", "the ground's value",
                    "Workbench clay only", "depth of field", "EEVEE", "realize option"):
         assert needle in para, needle
+    assert "SET_<location>" in para and "collection.hide_render = True" in para
     run = next(p for p in text.split("\n\n") if p.startswith("**Running a skill's script.**"))
     assert "save option" in run and "rebuild" in run
     (lens_row,) = [r for r in _rules_rows() if "36 mm" in r]

@@ -73,16 +73,23 @@ CASES = [
     pytest.param(4, _clay_shot("S01", camera="Medium shot. Slow and steady."),
                  _clay_shot("S01", camera="The camera stays fixed on her."), "camera field names no camera move",
                  id="4-fixed-is-static"),
+    pytest.param(4, _clay_shot("S01", camera="Medium shot. Her eyes stay fixed on the door."),
+                 _clay_shot("S01", camera="Medium shot, fixed camera. Her eyes stay fixed on the door."),
+                 "camera field names no camera move", id="4-fixed-in-a-beat"),
     pytest.param(4, _clay_shot("S01", camera="The camera is pushing in on her."),
                  _clay_shot("S01", camera="The camera is dollying in on her between 0.4 s and 2.6 s."),
                  "camera field names a move but no time", id="4-gerund-move-no-time"),
+    pytest.param(4, _clay_shot("S01", camera="Handheld, a 1990s home-video feel."),
+                 _clay_shot("S01", camera="Handheld, a 1990s home-video feel, from 0.4 s to 2.6 s."),
+                 "camera field names a move but no time", id="4-decade-is-not-a-time"),
     pytest.param(5, _shot("S01", camera="Slow push in."),
                  _shot("S01", camera="Slow push in. One continuous shot, no jump cuts."), MARK[5], id="5-frames"),
     pytest.param(5, _shot("S01", camera="Slow push in."), _clay_shot("S01", camera="Slow push in."), MARK[5],
                  id="5-not-on-a-blender-shot"),
     pytest.param(6, _shot("S01", attach=_chars("a/x", "b/x", "c/x")), _shot("S01", attach=_chars("a/x", "b/x")),
                  "references from 3 characters (a: 1 image, b: 1 image, c: 1 image); Google's guide allows two, "
-                 "up to three images each (the plugin still sends up to 6)", id="6-three-characters"),
+                 "up to three images each (the plugin still sends up to 6); the camera skill says to keep each character's "
+                 "sheet and pose and take one 360p test first", id="6-three-characters"),
     pytest.param(6, _shot("S01", attach=_chars("a/1", "a/2", "a/3", "a/4")),
                  _shot("S01", attach=_chars("a/1", "a/2", "a/3")), "references from 1 character (a: 4 images)",
                  id="6-four-images"),
@@ -162,8 +169,39 @@ def test_inflected_word_map_moves_are_moves_that_need_times(move):
 
 
 @pytest.mark.parametrize("camera", ["The camera stays fixed on her.", "The camera is holding still.",
-                                    "The camera is staying still."])
+                                    "The camera is staying still.", "A fixed camera on her.", "The frame is fixed.",
+                                    "Fixed shot.", "Fixed wide shot.", "A fixed medium shot, then she turns.",
+                                    "Fixed close-up on her face.", "A fixed-camera look.", "Medium shot, fixed.",
+                                    "Camera: fixed.", "The frame remains fixed."])
 def test_holding_still_words_need_no_time(camera):
+    assert camera_move_gap(camera) is None
+
+
+@pytest.mark.parametrize("camera", ["Her eyes stay fixed on the door.", "A fixed smile.",
+                                    "Medium shot. Her gaze is fixed on the lamp; at 1.2 s she looks up.",
+                                    "Her eyes stay fixed on the camera.",
+                                    "Her eyes are fixed on the camera from 1.0 s.",
+                                    "Her gaze stays fixed on the shot",
+                                    "She stays in frame, fixed to the wall."])
+def test_fixed_beside_something_else_is_not_a_static_camera(camera):
+    assert camera_move_gap(camera) == "names no camera move"
+
+
+@pytest.mark.parametrize("camera", ["Handheld, a 1990s home-video feel.", "Handheld, a 2020s phone look.",
+                                    "Handheld, a '70s look.", "Handheld, a \u201970s look.",
+                                    "Handheld, a 70s look.", "Handheld, a 00s look.", "Handheld, a mid-90s look.",
+                                    "Handheld, an early-80s look.", "Handheld, a late-80s look."])
+def test_a_decade_word_is_not_a_time(camera):
+    assert camera_move_gap(camera) == "names a move but no time"
+
+
+@pytest.mark.parametrize("camera", ["The camera pans between 0.4 s and 2.6 s.", "The camera pans from 0.4s to 2.6s.",
+                                    "The camera pans for 3 seconds.", "The camera pans, 3 sec.",
+                                    "[0-5s] The camera pans.", "[0-10s] The camera pans.",
+                                    "[10-20s] The camera pans.", "The camera pans between 10s and 20s.",
+                                    "The camera pans at 15s.", "The camera pans for 70s.",
+                                    "Handheld, a 1990s feel, from 0.4 s.", "Handheld, a mid-90s feel, for 3 seconds."])
+def test_every_time_form_the_docs_use_is_a_time(camera):
     assert camera_move_gap(camera) is None
 
 
@@ -308,6 +346,21 @@ def test_a_half_switched_film_warns_shot_by_shot(project, monkeypatch, capsys):
     assert expected in _out(capsys).splitlines()
 
 
+def test_a_grey_shot_in_a_colour_film_gets_no_tie_line_advice(project, capsys):
+    _film(project, COLOUR_RULES)
+    _clay_json(project, "S01", clay_kind="colour")
+    _clay_json(project, "S02", clay_kind="grey")  # approved on grey before the film switched
+    _clay_json(project, "S03", clay_kind="grey")
+    grey_camera = GREY_SENTENCE + " Medium shot, static."  # this shot's sentence is still the grey one
+    _shots(project, [_restyled("S01", action="Mira stands."), _restyled("S02", action="Mira stands."),
+                     _clay_shot("S03", camera=grey_camera, action="Mira stands.")],
+           variables={"RESTYLE": COLOUR_SENTENCE})
+    assert len(build_prompts(project)) == 3
+    out = _out(capsys)
+    assert _lines_with(out, MARK[8]) == [NO_TIE_MIRA.replace("S04", "S01")]
+    assert _lines_with(out, MARK[7]) == [GREY_CLAY_IN_COLOUR_FILM.replace("S04", "S02")]
+
+
 def _row8(action, expected, values=COLOUR_RULES, clay_json=None, attach=None, name=None):
     return pytest.param(values, clay_json, action, attach, expected, id=name)
 
@@ -336,6 +389,10 @@ CHECK_8 = [
     _row8("Mira stands.", [NO_TIE_MIRA, GHOST_LINE], values=COLOUR_RULES + [GHOST],
           name="ghost-rule-after-the-shots-own-check-8"),
     _row8("Mira stands.", None, values=GREY_RULES, name="grey-film"),
+    _row8("Mira stands.", None, clay_json={"clay_kind": "grey"}, name="grey-clay-in-a-colour-film"),
+    _row8("Mira stands.", None, clay_json={}, name="clay-json-without-the-key-in-a-colour-film"),
+    _row8("Mira stands.", GHOST_LINE, values=COLOUR_RULES + [GHOST], clay_json={"clay_kind": "grey"},
+          name="grey-clay-keeps-the-film-wide-warning"),
     _row8("Mira stands.", None, values=None, clay_json={"clay_kind": "colour"}, name="no-values-file"),
 ]
 
@@ -369,6 +426,28 @@ def test_only_the_shots_own_characters_are_checked(project, capsys):
     assert len(build_prompts(project)) == 2
     assert _lines_with(_out(capsys), MARK[8]) == [
         'warn  S05: action has no "The blue ... is pip" tie-line for pip (blue in clay-values.json)']
+
+
+PIP_BLUE = {"match": "pip_*", "role": "pip", "colour": "blue", "character": "pip"}
+
+
+def test_a_swapped_colour_on_the_second_character_is_found(project, capsys):
+    _film(project, COLOUR_RULES + [PIP_BLUE])
+    write_character(project, "pip")
+
+    def tie_warnings(action):
+        _shots(project, [_restyled("S04", action=action)], variables={"RESTYLE": COLOUR_SENTENCE})
+        assert len(build_prompts(project)) == 1
+        return _lines_with(_out(capsys), MARK[8])
+
+    assert tie_warnings("The blue figure is Mira and the red figure is Pip.") == [
+        "warn  S04: action calls Mira's shape blue, but clay-values.json makes it red",
+        "warn  S04: action calls pip's shape red, but clay-values.json makes it blue"]
+    assert tie_warnings("The red figure is Mira and the blue figure is Pip.") == []
+    assert tie_warnings("The blue figure is Pip and the red figure is Mira.") == []
+    assert tie_warnings("The red figure is Mira, and she looks exactly like the reference images of Mira: "
+                        "a small figure. The blue figure is Pip, and she looks exactly like the reference "
+                        "images of Pip: a tall one.") == []
 
 
 def test_a_hyphenated_folder_matches_its_spoken_name(project, capsys):
