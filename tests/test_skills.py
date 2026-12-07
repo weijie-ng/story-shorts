@@ -1364,7 +1364,9 @@ OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one 
              "never plain python", "runs nothing paid", "a skill is bundled only if", "even one the skill tool lists",
              "bake and to-keys options together", "bake the cache for real", "draws the cloth at rest",
              "take the host's clay value", "a rule for the source collection or object does nothing",
-             "the clay does not refuse a source with no rule", "separate real objects named for their role",
+             "the clay does not refuse a source with no rule", "comes back with it",
+             "keep the source collection outside", "inherits it", "show_render = false", "the render profile, always",
+             "separate real objects named for their role",
              "keeps the change only with its save option", "run them again after every rebuild",
              "only with aspect 1", "never with aspect 9/16", "clamps the lens to 14–85 mm",
              "that holds for the workbench clay only", "blender's default light grey",
@@ -1401,7 +1403,7 @@ def test_blender_skills_reference_states_our_rules():
         assert rule in text, rule
     assert "if the skill tool does not list a skill, it is not bundled" not in text  # a user-level skill is listed too
     rows = _rules_rows()
-    assert len(rows) == 11
+    assert len(rows) == 12
     assert any("tools/" in row for row in rows) and any("eyes and mouth" in row.lower() for row in rows)
 
 
@@ -1442,6 +1444,7 @@ def test_blender_skills_cloth_scatter_and_lens_advice_matches_the_vendored_code(
     for needle in ("scatter.py", "gn_builder.py", "export-points option", "the ground's value",
                    "Workbench clay only", "depth of field", "EEVEE", "realize option"):
         assert needle in para, needle
+    assert "SET_<location>" in para and "collection.hide_render = True" in para
     run = next(p for p in text.split("\n\n") if p.startswith("**Running a skill's script.**"))
     assert "save option" in run and "rebuild" in run
     (lens_row,) = [r for r in _rules_rows() if "36 mm" in r]
