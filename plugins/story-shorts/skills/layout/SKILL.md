@@ -143,6 +143,8 @@ Choose the values with the composition skill's [clay-values.md](../composition/r
 
 Its brightness order is eyes 0.08, walls 0.25, red 0.41, floor 0.58, background 0.70 and yellow 0.75, every pair at least 0.05 apart. Mira, in red, is 0.16 from the walls behind her and 0.17 from the floor she stands on, so both clear 0.15 (below). The yellow compass is far from her red and 0.17 above the floor, but only 0.05 above the background: fine in a room, where walls stand behind it, wrong for a compass seen against open sky.
 
+The art designer's and the camera's attic examples are not this values file: their blue trunk is 0.24 bright, so blue cannot sit beside these 0.25 walls, and on this 0.58 floor before these 0.25 walls only red or yellow clears both by 0.15, and Mira and the compass already have those. A film that colours a set piece like the trunk chooses its wall and floor greys around that colour first.
+
 - A rule carries a `grey` or a `colour`, never both. A grey is the composition scale divided by 100 (0 black, 1 white). A colour is a name from the palette below, in lower case.
 - `"character"` and `"prop"` give the folder name the rule stands for (the character's or prop's folder under `02_references/`), as a plain folder name: letters, digits, `_` and `-`. The prompt checks read them, so give one to each colour rule for a character or a prop.
 - `background` is the world behind everything (sky or void) and stays a number: the sky and the void are neutral.

@@ -904,6 +904,13 @@ def test_layout_example_values_file_passes_check_spec():
         assert abs(value["mira"] - value[touching]) >= 0.15, touching
 
 
+def test_layout_example_says_the_attic_examples_are_not_this_values_file():
+    clay = " ".join(_h2_section(skill_md("layout"), "Clay values").split())
+    assert "The art designer's and the camera's attic examples are not this values file" in clay
+    assert "blue cannot sit beside these 0.25 walls" in clay
+    assert "only red or yellow clears both by 0.15" in clay
+
+
 def test_layout_palette_table_matches_the_code():
     rows = [ln for ln in _h2_section(skill_md("layout"), "Clay values").splitlines() if ln.startswith("|")]
     for name, rgb in PALETTE.items():
@@ -1084,6 +1091,21 @@ def test_clay_materials_name_set_greys_and_coloured_props():
                  "A switch from grey to colour",
                  "rewrite the restyle sentence and every clay materials paragraph"):
         assert need in clay, need
+
+
+def test_art_designer_attic_example_does_not_pair_blue_with_darker_grey():
+    """Blue is 0.24 bright: against 0.25 walls (a 'darker grey') it fuses. The example's walls are a pale grey."""
+    text = skill_md("art-designer")
+    start = text.index("## Before stage 10: the clay materials")
+    clay = text[start:text.index("\n## Changing a reference", start)]
+    example = next(ln for ln in clay.splitlines() if ln.startswith("> "))
+    assert "the blue box is the trunk" in example
+    assert "darker grey" not in example and "the pale grey walls" in example
+    attic = (PLUGIN / "src/story_shorts/templates/example/02_references/locations/example_attic/location.md"
+             ).read_text(encoding="utf-8")
+    paragraph = next(ln for ln in section(attic, "Clay materials").splitlines() if ln.startswith("> "))
+    assert "the blue box under the round window" in paragraph and "darker grey" not in paragraph
+    assert "the pale grey slopes" in paragraph
 
 
 COLOUR_TIE_LINE = "The red figure is Mira, and she looks exactly like the reference images of Mira:"

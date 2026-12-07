@@ -325,6 +325,7 @@ def test_clay_materials_template_names_colours_and_places():
     attic = _read("src/story_shorts/templates/example/02_references/locations/example_attic/location.md")
     paragraph = next(ln for ln in _after_heading(attic, "## Clay materials").splitlines() if ln.startswith("> "))
     assert "the blue box under the round window" in paragraph
+    assert "darker grey" not in paragraph and "the pale grey slopes overhead" in paragraph
     assert paragraph.count(";") == 2  # still three elements
 
 

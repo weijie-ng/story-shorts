@@ -148,7 +148,7 @@ Once layout has given a set its colours and greys in `03_blender/clay-values.jso
 
 ```markdown
 ## Clay materials
-> The mid-grey floor is worn wide floorboards, dark honey brown; the darker grey walls are sloping plaster under bare rafters, warm off-white; the blue box is the trunk under the window, an old leather steamer trunk with brass corners.
+> The mid-grey floor is worn wide floorboards, dark honey brown; the pale grey walls are sloping plaster under bare rafters, warm off-white; the blue box is the trunk under the window, an old leather steamer trunk with brass corners.
 ```
 
 - Name each set grey as the lit clay shows it (pale, light, mid, darker, near-black) and say where it is, so Omni can tie the words to the shape. The set stays in greys, but a key set piece the prompts name may be a prop with a colour, like the trunk above: name it by its colour. In a grey film every element is named by its grey ("the pale grey box under the window is ...").
