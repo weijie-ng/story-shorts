@@ -127,9 +127,15 @@ def test_matches_aspect(tmp_path):
     assert media.matches_aspect(wide, "16:9") and not media.matches_aspect(tall, "16:9")
 
 
+# What the test protects: a flat clay colour keeps its identity through the clay's H.264 encode. The clay tells roles
+# apart by brightness, and the closest two palette colours (green and orange) are about 14.4 levels of 255 apart.
+# Measured on the ffmpeg here: the shift is at most 3, so 5 leaves room for another ffmpeg or x264 build.
+H264_TOLERANCE = 5
+
+
 @pytest.mark.parametrize("name", list(PALETTE))
 def test_colour_survives_the_h264_encode(tmp_path, name):
-    """Every flat palette colour keeps each channel within 3 of 255 and its brightness within 3 through the clay's
+    """Every flat palette colour keeps each channel and its brightness within H264_TOLERANCE through the clay's
     H.264 encode. Measured: orange's blue channel moves 3 (204, 120, 13 came back 202, 119, 10), blue, purple,
     red and green move 2, yellow 1; every brightness moves 2 or less."""
     from PIL import Image
@@ -140,5 +146,5 @@ def test_colour_survives_the_h264_encode(tmp_path, name):
     mp4 = media.encode_images([src], tmp_path / "flat.mp4")
     got = Image.open(media.frame_at(mp4, tmp_path / "got.png", 0.0)).convert("RGB")
     px = got.getpixel((32, 32))
-    assert all(abs(g - w) <= 3 for g, w in zip(px, want)), (name, want, px)
-    assert abs(got.convert("L").getpixel((32, 32)) - Image.new("RGB", (1, 1), want).convert("L").getpixel((0, 0))) <= 3
+    assert all(abs(g - w) <= H264_TOLERANCE for g, w in zip(px, want)), (name, want, px)
+    assert abs(got.convert("L").getpixel((32, 32)) - Image.new("RGB", (1, 1), want).convert("L").getpixel((0, 0))) <= H264_TOLERANCE
