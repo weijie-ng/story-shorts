@@ -178,7 +178,11 @@ def test_holding_still_words_need_no_time(camera):
 
 
 @pytest.mark.parametrize("camera", ["Her eyes stay fixed on the door.", "A fixed smile.",
-                                    "Medium shot. Her gaze is fixed on the lamp; at 1.2 s she looks up."])
+                                    "Medium shot. Her gaze is fixed on the lamp; at 1.2 s she looks up.",
+                                    "Her eyes stay fixed on the camera.",
+                                    "Her eyes are fixed on the camera from 1.0 s.",
+                                    "Her gaze stays fixed on the shot",
+                                    "She stays in frame, fixed to the wall."])
 def test_fixed_beside_something_else_is_not_a_static_camera(camera):
     assert camera_move_gap(camera) == "names no camera move"
 

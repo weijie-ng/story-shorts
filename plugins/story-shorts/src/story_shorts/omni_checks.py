@@ -23,8 +23,11 @@ RESTYLE_SENTENCE = re.compile(r"This (?:grey|colou?r-coded) clay video is .*?exa
 # The camera word map's moves (ours and Google's), in the forms a prompt writes them ("cranes up", "pushing in"):
 # holding still needs no time, any other move needs its times.
 # "fixed" counts only beside the camera ("fixed wide shot", "camera: fixed"), not in a beat ("her eyes stay fixed").
-STATIC = re.compile(r"\b(?:static|fixed(?:[ -][\w-]+){0,2}[ -](?:camera|frame|framing|shot|angle|close-up)"
-                    r"|(?:camera|frame|framing|shot|angle)(?:\s+(?:is|stays?|remains?))?\s*[:,]?\s+fixed"
+# No preposition may follow "fixed" ("fixed on the camera" is a gaze); the bare and comma forms refuse one too.
+_FIXED_PREP = r"(?:on|at|upon|onto|to|in|into|towards?|with)\b"
+STATIC = re.compile(r"\b(?:static|fixed(?:[ -](?!" + _FIXED_PREP + r")[\w-]+){0,2}[ -](?:camera|frame|framing|shot|angle|close-up)"
+                    r"|(?:camera|frame|framing|shot|angle)\s+(?:is|stays?|remains?)\s*[:,]?\s+fixed"
+                    r"|(?:camera|frame|framing|shot|angle)\s*[:,]?\s+fixed(?!\s+" + _FIXED_PREP + r")"
                     r"|locked[- ]off|hold(?:s|ing)? still|stay(?:s|ing)? still|no camera move)\b", re.I)
 NONSTATIC = re.compile(r"\b(?:pans?|panning|tilts?|tilting|dolly(?:ing)?|dollies|truck(?:s|ing)?|pedestals?"
                        r"|zoom(?:s|ing)?|cran(?:e|es|ing)|aerial|handheld|whip pan|arc(?:s|ing)?"
