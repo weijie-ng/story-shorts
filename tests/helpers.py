@@ -1,4 +1,5 @@
 """Test helpers importable as `from helpers import make_clip`."""
+import json
 import subprocess
 from pathlib import Path
 
@@ -76,3 +77,39 @@ def make_pan_clip(path, seconds=3.0, size=(180, 320), fade=False) -> Path:
     else:
         vf = f"testsrc=size={w * 3}x{h}:rate=24:duration={seconds},crop={w}:{h}:'t*{w * 0.6 / seconds * 2}':0"
     return _encode(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", vf], path)
+
+
+# A film's shot list (05_prompts/shots.json) and its references, for the `story-shorts prompts` tests.
+def _shots(root, shots, **extra):
+    spec = {
+        "defaults": {"style": "STY", "voice": "No dialogue.", "text": "none"},
+        "shots": shots,
+        **extra,
+    }
+    (root / "05_prompts").mkdir(exist_ok=True)
+    path = root / "05_prompts" / "shots.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return path
+
+
+def _shot(sid, **kw):
+    """A Frames-route row; _clay_shot is a row on the default (Blender) route."""
+    base = {"id": sid, "dur": "5s", "route": "frames", "mode": "ING", "camera": "Slow push in.", "lighting": "Soft.",
+            "location": "A {PLACE}.", "action": "Hero walks.", "sound": "Wind."}
+    return {**base, **kw}
+
+
+def _clay_shot(sid, **kw):
+    return {k: v for k, v in _shot(sid, **kw).items() if k not in ("route", "mode") or k in kw}
+
+
+def _refs(root):
+    (root / "02_references").mkdir(exist_ok=True)
+    (root / "02_references" / "refs.json").write_text(
+        json.dumps({"variables": {"PLACE": "mossy glade"}}), encoding="utf-8")
+
+
+def _prop(root, folder, heading, text):
+    d = root / "02_references/props" / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "prop.md").write_text(f"# Prop: {heading}\n\n## Locked description\n> {text}\n", encoding="utf-8")

@@ -90,20 +90,21 @@ Lock every voice as a quoted paragraph (in `narrator.md` or `character.md`) and 
 **Off-screen narrator inside the take (`VO`)**, only for a film that doesn't record its narration
 ```
 VOICE: Voice-over from an off-screen narrator; no one on screen speaks.
-<locked narrator voice>. The narrator says: "<line>"
+The narrator says: <line>
+Delivery: <tone, pace>. <locked narrator voice>.
 ```
 In the shot itself, keep talking faces out: a wide shot, the character from behind, hands, an object, or a face with the mouth closed. An on-screen face invites the model to lip-sync the narrator onto it. Check every take for an accidental talking face.
 
 **On-screen dialogue (`DLG`)**
 ```
-VOICE: <Character>, facing the camera, says: "<line>"
+VOICE: <Character>, facing the camera, says: <line>
 Delivery: <tone, pace, emotion>. <locked character voice>.
 ```
-Keep delivery notes **outside** the quotes. Words inside the quotes may get spoken ([veo3ai](https://www.veo3ai.io/blog/veo-3-text-to-speech-voiceover-guide-2026)). Use one speaker per shot and add "no overlapping speakers" ([Magic Hour](https://magichour.ai/blog/how-to-prompt-for-speaking-in-veo-3), [veo3ai native audio](https://veo3ai.io/blog/veo-3-native-audio-prompt-guide-2026)).
+Write the line with a colon and **no quotation marks**, and the delivery in its own sentence. Google advises this because quoted words can be drawn as text in the video ([Google Cloud best practices](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/best-practice)). Use one speaker per shot and add "no overlapping speakers" ([Magic Hour](https://magichour.ai/blog/how-to-prompt-for-speaking-in-veo-3), [veo3ai native audio](https://veo3ai.io/blog/veo-3-native-audio-prompt-guide-2026)).
 
 **Inner monologue (`THOUGHT`)**
 ```
-VOICE: <Character>'s inner voice is heard as a voice-over while her mouth stays closed: "<line>"
+VOICE: <Character>'s inner voice is heard as a voice-over while her mouth stays closed. <Character> thinks: <line>
 ```
 None of the guides we read documents this, so test it at 360p. If the mouth still moves, record it as narration (option A).
 

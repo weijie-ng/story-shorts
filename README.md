@@ -107,7 +107,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
 | `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
 
-Some files look unused and are needed: `05_prompts/prompt-template.md` (read by `story-shorts prompts`),
+Some files look unused and are needed: `05_prompts/prompt-template.md` (a guide for the camera; no command reads it),
 `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
 style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`; `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). `story-shorts refs --force` and

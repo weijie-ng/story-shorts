@@ -1,38 +1,10 @@
 import json
 
+from helpers import _clay_shot, _prop, _refs, _shot, _shots
 from story_shorts.cli import main
 from story_shorts.prompts import build_prompts
 
 TAKES = "## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
-
-
-def _shots(root, shots, **extra):
-    spec = {
-        "defaults": {"style": "STY", "voice": "No dialogue.", "text": "none"},
-        "shots": shots,
-        **extra,
-    }
-    (root / "05_prompts").mkdir(exist_ok=True)
-    path = root / "05_prompts" / "shots.json"
-    path.write_text(json.dumps(spec), encoding="utf-8")
-    return path
-
-
-def _shot(sid, **kw):
-    """A Frames-route row; _clay_shot is a row on the default (Blender) route."""
-    base = {"id": sid, "dur": "5s", "route": "frames", "mode": "ING", "camera": "Slow push in.", "lighting": "Soft.",
-            "location": "A {PLACE}.", "action": "Hero walks.", "sound": "Wind."}
-    return {**base, **kw}
-
-
-def _clay_shot(sid, **kw):
-    return {k: v for k, v in _shot(sid, **kw).items() if k not in ("route", "mode") or k in kw}
-
-
-def _refs(root):
-    (root / "02_references").mkdir(exist_ok=True)
-    (root / "02_references" / "refs.json").write_text(
-        json.dumps({"variables": {"PLACE": "mossy glade"}}), encoding="utf-8")
 
 
 def test_header_and_prompt(project):
@@ -396,12 +368,6 @@ def test_no_character_folders_means_no_check(project, capsys):
 COMPASS = "A brass pocket compass about 6 cm across with a cracked glass lid and one red needle."
 BOX = "A small wooden box with a brass clasp, holding a brass compass about 6 cm across inside."
 UNFILLED = "<what it is, its parts, colours and size, long enough to match>"
-
-
-def _prop(root, folder, heading, text):
-    d = root / "02_references/props" / folder
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "prop.md").write_text(f"# Prop: {heading}\n\n## Locked description\n> {text}\n", encoding="utf-8")
 
 
 def _props_film(root, variables=None):

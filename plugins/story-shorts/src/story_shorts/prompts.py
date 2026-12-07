@@ -1,6 +1,7 @@
 """`story-shorts prompts`: build the Flow prompt for every shot, 05_prompts/S01.md, S02.md, ...
 
-Each shot in shots.json fills the fields of 05_prompts/prompt-template.md. "{NAME}" is replaced
+Each shot in shots.json becomes the eight labelled fields of its prompt (05_prompts/prompt-template.md
+is a guide for the camera; no command reads it). "{NAME}" is replaced
 from the variables file (default 02_references/refs.json) plus shots.json's own "variables", and
 "@file.md#Heading" reads the quoted (> ...) lines under that heading. Anything under a file's
 "## Takes" heading (the take log) is kept when the file is rebuilt.
@@ -12,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders
+from story_shorts import clay, clay_check, folders, omni_checks
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root
@@ -294,7 +295,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     defaults = spec.get("defaults", {})
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec)):
+                 + _feasibility_warnings(root, spec) + omni_checks.warnings(root, spec)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

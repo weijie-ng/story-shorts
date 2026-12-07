@@ -8,6 +8,7 @@ import pytest
 from conftest import PLUGIN
 from story_shorts import cli
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
+from story_shorts.prompts import FIELDS
 from story_shorts.status import STAGES
 
 SKILLS = PLUGIN / "skills"
@@ -379,6 +380,91 @@ def test_omni_fidelity_is_a_claim_not_a_fact():
         text = skill_md(name)
         assert not OMNI_KEEPS.search(text), name
         assert "but keeps the motion of a clip" not in text
+
+
+OMNI_PROMPTING = SKILLS / "camera" / "references" / "omni-prompting.md"
+MARKS = ("**follow**", "**tested difference**", "**Google conflicts**", "**untested on our route**")
+
+
+def _omni_prompting() -> str:
+    assert OMNI_PROMPTING.is_file(), "no skills/camera/references/omni-prompting.md"
+    return OMNI_PROMPTING.read_text(encoding="utf-8")
+
+
+def _item_rows(text: str) -> list:
+    """{column name: cell} for each row of the table under `## The items`."""
+    lines = [line for line in section(text, "The items").splitlines() if line.startswith("|")]
+    assert len(lines) > 2, "no table under ## The items"
+    header, *body = ([cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines[:1] + lines[2:])
+    assert all(len(cells) == len(header) for cells in body), "a row of ## The items has the wrong number of cells"
+    return [dict(zip(header, cells)) for cells in body]
+
+
+def _item_row(rows: list, item: str) -> dict:
+    found = [row for row in rows if row["Item"].startswith(item)]
+    assert len(found) == 1, f"{len(found)} rows of ## The items start with {item!r}"
+    return found[0]
+
+
+def test_omni_prompting_reference_shape():
+    """Google's guidance item by item, each with one mark, mapped onto the eight fields, dated and sourced."""
+    text = _omni_prompting()
+    assert re.search(r"^## Contents\s*$", text, re.M) and "- [" in section(text, "Contents")
+    assert "Checked 2026-12-07" in text
+    for host in ("ai.google.dev/gemini-api/docs/omni", "deepmind.google", "cloud.google.com"):
+        assert host in text, host
+    rows = _item_rows(text)
+    for row in rows:
+        assert [m for m in MARKS if m in row["Mark"]] == [row["Mark"]], row["Item"]
+    assert {row["Mark"] for row in rows} == set(MARKS)
+    assert sum(text.count(m) for m in MARKS) == len(rows), "a bold mark outside the Mark column"
+    fields = section(text, "Mapped onto the eight fields")
+    for _key, label in FIELDS:
+        assert label in fields, label
+    assert not OMNI_KEEPS.search(text)
+
+
+def test_omni_prompting_names_the_tested_differences():
+    """Where our tests beat Google's generic advice, the rows say so; the two conflicts quote both pages."""
+    text = _omni_prompting()
+    rows = _item_rows(text)
+    tested = " ".join(" ".join(row.values()) for row in rows if row["Mark"] == "**tested difference**")
+    for need in ('task = "edit"', "camera move", "second half", "only as a guide for movement"):
+        assert need in tested, need
+    assert "2-3%" in tested or "2-3 %" in tested
+    negatives = _item_row(rows, "Negatives")
+    assert negatives["Mark"] == "**Google conflicts**"
+    assert "Cloud" in " ".join(negatives.values()) and "AI Studio" in " ".join(negatives.values())
+    cap = [row for row in rows if "MAX_IMAGES" in " ".join(row.values())]
+    assert len(cap) == 1 and cap[0]["Mark"] == "**Google conflicts**"
+    assert "up to 6" in " ".join(cap[0].values()) and "2 for" in " ".join(cap[0].values())
+    dialogue = _item_row(rows, "Dialogue")
+    assert dialogue["Mark"] == "**untested on our route**"
+    assert "we follow Google's colon form" in dialogue["What we do"]
+    assert _item_row(rows, "Seed")["Mark"] == "**follow**"
+
+
+def test_the_task_row_states_its_evidence_as_the_field_results_do():
+    """google-flow-omni.md's field results say "35 restyle takes, nearly all sent without the edit task"; the
+    task row must not claim all of them were."""
+    source = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "35 restyle takes, nearly all sent without the edit task" in source
+    task = _item_row(_item_rows(_omni_prompting()), "The `task` parameter")["What we do"]
+    assert "35 restyle takes, nearly all sent without it," in task
+    assert "35 restyle takes sent without it" not in task
+
+
+def test_google_flow_omni_links_the_reference():
+    text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "](omni-prompting.md)" in text
+    sources = [line for line in text.splitlines() if line.startswith("Sources:")]
+    assert len(sources) == 1
+    for need in ("deepmind.google", "cloud.google.com", "nereo.io", "roo.beehiiv.com"):
+        assert need in sources[0], need
+    assert "outside the quotes" not in text
+    assert "`Mira says: <line>`" in text
+    for pinned in ("720p", "360p tests", "Field results (December 2026", "not yet measured", "Files API"):
+        assert pinned in text, pinned
 
 
 def test_pilot_passes_on_confirmed_flags_only():
@@ -1049,3 +1135,137 @@ def test_director_route_change_names_colour_shape_lines():
     text = " ".join(skill_md("director").split())
     assert "no clay-colour or grey-shape lines in the action" in text
     assert "Changing a role's grey or colour in `03_blender/clay-values.json` means rendering every shot that uses it again" in text
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+ONE_SHOT = "One continuous shot, no jump cuts."
+
+
+def test_camera_every_prompt_follows_the_omni_reference():
+    text = _flat(section(skill_md("camera"), "Every prompt"))
+    assert "references/omni-prompting.md" in text
+    assert "Mira says: " in text and "Mira thinks: " in text
+    assert "no quotation marks" in text
+    assert "quoted line becomes the colon form" in text
+    assert "never go in a prompt" in text and "laid over the cut" in text
+    assert "The narrator says: <line>" in text
+    assert "exact words in quotes" in text
+    assert "Positive wording" in text
+    for neg in ("No dialogue", "No music", "No extra sound effects"):
+        assert neg in text
+    assert "at most two characters" in text and "three images" in text
+    assert "outside the quotes" not in text
+
+
+# The sound negatives the plugin's own prompt text uses: the camera skill, the prompt template and narration-styles.
+SOUND_NEGATIVES = ("No dialogue, no voice-over.", "No music", "No extra sound effects", "No overlapping speakers",
+                   "No words")
+
+
+def test_negatives_are_for_sound_and_name_every_one_the_prompts_use():
+    """The positive-wording rule allows negatives for sound only and names each one the template ships, in the
+    camera skill and in the reference's Negatives row, so neither forbids the template's own audio lines."""
+    template = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md")
+    template = _flat(template.read_text(encoding="utf-8"))
+    for neg in ("No dialogue, no voice-over.", "No overlapping speakers.", "No words.", "No music."):
+        assert neg in template, neg
+    (rule,) = [l for l in section(skill_md("camera"), "Every prompt").splitlines()
+               if l.startswith("- **Positive wording.**")]
+    negatives = _item_row(_item_rows(_omni_prompting()), "Negatives")["What we do"]
+    for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
+        assert "The only negatives are" not in text, where
+        assert "only for sound" in text, where
+        for neg in SOUND_NEGATIVES:
+            assert neg in text, (where, neg)
+
+
+def test_camera_frames_prompts_end_with_one_continuous_shot():
+    text = _flat(section(skill_md("camera"), "Prompts for `frames` shots"))
+    assert ONE_SHOT in text
+    assert "camera field ends with" in text
+
+
+def test_camera_move_row_uses_the_word_map():
+    row = next(l for l in skill_md("camera").splitlines() if l.startswith("| Move |"))
+    assert "omni-prompting.md" in row and "word map" in row
+
+
+def test_the_negatives_claim_is_not_a_fact():
+    camera = _flat(skill_md("camera"))
+    assert "Negatives are ignored" not in camera
+    assert "a negative tends to draw what it names" in camera
+    assert "Google's two pages disagree" in camera
+
+
+def test_route_change_step_3_ends_the_camera_field_with_one_continuous_shot():
+    para = _paragraph(skill_md("camera"), "**Leave the route when it does not hold.**")
+    assert ONE_SHOT in para
+
+
+def test_narration_styles_voice_blocks_use_the_colon_form():
+    text = (SKILLS / "director" / "references" / "narration-styles.md").read_text(encoding="utf-8")
+    assert 'says: "' not in text
+    assert "says: <line>" in text
+    assert "outside the quotes" not in text
+
+
+GOOGLE_BEST_PRACTICES = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/video/best-practice"
+
+
+def test_narration_styles_cites_google_for_googles_advice():
+    """The sentence that says Google advises the colon form links Google's own best-practices page, not a
+    third-party blog."""
+    text = (SKILLS / "director" / "references" / "narration-styles.md").read_text(encoding="utf-8")
+    (sentence,) = [s for s in re.split(r"(?<=\.) (?=[A-Z])", text) if "Google advises" in s]
+    assert GOOGLE_BEST_PRACTICES in sentence
+    assert "veo3ai" not in sentence
+    assert GOOGLE_BEST_PRACTICES in _omni_prompting()  # the same page the reference's Dialogue row quotes
+
+
+REFERENCE_LINK = "../camera/references/omni-prompting.md"
+
+
+def _restyle_step_text(text: str) -> str:
+    """Step 4 of art-designer stage 2, up to the next numbered step."""
+    i = text.index("4. Write `## Restyle sentence`")
+    m = re.search(r"^\d+\. ", text[i + 1:], re.M)
+    return text[i:i + 1 + m.start()] if m else text[i:]
+
+
+def test_art_designer_restyle_step_points_to_the_reference():
+    step = _restyle_step_text(skill_md("art-designer"))
+    before_quote = step.split("\n   > ")[0]
+    assert REFERENCE_LINK in before_quote
+    assert "second half stays word for word" in before_quote
+    assert "tested difference" in before_quote
+    assert "simple prompts" in before_quote
+
+
+def test_reviewer_checks_the_prompt_before_blaming_the_take():
+    text = skill_md("reviewer")
+    assert "check these five, each a must-fix" in text
+    para = _paragraph(text, "**Check the prompt before the take.**")
+    assert REFERENCE_LINK in para
+    assert "05_prompts/<shot>.md" in para
+    for case in ("a cut in a `frames` shot", "words on screen from a spoken line", "a third character"):
+        assert case in para
+    for rule in ("One continuous shot, no jump cuts.", "colon form", "two-character limit"):
+        assert rule in para
+    assert "the camera's fix" in para
+    assert "must-fix" not in para
+    assert text.index("- **Props with a design:**") < text.index("**Check the prompt before the take.**")
+
+
+def test_the_restyle_sentences_second_half_is_unchanged():
+    half = (
+        "keep every shape, its position and size, every movement and its timing, "
+        "the framing and the camera move exactly as in this video"
+    )
+    assert half in skill_md("art-designer")
+    assert half in (SKILLS / "camera" / "references" / "omni-prompting.md").read_text(encoding="utf-8")
+    camera = skill_md("camera")
+    assert "The camera move and the key beats, in words, with their times" in camera
+    assert "edit task" in camera
