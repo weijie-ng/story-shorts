@@ -11,7 +11,7 @@ SHOT & CAMERA: {RESTYLE} <shot size>. <the move, where it starts and ends, with 
 STYLE:         {STYLE} {MOTION}
 LIGHTING:      {<LOC>_<STATE>} From <time> s, {<LOC>_<CHANGE>}
 LOCATION:      {<LOC>_CLAY}
-ACTION:        The <grey> <figure> is <Name>, and <she> looks exactly like the reference images of <Name>: {<NAME>} <expression beat with its time>. <each prop and how it is attached, in the same words in every shot>.
+ACTION:        The <colour, or grey on grey clay> <figure> is <Name>, and <she> looks exactly like the reference images of <Name>: {<NAME>} <expression beat with its time>. <each prop and how it is attached, in the same words in every shot>.
 VOICE:         <one of the voice lines below>
 SOUND:         <ambience>. <one sound effect, timed to the action>. <music, or "No music.">
 ON-SCREEN TEXT: none

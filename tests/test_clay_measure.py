@@ -11,6 +11,7 @@ import pytest
 
 from story_shorts import blender as bl
 from story_shorts import clay
+from story_shorts.clay_values import PALETTE, check_spec, luma
 from story_shorts.project import ProjectError
 
 def _have_blender():
@@ -548,20 +549,35 @@ SET_VALUES = {"background": 0.85, "lighting": "flat", "rules": [
     {"match": "ghost*", "role": "ghost", "grey": 0.25, "measure": False}]}
 
 
-@pytest.fixture(scope="module")
-def set_measure(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("clay_set")
+COLOUR_SET_VALUES = {**SET_VALUES, "rules": [
+    {"match": r["match"], "role": "set", "colour": "green"} if r["match"] in ("floor*", "log*", "rock*") else r
+    for r in SET_VALUES["rules"]]}
+
+
+def _measure_set(tmp_path_factory, name, values):
+    tmp = tmp_path_factory.mktemp(name)
     assert _run(tmp, SET_SHOT, "set_shot.py", None, [tmp.as_posix()]) == 0
     stand = tmp / "stand"
     stand.mkdir()
     assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
-    (tmp / "values.json").write_text(json.dumps(SET_VALUES), encoding="utf-8")
+    (tmp / "values.json").write_text(json.dumps(values), encoding="utf-8")
     (tmp / "spec.json").write_text(json.dumps({"characters": ["mira"], "exclude": ["tag*"]}), encoding="utf-8")
     out = tmp / "run"
     args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
             "--measure-spec", tmp / "spec.json"]
     assert bl.run_blender(None, clay.SCRIPT, tmp / "set.blend", [str(a) for a in args]) == 0
     return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def set_measure(tmp_path_factory):
+    return _measure_set(tmp_path_factory, "clay_set", SET_VALUES)
+
+
+@pytest.fixture(scope="module")
+def colour_set_measure(tmp_path_factory):
+    assert check_spec(COLOUR_SET_VALUES) == []
+    return _measure_set(tmp_path_factory, "clay_set_colour", COLOUR_SET_VALUES)
 
 
 def test_the_set_is_classified_into_kinds(set_measure):
@@ -574,6 +590,15 @@ def test_the_set_is_classified_into_kinds(set_measure):
     assert 2.5 < objs["kite_a"]["moved_m"] <= 3.0  # keyed 3 m over frames 1 to 12, drawn to frame 11
     assert objs["log_a"]["moved_m"] == pytest.approx(0.0, abs=0.001) and objs["tag_flag"]["moved_m"] is None
     assert "mira" not in objs  # a character is not a set object
+    assert all("colour" in v and v["colour"] is None for v in objs.values())
+
+
+def test_set_masses_carry_their_colour(set_measure, colour_set_measure):
+    objs = colour_set_measure["set_objects"]
+    assert objs["log_a"]["colour"] == "green"
+    assert objs["log_a"]["grey"] == pytest.approx(luma(PALETTE["green"]))
+    assert objs["stump_a"]["colour"] is None and objs["stump_a"]["grey"] == 0.7
+    assert {k: v["kind"] for k, v in objs.items()} == {k: v["kind"] for k, v in set_measure["set_objects"].items()}
 
 
 def test_only_masses_are_sampled_per_drawing(set_measure):
@@ -598,6 +623,16 @@ def test_a_same_grey_pair_is_flagged_and_a_different_role_pair_is_not(set_measur
     assert [f.id for f in grey] == ["S04:same_grey:log_a+rock_a"]
     assert "share one grey (role set)" in grey[0].message and "mira" in grey[0].message
     assert not any("stump_a" in f.id for f in flags)  # post (0.7) is nowhere near set (0.5)
+
+
+def test_a_same_role_colour_pair_is_flagged_by_colour(colour_set_measure):
+    from story_shorts import clay_check as cc
+
+    flags, _notes, _facts = cc.evaluate_flags(colour_set_measure, cc.parse_intents(None, "w"),
+                                              {"sid": "S04", "spec": COLOUR_SET_VALUES})
+    grey = [f for f in flags if f.check == "same_grey"]
+    assert [f.id for f in grey] == ["S04:same_grey:log_a+rock_a"]
+    assert "share one colour (role set, green)" in grey[0].message and "0.15" in grey[0].fix
 
 
 SCALE_BLEND = """

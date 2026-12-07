@@ -4,6 +4,7 @@ import pytest
 from helpers import make_clip
 
 from story_shorts import media
+from story_shorts.clay_values import PALETTE
 from story_shorts.project import ProjectError
 
 pytestmark = pytest.mark.ffmpeg
@@ -124,3 +125,20 @@ def test_matches_aspect(tmp_path):
     wide = make_clip(tmp_path / "w.mp4", size=(320, 180))
     assert media.matches_aspect(tall, "9:16") and not media.matches_aspect(wide, "9:16")
     assert media.matches_aspect(wide, "16:9") and not media.matches_aspect(tall, "16:9")
+
+
+@pytest.mark.parametrize("name", list(PALETTE))
+def test_colour_survives_the_h264_encode(tmp_path, name):
+    """Every flat palette colour keeps each channel within 3 of 255 and its brightness within 3 through the clay's
+    H.264 encode. Measured: orange's blue channel moves 3 (204, 120, 13 came back 202, 119, 10), blue, purple,
+    red and green move 2, yellow 1; every brightness moves 2 or less."""
+    from PIL import Image
+
+    want = tuple(round(255 * c) for c in PALETTE[name])
+    src = tmp_path / "flat.png"
+    Image.new("RGB", (64, 64), want).save(src)
+    mp4 = media.encode_images([src], tmp_path / "flat.mp4")
+    got = Image.open(media.frame_at(mp4, tmp_path / "got.png", 0.0)).convert("RGB")
+    px = got.getpixel((32, 32))
+    assert all(abs(g - w) <= 3 for g, w in zip(px, want)), (name, want, px)
+    assert abs(got.convert("L").getpixel((32, 32)) - Image.new("RGB", (1, 1), want).convert("L").getpixel((0, 0))) <= 3

@@ -642,9 +642,12 @@ def depth_measure(n=10, step=2, log=LOG, rock=ROCK, subject_box=SUBJECT_BOX, roc
     return m
 
 
-def run_depth(m, travel=False, subject=None):
+COLOUR_SPEC = {"rules": [{"match": "*", "role": "compass", "colour": "yellow"}]}
+
+
+def run_depth(m, travel=False, subject=None, spec=None):
     raw = {"depth": {"travel": travel, **({"subject": subject} if subject else {})}}
-    return cc.evaluate_flags(m, cc.parse_intents(raw, "w"), ctx())
+    return cc.evaluate_flags(m, cc.parse_intents(raw, "w"), ctx(spec=spec or {}))
 
 
 def grey_flags(m, **kw):
@@ -703,6 +706,34 @@ def test_same_grey_runs_with_no_depth_intent_at_all():
 
 def test_same_grey_different_roles_with_almost_the_same_grey_say_so():
     [f] = grey_flags(depth_measure(rock_meta=meta(0.53, "stone")))
+    assert "almost the same grey (role set 0.5, role stone 0.53)" in f.message
+
+
+def test_same_colour_message_names_the_colour_and_fix_says_0_15():
+    yellow = meta(grey=0.83, role="compass", colour="yellow")
+    [f] = grey_flags(depth_measure(log_meta=yellow, rock_meta=dict(yellow)), spec=COLOUR_SPEC)
+    assert "log and rock share one colour (role compass, yellow)" in f.message
+    assert "at least 0.15 from every other role it overlaps (the tool's own floor is 0.05)" in f.fix
+    assert "its own role and colour" in f.fix and "stale" in f.fix
+
+
+def test_grey_masses_in_a_colour_film_keep_grey_words_with_0_15():
+    [f] = grey_flags(depth_measure(), spec=COLOUR_SPEC)
+    assert "log and rock share one grey (role set)" in f.message
+    assert "its own role and grey" in f.fix and "at least 0.15" in f.fix
+
+
+def test_two_roles_one_coloured_say_brightness():
+    [f] = grey_flags(depth_measure(log_meta=meta(0.41, "mira_prop", colour="red"), rock_meta=meta(0.43, "stone")))
+    assert "almost the same brightness (role mira_prop red, role stone 0.43)" in f.message
+    assert "its own role and colour" in f.fix and "at least 0.12" in f.fix  # a grey film keeps the 0.12
+
+
+def test_old_report_without_colour_keys_still_evaluates_in_a_colour_film():
+    m = depth_measure(rock_meta=meta(0.53, "stone"))
+    for v in m["set_objects"].values():
+        assert "colour" not in v
+    [f] = grey_flags(m, spec=COLOUR_SPEC)
     assert "almost the same grey (role set 0.5, role stone 0.53)" in f.message
 
 

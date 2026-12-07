@@ -45,9 +45,9 @@ The three states of `color-keys.png`, each read through a variable in `refs.json
 > the compass in the open steamer trunk glows a strong cyan, and its light rises out of the trunk onto the faces and the wood nearest it.
 
 ## Clay materials
-The example was made on the `frames` route, so the attic has no clay yet; this is the paragraph its set would get once layout gives it greys.
+The example was made on the `frames` route, so the attic has no clay yet; this is the paragraph its set would get once layout gives it its colours and greys.
 
-> The mid-grey floor is worn wide floorboards, dark honey brown; the darker grey slopes overhead are the steep gable roof's boards between exposed rafters, warm brown wood; the pale grey box under the round window is the steamer trunk, dark brown leather with brass corners, latches and straps.
+> The mid-grey floor is worn wide floorboards, dark honey brown; the darker grey slopes overhead are the steep gable roof's boards between exposed rafters, warm brown wood; the blue box under the round window is the steamer trunk, dark brown leather with brass corners, latches and straps.
 
 ## Used in shots
 - S01

@@ -302,3 +302,27 @@ def test_character_template_cannot_example_is_the_art_designers():
     assert f"- <e.g. {example}>" in cannot
     assert f'("{example}")' in skill
     assert "has no mouth" not in template and "carries with its hands" not in template
+
+
+def _after_heading(text, heading):
+    return text.split(heading + "\n", 1)[1].split("\n## ")[0]
+
+
+def test_example_style_uses_the_art_designers_colour_sentence():
+    skill = _read("skills/art-designer/SKILL.md")
+    sentence = next(line.split("> ", 1)[1] for line in skill.splitlines()
+                    if "> This colour-coded clay video" in line)
+    expected = sentence.replace("<the locked style>", "a stylized 3D animated feature film")
+    example = _read("src/story_shorts/templates/example/02_references/style/example_style.md")
+    quoted = [ln[2:] for ln in _after_heading(example, "## Restyle sentence").splitlines() if ln.startswith("> ")]
+    assert quoted == [expected]
+
+
+def test_clay_materials_template_names_colours_and_places():
+    template = _read("src/story_shorts/templates/project/02_references/locations/_template/location.md")
+    assert "## Clay materials" in template
+    assert "named by its shade or colour and place" in _after_heading(template, "## Clay materials")
+    attic = _read("src/story_shorts/templates/example/02_references/locations/example_attic/location.md")
+    paragraph = next(ln for ln in _after_heading(attic, "## Clay materials").splitlines() if ln.startswith("> "))
+    assert "the blue box under the round window" in paragraph
+    assert paragraph.count(";") == 2  # still three elements

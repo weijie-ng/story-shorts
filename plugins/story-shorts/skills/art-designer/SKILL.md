@@ -1,6 +1,6 @@
 ---
 name: art-designer
-description: Designs a story-shorts film's look, voice and references as its art designer, including the art-direction words of every clay restyle prompt. Covers stage 2 (the locked style, motion feel and restyle sentence, and the narrator's locked voice that story-shorts narrate sends with every line), stage 6 (hero images, locked descriptions, character sheets the stand-in check can measure, pose sheets, prop states and the built scale line-up, made with story-shorts refs), stage 7 (each location's floor plan, key image, colour keys and the wording of its light states and light changes) and, before stage 10, each set's clay materials paragraph naming what every grey in the clay is. Use when the look or the narrator's voice must be locked or changed, when a reference image in 02_references must be made, checked or fixed, when a location's look or light is planned or worded, when a set's greys are new or changed, or when a character's sheet cannot be checked against its stand-in.
+description: Designs a story-shorts film's look, voice and references as its art designer, including the art-direction words of every clay restyle prompt. Covers stage 2 (the locked style, motion feel and restyle sentence, and the narrator's locked voice that story-shorts narrate sends with every line), stage 6 (hero images, locked descriptions, character sheets the stand-in check can measure, pose sheets, prop states and the built scale line-up, made with story-shorts refs), stage 7 (each location's floor plan, key image, colour keys and the wording of its light states and light changes) and, before stage 10, each set's clay materials paragraph naming what every colour and grey in the clay is. Use when the look or the narrator's voice must be locked or changed, when a reference image in 02_references must be made, checked or fixed, when a location's look or light is planned or worded, when a set's colours or greys are new or changed, or when a character's sheet cannot be checked against its stand-in.
 ---
 
 # Art designer
@@ -39,7 +39,17 @@ The camera declares `RESTYLE`, `STYLE` and `MOTION` in `shots.json`; you add the
 1. Copy `02_references/style/_template/style.md` to `02_references/style/style.md`. Pick the family with the user from the visual styles guide.
 2. Write `## Locked style` as one quoted (`> `) paragraph: the medium, the line, the shapes, the palette, the surface, the level of detail, and style negatives ("not photorealistic"). End it with "No text, no watermark, no logos." Leave lighting, time of day, mood and camera out: they belong to locations and shots, and character sheets need flat light.
 3. Write `## Motion feel` as one quoted line ("animated on twos with a slight stop-motion stutter"). Fill in the palette table and the `## Never` list.
-4. Write `## Restyle sentence` as one quoted paragraph: the sentence below, word for word, with `<the locked style>` replaced by the style family's short name (for example "a stylized 3D animated feature film"). It is the tested opening of every restyle prompt, and its second half (keep every shape, position, movement, the framing and the camera move) is fixed text: change nothing but `<the locked style>`. Left in, it stops `story-shorts prompts` as an unfilled placeholder.
+4. Write `## Restyle sentence` as one quoted paragraph: one of the two sentences below, word for word, with `<the locked style>` replaced by the style family's short name (for example "a stylized 3D animated feature film"). It is the tested opening of every restyle prompt, and its second half (keep every shape, position, movement, the framing and the camera move) is fixed text: change nothing but `<the locked style>`. Left in, it stops `story-shorts prompts` as an unfilled placeholder.
+
+   The sentence must match the film's clay kind. A film whose values file (`03_blender/clay-values.json`) has any `colour` rule uses the colour sentence; a grey film, with no `colour` rule, keeps the grey sentence. Layout writes colour rules for a new film by default, so a new film starts with the colour sentence, even before its values file exists.
+
+   For a colour film:
+
+   > This colour-coded clay video is a finished animation that has no materials yet; each colour only labels a character or object, and the grey shapes are the set. Turn it into <the locked style> by giving every shape its real materials, colours and light, and keep every shape, its position and size, every movement and its timing, the framing and the camera move exactly as in this video.
+
+   Its first half is untested: "only labels" and "its real materials, colours and light" are there so Omni paints the real colours and does not keep the clay's red. So the film's first 360p take (the route pilot, when the director sets one) tests the colour sentence and the colour tie-lines together; check it closely before more takes.
+
+   For a grey film:
 
    > This grey clay video is a finished animation that has no materials yet; each shade of grey marks a different material. Turn it into <the locked style> by giving every shape its real materials, colours and light, and keep every shape, its position and size, every movement and its timing, the framing and the camera move exactly as in this video.
 
@@ -134,24 +144,25 @@ Layout builds the location as a Blender set from your floor plan and matches it 
 
 ## Before stage 10: the clay materials (free, one set at a time)
 
-Once layout has given a set its greys in `03_blender/clay-values.json` and rendered its clay, write `## Clay materials` in the location's `location.md`. Read the values file, layout's report (`03_blender/locations/<name>-handoff.md`; it lists each grey and what it marks) and the clay contact sheets; all three are layout's, read-only. Write one quoted paragraph, one short phrase per element of the set, each named by its grey and its place in the clay, then what it really is, in the materials and colours of your locked description:
+Once layout has given a set its colours and greys in `03_blender/clay-values.json` and rendered its clay, write `## Clay materials` in the location's `location.md`. Read the values file, layout's report (`03_blender/locations/<name>-handoff.md`; its colour legend gives each colour and grey and what it marks) and the clay contact sheets; all three are layout's, read-only. Write one quoted paragraph, one short phrase per element of the set, each named by its grey (a coloured set prop by its colour) and its place in the clay, then what it really is, in the materials and colours of your locked description:
 
 ```markdown
 ## Clay materials
-> The mid-grey floor is worn wide floorboards, dark honey brown; the darker grey walls are sloping plaster under bare rafters, warm off-white; the pale grey box under the window is an old leather steamer trunk with brass corners.
+> The mid-grey floor is worn wide floorboards, dark honey brown; the darker grey walls are sloping plaster under bare rafters, warm off-white; the blue box is the trunk under the window, an old leather steamer trunk with brass corners.
 ```
 
-- Name each grey as the lit clay shows it (pale, light, mid, darker, near-black) and say where it is, so Omni can tie the words to the shape.
-- Cover every element of the set; leave out the characters and the props they carry, whose words come from their locked descriptions and the camera's attachment line.
+- Name each set grey as the lit clay shows it (pale, light, mid, darker, near-black) and say where it is, so Omni can tie the words to the shape. The set stays in greys, but a key set piece the prompts name may be a prop with a colour, like the trunk above: name it by its colour. In a grey film every element is named by its grey ("the pale grey box under the window is ...").
+- Cover every element of the set; leave out the characters and the props they carry, whose words come from their locked descriptions and the camera's attachment line. Characters are tied once, in ACTION, by the camera's tie-lines ("The red figure is Mira, ..."), never in this paragraph.
 - Add `"ATTIC_CLAY": "@02_references/locations/attic/location.md#Clay materials"` to `refs.json` once it is filled in. The camera pastes `{ATTIC_CLAY}` unchanged into LOCATION for every shot in the set, so the same element is worded the same in every shot.
-- Each set has one `## Clay materials` paragraph, and each element keeps one grey in every shot of the set (`03_blender/clay-values.json` is one file for the whole film). A grey that differs in one shot is a layout fix, which the reviewer's grey check finds, not a second paragraph.
-- Update it whenever layout changes a grey or adds an element to the set; the director passes those changes on.
+- Each set has one `## Clay materials` paragraph, and each element keeps one colour or grey in every shot of the set (`03_blender/clay-values.json` is one file for the whole film). A colour or grey that differs in one shot is a layout fix, which the reviewer finds in the clay, not a second paragraph.
+- Update it whenever layout changes a colour or grey or adds an element to the set; the director passes those changes on.
+- **A switch from grey to colour** is the director's offer and the user's choice. Once layout has written the new values file, rewrite the restyle sentence and every clay materials paragraph.
 
 ## Changing a reference
 
 - Change one thing at a time. Attach the image being changed first, say what changes, and end with "Keep everything else the same." Open the prompt with "Edit of the first attached image:" or set `"edit": true`, or the job is not treated as an edit.
 - Remake one job with `story-shorts refs --only <id> --force --dry-run`, then without `--dry-run` after the user's yes. `--only` takes one id or a comma-separated list. An entry is an exact job id; when no job has that id it matches ids that contain the text. An entry that matches nothing is an error. Check the dry run lists only the jobs you mean.
-- Anything made from the changed image may now be wrong: sheets, the line-up, stand-ins, clay greys chosen against it, frames. Tell the director what depends on it.
+- Anything made from the changed image may now be wrong: sheets, the line-up, stand-ins, clay colours and greys chosen against it, frames. Tell the director what depends on it.
 
 ## Check every image before you report
 

@@ -1,4 +1,5 @@
 """The crew skills: frontmatter, commands, links, length."""
+import json
 import re
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 
 from conftest import PLUGIN
 from story_shorts import cli
+from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.status import STAGES
 
 SKILLS = PLUGIN / "skills"
@@ -326,7 +328,8 @@ def test_route_change_lists_every_step():
         "frame jobs": "(2) add the start (and end) frame jobs to `04_frames/frames.json`",
         "no restyle opening": "no `{RESTYLE}` opening",
         "clay variable": "{<LOC>_CLAY}",
-        "action tie-lines": "The light grey ... is ...",
+        "grey tie-lines": "The light grey ... is ...",
+        "colour tie-lines": "The red ... is ...",
         "prompts": "(4) run `story-shorts prompts`",
         "to the director": "report the new prompt to the director, who shows it to the user and gets the user's yes",
         "frames made": "(5) stage 9 makes and approves the start (and end) frames",
@@ -778,3 +781,271 @@ def test_camera_stage_10_names_the_door_swing():
     stage10 = section(skill_md("camera"), "Every prompt")
     assert "A door that opens in the shot" in stage10
     assert "swings" in stage10 and "hinge" in stage10
+
+
+def _h2_section(text: str, heading: str) -> str:
+    """The text under one `## heading`, its `###` subsections included, up to the next `## `."""
+    m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert m, f"no section {heading!r}"
+    return m.group(1)
+
+
+def test_layout_example_values_file_passes_check_spec():
+    """The skill's example values file is a valid colour file, and its red figure clears the colour film's 0.15
+    from the floor she stands on and the walls behind her, as the skill says."""
+    block = re.search(r"```json\n(.*?)```", section(skill_md("layout"), "The file"), re.S)
+    assert block, "no json block under ### The file"
+    spec = json.loads(block.group(1))
+    assert check_spec(spec) == [] and is_colour_film(spec)
+    rules = spec["rules"]
+    assert any("character" in r for r in rules) and any("prop" in r for r in rules)
+    assert any("grey" in r for r in rules) and any("colour" in r for r in rules)
+    value = {r["role"]: r["grey"] if "grey" in r else luma(PALETTE[r["colour"]]) for r in rules}
+    for touching in ("ground", "set"):
+        assert abs(value["mira"] - value[touching]) >= 0.15, touching
+
+
+def test_layout_palette_table_matches_the_code():
+    rows = [ln for ln in _h2_section(skill_md("layout"), "Clay values").splitlines() if ln.startswith("|")]
+    for name, rgb in PALETTE.items():
+        srgb = ", ".join(f"{c:.2f}" for c in rgb)
+        assert any(row.startswith(f"| {name} |") and srgb in row and f"{luma(rgb):.2f}" in row for row in rows), name
+
+
+def test_layout_states_the_colour_rules():
+    clay = " ".join(_h2_section(skill_md("layout"), "Clay values").split())
+    assert "at least 0.15 in brightness in a colour film" in clay
+    assert "the craft rule is 0.12" in clay and "`check-clip` sees an edge only at 0.15 or more" in clay
+    for refusal in ("one colour on two roles", "one role with two colours", "an unknown colour",
+                    "a rule with both `grey` and `colour`"):
+        assert refusal in clay, refusal
+    assert "at least 0.05 from every colour's brightness" in clay
+
+
+def test_layout_handoff_has_a_colour_legend():
+    report = _h2_section(skill_md("layout"), "Report to the director")
+    assert "red = mira, yellow = compass; set greys: floor 0.58, walls 0.25" in report
+    assert "Greys and what they mark" not in report
+
+
+def test_grey_films_keep_a_legend_and_grey_rules():
+    """A grey film's handoff lists every role's grey (the camera's grey tie-lines are built from it), and a
+    character or prop added to a grey film gets a grey rule, since one colour rule turns the film into colour."""
+    report = " ".join(_h2_section(skill_md("layout"), "Report to the director").split())
+    m = re.search(r"In a grey film the legend lists every role's grey instead: `Grey legend: ([^`]+)`", report)
+    assert m, "no grey film legend"
+    legend = re.fullmatch(r"mira ([\d.]+), compass ([\d.]+); set greys: floor ([\d.]+), walls ([\d.]+); "
+                          r"eyes and mouth ([\d.]+), background ([\d.]+)", m.group(1))
+    assert legend, m.group(1)
+    mira, compass, floor, walls, eyes, background = (float(v) for v in legend.groups())
+    spec = {"background": background, "rules": [{"match": f"{role}*", "role": role, "grey": grey} for role, grey in
+            (("eyes", eyes), ("mira", mira), ("compass", compass), ("floor", floor), ("walls", walls))]}
+    assert check_spec(spec) == [] and not is_colour_film(spec)
+    assert "the colour or grey legend (the tie-lines take their colours or greys from it)" in report
+    clay = " ".join(_h2_section(skill_md("layout"), "Clay values").split())
+    assert ("In a grey film every new rule is a grey rule, for a character or prop added later too: "
+            "one colour rule is already the switch.") in clay
+    restyle = " ".join(section(skill_md("camera"), "Restyle prompts for").split())
+    assert "the colours or greys and what each marks" in restyle
+
+
+# Every doc that states the grey gap rule must give the colour film's 0.15 beside it. Each doc task of the colour
+# clay sweep appends its files here.
+SWEEP_FILES = [
+    "skills/layout/SKILL.md",
+    "skills/layout/references/scripts.md",
+    "agents/layout.md",
+    "skills/composition/SKILL.md",
+    "skills/composition/references/clay-values.md",
+    "skills/composition/references/diagnosis.md",
+    "skills/art-designer/SKILL.md",
+    "skills/art-designer/references/STANDARDS.md",
+    "skills/camera/SKILL.md",
+    "skills/reviewer/SKILL.md",
+    "skills/transitions/SKILL.md",
+    "skills/transitions/references/catalogue.md",
+    "skills/director/SKILL.md",
+]
+GAP_RULE = re.compile(r"0\.12|12-15|12 or more|(?<![\d.])12(?!\d)[^.\n]{0,40}\b(grey|gap|apart|steps?)\b", re.I)
+COLOUR_FILM_RULE = re.compile(r"0\.15|(?<![\d.])15(?!\d)|colour film", re.I)
+
+
+def _units(text: str) -> list:
+    """Each Markdown list item or table row on its own, otherwise each blank-line paragraph."""
+    units = []
+    for block in re.split(r"\n\s*\n", text):
+        current = []
+        for line in block.splitlines():
+            if current and re.match(r"\s*(?:[-*] |\d+\. |\|)", line):
+                units.append("\n".join(current))
+                current = []
+            current.append(line)
+        if current:
+            units.append("\n".join(current))
+    return units
+
+
+@pytest.mark.parametrize("path", SWEEP_FILES)
+def test_clay_docs_state_the_colour_film_rule(path):
+    """A passage that states the grey gap (0.12, 12-15, 12 or more, a 12 with a gap word) also states the colour
+    film's rule. Pixel measures (grey levels) and sheet backgrounds are not the gap rule."""
+    hits = [u for u in _units((PLUGIN / path).read_text(encoding="utf-8"))
+            if GAP_RULE.search(u) and "grey levels" not in u and not ("light grey" in u and "sheet" in u)
+            and not COLOUR_FILM_RULE.search(u)]
+    assert not hits, f"{path}: the grey gap rule without the colour film's 0.15:\n" + "\n---\n".join(hits)
+
+
+def _composition(name: str) -> str:
+    return " ".join((SKILLS / "composition" / name).read_text(encoding="utf-8").split())
+
+
+def test_composition_premise_is_colour_labels_value_edges():
+    why = section((SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8"),
+                  "Why values matter here")
+    why = " ".join(why.split())
+    assert "the clay labels identity with colour; brightness still carries edges and the focal hierarchy" in why
+    assert "the clay offers no colour" not in why
+    assert "The clay carries value and shape only" not in skill_md("composition")
+
+
+def test_composition_gives_both_gap_rules():
+    values = (SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8")
+    thresholds = section(values, "Thresholds")
+    for pair in ("Touching or overlapping elements", "Each depth plane against the next"):
+        row = next(r for r in thresholds.splitlines() if pair in r)
+        assert "12" in row and "15" in row and "colour film" in row and "grey film" in row, row
+    flat = _composition("references/clay-values.md")
+    assert "the clay comparison sees an edge only at 0.15 or more" in flat
+    assert "hue alone gives no edge" in flat and "equal-brightness colours fuse" in flat
+
+
+def test_diagnosis_has_the_equal_brightness_colour_row():
+    rows = [r for r in (SKILLS / "composition" / "references" / "diagnosis.md").read_text(encoding="utf-8").splitlines()
+            if r.startswith("| Two coloured elements fuse although their colours differ")]
+    assert len(rows) == 1
+    assert "equal brightness" in rows[0] and "0.15" in rows[0]
+
+
+RESTYLE_SECOND_HALF = ("by giving every shape its real materials, colours and light, and keep every shape, its position "
+                       "and size, every movement and its timing, the framing and the camera move exactly as in this video.")
+GREY_RESTYLE = ("This grey clay video is a finished animation that has no materials yet; each shade of grey marks a "
+                "different material. Turn it into <the locked style> " + RESTYLE_SECOND_HALF)
+
+
+def _restyle_step() -> str:
+    """Stage 2 step 4 of the art-designer skill, from its first line to the next numbered step."""
+    m = re.search(r"^4\. Write `## Restyle sentence`.*?(?=^\d+\. )", skill_md("art-designer"), re.S | re.M)
+    assert m, "no step 4 (Write `## Restyle sentence`) in stage 2"
+    return m.group(0)
+
+
+def test_restyle_sentences_share_the_tested_second_half():
+    """Both forms keep the tested second half word for word; the grey one is unchanged; the colour one cannot be
+    taken for the grey one (Part C's check tells them apart by "colour-coded" and "grey clay")."""
+    quotes = re.findall(r"^\s*>\s*(.+)$", _restyle_step(), re.M)
+    assert len(quotes) == 2, quotes
+    for quote in quotes:
+        assert quote.endswith(RESTYLE_SECOND_HALF), quote
+    colour = [q for q in quotes if q.startswith("This colour-coded clay video")]
+    grey = [q for q in quotes if q.startswith("This grey clay video")]
+    assert grey == [GREY_RESTYLE] and len(colour) == 1, quotes
+    assert "only labels" in colour[0] and "grey clay video" not in colour[0]
+
+
+def test_art_designer_says_which_sentence_a_film_uses():
+    step = " ".join(_restyle_step().split())
+    for need in ("must match the film's clay kind",
+                 "has any `colour` rule uses the colour sentence",
+                 "keeps the grey sentence",
+                 "a new film starts with the colour sentence",
+                 "tests the colour sentence and the colour tie-lines together"):
+        assert need in step, need
+    assert "first 360p take" in step and "route pilot" in step
+
+
+def test_clay_materials_name_set_greys_and_coloured_props():
+    # sliced by hand: the section's example block holds a `## Clay materials` line, where section() would stop
+    text = skill_md("art-designer")
+    start = text.index("## Before stage 10: the clay materials")
+    clay = " ".join(text[start:text.index("\n## Changing a reference", start)].split())
+    for need in ("the blue box is the trunk",
+                 "leave out the characters and the props they carry",
+                 "into LOCATION for every shot in the set",
+                 "Characters are tied once, in ACTION",
+                 "A switch from grey to colour",
+                 "rewrite the restyle sentence and every clay materials paragraph"):
+        assert need in clay, need
+
+
+COLOUR_TIE_LINE = "The red figure is Mira, and she looks exactly like the reference images of Mira:"
+GREY_TIE_LINE = "The light grey girl is Mira, and she looks exactly like the reference images of Mira:"
+
+
+def test_camera_tie_lines_follow_the_films_clay_kind():
+    """A tie-line names the colour the values file's rule gives (read from layout's legend), with a plain shape word,
+    one per character and the same in every shot; a grey film keeps its grey line. The colour clay and its tie-lines
+    are untested, so the first take tests them; the built example and the shots.json example use the colour form."""
+    camera = skill_md("camera")
+    restyle = section(camera, "Restyle prompts for")
+    flat = " ".join(restyle.split())
+    for need in (COLOUR_TIE_LINE, GREY_TIE_LINE,
+                 "the values file's rule", "the colour legend in layout's `handoff.md`", "never invent",
+                 "a plain shape word", "One tie-line per character", "the same colour in every shot",
+                 "Three things were not part of the tested restyle", "the colour clay and its tie-lines",
+                 "first 360p take", "together with the colour sentence", "route pilot"):
+        assert need in flat, need
+    action = next(ln for ln in restyle.splitlines() if ln.startswith("ACTION: "))
+    assert action.startswith("ACTION: " + COLOUR_TIE_LINE), action
+    assert "The yellow ball is the compass from its reference image;" in action
+    shots = json.loads(re.search(r"```json\n(.*?)```", camera, re.S).group(1))["shots"]
+    s04 = next(s for s in shots if s["id"] == "S04")
+    assert s04["action"].startswith(COLOUR_TIE_LINE + " {MIRA}"), s04["action"]
+
+
+def test_reviewer_checks_colours_and_values():
+    text = skill_md("reviewer")
+    clay = section(text, "Clay (stage 9)")
+    bullet = next(ln for ln in clay.splitlines() if ln.startswith("- **Colours and values:**"))
+    assert not any(ln.startswith("- **Greys:**") for ln in clay.splitlines())
+    # both gaps on the 0-1 scale (not 12 pixel levels), and the value study for either film
+    for need in ("at least 0.15 apart on the lit tiles in a colour film (0.12 in a grey film),",
+                 "by a value study on request: ask layout for one when two look close;",
+                 "each colour means one role in every shot",
+                 "matches layout's legend", "`format=gray` is the tool's BT.601 luma"):
+        assert need in bullet, need
+    assert "the colours and greys of the render, not the current file" in clay
+
+
+def test_reviewer_sends_a_take_in_the_clays_flat_colour_to_the_camera():
+    takes = " ".join(section(skill_md("reviewer"), "A `blender` take against its clay").split())
+    for need in ("A take that keeps a clay colour (a flat red figure)", "\"only labels\" did not land",
+                 "the fix is the prompt (camera), not layout"):
+        assert need in takes, need
+
+
+def test_transitions_match_cut_uses_one_colour_and_brightness():
+    text = " ".join(skill_md("transitions").split())
+    for need in ("share one role, so the same colour and brightness (or their own grey), distinct from everything else",
+                 "a flat colour or grey that nothing else uses, at least 0.15 from its neighbours in a colour film"):
+        assert need in text, need
+    catalogue = (SKILLS / "transitions" / "references" / "catalogue.md").read_text(encoding="utf-8")
+    assert "same colour or grey" in catalogue
+
+
+def test_director_offers_the_switch_to_colour_with_its_cost():
+    text = " ".join(section(skill_md("director"), "9 Blocking and clay").split())
+    assert "Switching a grey film to colour clay" in text
+    for need in ("the director's offer", "the user's choice", "a new values file",
+                 "rewriting the restyle sentence and every clay-materials paragraph",
+                 "re-rendering every `blender` shot", "approving every clay again",
+                 "no money, but every clay approval",
+                 "the first render of any shot after the values file changes is colour",
+                 "shots not rendered again stay approved on grey clay",
+                 "the prompts check warns shot by shot"):
+        assert need in text, need
+
+
+def test_director_route_change_names_colour_shape_lines():
+    text = " ".join(skill_md("director").split())
+    assert "no clay-colour or grey-shape lines in the action" in text
+    assert "Changing a role's grey or colour in `03_blender/clay-values.json` means rendering every shot that uses it again" in text

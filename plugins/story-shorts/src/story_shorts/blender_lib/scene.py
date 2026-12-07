@@ -35,6 +35,7 @@ EEVEE_KEY_ANGLE = 10.0  # degrees: a softish shadow edge
 _ALWAYS = ("MESH", "POINTCLOUD")
 _IF_FACES = ("CURVE", "SURFACE", "META", "FONT")
 SOURCE_KEY = "story_shorts_source"  # custom property of an appended collection: the name it was appended by
+CLAY_KIND_KEY = "story_shorts_clay_kind"  # custom property of the scene apply_clay painted: "colour" or "grey"
 
 
 def append_collection(blend: str, name: str):
@@ -173,11 +174,11 @@ def clay_renderable(o, depsgraph=None) -> bool:
     return False
 
 
-def _set_grey(o, value: float) -> None:
+def _set_colour(o, rgb: tuple[float, float, float]) -> None:
     try:
-        o.color = (value, value, value, 1.0)
+        o.color = (*rgb, 1.0)
     except (AttributeError, RuntimeError, TypeError) as e:
-        raise RuntimeError(f"cannot set the clay grey of {o.name} ({e}); if it is linked from a library, "
+        raise RuntimeError(f"cannot set the clay colour of {o.name} ({e}); if it is linked from a library, "
                            "append it instead (append_collection) so the clay can recolour it") from None
 
 
@@ -286,12 +287,14 @@ def _eevee(scene, objects, lit: bool, background: float) -> None:
 
 
 def apply_clay(scene, spec: dict) -> list[str]:
-    """Turn the scene into the value-coded clay pass and return the names of rendered objects with no grey.
+    """Turn the scene into the colour-coded and value-coded clay pass and return the names of rendered objects
+    with no clay rule.
 
     Each object that renders on any frame of the shot, mesh (or curve, surface, metaball or text with faces), gets
-    its rule's grey as its object colour, one uniform base colour per element; hair curves and particle systems are
+    its rule's colour (or grey) as its object colour, one uniform base colour per element; hair curves and particle systems are
     hidden (fur and fibres read as noise in clay); the background is the values file's background grey; the view
-    transform is Standard.
+    transform is Standard. The scene's CLAY_KIND_KEY is the kind of the values file the render used: "colour" when
+    any rule has a colour (clay_values.is_colour_film), even on a shot where no rendered object took one, else "grey".
     Renderer: Workbench with object colours, or EEVEE with one object-colour material on every object when the
     camera has depth of field (Workbench depth of field does not render headless).
     Lighting (the values file's "lighting"):
@@ -309,15 +312,22 @@ def apply_clay(scene, spec: dict) -> list[str]:
             continue
         if not clay_renderable(o, depsgraph):
             continue
-        grey = clay_values.match(o.name, spec)
-        if grey is None:
+        look = clay_values.look_of(o.name, spec)
+        if look is None:
             missing.append(o.name)
             continue
-        _set_grey(o, clay_values.linear(grey))  # the base colour; studio lighting shades around it
+        if look.colour is None:  # the same float three times, as the grey clay has always set it
+            g = clay_values.linear(look.grey)
+            rgb = (g, g, g)
+        else:
+            rgb = clay_values.linear_rgb(look.srgb)
+        _set_colour(o, rgb)  # the base colour; studio lighting shades around it
         for m in o.modifiers:  # particle hair renders as fuzz around the grey
             if m.type == "PARTICLE_SYSTEM":
                 m.show_render = False
         flat.append(o)
+    # The film's kind, not the shot's: a colour film's set-only shot is colour clay too, as its restyle sentence says
+    scene[CLAY_KIND_KEY] = "colour" if clay_values.is_colour_film(spec) else "grey"
     vs = scene.view_settings
     vs.view_transform, vs.look, vs.exposure, vs.gamma = "Standard", "None", 0.0, 1.0
     vs.use_curve_mapping = False

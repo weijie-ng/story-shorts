@@ -45,6 +45,8 @@ TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true r
 # touching or overlapping elements should differ by this much (the skills' rule); MIN_ROLE_GAP is only the floor
 # check_spec enforces
 CRAFT_GAP = 0.12
+# the same rule for a colour-coded film: the measured edge threshold (0.14 gives no Canny edge, 0.15 a full one)
+CRAFT_GAP_COLOUR = 0.15
 
 VERSION = 1
 FPS = 24
@@ -653,17 +655,24 @@ def check_same_grey(m: dict, intents: dict, ctx: dict):
             fars = [h[3] for h in holding]
             near_name = a if wnear == a else b
             ra, rb = masses[a].get("role", ""), masses[b].get("role", "")
+            ca, cb = masses[a].get("colour"), masses[b].get("colour")
             if ra == rb:
-                same = f"share one grey (role {ra})"
+                colour = ca or cb
+                same = f"share one colour (role {ra}, {colour})" if colour else f"share one grey (role {ra})"
+            elif ca or cb:
+                same = (f"have almost the same brightness (role {ra} {ca or format(ga, 'g')}, "
+                        f"role {rb} {cb or format(gb, 'g')})")
             else:
                 same = f"have almost the same grey (role {ra} {ga:g}, role {rb} {gb:g})"
+            gap = CRAFT_GAP_COLOUR if clay_values.is_colour_film(ctx.get("spec") or {}) else CRAFT_GAP
+            noun = "colour" if ca or cb else "grey"
             worst = {"i": wi, "t": _t(drawings[wi], step_s, wi, fs), "overlap": round(wo, 2)}
             text = (f"{sid}: {a} and {b} {same} and overlap on {stats['flagged']} drawings "
                     f"({_fmt_range(stats['longest_range'])}) at depths {geo.median(nears):.1f} m and "
                     f"{geo.median(fars):.1f} m, with the subject ({subject}) touching one. "
                     "They read as one flat shape.")
-            fix = (f"Give the nearer one ({near_name}) its own role and grey in clay-values.json, at least "
-                   f"{CRAFT_GAP:g} from every other role it overlaps (the tool's own floor is "
+            fix = (f"Give the nearer one ({near_name}) its own role and {noun} in clay-values.json, at least "
+                   f"{gap:g} from every other role it overlaps (the tool's own floor is "
                    f"{clay_values.MIN_ROLE_GAP:g}). A new role makes the other shots' approved clay stale.")
             flags.append(Flag(f"{sid}:same_grey:{a}+{b}", "same_grey", level, stats["flagged"] / stats["judged"],
                               stats["longest_s"], stats["ranges"], worst, text, fix))

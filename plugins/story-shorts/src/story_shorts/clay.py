@@ -1,9 +1,9 @@
 """`story-shorts clay <shot>`: render a shot's value-coded clay pass, encode it, pad it to whole seconds and
 record it; clay approval.
 
-From the layout's blocking at `03_blender/shots/<shot>/<shot>.blend` and the greys in
-`03_blender/clay-values.json`, headless Blender renders one flat grey per element (render_clay.py) into
-`clay/frames/`. The drawings are encoded to H.264 at 24 fps, held two frames each on twos, then the last frame is
+From the layout's blocking at `03_blender/shots/<shot>/<shot>.blend` and the greys and
+colours in `03_blender/clay-values.json`, headless Blender renders one flat grey or colour per element
+(render_clay.py) into `clay/frames/`. The drawings are encoded to H.264 at 24 fps, held two frames each on twos, then the last frame is
 held until the clip is whole seconds, because Omni only takes whole seconds. That padded `<shot>_clay.mp4` is
 what Omni receives; `clay.json` records its real length so the restyled take can be trimmed back to it.
 
@@ -304,6 +304,11 @@ def _record_measurement(root, sid: str, p: ClayPaths, data: dict) -> None:
         print(f"warn  {warning}")
 
 
+def clay_kind(data: dict | None) -> str:
+    """"colour" when a clay.json record says so; no record, no key or any other value reads "grey"."""
+    return "colour" if isinstance(data, dict) and data.get("clay_kind") == "colour" else "grey"
+
+
 def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
     """Render, encode, pad and record the clay of shot `sid`; returns the padded mp4."""
     root = Path(root)
@@ -349,7 +354,8 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
     contact_sheet(images, p.sheet, letterbox=cfg.letterbox)
     old = _load(root, p) or {}
     data = {"shot": sid, "real_s": real_s, "padded_s": padded_s, "fps": FPS, "frames": frames,
-            "renderer": info["renderer"], "lighting": info.get("lighting", "studio"), "sha256": _sha256(p.mp4)}
+            "renderer": info["renderer"], "lighting": info.get("lighting", "studio"),
+            "clay_kind": clay_kind(info), "sha256": _sha256(p.mp4)}
     if old.get("approved_hash"):
         data["approved_hash"] = old["approved_hash"]
         if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
@@ -392,7 +398,7 @@ def run(args) -> int:
     must = _print_checks(root, args.shot)
     bad = _intent_problem(root, args.shot)
     approve = (f"Fix the shot's clay_checks first ({bad}); approve refuses until then." if bad else
-               f"Fix {must} must-fix first (the blocking, a size, a turn or a grey), then render again with "
+               f"Fix {must} must-fix first (the blocking, a size, a turn or a shared grey or colour), then render again with "
                f"`story-shorts clay {args.shot}`." if must else
                f"Check the sheet against the camera plan; after the user's yes: story-shorts approve {args.shot}:clay")
     state = clay_state(root, args.shot)

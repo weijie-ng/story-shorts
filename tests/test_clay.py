@@ -1,4 +1,5 @@
 """Clay values, the clay render (fake and live Blender), whole-second media and clay approval."""
+import colorsys
 import hashlib
 import json
 import subprocess
@@ -89,6 +90,183 @@ def test_load_values(tmp_path):
         clay_values.load(path)
     path.write_text(json.dumps(SPEC), encoding="utf-8")
     assert clay_values.load(path) == SPEC
+
+
+# ---------------------------------------------------------------- colour values
+
+PAL = clay_values.PALETTE
+MIXED = {"background": 0.85, "rules": [
+    {"match": "mira_eye*", "role": "eyes", "grey": 0.02},
+    {"match": "mira_*", "role": "mira", "colour": "red"},
+]}
+
+
+def test_palette_constraints():
+    for name, rgb in PAL.items():
+        assert name.isalpha() and name.islower() and name.isascii(), name
+        assert all(0 <= c <= 1 for c in rgb) and max(rgb) <= 0.9, name
+        assert colorsys.rgb_to_hsv(*rgb)[1] >= 0.5, name
+    lumas = sorted(clay_values.luma(rgb) for rgb in PAL.values())
+    assert lumas[0] >= 0.15 and lumas[-1] <= 0.85
+    assert all(round(b - a, 6) >= 0.05 for a, b in zip(lumas, lumas[1:]))
+    assert {"blue", "purple", "red", "green", "orange", "yellow"} <= set(PAL)
+
+
+def test_luma_is_bt601_on_encoded_values():
+    assert clay_values.luma((1, 0, 0)) == pytest.approx(0.299)
+    assert clay_values.luma((0, 1, 0)) == pytest.approx(0.587)
+    assert clay_values.luma((0, 0, 1)) == pytest.approx(0.114)
+    assert clay_values.luma((1, 1, 1)) == pytest.approx(1)
+
+
+def test_colour_rules_resolve_to_their_palette_luma():
+    red = clay_values.luma(PAL["red"])
+    assert clay_values.match("Mira_Body", MIXED) == red
+    assert clay_values.role_of("Mira_Body", MIXED) == ("mira", red)
+    assert clay_values.unmapped(["mira_a", "tree"], MIXED) == ["tree"]
+
+
+def test_grey_rules_are_untouched_by_look_of():
+    assert clay_values.look_of("Hero_Body", SPEC) == clay_values.Look("hero", 0.12, None, (0.12, 0.12, 0.12))
+    assert clay_values.look_of("Tree", SPEC) is None
+    assert clay_values.look_of("Hero_Eye.L", SPEC).role == "eyes"  # the first matching rule wins
+
+
+def test_look_of_colour():
+    red = clay_values.luma(PAL["red"])
+    assert clay_values.look_of("Mira_Body", MIXED) == clay_values.Look("mira", red, "red", PAL["red"])
+
+
+def test_linear_rgb_converts_each_channel():
+    lin = clay_values.linear_rgb(PAL["red"])
+    assert lin == tuple(clay_values.linear(c) for c in PAL["red"])
+    assert lin != (clay_values.linear(clay_values.luma(PAL["red"])),) * 3
+    assert clay_values.linear_rgb((0.3, 0.3, 0.3)) == (clay_values.linear(0.3),) * 3
+
+
+def test_is_colour_film():
+    assert not clay_values.is_colour_film(SPEC)
+    assert not clay_values.is_colour_film({})
+    assert not clay_values.is_colour_film({"rules": "x"})
+    assert clay_values.is_colour_film(MIXED)
+    assert clay_values.is_colour_film({"rules": [{"match": "a*", "role": "r", "colour": None}]})
+
+
+def test_unknown_colour_in_a_rule_raises_project_error():
+    with pytest.raises(ProjectError, match="crimson") as e:
+        clay_values.match("a", {"rules": [{"match": "a*", "role": "r", "colour": "crimson"}]})
+    assert "red" in str(e.value)
+
+
+# ---------------------------------------------------------------- check_spec with colour rules
+
+def above(name, d=0.01):
+    return round(clay_values.luma(PAL[name]) + d, 3)
+
+
+def below(name, d=0.01):
+    return round(clay_values.luma(PAL[name]) - d, 3)
+
+
+def _spec(*rules, background=0.95):
+    return {"background": background, "rules": list(rules)}
+
+
+def test_mixed_file_passes():
+    """Spec 5.1's file, the layout skill's example. Red keeps its brightness of 0.41 through calibration, so Mira
+    clears the colour film's 0.15 from the 0.25 walls behind her and the 0.58 floor she stands on."""
+    spec = {"background": 0.70, "lighting": "studio", "rules": [
+        {"match": "*_eye_*", "role": "eyes", "grey": 0.08},
+        {"match": "*_mouth*", "role": "eyes", "grey": 0.08},
+        {"match": "mira_*", "role": "mira", "colour": "red", "character": "mira"},
+        {"match": "compass*", "role": "compass", "colour": "yellow", "prop": "compass"},
+        {"match": "set_*_floor", "role": "ground", "grey": 0.58},
+        {"match": "set_*", "role": "set", "grey": 0.25}]}
+    assert clay_values.check_spec(spec) == []
+    luma = clay_values.luma
+    for colour in ("red", "yellow"):
+        assert abs(luma(PAL[colour]) - 0.25) >= 0.05 and abs(luma(PAL[colour]) - 0.58) >= 0.05
+    assert abs(luma(PAL["yellow"]) - 0.70) >= 0.05
+    for touching in (0.25, 0.58):  # Mira against the walls behind her and the floor she stands on
+        assert abs(luma(PAL["red"]) - touching) >= 0.15, touching
+
+
+def test_equal_luma_colour_and_grey_fail_the_floor():
+    [problem] = clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "colour": "blue"}, {"match": "b*", "role": "wall", "grey": above("blue")}))
+    assert "hero" in problem and "wall" in problem and "at least 0.05" in problem
+    [problem] = clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "colour": "red"}, {"match": "b*", "role": "set", "grey": below("red")}))
+    assert "hero" in problem and "set" in problem and "at least 0.05" in problem
+
+
+def test_one_colour_on_two_roles_fails():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "fox", "colour": "red"})) == [
+        'colour red is on roles mira and fox; one colour must mean one role, so "the red figure" means one thing']
+
+
+def test_one_role_with_two_colours_fails():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "mira", "colour": "blue"})) == [
+        "role mira has two colours (red and blue); give each role one colour"]
+
+
+def test_role_with_a_colour_rule_and_a_grey_rule_fails():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "mira", "grey": 0.3})) == [
+        "role mira has two colours (red and grey 0.3); give each role one colour"]
+
+
+def test_two_rules_may_share_a_role_and_a_colour():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "mira", "colour": "red"}, {"match": "b*", "role": "mira", "colour": "red"})) == []
+
+
+@pytest.mark.parametrize("bad", ["crimson", "Red", "#ff0000", None, 3])
+def test_unknown_or_miscased_colour_fails(bad):
+    [problem] = clay_values.check_spec(_spec({"match": "a*", "role": "mira", "colour": bad}))
+    assert problem.startswith("rule 1 (mira): unknown colour ") and repr(bad) in problem
+    assert "blue" in problem and "yellow" in problem
+
+
+def test_rule_with_both_grey_and_colour_fails():
+    assert clay_values.check_spec(_spec({"match": "a*", "role": "mira", "colour": "red", "grey": 0.3})) == [
+        "rule 1 (mira): has both grey and colour; a colour fixes its own brightness, "
+        "so give a rule one or the other"]
+
+
+@pytest.mark.parametrize("key", ["character", "prop"])
+@pytest.mark.parametrize("fixed", [{"colour": "red"}, {"grey": 0.3}])
+def test_character_and_prop_must_be_plain_folder_names(key, fixed):
+    for ok in ("mira", "mira-2", "Mira_3"):
+        assert clay_values.check_spec(_spec({"match": "a*", "role": "mira", key: ok, **fixed})) == []
+    for bad in ("a/b", "..", "", "mira smith", "mira.png", "mira\n", 3):
+        [problem] = clay_values.check_spec(_spec({"match": "a*", "role": "mira", key: bad, **fixed}))
+        assert problem == (f"rule 1 (mira): {key} {bad!r} is not a plain folder name "
+                           "(letters, digits, _ and -)")
+
+
+def test_colour_rule_needs_match_and_role():
+    [problem] = clay_values.check_spec(_spec({"colour": "red"}))
+    assert problem == "rule 1: needs match (a name pattern), role and a colour name"
+
+
+def test_grey_only_messages_are_unchanged():
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "grey": 0.1}, {"match": "b*", "role": "hero", "grey": 0.3})) == [
+        "role hero has two greys (0.1 and 0.3); give each role one grey"]
+    assert clay_values.check_spec(_spec(
+        {"match": "a*", "role": "hero", "grey": 0.12}, {"match": "b*", "role": "chaser", "grey": 0.15})) == [
+        "roles hero (0.12) and chaser (0.15) are 0.03 apart; roles must differ by at least 0.05 (5 on the "
+        "composition skill's 0-100 scale), or the clay cannot tell them apart. Move one, or make them one role"]
+    assert clay_values.check_spec(_spec({"match": "a*", "role": "hero"})) == [
+        "rule 1: needs match (a name pattern), role and grey (0-1)"]
+
+
+def test_background_stays_a_number():
+    [problem] = clay_values.check_spec({"background": {"colour": "red"}, "rules": []})
+    assert problem == "background: {'colour': 'red'} is not a number; use a grey from 0 (black) to 1 (white)"
 
 
 # ---------------------------------------------------------------- whole-second media
@@ -438,10 +616,10 @@ def test_run_clay_refuses_before_blender(film, monkeypatch):
 GUIDE = clay.GUIDE
 
 
-def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, measure=None):
+def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, measure=None, clay_kind=None):
     """A runner that does what render_clay.py does: grey PNG drawings and render.json in --out.
     `claimed` overrides the frame count written to render.json. `measure` (a dict) is written as measure.json,
-    as render_clay.py does when it is given --measure-spec."""
+    as render_clay.py does when it is given --measure-spec. `clay_kind` is written to render.json when given."""
 
     def runner(argv, **kw):
         tail, arg = _tail(argv)
@@ -453,10 +631,11 @@ def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None, m
             im = Image.new("RGB", size, (ground,) * 3)
             im.paste((31, 31, 31), (size[0] // 4, size[1] // 4, size[0] // 2, size[1] // 2))
             im.save(out / f"clay_{local:04d}.png")
-        (out / "render.json").write_text(json.dumps(
-            {"renderer": renderer, "lighting": "studio", "frame_start": 1, "frame_end": frames,
-             "frames": claimed or frames, "step": step}),
-            encoding="utf-8")
+        info = {"renderer": renderer, "lighting": "studio", "frame_start": 1, "frame_end": frames,
+                "frames": claimed or frames, "step": step}
+        if clay_kind is not None:
+            info["clay_kind"] = clay_kind
+        (out / "render.json").write_text(json.dumps(info), encoding="utf-8")
         if measure is not None:
             (out / "measure.json").write_text(json.dumps(measure), encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0)
@@ -497,6 +676,33 @@ def _guide_pixels(path):
 
 
 @pytest.mark.ffmpeg
+def test_run_clay_records_a_colour_clay(film):
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27, clay_kind="colour"))
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["clay_kind"] == "colour" and clay.clay_kind(data) == "colour"
+
+
+def test_clay_kind_reads_old_and_odd_records_as_grey():
+    for data in (None, {}, {"clay_kind": "grey"}, {"clay_kind": "plaid"}):
+        assert clay.clay_kind(data) == "grey", data
+
+
+@pytest.mark.ffmpeg
+def test_grey_clay_approved_before_this_change_stays_approved(film):
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    clay.approve_clay(film, "S04")
+    record = json.loads(p.json.read_text(encoding="utf-8"))
+    del record["clay_kind"]  # as a clay.json written before clay_kind existed
+    p.json.write_text(json.dumps(record), encoding="utf-8")
+    assert clay.clay_state(film, "S04") == "approved"
+    clay.run_clay(film, "S04", runner=_fake_blender(27))  # identical pixels
+    assert clay.clay_state(film, "S04") == "approved"
+    assert json.loads(p.json.read_text(encoding="utf-8"))["clay_kind"] == "grey"
+
+
+@pytest.mark.ffmpeg
 def test_run_clay_with_fake_frames(film, monkeypatch, capsys):
     p = _setup_shot(film, "S04", aspect="16:9", letterbox=True)
     (p.dir / "frames").mkdir(parents=True)
@@ -505,7 +711,7 @@ def test_run_clay_with_fake_frames(film, monkeypatch, capsys):
     assert mp4 == p.mp4
     data = json.loads(p.json.read_text(encoding="utf-8"))
     assert data == {"shot": "S04", "real_s": 1.125, "padded_s": 2, "fps": 24, "frames": 27,
-                    "renderer": "workbench", "lighting": "studio",
+                    "renderer": "workbench", "lighting": "studio", "clay_kind": "grey",
                     "sha256": hashlib.sha256(mp4.read_bytes()).hexdigest()}
     assert media.clip_frames(mp4) == 48 and media.clip_size(mp4) == (1280, 720)
     assert media.whole_seconds(mp4) == 2
@@ -638,7 +844,7 @@ def test_render_clay_live(film, dof, renderer):
     p = _build_live_shot(film, "S01", dof=dof)
     mp4 = clay.run_clay(film, "S01")
     data = json.loads(p.json.read_text(encoding="utf-8"))
-    assert data["renderer"] == renderer and data["lighting"] == "flat"
+    assert data["renderer"] == renderer and data["lighting"] == "flat" and data["clay_kind"] == "grey"
     assert data["frames"] == 30 and data["real_s"] == 1.25
     assert data["padded_s"] == 2 and media.whole_seconds(mp4) == 2
     assert media.clip_frames(mp4) == 48 and media.clip_size(mp4) == (720, 1280)
@@ -681,7 +887,8 @@ def test_render_clay_live_refuses_unmapped(film, capfd):
     p = _build_live_shot(film, "S01", stray=True)
     with pytest.raises(ProjectError, match="clay render of S01 failed"):
         clay.run_clay(film, "S01")
-    assert "Stray" in capfd.readouterr().err
+    err = capfd.readouterr().err
+    assert "Stray" in err and "no clay rule for 1 object(s)" in err and "no clay grey" not in err
     assert not p.mp4.exists() and not list((p.dir / "frames").glob("clay_*.png"))
 
 
@@ -714,9 +921,23 @@ from story_shorts import clay_values
 from story_shorts.blender_lib import scene as ss
 missing = ss.apply_clay(sc, clay_values.load(values))
 json.dump({"missing": missing, "frame": sc.frame_current, "late_grey": list(late.color)[:3],
+           "furry_colour": list(furry.color)[:3], "kind": sc.get(ss.CLAY_KIND_KEY),
            "fur_renders": [m.show_render for m in furry.modifiers if m.type == 'PARTICLE_SYSTEM']},
           open(report, 'w'))
 """
+
+
+def _f32(values):
+    return [float(np.float32(v)) for v in values]  # Blender stores colours as float32
+
+
+def _run_traps(film, spec):
+    values = film / "values.json"
+    values.write_text(json.dumps(spec), encoding="utf-8")
+    script, report = film / "traps.py", film / "report.json"
+    script.write_text(TRAPS, encoding="utf-8")
+    assert bl.run_blender(film, script, None, [film / "traps.blend", values, report]) == 0
+    return json.loads(report.read_text(encoding="utf-8"))
 
 
 @pytest.mark.blender
@@ -728,18 +949,168 @@ def test_apply_clay_covers_keyed_visibility_and_particle_hair(film, late_rule):
     rules = [{"match": "cubea*", "role": "hero", "grey": 0.12}]
     if late_rule:
         rules.append({"match": "late*", "role": "rock", "grey": 0.45})
-    values = film / "values.json"
-    values.write_text(json.dumps({"background": 0.85, "lighting": "flat", "rules": rules}), encoding="utf-8")
-    script, report = film / "traps.py", film / "report.json"
-    script.write_text(TRAPS, encoding="utf-8")
-    assert bl.run_blender(film, script, None, [film / "traps.blend", values, report]) == 0
-    got = json.loads(report.read_text(encoding="utf-8"))
+    got = _run_traps(film, {"background": 0.85, "lighting": "flat", "rules": rules})
     assert got["frame"] == 1  # the scene is left on the frame it was on
     assert got["fur_renders"] == [False]
+    assert got["kind"] == "grey"
+    # the grey path sets the same float three times, as before the colour clay
+    assert got["furry_colour"] == _f32([clay_values.linear(0.12)] * 3)
     if late_rule:
-        assert got["missing"] == [] and got["late_grey"] == pytest.approx([clay_values.linear(0.45)] * 3, abs=1e-4)
+        assert got["missing"] == []
+        assert got["late_grey"] == _f32([clay_values.linear(0.45)] * 3)
     else:
         assert got["missing"] == ["Late"]
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_apply_clay_takes_colour_rules(film):
+    got = _run_traps(film, {"background": 0.70, "lighting": "flat", "rules": [
+        {"match": "cubea*", "role": "hero", "colour": "red"},
+        {"match": "late*", "role": "rock", "colour": "green"}]})
+    assert got["missing"] == []
+    assert got["late_grey"] == pytest.approx(clay_values.linear_rgb(clay_values.PALETTE["green"]), abs=1e-4)
+    assert got["furry_colour"] == pytest.approx(clay_values.linear_rgb(clay_values.PALETTE["red"]), abs=1e-4)
+    assert got["kind"] == "colour"
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_apply_clay_kind_is_colour_when_no_object_took_a_colour_rule(film):
+    """The kind is the values file's: a colour film's set-only shot is colour clay, as the film's restyle sentence
+    says, so the restyle check stays quiet on it after its render as before."""
+    spec = {"background": 0.85, "lighting": "flat", "rules": [
+        {"match": "cubea*", "role": "hero", "grey": 0.12},
+        {"match": "late*", "role": "rock", "grey": 0.45},
+        {"match": "nothing_*", "role": "x", "colour": "red"}]}
+    assert clay_values.is_colour_film(spec)
+    got = _run_traps(film, spec)
+    assert got["missing"] == []
+    assert got["furry_colour"] == _f32([clay_values.linear(0.12)] * 3)  # no object took the colour rule
+    assert got["kind"] == "colour"
+
+
+LIVE_COLOUR_SPEC = {"background": 0.70, "lighting": "flat", "rules": [
+    {"match": "cubea*", "role": "hero", "colour": "red"},
+    {"match": "cubeb*", "role": "rock", "colour": "green"}]}
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof", [False, True], ids=["workbench", "eevee"])
+def test_render_clay_live_colour(film, dof):
+    """Flat lighting: the colour you name is the colour in the pixels, and its brightness is the rule's."""
+    assert clay_values.check_spec(LIVE_COLOUR_SPEC) == []
+    p = _build_live_shot(film, "S01", dof=dof, spec=LIVE_COLOUR_SPEC)
+    clay.run_clay(film, "S01")
+    render = json.loads((p.dir / "frames" / "render.json").read_text(encoding="utf-8"))
+    assert render["clay_kind"] == "colour"
+    assert json.loads(p.json.read_text(encoding="utf-8"))["clay_kind"] == "colour"
+    im = Image.open(p.dir / "frames" / "clay_0001.png").convert("RGB")
+    grey = im.convert("L")
+    for xy, name in (((168, 640), "red"), ((552, 640), "green")):
+        want = clay_values.PALETTE[name]
+        assert all(abs(got - round(255 * c)) <= 3 for got, c in zip(im.getpixel(xy), want)), name
+        assert abs(grey.getpixel(xy) - round(clay_values.luma(want) * 255)) <= 2, name
+    assert all(abs(c - round(0.70 * 255)) <= 2 for c in im.getpixel((360, 100)))
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof", [False, True], ids=["workbench", "eevee"])
+def test_render_clay_live_studio_colour(film, dof):
+    """Studio lighting keeps the luma order of two coloured elements, and the background stays its grey."""
+    spec = {"background": 0.55, "rules": [{"match": "cubea*", "role": "hero", "colour": "blue"},
+                                          {"match": "cubeb*", "role": "rock", "colour": "yellow"}]}
+    p = _build_live_shot(film, "S01", dof=dof, spec=spec)
+    clay.run_clay(film, "S01")
+    render = json.loads((p.dir / "frames" / "render.json").read_text(encoding="utf-8"))
+    assert render["clay_kind"] == "colour"
+    px = np.asarray(Image.open(p.dir / "frames" / "clay_0001.png").convert("L"), dtype=int)
+    background = round(0.55 * 255)
+    assert abs(px[100, 360] - background) <= 3
+    element = np.abs(px - background) > 6
+    a, b = px[:, :360][element[:, :360]], px[:, 360:][element[:, 360:]]
+    assert a.size > 5000 and b.size > 5000
+    assert a.mean() < b.mean()  # blue is darker than yellow
+
+
+BUILD_SWATCHES = """
+import math, sys, bpy
+out, dof, names = sys.argv[sys.argv.index('--') + 1:]
+names = names.split(',')
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene
+step = 1.2
+for i, name in enumerate(names):
+    x = (i - (len(names) - 1) / 2) * step
+    bpy.ops.mesh.primitive_cube_add(size=0.9, location=(x, 0, 0), rotation=(math.radians(25), 0, math.radians(35)))
+    bpy.context.object.name = 'swatch_' + name
+cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))
+sc.collection.objects.link(cam)
+cam.location = (0, -10, 0)
+cam.rotation_euler = (math.radians(90), 0, 0)
+cam.data.type = 'ORTHO'
+cam.data.ortho_scale = (len(names) * step + 0.4) * 1280 / 720  # the frame is 720 wide, ortho_scale spans its long side
+cam.data.dof.use_dof = dof == '1'
+cam.data.dof.focus_distance = 10
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 1
+bpy.ops.wm.save_as_mainfile(filepath=out)
+"""
+
+
+def _build_swatch_shot(film, sid, names, dof):
+    """One lit cube per palette name in a row, each ruled by its own colour, on a 0.95 background."""
+    spec = {"background": 0.95, "rules": [{"match": f"swatch_{n}*", "role": n, "colour": n} for n in names]}
+    assert clay_values.check_spec(spec) == []
+    p = clay.clay_paths(film, sid)
+    p.blend.parent.mkdir(parents=True, exist_ok=True)
+    script = film / "build_swatches.py"
+    script.write_text(BUILD_SWATCHES, encoding="utf-8")
+    assert bl.run_blender(film, script, None, [p.blend, "1" if dof else "0", ",".join(names)]) == 0
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(spec), encoding="utf-8")
+    return p
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof", [False, True], ids=["workbench", "eevee"])
+def test_palette_survives_studio_lighting(film, dof, capsys):
+    """Under the default studio light every palette colour keeps its brightness order and its hue, stays
+    saturated and does not clip. (That each swatch reads as its plain name is judged by eye, not here.)"""
+    names = list(clay_values.PALETTE)
+    p = _build_swatch_shot(film, "S01", names, dof)
+    clay.run_clay(film, "S01")
+    rgb = np.asarray(Image.open(p.dir / "frames" / "clay_0001.png").convert("RGB"), dtype=int)
+    background = round(0.95 * 255)
+    region = (np.abs(rgb - background) > 6).any(axis=2)
+    width = rgb.shape[1]
+    ratios, lit = {}, {}
+    with capsys.disabled():
+        for i, name in enumerate(names):
+            lo, hi = round(width * i / len(names)), round(width * (i + 1) / len(names))
+            mask = np.zeros_like(region)
+            mask[:, lo:hi] = region[:, lo:hi]
+            pixels = rgb[mask]
+            assert pixels.shape[0] > 2000, name
+            assert (pixels >= 254).any(axis=1).mean() < 0.01, f"{name}: lit highlights clip"
+            mean = pixels.mean(axis=0) / 255
+            lit[name] = clay_values.luma(tuple(mean))
+            ratios[name] = lit[name] / clay_values.luma(clay_values.PALETTE[name])
+            hue, sat, _ = colorsys.rgb_to_hsv(*mean)
+            want_hue = colorsys.rgb_to_hsv(*clay_values.PALETTE[name])[0]
+            gap = abs(hue - want_hue)
+            assert min(gap, 1 - gap) <= 0.05, f"{name}: lit hue {hue:.3f} drifted from {want_hue:.3f}"
+            assert sat >= 0.4, f"{name}: lit saturation {sat:.2f} is too low"
+            print(f"{'eevee' if dof else 'workbench'} {name}: lit/base luma ratio {ratios[name]:.3f}")
+    by_lit = sorted(names, key=lambda n: lit[n])
+    by_palette = sorted(names, key=lambda n: clay_values.luma(clay_values.PALETTE[n]))
+    assert by_lit == by_palette, f"lit order {by_lit} differs from palette order {by_palette}"
 
 
 # ---------------------------------------------------------------- the scripts a clay was built from

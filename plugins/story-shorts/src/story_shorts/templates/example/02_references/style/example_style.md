@@ -19,7 +19,7 @@ The look of the Mira example. `02_references/refs.json` reads the locked style b
 > Smooth, appealing feature-animation motion with soft follow-through on hair and raincoat.
 
 ## Restyle sentence
-> This grey clay video is a finished animation that has no materials yet; each shade of grey marks a different material. Turn it into a stylized 3D animated feature film by giving every shape its real materials, colours and light, and keep every shape, its position and size, every movement and its timing, the framing and the camera move exactly as in this video.
+> This colour-coded clay video is a finished animation that has no materials yet; each colour only labels a character or object, and the grey shapes are the set. Turn it into a stylized 3D animated feature film by giving every shape its real materials, colours and light, and keep every shape, its position and size, every movement and its timing, the framing and the camera move exactly as in this video.
 
 ## Palette
 | Colour | Used for |
