@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PLUGIN
+from conftest import PLUGIN, VENDORED_PREFIXES
 from story_shorts import cli
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.prompts import FIELDS
@@ -25,12 +25,13 @@ def skill_md(name: str) -> str:
 
 
 def all_docs() -> dict:
-    """Every Markdown file our own skills ship: path -> text. The scenario-blender-* skills are vendored
-    unchanged from scenario-labs/skills (MIT), so our flag and link rules do not apply to them."""
+    """Every Markdown file our own skills ship: path -> text. The scenario-blender-* skills (scenario-labs/skills)
+    and the blender-* skills (EL4CTEO/blender-skills) are vendored unchanged (both MIT), so our flag and link
+    rules do not apply to them."""
     docs = {
         p: p.read_text(encoding="utf-8")
         for p in sorted(SKILLS.rglob("*.md"))
-        if not p.relative_to(SKILLS).parts[0].startswith("scenario-blender-")
+        if not p.relative_to(SKILLS).parts[0].startswith(VENDORED_PREFIXES)
     }
     return docs
 
@@ -91,6 +92,18 @@ def test_commands_exist():
     assert len(found) > 20  # the skills really do name the commands
 
 
+def _own_flags(cmd: str, rest: str) -> list[str]:
+    """The flags a command's own parser must know: for `blender`, what follows ` -- ` goes to the script."""
+    if cmd == "blender":
+        rest = rest.split(" -- ", 1)[0]
+    return re.findall(r"(?<![\w-])(--[a-z][\w-]*)", rest)
+
+
+def test_own_flags_stop_at_the_script_arguments():
+    assert _own_flags("blender", "run skill:blender-asset-qa/qa_check.py f.blend -- --json --no-such-flag") == []
+    assert _own_flags("clay", "S01 --bogus") == ["--bogus"]
+
+
 def test_command_flags_exist():
     parser, _ = cli._build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
@@ -99,7 +112,7 @@ def test_command_flags_exist():
             if cmd not in sub.choices:
                 continue
             known = set(sub.choices[cmd]._option_string_actions)
-            for flag in re.findall(r"(?<![\w-])(--[a-z][\w-]*)", rest):
+            for flag in _own_flags(cmd, rest):
                 assert flag in known, f"{path.name}: `story-shorts {cmd}` has no {flag}"
 
 
@@ -1269,3 +1282,174 @@ def test_the_restyle_sentences_second_half_is_unchanged():
     camera = skill_md("camera")
     assert "The camera move and the key beats, in words, with their times" in camera
     assert "edit task" in camera
+
+
+BLENDER_SKILLS = SKILLS / "layout" / "references" / "blender-skills.md"
+# each rule in the reader's own words around it; lowercase, matched against the lowercased reference
+OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one scene camera per clip",
+             "walks go to the frames route", "clay-values.json", "eyes and mouth", "append, never link",
+             "absolute output paths", "studio light", "36 mm sensor", "story-shorts blender run",
+             "skill:<skill>/<script>.py", "scenario's paid video flow", "seedance", "blender-mcp",
+             "run_in_blender.py", "bx_rig.mannequin()", "rigify", "19 unbundled", "a geometry check, never the clay",
+             "never plain python", "runs nothing paid", "a skill is bundled only if", "even one the skill tool lists",
+             "bake and to-keys options together", "bake the cache for real", "draws the cloth at rest",
+             "take the host's clay value", "a rule for the source collection or object does nothing",
+             "the clay does not refuse a source with no rule", "separate real objects named for their role",
+             "keeps the change only with its save option", "run them again after every rebuild",
+             "only with aspect 1", "never with aspect 9/16", "clamps the lens to 14–85 mm",
+             "that holds for the workbench clay only", "blender's default light grey",
+             "in a shot with depth of field scatter nothing and instance nothing")
+
+
+def _rules_rows() -> list[str]:
+    """The body rows of the `## Our rules win` table: lines starting with `|` after its header and separator."""
+    lines = [ln for ln in section(BLENDER_SKILLS.read_text(encoding="utf-8"), "Our rules win").splitlines()
+             if ln.startswith("|")]
+    assert len(lines) > 2 and re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", lines[1].strip()), "no table under Our rules win"
+    return lines[2:]
+
+
+def test_blender_skills_reference_is_linked_and_complete():
+    text = BLENDER_SKILLS.read_text(encoding="utf-8")
+    assert "](references/blender-skills.md)" in skill_md("layout")
+    assert "](../layout/references/blender-skills.md)" in skill_md("camera")
+    agent_body = (PLUGIN / "agents" / "layout.md").read_text(encoding="utf-8").split("---", 2)[2]
+    assert "references/blender-skills.md" in agent_body
+    for heading in ("Contents", "When to use each skill", "Our rules win", "What does not exist here",
+                    "Colour and QA renders"):
+        assert re.search(rf"^## {re.escape(heading)}\s*$", text, re.M), heading
+    vendored = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES))
+    assert len(vendored) == 15
+    for name in vendored:  # by exact name: blender-animation is inside scenario-blender-animation
+        assert re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text), name
+
+
+def test_blender_skills_reference_states_our_rules():
+    text = BLENDER_SKILLS.read_text(encoding="utf-8").lower()
+    for rule in OUR_RULES:
+        assert "`" not in rule and rule == rule.lower(), rule
+        assert rule in text, rule
+    assert "if the skill tool does not list a skill, it is not bundled" not in text  # a user-level skill is listed too
+    rows = _rules_rows()
+    assert len(rows) == 11
+    assert any("tools/" in row for row in rows) and any("eyes and mouth" in row.lower() for row in rows)
+
+
+def _use_rows() -> list[str]:
+    """The body rows of the `## When to use each skill` table."""
+    lines = [ln for ln in section(BLENDER_SKILLS.read_text(encoding="utf-8"), "When to use each skill").splitlines()
+             if ln.startswith("|")]
+    assert len(lines) > 2, "no table under When to use each skill"
+    return lines[2:]
+
+
+def test_blender_skills_cloth_scatter_and_lens_advice_matches_the_vendored_code():
+    """sim_setup's bake option only steps the frames (no ptcache bake), so the clay on twos draws an unbaked cloth
+    at rest; scatter.py excludes its source collection, so scattered pieces draw in the target's value with no
+    refusal, but only in the Workbench clay: with depth of field the clay renders in EEVEE and gives its material
+    only to objects with a rule, so the pieces keep their source's own; lens_for_coverage divides the 36 mm by the
+    aspect and clamps at 85 mm. The rows say so."""
+    sim = (SKILLS / "blender-simulation" / "scripts" / "sim_setup.py").read_text(encoding="utf-8")
+    assert "if rigid and to_keys" in sim and "ptcache" not in sim
+    assert "lc.exclude = True" in (SKILLS / "blender-environment-kits" / "scripts" / "scatter.py").read_text(
+        encoding="utf-8")
+    clay = (PLUGIN / "src" / "story_shorts" / "blender_lib" / "scene.py").read_text(encoding="utf-8")
+    assert "if uses_dof(scene):\n        _eevee(scene, flat, lit, background)" in clay  # flat: the objects with a rule
+    blockout = (SKILLS / "scenario-blender-blockout" / "scripts" / "bx_blockout.py").read_text(encoding="utf-8")
+    assert "sensor_height = sensor_width / aspect" in blockout and "hi=85.0" in blockout
+    text = BLENDER_SKILLS.read_text(encoding="utf-8")
+    rows = _use_rows()
+    (sim_row,) = [r for r in rows if "story-shorts:blender-simulation" in r]
+    assert "a cloth beat into its cache" in sim_row and "cloth or rigid-body beat to keys" not in sim_row
+    assert "point_cache=mod.point_cache): bpy.ops.ptcache.bake(bake=True)`" in sim_row
+    assert "`story-shorts clay <shot> --ones`" in sim_row
+    (kit_row,) = [r for r in rows if "story-shorts:blender-environment-kits" in r]
+    (gn_row,) = [r for r in rows if "story-shorts:blender-geometry-nodes" in r]
+    for row in (kit_row, gn_row):
+        assert "host's value" in row and "Workbench clay" in row and "depth of field" in row, row
+    assert "trees or rocks scattered" not in kit_row
+    para = next(p for p in text.split("\n\n") if p.startswith("**Scattered and instanced pieces"))
+    for needle in ("scatter.py", "gn_builder.py", "export-points option", "the ground's value",
+                   "Workbench clay only", "depth of field", "EEVEE", "realize option"):
+        assert needle in para, needle
+    run = next(p for p in text.split("\n\n") if p.startswith("**Running a skill's script.**"))
+    assert "save option" in run and "rebuild" in run
+    (lens_row,) = [r for r in _rules_rows() if "36 mm" in r]
+    assert "`B.lens_for_coverage(distance, height, aspect=1)`" in lens_row
+    (blockout_row,) = [r for r in rows if "B.lens_for_coverage" in r and "story-shorts:scenario-blender-blockout" in r]
+    assert "aspect 1" in blockout_row
+
+
+def test_quoted_vendored_rules_exist_upstream():
+    """A quote in the second column is a verbatim span (12 characters or more) of the skill column one names."""
+    quoted = 0
+    for row in _rules_rows():
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        assert len(cells) == 3, row
+        quotes = re.findall(r'"([^"]{12,})"', cells[1])
+        if not quotes:
+            continue  # a rule no vendored text contradicts
+        skill, _, place = cells[0].replace("`", "").partition(" ")
+        assert skill.startswith(VENDORED_PREFIXES) and (SKILLS / skill).is_dir(), f"{cells[0]}: no such vendored skill"
+        assert place.strip(), f"{cells[0]}: name the file the quote is in"
+        upstream = [" ".join(p.read_text(encoding="utf-8").split())
+                    for p in sorted((SKILLS / skill).rglob("*")) if p.suffix in (".md", ".py")]
+        for quote in quotes:
+            assert any(" ".join(quote.split()) in t for t in upstream), f"{skill} never says {quote!r}"
+        quoted += 1
+    assert quoted >= 5
+
+
+def test_qa_check_runs_with_the_render_profile():
+    """qa_check's default profile is game, which makes inverted normals, scale, UVs and weights errors: every
+    example passes render after ` -- `, and the running paragraph says so."""
+    source = (SKILLS / "blender-asset-qa" / "scripts" / "qa_check.py").read_text(encoding="utf-8")
+    assert 'add_argument("--profile", default="game"' in source and re.search(r'^\s*"render":\s*dict\(', source, re.M)
+    reference = BLENDER_SKILLS.read_text(encoding="utf-8")
+    for name, text in (("blender-skills.md", reference), ("layout SKILL.md", skill_md("layout"))):
+        runs = [span for span in code_spans(text) if COMMAND.search(span) and "qa_check.py" in span]
+        assert runs, f"{name} gives no qa_check example"
+        for span in runs:
+            assert "--profile render" in span.partition(" -- ")[2], f"{name}: `{span}` runs the game profile"
+    para = next(p for p in reference.split("\n\n") if p.startswith("**Running a skill's script.**"))
+    assert "render profile" in para and "game profile" in para
+
+
+def test_layout_no_longer_says_the_specialists_are_missing():
+    text = skill_md("layout")
+    assert "are not bundled and the clay does not need them" not in text
+    para = _bullet(text, "- **Blender skills:**")
+    assert "skill:" in para and "references/blender-skills.md" in para and "story-shorts rules win" in para
+
+
+def test_playblast_advice_keeps_the_object_colours():
+    """bx_review.playblast defaults to the Material colour type, which hides the clay's object colours, and
+    blockout's playblast keeps that default: every playblast layout gives passes the Object colour type."""
+    upstream = (SKILLS / "scenario-blender-expert" / "scripts" / "bx_review.py").read_text(encoding="utf-8")
+    assert re.search(r'def playblast\([^)]*color_type="MATERIAL"\)', upstream)
+    reference = BLENDER_SKILLS.read_text(encoding="utf-8")
+    for name, text in (("blender-skills.md", reference), ("layout SKILL.md", skill_md("layout"))):
+        calls = re.findall(r"bx_review\.playblast(\([^)]*\))?", text)
+        assert calls, f"{name} names no playblast"
+        for call in calls:
+            assert 'color_type="OBJECT"' in call, f"{name}: bx_review.playblast{call} keeps the Material default"
+    para = next(p for p in reference.split("\n\n") if p.startswith("**Never use blockout's playblast.**"))
+    for avoid in ("Material colour type", "`CUT_`", "`B.solid_view()`", "headless playblast never reads it"):
+        assert avoid in para, avoid
+
+
+def test_credits_cover_every_vendored_skill():
+    credits = (PLUGIN / "CREDITS.md").read_text(encoding="utf-8")
+    for folder in sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES)):
+        assert re.search(r"(?<![\w-])" + re.escape(folder) + r"(?![\w-])", credits), f"CREDITS.md never names {folder}"
+    for needle in ("b1354d7893b63bc0667f6b4bcae0f0ee1eaac99d", "9e2c3aa216bafc7561287b1dcd3a40a09e69f508",
+                   "Copyright (c) 2026 EL4CTEO", "Copyright (c) 2026 Scenario Inc.", "_bpyx.py", "1.4.2"):
+        assert needle in credits, needle
+    assert "copied unchanged" in credits.lower()
+    assert re.search(r"scenario-blender-blockout[^\n]*2026-10-16", credits)
+    assert "EL4CTEO" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
+    vendored = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES))
+    for folder in vendored:
+        assert re.search(r"(?<![\w-])" + re.escape(folder) + r"(?![\w-])", readme), f"README.md never names {folder}"
+    assert len(vendored) == 15 and "fifteen Blender skills" in " ".join(readme.split())

@@ -87,3 +87,5 @@ def spend_lines(root):
 
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "story-shorts"
+# Skill folders vendored unchanged from upstream (scenario-labs/skills, EL4CTEO/blender-skills; both MIT)
+VENDORED_PREFIXES = ("scenario-blender-", "blender-")

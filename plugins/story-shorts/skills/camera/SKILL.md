@@ -125,6 +125,8 @@ Film: 9:16, 24 fps. Frame = 1 + round(seconds x 24); on twos only odd frames are
 
 Keep screen direction: a journey that goes left to right does so in every travelling shot. Keep the camera on one side of the line between two characters facing each other (the 180° rule), and cross it only on screen, with a move that carries the viewer over. Between two shots of the same subject, change the angle by at least 30° and the size by at least a step; anything less reads as a jump, and two separate restyles of nearly one framing read as a glitch. Safe-zone numbers for 9:16 are in the director's [story-structure.md](../director/references/story-structure.md).
 
+To plan a move in stage 5, load `story-shorts:scenario-blender-previs-storyboard` with the Skill tool and read its `## Camera language` section; layout's [blender-skills.md](../layout/references/blender-skills.md) says which of its rules to ignore.
+
 A beat with no shape in the clay or the frame (a puff of dust, a flicker, a small thing sliding) is a risk: Omni may draw it as its own object that pops in and vanishes. Leave it out, or put it in the first 360p test before a 720p take.
 
 ### The transition into the next shot

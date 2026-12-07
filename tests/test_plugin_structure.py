@@ -1,24 +1,40 @@
 """The plugin's skills and agents: frontmatter, preloads, ownership, no personal content."""
 import re
+import sys
 from pathlib import Path
 
-from conftest import PLUGIN
+import pytest
+
+from conftest import PLUGIN, VENDORED_PREFIXES
 
 SKILLS = PLUGIN / "skills"
 AGENTS = PLUGIN / "agents"
 CREW = ["art-designer", "camera", "layout", "editor", "reviewer"]
-SKILL_DIRS = ["art-designer", "camera", "composition", "director", "editor", "layout", "reviewer",
-              "scenario-blender-animation", "scenario-blender-expert", "scenario-blender-lighting-rendering",
+SKILL_DIRS = ["art-designer", "blender-animation", "blender-asset-qa", "blender-character-rigging",
+              "blender-core", "blender-environment-kits", "blender-geometry-nodes", "blender-rendering",
+              "blender-scene-setup", "blender-simulation", "camera", "composition", "director", "editor", "layout",
+              "reviewer", "scenario-blender-animation", "scenario-blender-blockout", "scenario-blender-expert",
+              "scenario-blender-lighting-rendering", "scenario-blender-previs-storyboard", "scenario-blender-rigging",
               "storycraft", "transitions"]
 # Generic signs of one person's machine. Personal words (names, details of your own films) go one per line in
 # tests/personal-words.txt, which git ignores, so the list itself never reaches the repository.
 FORBIDDEN = ["c:/users", "c:" + chr(92) + "users", "downloads/gflow-cli"]
+GENERIC = list(FORBIDDEN)
 PERSONAL_WORDS = Path(__file__).with_name("personal-words.txt")
 if PERSONAL_WORDS.is_file():
     FORBIDDEN += [w.strip().lower() for w in PERSONAL_WORDS.read_text(encoding="utf-8").splitlines()
                   if w.strip() and not w.strip().startswith("#")]
 # (path relative to the plugin, word): vendored third-party files where a generic word is harmless
-ALLOWED = set()
+ALLOWED = {("skills/blender-core/scripts/run_in_blender.py", "c:/users")}
+# vendored folders where a word from the personal list is harmless (a generic word never is)
+VENDORED_PERSONAL_OK = ("skills/scenario-blender-rigging/", "skills/blender-character-rigging/")
+
+
+def _hits(rel: str, text: str) -> list[tuple[str, str]]:
+    """(rel, word) for each forbidden word in `text` (already lowercased) of the plugin file `rel` (posix)."""
+    return [(rel, w) for w in FORBIDDEN
+            if w in text and (rel, w) not in ALLOWED
+            and not (w not in GENERIC and rel.startswith(VENDORED_PERSONAL_OK))]
 
 
 def split(path):
@@ -48,6 +64,70 @@ def test_skill_frontmatter():
         assert re.fullmatch(r"[a-z0-9-]{1,64}", meta["name"]), path
         assert 1 <= len(meta["description"]) <= 1024, path
         assert len(body.splitlines()) < 500, path
+
+
+def _eol_problems(listing: str) -> list[str]:
+    """One line per file in `git ls-files --eol -z` output that is not LF in the index (a file with no line end at
+    all is fine) or lacks the `text eol=lf` attribute. The working-tree column is not read."""
+    problems = []
+    for entry in filter(None, listing.split("\0")):
+        info, _, path = entry.partition("\t")
+        index, attr = info.split()[0], info.partition("attr/")[2].strip()
+        if index not in ("i/lf", "i/none") or attr != "text eol=lf":
+            problems.append(f"{path}: {index}, attr/{attr}; expected i/lf and attr/text eol=lf")
+    return problems
+
+
+def test_eol_problems_reads_the_index_and_the_attribute_only():
+    assert _eol_problems("i/lf    w/crlf  attr/text eol=lf      \tskills/a.md\0"
+                         "i/none  w/none  attr/text eol=lf      \tskills/__init__.py\0") == []
+    for info in ("i/crlf  w/crlf  attr/text eol=lf      ", "i/mixed w/mixed attr/text eol=lf      ",
+                 "i/lf    w/lf    attr/                 ", "i/-text w/-text attr/text eol=lf      "):
+        assert _eol_problems(f"{info}\tskills/b.md\0") == [f"skills/b.md: {info.split()[0]}, "
+                                                             f"attr/{info.partition('attr/')[2].strip()}; "
+                                                             "expected i/lf and attr/text eol=lf"]
+
+
+def test_vendored_skills_are_lf():
+    """What the repository enforces, not this checkout's bytes: every vendored file is LF in the index and has the
+    `text eol=lf` attribute, so a fresh checkout writes LF everywhere. A clone made before the attribute existed
+    keeps the CRLF its working tree already had (a merge does not rewrite unchanged blobs); that is harmless and
+    not tested here."""
+    import subprocess
+
+    repo = PLUGIN.parents[1]
+    if not (repo / ".git").exists():
+        pytest.skip("not a git checkout")
+    for folder in sorted(p for p in SKILLS.iterdir() if p.is_dir() and p.name.startswith(VENDORED_PREFIXES)):
+        try:
+            r = subprocess.run(["git", "ls-files", "--eol", "-z", "--", folder.relative_to(repo).as_posix()],
+                               cwd=repo, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            pytest.skip("git cannot be run here")
+        listing = r.stdout.decode("utf-8")
+        assert listing, f"{folder.name} has no file in the index"
+        assert _eol_problems(listing) == [], folder.name
+
+
+def test_vendored_personal_exemption_is_for_personal_words_only(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "FORBIDDEN", GENERIC + ["zzword"])
+    assert _hits("skills/scenario-blender-rigging/SKILL.md", "a zzword here") == []
+    assert _hits("skills/camera/SKILL.md", "a zzword here") == [("skills/camera/SKILL.md", "zzword")]
+    assert _hits("skills/scenario-blender-rigging/SKILL.md", "downloads/gflow-cli")
+    assert _hits("skills/scenario-blender-rigging/SKILL.md", "c:/users")
+
+
+def test_vendored_exemptions_are_narrow():
+    assert ALLOWED == {("skills/blender-core/scripts/run_in_blender.py", "c:/users")}
+    assert _hits("skills/camera/SKILL.md", "c:/users")
+    assert _hits("skills/blender-core/scripts/other.py", "c:/users")
+    assert _hits("skills/blender-core/SKILL.md", "downloads/gflow-cli")
+
+
+def test_the_nine_bpyx_copies_are_identical():
+    copies = sorted(SKILLS.glob("blender-*/scripts/_bpyx.py"))
+    assert len(copies) == 9
+    assert len({c.read_bytes() for c in copies}) == 1
 
 
 def test_agents_preload_existing_skills():
@@ -129,15 +209,15 @@ def test_no_personal_content_in_plugin():
             continue
         scanned.add(rel.as_posix())
         text = data.decode("utf-8", errors="replace").lower()
-        hits += [(rel.as_posix(), w) for w in FORBIDDEN if w in text and (rel.as_posix(), w) not in ALLOWED]
+        hits += _hits(rel.as_posix(), text)
     assert {"bin/story-shorts", "bin/story-shorts-python", "hooks/session-start", "uv.lock"} <= scanned
     assert hits == []
 
 
 def test_long_references_have_contents():
     for path in sorted(SKILLS.glob("*/references/*.md")):
-        if path.parent.parent.name.startswith("scenario-blender-"):
-            continue  # vendored unchanged from scenario-labs/skills (MIT)
+        if path.parent.parent.name.startswith(VENDORED_PREFIXES):
+            continue  # vendored unchanged from upstream (MIT)
         text = path.read_text(encoding="utf-8")
         if len(text.splitlines()) > 100:
             assert re.search(r"^#{2,3} Contents\s*$", text, re.M), f"{path.name} needs a contents section"

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import PLUGIN
 from story_shorts import blender as bl
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
@@ -48,6 +49,12 @@ def test_version_parse():
 
 def test_script_paths_include_package_parent():
     assert Path(bl.__file__).resolve().parent.parent in [p.resolve() for p in bl.script_paths()]
+
+
+def test_script_paths_cover_the_vendored_scenario_skills():
+    names = {p.parent.name for p in bl.script_paths()[1:]}
+    assert {"scenario-blender-blockout", "scenario-blender-previs-storyboard", "scenario-blender-rigging",
+            "scenario-blender-animation", "scenario-blender-expert", "scenario-blender-lighting-rendering"} <= names
 
 
 def test_cli_passes_args_after_dashes(monkeypatch):
@@ -105,7 +112,105 @@ def test_blender_scripts_importable(tmp_path):
     assert out.read_text() == "ok"
 
 
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_vendored_scenario_modules_import(tmp_path):
+    out = tmp_path / "imported.txt"
+    script = tmp_path / "imp.py"
+    script.write_text(
+        "import sys\n"
+        "import bx_blockout, bx_kits, bx_previs, bx_rig\n"
+        "open(sys.argv[sys.argv.index('--') + 1], 'w').write('ok')",
+        encoding="utf-8",
+    )
+    assert bl.run_blender(None, script, None, [str(out.resolve())]) == 0
+    assert out.read_text() == "ok"
+
+
 def test_find_config_path_that_does_not_exist_names_the_key(tmp_path):
     cfg = SimpleNamespace(blender={"path": str(tmp_path / "no" / "blender.exe")})
     with pytest.raises(ProjectError, match=r"\[blender\] path.*does not exist"):
         bl.find_blender(cfg)
+
+
+def test_no_module_name_repeats_on_the_script_path():
+    """Two folders on the script path must not offer the same module or package name."""
+    names = []
+    for folder in bl.script_paths():
+        names += [p.stem for p in folder.glob("*.py")]
+        names += [p.parent.name for p in folder.glob("*/__init__.py")]
+    assert [n for n in set(names) if names.count(n) > 1] == []
+    for own in ("bx_blockout", "bx_kits", "bx_previs", "bx_rig"):
+        assert names.count(own) == 1, own
+
+
+def _spy(monkeypatch):
+    seen = {"calls": 0}
+
+    def fake(root, script, blend=None, args=(), **k):
+        seen.update(script=script, blend=blend, args=list(args))
+        seen["calls"] += 1
+        return 0
+
+    monkeypatch.setattr(bl, "run_blender", fake)
+    return seen
+
+
+def test_skill_form_resolves_to_the_bundled_script(monkeypatch):
+    seen = _spy(monkeypatch)
+    assert main(["blender", "run", "skill:blender-asset-qa/qa_check.py", "f.blend", "--", "--x", "1"]) == 0
+    assert seen["script"] == str(bl.PLUGIN_ROOT / "skills" / "blender-asset-qa" / "scripts" / "qa_check.py")
+    assert seen["blend"] == "f.blend" and seen["args"] == ["--x", "1"]
+
+
+def test_plain_script_paths_are_unchanged(monkeypatch):
+    seen = _spy(monkeypatch)
+    assert main(["blender", "run", "03_blender/a.py"]) == 0
+    assert seen["script"] == "03_blender/a.py"
+    assert main(["blender", "run", "03_blender/a.py", "--", "skill:blender-core/env_report.py"]) == 0
+    assert seen["args"] == ["skill:blender-core/env_report.py"]
+
+
+MISSING_QA = Path(bl.PLUGIN_ROOT) / "skills" / "blender-asset-qa" / "scripts" / "no_such.py"
+MISSING_SKILL = Path(bl.PLUGIN_ROOT) / "skills" / "no-such-skill" / "scripts" / "qa_check.py"
+
+
+@pytest.mark.parametrize("script,named", [
+    ("skill:../x/a.py", "skill:../x/a.py"),
+    ("skill:blender-asset-qa/../qa_check.py", "skill:blender-asset-qa/../qa_check.py"),
+    ("skill:blender-asset-qa/sub/qa_check.py", "skill:blender-asset-qa/sub/qa_check.py"),
+    ("skill:/etc/a.py", "skill:/etc/a.py"),
+    ("skill:C:/x/a.py", "skill:C:/x/a.py"),
+    ("skill:blender-asset-qa\\qa_check.py", "skill:blender-asset-qa\\qa_check.py"),
+    ("skill:blender-asset-qa", "skill:blender-asset-qa"),
+    ("skill:blender-asset-qa/qa_check.txt", "skill:blender-asset-qa/qa_check.txt"),
+    ("skill:", "skill:"),
+    ("skill:no-such-skill/qa_check.py", str(MISSING_SKILL)),
+    ("skill:blender-asset-qa/no_such.py", str(MISSING_QA)),
+])
+def test_skill_form_refusals(monkeypatch, capsys, script, named):
+    seen = _spy(monkeypatch)
+    assert main(["blender", "run", script]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error:") and named in err
+    assert seen["calls"] == 0
+
+
+def test_every_bundled_script_resolves():
+    files = sorted(PLUGIN.glob("skills/*/scripts/*.py"))
+    assert files
+    for f in files:
+        assert Path(bl.resolve_skill_script(f"skill:{f.parent.parent.name}/{f.name}")) == f
+
+
+@pytest.mark.blender
+def test_skill_form_runs_a_vendored_script_live():
+    path = bl.resolve_skill_script("skill:blender-core/env_report.py")
+    done = {}
+
+    def capture(argv):
+        done["p"] = subprocess.run(argv, capture_output=True, text=True)
+        return done["p"]
+
+    bl.run_blender(None, path, None, [], runner=capture)
+    assert done["p"].returncode == 0 and "@@JSON@@" in done["p"].stdout

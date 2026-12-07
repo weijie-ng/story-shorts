@@ -163,7 +163,7 @@ under `plugins/story-shorts/`, plus this README. Put your own words (names, deta
 
 ## Credits
 
-The vendored Blender skills (MIT, scenario-labs), the adapted storycraft skill (MIT, Matthew Blode) and the hook
+The vendored Blender skills (MIT, scenario-labs and EL4CTEO), the adapted storycraft skill (MIT, Matthew Blode) and the hook
 wrapper (MIT, from the superpowers plugin) are credited with their licences in
 [plugins/story-shorts/CREDITS.md](plugins/story-shorts/CREDITS.md). The composition skill's sources (timtsung,
 iart-ai) and the transitions skill's (calesthio) are credited in

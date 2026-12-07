@@ -18,16 +18,18 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-## skills/scenario-blender-expert, scenario-blender-animation, scenario-blender-lighting-rendering
+## skills/scenario-blender-expert, scenario-blender-animation, scenario-blender-lighting-rendering, scenario-blender-blockout, scenario-blender-previs-storyboard, scenario-blender-rigging
 
 Copied unchanged from https://github.com/scenario-labs/skills (path `skills/dcc/blender/`) at commit
-`b1354d7893b63bc0667f6b4bcae0f0ee1eaac99d`, MIT licence. The three folders must stay side by side under
+`b1354d7893b63bc0667f6b4bcae0f0ee1eaac99d`, MIT licence. The six folders must stay side by side under
 these names, because the specialist scripts import the lead skill's `bx_*` scripts.
 
-Those Blender skills were themselves ported from
+The skills that were ported were themselves ported from
 [edemaistre/blender-expert-skills](https://github.com/edemaistre/blender-expert-skills) (v0.1), as the
 scenario-labs Blender README credits. That repository has no licence file (the GitHub API reports its `license` as
 null, checked 2026-11-30); scenario-labs ships the port under the MIT licence below.
+
+`scenario-blender-blockout` was written for scenario-labs on 2026-10-16, not ported from that repository (upstream's provenance note, `skills/dcc/blender/README.md`).
 
 MIT License
 
@@ -38,6 +40,34 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## skills/blender-core, blender-animation, blender-character-rigging, blender-simulation, blender-rendering, blender-asset-qa, blender-scene-setup, blender-environment-kits, blender-geometry-nodes
+
+Copied unchanged from https://github.com/EL4CTEO/blender-skills (path `skills/`), release 1.4.2, commit
+`9e2c3aa216bafc7561287b1dcd3a40a09e69f508`, MIT licence. Each `SKILL.md` says version 1.2.0. The nine
+`scripts/_bpyx.py` files are one shared module, copied into each skill so that every folder runs on its own.
+
+MIT License
+
+Copyright (c) 2026 EL4CTEO
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## skills/storycraft
 
