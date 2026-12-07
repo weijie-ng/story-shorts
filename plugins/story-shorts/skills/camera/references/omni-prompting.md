@@ -75,7 +75,7 @@ Our words, from the camera skill's Move row, beside Google's for the same move. 
 
 | Ours | Google's | Notes |
 |---|---|---|
-| `static` | `static` | DeepMind also says "locked off" and "fixed" (the prompt check reads "fixed" only beside camera, frame or shot: "fixed camera") |
+| `static` | `static` | DeepMind also says "locked off" and "fixed" (the prompt check reads "fixed" only as a camera word: "fixed camera", "fixed wide shot", "camera: fixed", not in a beat such as "her eyes stay fixed") |
 | `pan` | `pan` | the camera turns left or right from a fixed place |
 | `tilt` | `tilt` | the camera turns up or down from a fixed place |
 | `push in` | `dolly in` | DeepMind's guide says "push in" too |
