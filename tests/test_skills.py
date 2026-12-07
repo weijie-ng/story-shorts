@@ -1007,6 +1007,16 @@ def test_composition_premise_is_colour_labels_value_edges():
     assert "The clay carries value and shape only" not in skill_md("composition")
 
 
+def test_composition_colours_characters_and_props_not_the_set():
+    steps = " ".join((SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8").split())
+    assert "give each character and prop one plain colour name; the set stays in neutral greys" in steps
+    text = _composition("SKILL.md")
+    assert "a named colour for each character and prop" in text
+    assert "one named colour) per element" not in text
+    assert "a colour for each character and prop" in " ".join(skill_md("layout").split())
+    assert "The set stays in neutral greys" in skill_md("layout")  # already true on main: layout is the reference
+
+
 def test_composition_gives_both_gap_rules():
     values = (SKILLS / "composition" / "references" / "clay-values.md").read_text(encoding="utf-8")
     thresholds = section(values, "Thresholds")
@@ -1113,6 +1123,13 @@ def test_reviewer_checks_colours_and_values():
                  "matches layout's legend", "`format=gray` is the tool's BT.601 luma"):
         assert need in bullet, need
     assert "the colours and greys of the render, not the current file" in clay
+
+
+def test_reviewer_flags_a_coloured_set_in_a_colour_film():
+    clay = section(skill_md("reviewer"), "Clay (stage 9)")
+    bullet = " ".join(next(ln for ln in clay.splitlines() if ln.startswith("- **Colours and values:**")).split())
+    assert "in a colour film the set is grey" in bullet
+    assert "a coloured floor, wall or other set mass that is not a named prop is a finding for layout" in bullet
 
 
 def test_reviewer_sends_a_take_in_the_clays_flat_colour_to_the_camera():

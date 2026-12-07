@@ -5,7 +5,7 @@ description: Plans and checks the composition of animated-film shots for a clay-
 
 # Composition
 
-Composition is decided in Blender, before any generation. The layout agent blocks the shot (stand-in characters, camera, animation) and renders a value-coded clay pass, one flat grey (or, in a colour film, one named colour) per element. Omni restyles that clay and keeps every shape, position and the camera move. So Omni cannot fix a weak composition and will not invent a strong one: **what the clay shows is what the film gets.** The clay's brightness carries the tonal hierarchy, which is the strongest focal cue the pipeline can pass through; in a colour film the colours label which shape is which.
+Composition is decided in Blender, before any generation. The layout agent blocks the shot (stand-in characters, camera, animation) and renders a value-coded clay pass, one flat grey per element (or, in a colour film, a named colour for each character and prop, with the set in greys). Omni restyles that clay and keeps every shape, position and the camera move. So Omni cannot fix a weak composition and will not invent a strong one: **what the clay shows is what the film gets.** The clay's brightness carries the tonal hierarchy, which is the strongest focal cue the pipeline can pass through; in a colour film the colours label which shape is which.
 
 ## Scope
 
@@ -25,7 +25,7 @@ This skill adds the visual-design layer. It does not repeat shot size, angle, le
 2. **Blocking before framing.** Decide what the bodies do in the space, then place the camera, then compose.
 3. **One focal point per frame.** Everything else supports it or stays quiet.
 4. **Intensity follows the story.** Low contrast in the setup, the most at the climax, back down at the end.
-5. **Value first, colour second.** The clay labels identity with colour (in a colour film); brightness carries edges and the focal hierarchy. The real colours and their contrast come from the Omni prompt and references and are not guaranteed, so never let hue carry the hierarchy alone.
+5. **Value first, colour second.** The clay labels each character and prop with a colour (in a colour film); brightness carries edges and the focal hierarchy. The real colours and their contrast come from the Omni prompt and references and are not guaranteed, so never let hue carry the hierarchy alone.
 
 ## Decision procedure
 
@@ -38,7 +38,7 @@ Copy and fill this per shot (or per sequence for step 1):
 - [ ] 4. Space type and which components carry contrast (see Choosing space and contrast)
 - [ ] 5. Pattern (one main, at most two supporting) from references/patterns.md
 - [ ] 6. Block it: figure positions, depth planes, camera, as percentages of the full frame
-- [ ] 7. Clay greys (or colours, in a colour film) per element (references/clay-values.md)
+- [ ] 7. Clay greys per element (in a colour film, a colour for each character and prop; references/clay-values.md)
 - [ ] 8. Check: grey thumbnail and squint test, safe zones, edge margin, neighbour gaps (12 grey film, 15 colour film)
 ```
 
@@ -150,7 +150,7 @@ Space: deep | flat | limited | ambiguous      Pattern: ____ (one main, at most t
 Focal subject: ____ at (x%, y%) of the full frame; lead room toward ____
 Planes: foreground ____ / mid ____ / background ____
 Contrast on (one or two): ____    Affine: ____
-Clay values (greys, or colours in a colour film): subject __, ground __, plane2 __, plane3 __, (others) __
+Clay values (greys; in a colour film a colour for each character and prop): subject __, ground __, plane2 __, plane3 __, (others) __
 Safe zones respected: yes/no   Edge margin: ≥4% for key shapes (masses may bleed)
 ```
 
