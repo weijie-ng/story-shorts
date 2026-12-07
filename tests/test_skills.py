@@ -800,7 +800,12 @@ OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one 
              "absolute output paths", "studio light", "36 mm sensor", "story-shorts blender run",
              "skill:<skill>/<script>.py", "scenario's paid video flow", "seedance", "blender-mcp",
              "run_in_blender.py", "bx_rig.mannequin()", "rigify", "19 unbundled", "a geometry check, never the clay",
-             "never plain python", "runs nothing paid", "a skill is bundled only if", "even one the skill tool lists")
+             "never plain python", "runs nothing paid", "a skill is bundled only if", "even one the skill tool lists",
+             "bake and to-keys options together", "bake the cache for real", "draws the cloth at rest",
+             "take the host's clay value", "a rule for the source collection or object does nothing",
+             "the clay does not refuse a source with no rule", "separate real objects named for their role",
+             "keeps the change only with its save option", "run them again after every rebuild",
+             "only with aspect 1", "never with aspect 9/16", "clamps the lens to 14–85 mm")
 
 
 def _rules_rows() -> list[str]:
@@ -835,6 +840,46 @@ def test_blender_skills_reference_states_our_rules():
     rows = _rules_rows()
     assert len(rows) == 11
     assert any("tools/" in row for row in rows) and any("eyes and mouth" in row.lower() for row in rows)
+
+
+def _use_rows() -> list[str]:
+    """The body rows of the `## When to use each skill` table."""
+    lines = [ln for ln in section(BLENDER_SKILLS.read_text(encoding="utf-8"), "When to use each skill").splitlines()
+             if ln.startswith("|")]
+    assert len(lines) > 2, "no table under When to use each skill"
+    return lines[2:]
+
+
+def test_blender_skills_cloth_scatter_and_lens_advice_matches_the_vendored_code():
+    """sim_setup's bake option only steps the frames (no ptcache bake), so the clay on twos draws an unbaked cloth
+    at rest; scatter.py excludes its source collection, so scattered pieces draw in the target's value with no
+    refusal; lens_for_coverage divides the 36 mm by the aspect and clamps at 85 mm. The rows say so."""
+    sim = (SKILLS / "blender-simulation" / "scripts" / "sim_setup.py").read_text(encoding="utf-8")
+    assert "if rigid and to_keys" in sim and "ptcache" not in sim
+    assert "lc.exclude = True" in (SKILLS / "blender-environment-kits" / "scripts" / "scatter.py").read_text(
+        encoding="utf-8")
+    blockout = (SKILLS / "scenario-blender-blockout" / "scripts" / "bx_blockout.py").read_text(encoding="utf-8")
+    assert "sensor_height = sensor_width / aspect" in blockout and "hi=85.0" in blockout
+    text = BLENDER_SKILLS.read_text(encoding="utf-8")
+    rows = _use_rows()
+    (sim_row,) = [r for r in rows if "story-shorts:blender-simulation" in r]
+    assert "a cloth beat into its cache" in sim_row and "cloth or rigid-body beat to keys" not in sim_row
+    assert "point_cache=mod.point_cache): bpy.ops.ptcache.bake(bake=True)`" in sim_row
+    assert "`story-shorts clay <shot> --ones`" in sim_row
+    (kit_row,) = [r for r in rows if "story-shorts:blender-environment-kits" in r]
+    (gn_row,) = [r for r in rows if "story-shorts:blender-geometry-nodes" in r]
+    for row in (kit_row, gn_row):
+        assert "host's value" in row, row
+    assert "trees or rocks scattered" not in kit_row
+    para = next(p for p in text.split("\n\n") if p.startswith("**Scattered and instanced pieces"))
+    for needle in ("scatter.py", "gn_builder.py", "export-points option", "the ground's value"):
+        assert needle in para, needle
+    run = next(p for p in text.split("\n\n") if p.startswith("**Running a skill's script.**"))
+    assert "save option" in run and "rebuild" in run
+    (lens_row,) = [r for r in _rules_rows() if "36 mm" in r]
+    assert "`B.lens_for_coverage(distance, height, aspect=1)`" in lens_row
+    (blockout_row,) = [r for r in rows if "B.lens_for_coverage" in r and "story-shorts:scenario-blender-blockout" in r]
+    assert "aspect 1" in blockout_row
 
 
 def test_quoted_vendored_rules_exist_upstream():
