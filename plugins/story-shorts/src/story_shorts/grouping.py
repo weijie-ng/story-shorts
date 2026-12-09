@@ -226,9 +226,24 @@ def check_group_now(root, gid: str, caps) -> None:
     check_structure(spec, caps)
     parsed = shotfile.parse_group(root, gid)
     same = [tuple(m) for m in plan(spec, gid)] == [tuple(m) for m in parsed.members]
-    if not same or build_prompt(root, spec, gid) != parsed.prompt:
+    if not same or build_prompt(root, spec, gid) != parsed.prompt or not _inputs_match(spec, gid, parsed):
         raise ProjectError(f"{folders.PROMPTS}/{gid}.md is out of date (shots.json changed since it was built): "
                            "run story-shorts prompts")
+
+
+def _inputs_match(spec: dict, gid: str, parsed) -> bool:
+    """Does the group file still list what the group sends: its frames, or its references?"""
+    members = members_of(spec, gid)
+    first = members[0]
+    if _starts_from_frame(members):
+        end = _end_frame(members)
+        frames = ([] if first.get("chain") else [f"{folders.FRAMES}/{first['frames'][0]}.png"])
+        frames += [f"{folders.FRAMES}/{end}.png"] if end else []
+        got = list(parsed.frames) if not first.get("chain") else ([parsed.chain_end] if parsed.chain_end else [])
+        return (parsed.mode == "i2v" and got == frames and bool(parsed.chain_from) == bool(first.get("chain"))
+                and not parsed.attach)
+    attach = [f"{folders.REFERENCES}/{n}.png" for n in group_attach(spec, gid)]
+    return parsed.mode == "r2v" and list(parsed.attach) == attach
 
 
 def single_in_group(root, gid: str, sid: str) -> tuple:

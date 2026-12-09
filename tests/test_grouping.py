@@ -338,6 +338,15 @@ def test_check_group_now_says_out_of_date(project):
         grouping.check_group_now(project, "G01", HW)
 
 
+def test_check_group_now_says_out_of_date_when_only_the_attach_list_changed(project):
+    spec = _clean(project)
+    prompts.build_prompts(project)
+    spec["groups"]["G01"]["attach"] = ["characters/mira/character-sheet", "props/lamp"]
+    (project / "05_prompts/shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    with pytest.raises(ProjectError, match=r"05_prompts/G01\.md is out of date"):
+        grouping.check_group_now(project, "G01", HW)
+
+
 def test_check_group_now_without_the_file(project):
     _clean(project)
     with pytest.raises(ProjectError, match=r"05_prompts/G01\.md not found: run story-shorts prompts"):
