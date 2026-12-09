@@ -2076,3 +2076,11 @@ def test_templates_ask_for_the_base_grade_the_weather_and_the_mood():
     prompt = (PROJECT_TEMPLATE / "05_prompts" / "prompt-template.md").read_text(encoding="utf-8")
     assert "{STYLE} {MOOD_<KEY>} {MOTION}" in prompt and "`mood`" in prompt
     assert "`mood`" in (PROJECT_TEMPLATE / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_local_only_recheck_does_not_read_look_and_light():
+    for name, heading in (("reviewer", None), ("camera", None)):
+        text = " ".join(skill_md(name).split())
+        assert "--local-only" in text and "does not" in text
+    assert "no look and light text" in " ".join(skill_md("reviewer").split())
+    assert "re-measure does not" in " ".join(skill_md("camera").split())
