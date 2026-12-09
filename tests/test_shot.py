@@ -266,6 +266,134 @@ def test_register_leaves_res_open_so_the_film_decides(film_with_shots, monkeypat
 
 
 @pytest.mark.ffmpeg
+def test_happywan_frames_shot_sends_frames_only(film, capsys):
+    from story_shorts.backends import ROLES_TWO
+
+    build_film(film, [_shot("S02", mode="F2V", frames=["S02_start", "S02_end"], attach=["hero"])])
+    happywan_film(film)
+    fake = FakeVideo()
+    assert run_shot(film, "S02", video=fake) == ["T01"]
+    call = fake.calls[0]
+    assert call["images"] == [film / "04_frames" / "S02_start.png", film / "04_frames" / "S02_end.png"]
+    assert call["roles"].startswith(ROLES_TWO) and "references only" not in call["roles"]
+    out = capsys.readouterr().out
+    assert "note: S02 sends its frames only: HappyWan takes frames or references, not both" in out
+    assert "its 1 reference image(s) are left out" in out and "story-shorts prompts" in out
+
+
+@pytest.mark.ffmpeg
+def test_happywan_frames_shot_with_no_attach_says_nothing(film, capsys):
+    build_film(film, [_shot("S02", mode="F2V", frames=["S02_start", "S02_end"])])
+    happywan_film(film)
+    run_shot(film, "S02", video=FakeVideo())
+    out = capsys.readouterr().out
+    assert "frames only" not in out and "sends no reference images" not in out
+
+
+def _many_refs(film, n, **kw):
+    names = [f"characters/c{i:02d}/character-sheet" for i in range(n)]
+    for name in names:
+        _png(film / "02_references" / f"{name}.png")
+    build_film(film, [_shot("S04", attach=names, **kw)], extra_frames=())
+    happywan_film(film)
+    return names
+
+
+@pytest.mark.ffmpeg
+def test_happywan_reference_shot_sends_up_to_50(film, capsys):
+    from story_shorts.backends import ROLES_R2V
+
+    names = _many_refs(film, 50)
+    fake = FakeVideo()
+    assert run_shot(film, "S04", video=fake) == ["T01"]
+    call = fake.calls[0]
+    assert call["images"] == [film / "02_references" / f"{n}.png" for n in names] and call["roles"] == ROLES_R2V
+    out = capsys.readouterr().out
+    assert 'S04: reference order, as in "attach" (name them in the prompt as Image 1, Image 2, ...): ' \
+           "1 characters/c00/character-sheet, 2 characters/c01/character-sheet" in out
+
+
+def test_happywan_refuses_51_references_and_a_set_reference(film):
+    _many_refs(film, 51)
+    with pytest.raises(ProjectError, match=r"S04: 51 reference images on its \*\*Attach:\*\* line, but HappyWan takes at most 50"):
+        run_shot(film, "S04", video=FakeVideo(), dry_run=True)
+    build_film(film, [_shot("S01", attach=["hero", "locations/glade/view"])], extra_frames=())
+    _png(film / "02_references" / "locations" / "glade" / "view.png")
+    with pytest.raises(ProjectError, match=r"S01.*locations/glade/view.*set reference"):
+        run_shot(film, "S01", video=FakeVideo(), dry_run=True)
+
+
+def test_omni_reference_shot_prints_no_reference_order(film_with_shots, capsys):
+    run_shot(film_with_shots, "S01", dry_run=True, video=FakeVideo())
+    assert "reference order" not in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_billed_failure_without_recoverable_prints_no_recover_hint(film_with_shots, capsys):
+    class Failed(FakeVideo):
+        recoverable = False
+
+        def generate(self, *a, **k):
+            super().generate(*a, **k)
+            self.billed, self.last_id = 0.3, "job-1"
+            return None
+
+    assert run_shot(film_with_shots, "S01", video=Failed(fail=True)) == []
+    (line,) = spend_lines(film_with_shots)
+    assert line["usd"] == pytest.approx(0.3) and "job-1" in line["detail"]
+    assert "--recover" not in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_billed_failure_uses_its_note_and_still_prints_the_recover_hint(film_with_shots, capsys):
+    class Unconfirmed(FakeVideo):
+        def generate(self, *a, **k):
+            super().generate(*a, **k)
+            self.billed, self.last_id = 0.3, "job-2"
+            self.billed_note = "unconfirmed: still running when story-shorts stopped waiting"
+            return None
+
+    run_shot(film_with_shots, "S01", video=Unconfirmed(fail=True))
+    (line,) = spend_lines(film_with_shots)
+    assert "unconfirmed: still running" in line["detail"] and "job-2" in line["detail"]
+    assert "story-shorts shot S01 --recover job-2 --res 360p" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_cost_note_goes_into_the_spend_detail(film_with_shots):
+    class Estimated(FakeVideo):
+        cost_note = "cost estimated: the poll gave no usage.cost"
+
+    run_shot(film_with_shots, "S01", video=Estimated())
+    (line,) = spend_lines(film_with_shots)
+    assert "cost estimated: the poll gave no usage.cost" in line["detail"]
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_applies_to_happywan(film_with_shots, capsys):
+    happywan_film(film_with_shots)
+    fake = FakeVideo(size=(640, 360))
+    assert run_shot(film_with_shots, "S01", video=fake) == []
+    assert (film_with_shots / "06_generations" / "_raw" / "S01_T01_480p.mp4").exists()
+    (line,) = spend_lines(film_with_shots)
+    assert "wrong shape" in line["detail"]
+
+
+@pytest.mark.ffmpeg
+def test_a_rounded_480p_size_is_not_a_wrong_shape(film):
+    build_film(film)
+    (film / "story-shorts.toml").write_text('title = "T"\naspect = "16:9"\n[models]\nvideo = "alibaba/happywan"\n',
+                                           encoding="utf-8")
+    assert run_shot(film, "S01", video=FakeVideo(size=(854, 480))) == ["T01"]
+
+
+def test_gflow_override_on_a_happywan_film_raises(film_with_shots):
+    happywan_film(film_with_shots)
+    with pytest.raises(ProjectError, match="runs Omni only"):
+        run_shot(film_with_shots, "S01", backend="gflow", dry_run=True, video=FakeVideo())
+
+
+@pytest.mark.ffmpeg
 def test_spend_recorded_and_row_notes(film_with_shots):
     fake = FakeVideo()
     run_shot(film_with_shots, "S01", video=fake)

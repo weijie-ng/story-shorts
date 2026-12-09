@@ -153,9 +153,10 @@ def record_billed_failure(root, command: str, item: str, video, recover_hint: bo
     billed = getattr(video, "billed", None)
     if billed:
         iid = getattr(video, "last_id", None)
-        spend.record(root, command, item, billed, f"billed, no video; interaction {iid}{shape_note(video)}" if iid
-                     else f"billed, no video; no interaction id{shape_note(video)}")
-        if iid and recover_hint:
+        what = getattr(video, "billed_note", None) or "billed, no video"  # a backend may say how the sum is known
+        spend.record(root, command, item, billed, f"{what}; interaction {iid}{shape_note(video)}" if iid
+                     else f"{what}; no interaction id{shape_note(video)}")
+        if iid and recover_hint and getattr(video, "recoverable", True):
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
 
@@ -427,14 +428,23 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     ref_paths, dropped = [], []
     if shot.mode == "r2v":
         roles = ROLES_R2V
+        if not caps.frames_with_refs:
+            print(f'{sid}: reference order, as in "attach" (name them in the prompt as Image 1, Image 2, ...): '
+                  + ", ".join(f"{i} {_ref_name(root, p)}" for i, p in enumerate(files, 1)))
     else:
         if cfg.backend == "gflow":
             if refs and shot.attach:
                 print("note: Flow's Frames mode can't take reference images, so this shot's references are not "
                       "sent; use the api backend to send them")
+        elif refs and not caps.frames_with_refs:  # frames win: HappyWan takes frames or references, not both
+            if shot.attach:
+                print(f"note: {sid} sends its frames only: {caps.family} takes frames or references, not both, so its "
+                      f"{len(shot.attach)} reference image(s) are left out. Frames carry the look and the characters' "
+                      "identity. If a character drifts in the take, send references instead: take \"frames\" out of "
+                      f"{folders.PROMPTS}/shots.json for this shot, then run `story-shorts prompts`.")
         elif refs:
             ref_paths, dropped = _frame_refs(root, shot, n_frames, caps)
-        if cfg.backend != "gflow" and refs and not ref_paths and not dropped:
+        if cfg.backend != "gflow" and refs and caps.frames_with_refs and not ref_paths and not dropped:
             print(f"warning: {sid} sends no reference images, so Omni sees only the frame(s) and the words and "
                   "will exaggerate them; add its characters' and props' references to its \"attach\" list in "
                   f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
@@ -483,9 +493,10 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
                 break
             size = wrong_shape(target, cfg.aspect)
             # money first: the spend line is written before the take row, so a failure after the call never loses it
+            cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
             spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
-                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}",
-                                      size, cfg.aspect))
+                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}"
+                                      + (f"; {cost_note}" if cost_note else ""), size, cfg.aspect))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
