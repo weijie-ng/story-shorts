@@ -51,11 +51,18 @@ def clip_size(clip) -> tuple:
     return w, h
 
 
-def matches_aspect(clip, aspect: str) -> bool:
-    """Whether the clip has the film's aspect ("9:16"): the cross-multiplied test check-clip uses."""
-    w, h = clip_size(clip)
+def aspect_ok(w: int, h: int, aspect: str) -> bool:
+    """True when w:h is the film's aspect ("9:16") to within 1 px of rounding: |w*ah - h*aw| <= max(aw, ah).
+
+    A 480p clip is 854x480 in 16:9 (853.3 rounded up), which the exact cross-multiplied test refuses."""
     aw, ah = (int(n) for n in aspect.split(":"))
-    return w * ah == h * aw
+    return abs(w * ah - h * aw) <= max(aw, ah)
+
+
+def matches_aspect(clip, aspect: str) -> bool:
+    """Whether the clip has the film's aspect ("9:16"), to within 1 px of rounding (see aspect_ok)."""
+    w, h = clip_size(clip)
+    return aspect_ok(w, h, aspect)
 
 
 def has_audio(clip) -> bool:

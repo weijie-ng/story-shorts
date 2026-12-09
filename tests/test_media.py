@@ -117,6 +117,13 @@ def test_frame_size():
     assert media.frame_size("16:9", "720p") == (1280, 720)
 
 
+def test_aspect_ok():
+    assert media.aspect_ok(480, 854, "9:16") and media.aspect_ok(854, 480, "16:9")
+    assert media.aspect_ok(180, 320, "9:16") and media.aspect_ok(1920, 1080, "16:9")
+    assert not media.aspect_ok(856, 480, "16:9")  # 2 px off
+    assert not media.aspect_ok(640, 360, "9:16") and not media.aspect_ok(360, 640, "16:9")
+
+
 @pytest.mark.ffmpeg
 def test_matches_aspect(tmp_path):
     from helpers import make_clip
@@ -125,6 +132,8 @@ def test_matches_aspect(tmp_path):
     wide = make_clip(tmp_path / "w.mp4", size=(320, 180))
     assert media.matches_aspect(tall, "9:16") and not media.matches_aspect(wide, "9:16")
     assert media.matches_aspect(wide, "16:9") and not media.matches_aspect(tall, "16:9")
+    hw = make_clip(tmp_path / "h.mp4", size=(854, 480))  # HappyWan's 480p: 854 is 853.3 rounded up
+    assert media.matches_aspect(hw, "16:9") and not media.matches_aspect(hw, "9:16")
 
 
 # What the test protects: a flat clay colour keeps its identity through the clay's H.264 encode. The clay tells roles
