@@ -1,0 +1,115 @@
+# HappyWan prompting
+
+How to write a HappyWan prompt, item by item, and what story-shorts does about each. It applies when `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibaba/happywan-prime"`. Omni's rules (the eight fields, positive wording, no tags, [omni-prompting.md](omni-prompting.md)) do not carry over wholesale; HappyWan's limits and API are in [happywan-facts.md](happywan-facts.md). None of this has been tried on our clay or frames yet, so treat every row as a starting point.
+
+## Contents
+
+- [Sources](#sources)
+- [How to read the marks](#how-to-read-the-marks)
+- [The items](#the-items)
+- [Anti-patterns](#anti-patterns)
+- [Where the sources disagree](#where-the-sources-disagree)
+- [What to test first](#what-to-test-first)
+- [What stays the same as Omni](#what-stays-the-same-as-omni)
+
+## Sources
+
+Read 2026-12-09:
+
+- [Martini prompting guide](https://www.martini.film/models/happy-wan/prompting-guide), called Martini below.
+- [varg awesome-happywan-prompts](https://github.com/vargHQ/awesome-happywan-prompts), called varg.
+- [Morphic guide](https://morphic.com/resources/how-to/happy-wan-guide), called Morphic.
+- [eachlabs guide](https://www.eachlabs.ai/blog/happywan-prompting-guide), called eachlabs.
+- [Runware prompting guide](https://runware.ai/docs/models/alibaba-happywan/guides/prompting), called Runware.
+- [Alibaba Model Studio text-to-video prompt page](https://www.alibabacloud.com/help/en/model-studio/text-to-video-prompt), called the Alibaba page. It was last updated Oct 11, 2026 and covers Wan 2.x to 3.0, not HappyWan.
+- [OpenRouter video guide](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) and [API reference](https://openrouter.ai/docs/api_reference/videos), called OpenRouter.
+
+Martini and varg measured. Martini ran 41 takes, mostly 2 per version, and calls them "what we saw, not guarantees"; varg re-ran its prompts once. Morphic, eachlabs and Runware describe without measuring. The Alibaba page predates HappyWan. No official Alibaba HappyWan guide was found; eachlabs says one exists, so every row that rests on eachlabs alone is second-hand. All measured results come from providers other than OpenRouter's (fal, Martini's own, Runware), so every row is a starting point.
+
+## How to read the marks
+
+Each row of the two tables carries one mark and a Source column naming its sources:
+
+- `measured`: a source ran takes and counted. The row names the count.
+- `described`: a source says it without measuring, or two or more sources agree.
+- `second-hand`: only eachlabs (quoting Alibaba), or only one vendor page.
+- `sources disagree`: the row quotes both sides, then says what we do.
+- `untested on our route`: nobody covers a clay or frame input from our pipeline. The film's first test take checks it.
+
+## The items
+
+| Item | Sources say | Source | Mark | What we do |
+|---|---|---|---|---|
+| Structure: short clip | Formula: references, subject, scene, action. Plain sentences in a crew's order: format and setting, subject, action and props, dialogue, camera and light, audio. | eachlabs, Morphic, Runware | **described** | Write one short paragraph that names each layer. No adjective piles. |
+| Structure: long clip | Overview, reference map (what each supplies, what to ignore), overall setup (place, wardrobe, light, music, bans), then the shots. Martini's own order: tone, cast, timed beats, references line, exclude line. | eachlabs, Martini | **second-hand** | Use Martini's order. |
+| Structure: form | Prose, a labelled brief and compact tags were all delivered line by line and in cut order. Only time ranges steered the seconds. 41 takes. | Martini | **measured** | Keep our eight labelled lines, which are a labelled brief, and put the times in. |
+| Binding references: number | Name each reference by number and say what it supplies, in upload order. Images and videos are numbered separately. | Martini, Morphic, varg, Alibaba page | **measured** | Open with a mapping sentence: "Image 1 is Mira ...". |
+| Binding references: name form | "Image 1" (Alibaba page), "@Image1" (Martini, eachlabs), "@Image 1" (varg), "image 1" (Morphic). Each worked in its own test; none was run head to head. | Alibaba page, Martini, eachlabs, varg, Morphic | **sources disagree** | Use "Image 1", with no @ (our plain-words rule). The first take decides; record the result here. |
+| Binding references: fence | Say what each reference supplies and what to ignore: "character appearance only; ignore its grey background and panels". | varg, eachlabs | **described** | Give each reference one fence. It is the positive twin of Omni's "Do not copy their backgrounds" line. |
+| Binding references: what a kind carries | Images carry subjects, scenes, outfits, props and poses. Videos carry motion, paths, camera and rhythm. Audio carries voice, effects and music. | eachlabs | **second-hand** | Never describe in words what the asset already shows. |
+| Binding references: one per | One reference per person and per location. A 3-view sheet per character, matched across cuts (few takes). Make the reference look the way the scene should, since the wall took their shape. 40 object references held in one 45 s take, listed in camera order, odd details left out. | Martini, varg | **measured** | Our character sheet is that sheet. Draw references in the film's style. Use object montages only for prop shots. |
+| Binding references: text against | Text that contradicts a reference (red dress against a blue image): no source covers it. | OpenRouter (no guidance) | **untested on our route** | Say what the image shows, or say what to change. |
+| Single take | "One continuous take, no cuts". Write the camera as a path from start to end, not as cuts. A long take with one beat reads slow; use three beats. | varg, Morphic | **described** | Use path wording for one-shot clips. |
+| Multi-shot: time ranges | "0-7s:" ranges. Cuts landed within about 0.5 s in 2 takes each (6.9, 11.8, 16.5, 23.9, 36.9 for 7, 12, 17, 24, 37). Without times a flashback came 0.7 to 4.2 s early. The Alibaba page writes "Shot 1 [0-3 s]" and its examples leave gaps; eachlabs says no gaps, whole seconds. | Martini, Alibaba page, eachlabs | **sources disagree** | Use Martini's form with no gaps. |
+| Multi-shot: layout | A 45 s take: six beats (0-7, 7-12, 12-17, 17-24, 24-37, 37-45), one quoted line a beat, six shots, two places, five lines held. Each place is described once, where it first appears. | Martini | **measured** | Treat it as the longest layout we trust. |
+| Camera: shot and move | One shot type plus one move per shot; name the start and end of a move. | Morphic, Runware | **described** | Our camera plan already says this. Our [camera word map](omni-prompting.md#the-camera-word-map) stays valid: "camera pushes in" and "static camera" appear in OpenRouter's examples. |
+| Camera: lens | One lens per shot and a locked screen direction across cuts (35 mm to 85 mm, a "180 lock"), in one long example. An orbit limit (under 45 degrees) is in no source. | varg | **described** | Use lens words for multi-shot clips only. A take that needs an orbit gets a 480p test. |
+| Dialogue: quote | Quote the line and name the speaker: 13 of 15 takes came out word for word. This is the opposite of our Omni rule (colon form, no quotes, because quoted words may be drawn on screen). | Martini, varg | **untested on our route** | Write `Mira says: "..."` on HappyWan. The first take checks that no subtitle appears. |
+| Dialogue: unwritten | With no line written the model invents one (seen once). | Alibaba page, varg | **measured** | Write every line, or "No dialogue." |
+| Dialogue: lip sync | The Alibaba page says it is not reliable (an older model). Martini checked the words, not the mouth shapes. | Alibaba page, Martini | **sources disagree** | Trust the words and treat the mouth as unmeasured. The reviewer's check stays. |
+| Audio: effects | Ambience and effects as a source plus an action ("a soft thud of his boot"). eachlabs adds symbols (corner brackets, braces); plain quotes worked for Martini and varg. | varg, Morphic, eachlabs | **described** | Use plain words, no symbols. |
+| Audio: stop | "No background music" stops a score; "No dialogue" stops lines. A voice reference is re-voiced and its timing is lost (6 takes). | Alibaba page, Martini, varg, eachlabs | **measured** | End the audio with music or "No music." Narration stays recorded and laid over the cut (stage 10), so send no voice reference. |
+| Audio: default | OpenRouter's catalog lists `generate_audio` as true; Morphic's UI default is off. | OpenRouter, Morphic | **sources disagree** | The guide says what the prompt does; the backend always sends audio on. |
+| Negatives: one final line | A separate last line of plain sentences ("No other people in the training room. No audience. No extras.") emptied the room 4 of 4. 6 of 11 takes without it had an audience. 2 of the 4 emptied takes were worded positively ("every other chair is empty"), so positive wording also worked. | Martini | **measured** | Write positively first. Add one final exclusion line only for a failure already seen, each item naming a thing that went wrong. This differs from our Omni rule (negatives for sound only) until a take of ours shows otherwise. |
+| Negatives: where | Clip-wide bans go in the overall setup and per-moment bans inside the shot, since a top "no cuts" contradicts a later cut. A common ban list (subtitles, watermarks, logos, narration, singing) is eachlabs alone; the Alibaba page confirms only "No dialogue" and "No background music". | eachlabs, Alibaba page | **second-hand** | Keep the locked style's own negatives ("No text, no watermark, no logos.") as the base. |
+| On-screen text | The Alibaba page says text "renders approximately" (an older model). OpenRouter's example "Sign stays readable" and Martini's and varg's slides came out fine. | Alibaba page, OpenRouter, Martini, varg | **sources disagree** | Keep ON-SCREEN TEXT as none; titles go in the edit. A take that must show words quotes them and gets a 480p test. |
+| Draft cheap | Test at 5 s and 480p first, then run the keeper. | Martini, Morphic | **described** | Test at 480p and keep at 720p. This guide names the idea only. |
+| Clay or frame input | Whether a clay video can be sent at all, and what a restyle does on HappyWan: no source covers it. | OpenRouter (no guidance) | **untested on our route** | Plan no HappyWan restyle until the first test take shows one works; see Edit and extend in [happywan-facts.md](happywan-facts.md#edit-and-extend). |
+
+## Anti-patterns
+
+| Pattern | What goes wrong | Fix | Source | Mark |
+|---|---|---|---|---|
+| References with no name | The model guesses which image is which. | Name every reference by number. | Morphic | **described** |
+| A reference's background or framing | The set or the panels are copied into the shot. | Fence the reference: character only. | varg, eachlabs | **described** |
+| Text against a reference | Unknown: no source covers it. | Say what the image shows, or what to change. | OpenRouter (no guidance) | **untested on our route** |
+| Frames sent with references | `frame_images` wins and the request becomes image to video, so the references are probably dropped. A first frame may also set the clip's own shape. | A `frames` shot sends frames or references, never both; keep the shape check. | OpenRouter, Morphic | **described** |
+| Drift of characters or props | A name, a prop or a colour changes between shots. | Use the same name every time, lock the details, say what caused a change, anchor people to fixed objects, start each shot where the last ended. | eachlabs | **second-hand** |
+| Crowded beats | Rushed motion and lost lines. | Allow about 2-3 words a second (our number, untested) and one speaker a beat. | eachlabs | **second-hand** |
+| A long take with one beat | The clip reads slow. | Use three beats. | Morphic | **described** |
+| "No cuts" at the top, a cut below | The two lines fight. | Keep clip-wide bans in the setup and write the cuts as times. | eachlabs | **second-hand** |
+| Filler words ("8K", "hyper-realistic") | They fight stylized work. | Let the locked style paragraph carry the look. | eachlabs | **second-hand** |
+| Real people by name | Rejected or inconsistent. | Our characters are invented; use their variables. | Alibaba page | **described** |
+| Sound off for dialogue | The lines are never spoken. | Send audio on; the backend always does. | Morphic | **described** |
+| Long reference clips repeat frames | 24.6% and 24.9% of frames repeated in 2 of 3 reference-image clips, 0% for text only. | Re-run or interpolate. | varg | **measured** |
+| Overacting | Faces and gestures go broad. | Say the exact gesture, with "slight" or "gradually". | eachlabs | **second-hand** |
+| An unpinned shape | A prompt that gives none has come back 16:9. | Always send the aspect; keep the film's shape check. | Runware | **described** |
+
+## Where the sources disagree
+
+1. Cuts in a clip. The Alibaba page's older failure table says one clip is one shot, yet the same page documents a multi-shot formula, and Martini and varg measured cuts on HappyWan. We write cuts as timed ranges. Without times the drift was up to about 4 s early (19.7 s against 23.9 s), not the 3 s often quoted.
+2. Lip sync. The Alibaba page says it is not reliable; Martini matched the words in 13 of 15 takes but never checked mouth shapes. We trust the words and leave the mouth to the reviewer.
+3. Reference name form. Four spellings, each fine in its own test. We write "Image 1" and let the first take decide.
+4. Audio default. OpenRouter's catalog says on; Morphic's UI says off. The backend sends audio on every time.
+5. Time-range form and gaps. "Shot 1 [0-3 s]" with gaps (Alibaba page) against "0-7s:" with none (Martini, eachlabs). We use Martini's form with no gaps, the only one measured on HappyWan.
+6. Dialogue symbols. eachlabs credits Alibaba with corner brackets and braces; Martini and varg used plain quotes and it worked. We use plain quotes.
+7. Prompt length. OpenRouter documents none; varg and Runware state 25,000 characters on their own APIs, and Runware says a short prompt with every layer named steers better. We stay under about 4,000 characters, varg's budget for comparing models.
+8. Exact on-screen text. The Alibaba page says "approximately"; examples from OpenRouter, Martini and varg read fine. We keep titles in the edit and test any shown words at 480p.
+
+## What to test first
+
+The film's first HappyWan take is a 480p test. Check each of these, then write the result into the table above as a mark change, as omni-prompting.md does:
+
+- [ ] the reference name form ("Image 1")
+- [ ] quoted dialogue shows no subtitle
+- [ ] one final exclusion line empties a seen failure
+- [ ] the clip's shape with a first frame
+- [ ] character drift with one sheet
+- [ ] whether a clay or frame input works at all
+
+## What stays the same as Omni
+
+- The locked style, and the character and prop variables pasted unchanged (HappyWan has no tag syntax either).
+- The SOUND line is always filled.
+- Narration is recorded and laid over the cut.
+- The clip check and the reviewer's checks.
