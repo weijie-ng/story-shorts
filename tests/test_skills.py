@@ -1758,3 +1758,14 @@ def test_camera_clay_checks_row_names_the_layout_feet_opt_out():
     line = next(l for l in skill_md("camera").splitlines() if l.startswith("| `clay_checks`"))
     assert "layout asks to exclude a part it cannot fix" in line
     assert "next `story-shorts clay`" in line and "must-fix flags" in line
+
+
+def test_art_designer_states_the_image_model_notes():
+    text = " ".join(section(skill_md("art-designer"), "The image model").split())
+    for word in ("gemini-nano-banana-3", "14 reference images", "8K", "capital K", "US$0.07"):
+        assert word in text, word
+    unused = text[text.index("Do not use yet"):]
+    for word in ("transparent", "layer", "mask", "grounding"):
+        assert word in unused, word
+    assert "US$0.07" in skill_md("director") and "US$0.13 each" not in skill_md("director")
+    assert "US$0.13 an image)" not in skill_md("art-designer")

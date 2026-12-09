@@ -259,7 +259,7 @@ Started with story-shorts 0.5.0.
 Free, with no gate: `story-shorts clay`, `story-shorts check-clay`, `story-shorts flaw`, `story-shorts check-standin`, `story-shorts check-frame`, `story-shorts narrate --restore`, `story-shorts timing`, `story-shorts cut`, `story-shorts export`, `story-shorts blender run`, `story-shorts prompts`, `story-shorts status`, and `story-shorts check-cuts` without `--listen` or `--blind`. All Blender work is local.
 
 What costs money (estimates; the prices are in `story-shorts.toml` under `[prices]`):
-- Images: about US$0.13 each. Local jobs (compose, line-up, floor plan, crop) are free.
+- Images: about US$0.07 each at 2K. Local jobs (compose, line-up, floor plan, crop) are free.
 - Narration: about US$0.00025 per second of speech, so a minute costs under two cents. Auditions multiply that by the number of voices.
 - Video: a `frames` take is about US$0.023 per second at 360p and US$0.07 at 720p. A `blender` take is an Omni edit of the clay, priced at the edit price: about US$0.036 per second at 360p and US$0.11 at 720p (720p provisional). An edit of a take costs the same. On a HappyWan film a `frames` take is about US$0.05 a second at 480p and US$0.10 at 720p (Prime US$0.068 and US$0.14).
 - Checks: about US$0.01 per review call. `story-shorts shot` runs `story-shorts check-clip` after every take, and its dry run counts that review unless you pass `--no-check`. `story-shorts check-clip --local-only` runs only the free measurements.
