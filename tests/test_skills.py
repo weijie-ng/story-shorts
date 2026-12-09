@@ -2054,7 +2054,7 @@ def test_reviewer_fills_the_look_and_light_lines():
     assert "**Look and light across shots (REQUIRED for every scene sheet):**" in text
     assert "`Look and light <scene> (<shots>):`" in flat and "Look and light attic (S03,S05,S09):" in text
     assert "`look` or `light` flag, `medium`" in flat and "limits of these flags are provisional" in flat
-    assert "not yet measured (issue #74)" in flat
+    assert "not yet measured; calibration on real takes sets it" in flat
     continuity = _flat((SKILLS / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8"))
     assert "## Look and light across a scene" in continuity or "Look and light across a scene" in continuity
     assert "`planned_change`" in continuity
