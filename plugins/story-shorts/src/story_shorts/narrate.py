@@ -273,7 +273,7 @@ def restore_take(root, i: str, which: "str | None" = None) -> Path:
     if not src.is_file():
         raise ProjectError(f"{i}: the earlier take's file {VO_DIR}/{chosen['file']} is missing")
     try:
-        aside = _swap_in(i, src, wav)
+        aside = _swap_in(i, src, wav, restoring=True)
     except OSError as e:
         raise ProjectError(f"{i}: could not put the earlier take back ({e}); nothing was changed") from None
     entry = {k: v for k, v in chosen.items() if k != "file"}
@@ -289,16 +289,21 @@ def restore_take(root, i: str, which: "str | None" = None) -> Path:
         raise ProjectError(f"{i}: the earlier take is back at {VO_DIR}/{i}.wav but {VO_DIR}/takes.json was not "
                            f"updated ({e}). Replace the entry for the line with: {json.dumps({i: entry})}") from None
     note = f"; the take it replaced is at {VO_DIR}/_old/{aside.name}" if aside else ""
-    print(f"{i}: put back the take from {_stamp_of(i, chosen)} ({entry.get('voice', '?')}, "
-          f"{entry.get('dur_s', 0):.2f}s){note}")
-    if entry.get("text_sha1") != line_hash(line):
+    made = "text_sha1" in entry  # an entry with only "file": --force moved a WAV that narrate did not make
+    what = f" ({entry.get('voice', '?')}, {entry.get('dur_s', 0):.2f}s)" if made else ""
+    print(f"{i}: put back the take from {_stamp_of(i, chosen)}{what}{note}")
+    if not made:
+        print(f"{i}: narrate did not make this take, so takes.json records no words or length for it and "
+              "story-shorts timing refuses the line until it is recorded again. Run story-shorts narrate --dry-run "
+              "first: a plain run records the line again and costs money.")
+    elif entry["text_sha1"] != line_hash(line):
         print(f"{i}: these words differ from the line in narration.json. Run story-shorts narrate --dry-run first: "
               "a plain run records the line again and costs money. Fix the line or record it again before "
               "story-shorts cut.")
     return wav
 
 
-def _swap_in(i: str, part: Path, wav: Path) -> "Path | None":
+def _swap_in(i: str, part: Path, wav: Path, restoring: bool = False) -> "Path | None":
     """Put the new recording at `wav`. A take already there moves to _old/ first and comes back if the swap fails.
     Returns where the old take went, or None when there was none."""
     if not wav.exists():
@@ -311,6 +316,12 @@ def _swap_in(i: str, part: Path, wav: Path) -> "Path | None":
         try:
             os.replace(aside, wav)
         except OSError:
+            if restoring:
+                raise ProjectError(f"{i}: could not put the earlier take back ({e}), nor return the current take to "
+                                   f"its place. The current take is at {VO_DIR}/_old/{aside.name}: move it back to "
+                                   f"{VO_DIR}/{i}.wav by hand (takes.json still describes it), then run "
+                                   f"story-shorts narrate --restore {i} again. The earlier take is still at "
+                                   f"{VO_DIR}/_old/{part.name}") from None
             raise ProjectError(f"{i}: could not save the new take ({e}). The previous take is at "
                                f"{VO_DIR}/_old/{aside.name}; the new recording is at {part}") from None
         raise

@@ -334,6 +334,16 @@ def test_a_second_forced_run_adds_to_the_history_in_order(narr, monkeypatch):
     assert takes(narr)["N01"]["dur_s"] == 1.0
 
 
+def test_a_line_recorded_after_its_wav_is_gone_keeps_its_earlier_takes(narr, monkeypatch):
+    stamp = _stamp(monkeypatch)
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    (_vo(narr) / "N01.wav").unlink()
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    assert [o["file"] for o in takes(narr)["N01"]["old"]] == [f"_old/N01-{stamp}.wav"]
+    assert len(list((_vo(narr) / "_old").glob("N01-*.wav"))) == 1
+
+
 def test_force_over_a_hand_made_wav_with_no_entry_keeps_it(narr, monkeypatch):
     stamp = _stamp(monkeypatch)
     _vo(narr).mkdir(parents=True)
@@ -443,6 +453,18 @@ def test_takes_json_keeps_another_runs_entry_written_meanwhile(narr):
     run_narrate(narr, tts=Parallel(), only=["N02"])
     t = takes(narr)
     assert t["N01"] == other and "N02" in t
+
+
+@pytest.mark.parametrize("bad", ["[]", "not json"])
+def test_takes_json_that_is_not_an_object_at_save_time_gets_the_run_takes(narr, bad):
+    class Clobber(FakeTts):
+        def speak(self, text, voice, style, out):
+            _vo(narr).mkdir(parents=True, exist_ok=True)
+            (_vo(narr) / "takes.json").write_text(bad, encoding="utf-8")
+            return super().speak(text, voice, style, out)
+
+    run_narrate(narr, tts=Clobber(), only=["N01"])
+    assert list(takes(narr)) == ["N01"]
 
 
 def _two_takes(narr, monkeypatch):
@@ -558,6 +580,41 @@ def test_restore_that_cannot_swap_the_file_says_nothing_changed(narr, monkeypatc
         run_narrate(narr, restore="N01")
     assert (_vo(narr) / "N01.wav").read_bytes() == second
     assert takes(narr) == before
+
+
+def test_restore_whose_swap_and_put_back_both_fail_says_to_move_the_current_take_back(narr, monkeypatch):
+    stamp, _first = _two_takes(narr, monkeypatch)
+    before = takes(narr)
+    import os
+    from pathlib import Path
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if Path(dst).name == "N01.wav":
+            raise PermissionError("locked")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, restore="N01")
+    msg = str(e.value)
+    assert "could not put the earlier take back" in msg and f"07_edit/vo/_old/N01-{stamp}-2.wav" in msg
+    assert "move it back to 07_edit/vo/N01.wav" in msg and f"_old/N01-{stamp}.wav" in msg
+    assert "new recording" not in msg
+    assert takes(narr) == before
+    assert (_vo(narr) / "_old" / f"N01-{stamp}.wav").exists() and (_vo(narr) / "_old" / f"N01-{stamp}-2.wav").exists()
+
+
+def test_restore_of_a_take_narrate_did_not_make_says_so(narr, monkeypatch, capsys):
+    stamp = _stamp(monkeypatch)
+    _vo(narr).mkdir(parents=True)
+    (_vo(narr) / "N01.wav").write_bytes(b"hand made")
+    run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
+    capsys.readouterr()
+    run_narrate(narr, restore="N01")
+    assert (_vo(narr) / "N01.wav").read_bytes() == b"hand made"
+    out = capsys.readouterr().out
+    assert f"N01: put back the take from {stamp}; the take it replaced is at " in out
+    assert "N01: narrate did not make this take" in out and "0.00s" not in out and "differ" not in out
 
 
 def test_restore_whose_takes_save_fails_gives_the_entry_to_add(narr, monkeypatch):

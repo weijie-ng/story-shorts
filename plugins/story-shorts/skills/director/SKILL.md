@@ -256,7 +256,7 @@ Started with story-shorts 0.5.0.
 4. After the run, report what was spent. Every paid call is logged in `.story-shorts/spend.jsonl`.
 5. A cap in `story-shorts.toml` (`[budget] cap_usd`) is a backstop the tool enforces: a paid call that would pass it is refused before anything is paid, and the dry run says whether it fits. It does not replace the gate. Stop at the amount the user approved, which is usually lower. Offer a cap when the user names a limit, and raise it only when the user says so.
 
-Free, with no gate: `story-shorts clay`, `story-shorts check-clay`, `story-shorts flaw`, `story-shorts check-standin`, `story-shorts check-frame`, `story-shorts timing`, `story-shorts cut`, `story-shorts export`, `story-shorts blender run`, `story-shorts prompts`, `story-shorts status`, and `story-shorts check-cuts` without `--listen` or `--blind`. All Blender work is local.
+Free, with no gate: `story-shorts clay`, `story-shorts check-clay`, `story-shorts flaw`, `story-shorts check-standin`, `story-shorts check-frame`, `story-shorts narrate --restore`, `story-shorts timing`, `story-shorts cut`, `story-shorts export`, `story-shorts blender run`, `story-shorts prompts`, `story-shorts status`, and `story-shorts check-cuts` without `--listen` or `--blind`. All Blender work is local.
 
 What costs money (estimates; the prices are in `story-shorts.toml` under `[prices]`):
 - Images: about US$0.13 each. Local jobs (compose, line-up, floor plan, crop) are free.
