@@ -365,6 +365,28 @@ def test_edit_of_a_non_whole_second_happywan_clip_says_so(film):
     assert v.calls == [] and spend_lines(film) == []
 
 
+def test_edit_of_a_happywan_take_outside_omnis_length_is_refused(film, capsys):
+    from helpers import make_clip
+
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="720p")
+    clip = film / "06_generations" / "S01_T01_720p.mp4"
+    for seconds in (30.0, 2.0):
+        make_clip(clip, seconds=seconds)
+        for dry in (False, True):
+            v = FakeVideo()
+            with pytest.raises(ProjectError, match="3-15 s"):
+                run_edit(film, "S01", "T01", instruction="Add rain.", video=v, dry_run=dry)
+            assert v.calls == [] and spend_lines(film) == []
+    make_clip(film / "a.mp4", seconds=16.0)
+    with pytest.raises(ProjectError, match="3-15 s"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=FakeVideo(), src="a.mp4")
+    for seconds in (3.0, 15.0):
+        make_clip(clip, seconds=seconds)
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=FakeVideo(), dry_run=True)
+
+
 def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     from story_shorts import edit as edit_mod
 

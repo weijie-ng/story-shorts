@@ -117,6 +117,10 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
             raise ProjectError("HappyWan's clip is not a whole number of seconds; Omni edits need that") from None
         raise
     seconds = media.clip_frames(src) / media.FPS
+    omni = video_models.OMNI
+    if not omni.min_s <= round(seconds) <= omni.max_s:  # a HappyWan take can run 2 to 45 s
+        raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but an Omni edit takes a clip of "
+                           f"{omni.min_s}-{omni.max_s} s: edit a whole-second cut of it with --src, or make a retake")
     est = spend.estimate_edit(cfg, seconds, res)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.edit_model(cfg)}: {text}")
     for p in ref_paths:
