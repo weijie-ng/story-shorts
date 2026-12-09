@@ -10,7 +10,9 @@ without rendering when an object that renders on any frame of the shot has no ru
 file has problems, or a collection instance draws objects with different clay values.
 With --measure-spec ({"characters": [...], "exclude": [...]}) it also writes DIR/measure.json: what the camera sees
 of each character on every drawing (blender_lib/clay_measure.py). A measurement error is recorded in that file
-({"schema": 1, "error": ...}) and never fails the render.
+({"schema": 1, "error": ...}) and never fails the render. After the last drawing it renders each drawing once more
+in flat object-id colours and counts what each set mass shows (`vis_px`, `vis_size`); the clay drawings are
+finished by then, so that pass cannot change them.
 """
 import argparse
 import json
@@ -106,6 +108,11 @@ def main(argv: list[str]) -> int:
             "frames": end - start + 1, "step": step, "clay_kind": scene[clay_scene.CLAY_KIND_KEY]}
     with open(os.path.join(out, "render.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
+    if measure is not None and measure_error is None:
+        try:
+            clay_measure.visible_areas(measure)
+        except Exception as e:  # the pass records its own failures; this is the last guard
+            measure.vis_size, measure.vis_error = None, f"{type(e).__name__}: {e}"
     if a.measure_spec:
         _write_measure(out, measure, measure_error)
     print(f"clay: {len(range(start, end + 1, step))} drawings, {info['renderer']}, {info['lighting']} lighting, "

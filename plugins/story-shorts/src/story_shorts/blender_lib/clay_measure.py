@@ -17,19 +17,34 @@ The set is measured too: every rendered object with a clay rule that is not part
 the end `classify` gives each a kind (`excluded`, `ground`, `moving`, `backdrop` or `mass`) and only the masses
 stay in the per-drawing `set` samples: `{box, seen, depth_range [near, far], behind}`, from the 8 bound_box corners.
 `set_objects[name]` holds `role`, `grey` (the effective luma), `colour` (a palette name or None), `kind` and
-`moved_m`. An object a collection instance puts in the shot is
+`moved_m` (how far its centre travels), `corners_moved_m` (how far any bound_box corner travels from its first
+place: a turn or a scale about a fixed centre shows here, not in `moved_m`) and `sampled` (False for a mass past
+the MAX_MASSES most-seen). An object a collection instance puts in the shot is
 measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there.
+
+Every drawing also holds `cam_pv` (16 floats: the camera's world-to-clip matrix, row by row, so a move, a lens change
+and a marker cut all show) and `movers` (`{name: box}` of the MAX_MOVERS set objects `classify` calls moving that
+travel furthest, boxes as in the set rows).
+
+`visible_areas(ctx)` runs after the clay is drawn and renders each drawing once more, every object in its own flat
+colour (an id), at most 640 px on the long side (clay_ids.py). It adds `vis_px` (pixels of the object that show,
+with everything else drawn) to each kept set row, and the third number of each foot, and puts `vis_size` [w, h] in
+measure.json; a failure is recorded as `vis_error` and the rest of the measurement is kept. An object an instancer
+draws has no id of its own and gets no `vis_px`.
 """
 import fnmatch
 import json
+import os
 import re
+import shutil
+import tempfile
 
 import bpy
 import numpy as np
 from mathutils import Vector
 
 from story_shorts import clay_geometry as geo
-from story_shorts import clay_values
+from story_shorts import clay_ids, clay_values
 from story_shorts.blender_lib import scene as clay_scene
 from story_shorts.media import FPS
 
@@ -38,6 +53,7 @@ MAX_VERTS = 50_000  # an object with more evaluated vertices is measured by its 
 _EPS = 1e-6
 # the set classification (the checks' own numbers live in clay_check.py; these are Blender-side and not imported)
 MAX_MASSES = 40  # most-visible masses kept
+MAX_MOVERS = 8  # moving set objects whose boxes are kept per drawing (the ones that travel furthest)
 STATIC_EPS_M = 0.02  # an object that moves less than this over the shot is static
 BACKDROP_COVER = 0.8  # a backdrop covers this share of the frame ...
 BACKDROP_SHARE = 0.5  # ... on at least this share of the drawings
@@ -67,6 +83,9 @@ class Ctx:
         self.rendered_list: list = []
         self.set_track: dict = {}  # object name -> its record (see _track); None for one that is no candidate
         self.cast_objects: "set | None" = None
+        self.set_objects: "dict | None" = None  # classify's result, once made
+        self.vis_size = None  # [w, h] of the id render, once visible_areas has run
+        self.vis_error = None
 
 
 def begin(scene, spec_path, values_spec=None, step=2) -> Ctx:
@@ -310,7 +329,7 @@ def _track(ctx, o, key=None):
         if look is not None:
             excluded = _excluded(ctx, o) or not clay_values.rule_measured(o.name, ctx.spec)
             rec = {"role": look.role, "grey": look.grey, "colour": look.colour, "excluded": excluded,
-                   "ext": None, "centres": [], "rows": {}}
+                   "ext": None, "centres": [], "rows": {}, "corners0": None, "corner_d": 0.0}
     ctx.set_track[key] = rec
     return rec
 
@@ -356,6 +375,9 @@ def _set_row(ctx, rec, pts) -> dict:
     if rec["ext"] is None:
         rec["ext"] = [float(v * sc) for v in hi - lo]
     rec["centres"].append((lo + hi) / 2.0 * sc)
+    if rec["corners0"] is None:
+        rec["corners0"] = pts * sc
+    rec["corner_d"] = max(rec["corner_d"], float(np.linalg.norm(pts * sc - rec["corners0"], axis=1).max()))
     x, y, d = _screen(ctx, pts)
     front = d > _EPS
     if not front.any():
@@ -408,12 +430,13 @@ def classify(ctx) -> dict:
         if rec is None:
             continue
         entry = {"role": rec["role"], "grey": rec["grey"], "colour": rec["colour"], "kind": "excluded",
-                 "moved_m": None}
+                 "moved_m": None, "corners_moved_m": None}
         objs[name] = entry
         if rec["excluded"]:
             continue
         c = rec["centres"]
         entry["moved_m"] = _r(max((float(np.linalg.norm(p - c[0])) for p in c), default=0.0))
+        entry["corners_moved_m"] = _r(rec["corner_d"])
         ext = rec["ext"] or [0.0, 0.0, 0.0]
         wide = max(ext[0], ext[1])
         if rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
@@ -431,9 +454,19 @@ def classify(ctx) -> dict:
     keep = set(masses[:MAX_MASSES])
     for k in masses[MAX_MASSES:]:
         objs[k]["sampled"] = False
+    movers = sorted((k for k, v in objs.items() if v["kind"] == "moving"), key=lambda k: (-objs[k]["moved_m"], k))
     for row in ctx.drawings:
         row["set"] = {k: v for k, v in row["set"].items() if k in keep}
+        rows = {k: ctx.set_track[k]["rows"].get(row["i"]) for k in movers[:MAX_MOVERS]}
+        row["movers"] = {k: r["box"] for k, r in rows.items() if r is not None and r["box"] is not None}
     return objs
+
+
+def _classified(ctx) -> dict:
+    """`classify`'s result, made once (it prunes the rows it classifies)."""
+    if ctx.set_objects is None:
+        ctx.set_objects = classify(ctx)
+    return ctx.set_objects
 
 
 # ---------------------------------------------------------------- the pass
@@ -458,7 +491,8 @@ def sample(ctx, local) -> dict:
     ctx.rendered_list = clay_scene.rendered_objects(scene, direct=True)  # instanced ones are measured as instances
     _camera_state(ctx)
     row = {"i": len(ctx.drawings), "frame": scene.frame_current, "t": round((local - 1) / FPS, 4),
-           "camera": ctx.cam["name"], "chars": sample_characters(ctx, local), "set": sample_set_objects(ctx)}
+           "camera": ctx.cam["name"], "cam_pv": [round(float(v), 6) for v in ctx.cam["proj_view"].ravel()],
+           "chars": sample_characters(ctx, local), "set": sample_set_objects(ctx)}
     ctx.drawings.append(row)
     return row
 
@@ -482,7 +516,84 @@ def _character_summary(ctx) -> dict:
 
 def finish(ctx) -> dict:
     """The measure.json contents (schema 1)."""
-    set_objects = classify(ctx)
-    return {"schema": SCHEMA, "frame_start": ctx.frame_start, "step": ctx.step, "size": list(ctx.size),
+    set_objects = _classified(ctx)
+    data = {"schema": SCHEMA, "frame_start": ctx.frame_start, "step": ctx.step, "size": list(ctx.size),
             "unit_scale": ctx.unit_scale, "camera_names": list(ctx.camera_names), "drawings": ctx.drawings,
             "characters": _character_summary(ctx), "set_objects": set_objects}
+    if ctx.vis_size is not None:
+        data["vis_size"] = ctx.vis_size
+    if ctx.vis_error is not None:
+        data["vis_error"] = ctx.vis_error
+    return data
+
+
+# ---------------------------------------------------------------- the visible-area pass
+
+def _id_targets(ctx) -> list:
+    """What the id pass counts, per drawing: `[(object name, container, key)]`, the count going to
+    `container[key]`: a kept set row (key "vis_px") or a foot's `[sole_z, seen, vis_px]` list (key 2). An object an
+    instancer draws has no id and is left out."""
+    out = []
+    for d in ctx.drawings:
+        found = []
+        for name, row in d["set"].items():
+            if ctx.set_track.get(name) is not None and bpy.data.objects.get(name) is not None:
+                found.append((name, row, "vis_px"))
+        for entry in d["chars"].values():
+            for part, vals in (entry.get("feet") or {}).items():
+                if bpy.data.objects.get(part) is not None:
+                    found.append((part, vals, 2))
+        out.append(found)
+    return out
+
+
+def _visible_areas(ctx) -> None:
+    scene = ctx.scene
+    _classified(ctx)  # prunes the set rows to the masses first
+    targets = _id_targets(ctx)
+    if not any(targets):
+        return
+    ids: dict = {}  # object name_full -> id (0: past MAX_ID, drawn black and not counted)
+    counts_by_drawing = []
+    size = None
+    tmp = tempfile.mkdtemp(prefix="story_shorts_ids_")
+    try:
+        path = os.path.join(tmp, "ids.png")
+        clay_scene.use_id_look(scene)
+        scene.render.filepath = path
+        for d in ctx.drawings:
+            scene.frame_set(d["frame"])
+            for o in clay_scene.rendered_objects(scene, direct=True):
+                if o.name_full not in ids:
+                    ids[o.name_full] = len(ids) + 1 if len(ids) < clay_ids.MAX_ID else 0
+                r, g = clay_ids.id_rgb(ids[o.name_full]) if ids[o.name_full] else (0, 0)
+                o.color = (*clay_values.linear_rgb((r / 255.0, g / 255.0, 0.0)), 1.0)
+            bpy.ops.render.render(write_still=True)
+            img = bpy.data.images.load(path, check_existing=False)
+            try:
+                img.colorspace_settings.name = "Non-Color"
+                w, h = img.size
+                px = np.empty(w * h * 4, dtype=np.float32)
+                img.pixels.foreach_get(px)
+            finally:
+                bpy.data.images.remove(img)
+            size = [int(w), int(h)]
+            rgb = np.rint(px.reshape(h, w, 4)[..., :3] * 255.0).astype(np.uint8)
+            counts_by_drawing.append((clay_ids.id_counts(rgb, max(ids.values(), default=0)), dict(ids)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for (counts, got), found in zip(counts_by_drawing, targets):  # all or nothing: only when every drawing counted
+        for name, container, key in found:
+            n = bpy.data.objects[name].name_full
+            container[key] = counts[got[n]] if got.get(n) else None
+    ctx.vis_size = size
+
+
+def visible_areas(ctx) -> None:
+    """Count the pixels each kept set mass (and foot) shows on every drawing, into its `vis_px`; see the module
+    docstring. Never raises: a failure is kept as `ctx.vis_error` and no `vis_px` is written."""
+    try:
+        _visible_areas(ctx)
+    except Exception as e:
+        ctx.vis_size = None
+        ctx.vis_error = f"{type(e).__name__}: {e}"

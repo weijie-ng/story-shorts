@@ -189,6 +189,11 @@ def test_measure_json_sits_beside_render_json(built):
     assert [d["i"] for d in m["drawings"]] == list(range(12))
     assert m["drawings"][3]["t"] == pytest.approx(6 / 24, abs=1e-3)
     assert m["set_objects"] == {}
+    assert "vis_size" not in m and "vis_error" not in m  # no mass survives: no visible-area pass
+    pv = [d["cam_pv"] for d in m["drawings"]]
+    assert all(len(v) == 16 for v in pv)
+    assert pv[0] == pv[5] and max(abs(a - b) for a, b in zip(pv[5], pv[6])) > 1e-3  # a still camera; a marker cut
+    assert all(d["movers"] == {} for d in m["drawings"])
 
 
 def test_no_measure_spec_writes_no_measure_json(built):
@@ -223,6 +228,7 @@ def test_height_depth_and_ratio_match_the_analytic_projection(built):
     assert mira["visible"] and not mira["behind"] and mira["seen"] == pytest.approx(1.0)
     assert _close(chaser["h"] / mira["h"], (0.90 / 8.0) / (0.60 / 6.0))
     assert mira["box_source"] == "verts"
+    assert "feet" not in mira  # no part of mira is named like a foot
     assert mira["world"][2] == pytest.approx(0.30, abs=0.01) and mira["ext_m"][2] == pytest.approx(0.60, abs=0.01)
     assert mira["depth_near_m"] == pytest.approx(5.99, abs=0.02)
     assert 0.0 < mira["box"][1] < mira["box"][3] < 1.0 and mira["box"][0] < 0.5 < mira["box"][2]
@@ -605,7 +611,8 @@ def test_only_masses_are_sampled_per_drawing(set_measure):
     for d in set_measure["drawings"]:
         assert sorted(d["set"]) == ["log_a", "rock_a", "stump_a"]
     log = set_measure["drawings"][0]["set"]["log_a"]
-    assert set(log) == {"box", "seen", "depth_range", "behind"} and log["behind"] is False
+    assert set(log) == {"box", "seen", "depth_range", "behind", "vis_px"} and log["behind"] is False
+    assert set_measure["vis_size"] == [640, 360] and 0 < log["vis_px"] < 640 * 360
     assert log["depth_range"][0] == pytest.approx(3.8, abs=0.02) and log["depth_range"][1] == pytest.approx(4.2, abs=0.02)
     rock = set_measure["drawings"][0]["set"]["rock_a"]
     assert rock["depth_range"] == pytest.approx([8.5, 9.5], abs=0.02)
@@ -806,3 +813,167 @@ def test_collection_instances_are_measured_each_where_they_stand(built):
     assert row["inst_b/rock_a"]["depth_range"] == pytest.approx([12.0, 12.0], abs=0.05)
     assert row["inst_a/rock_a"]["box"][0] < 0.5 < row["inst_b/rock_a"]["box"][2]
     assert row["inst_a/rock_a"]["box"][2] < row["inst_b/rock_a"]["box"][0]  # side by side
+
+
+# ---------------------------------------------------------------- the visible-area pass (#41)
+
+REVEAL_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+character("mira", 0.60)
+bpy.data.objects["mira_body"].location.x = 1.6  # off to the side: nothing hides the sill
+box("set_sill", 0.5, x=0.0, y=0.0, w=1.0)       # 6 m from the camera: static, thin, a clean analytic area
+leaf = box("set_leaf", 1.2, x=-3.0, y=-2.0, w=1.0)  # 4 m from the camera, keyed across the sill
+leaf.keyframe_insert("location", frame=1)
+leaf.location.x = 0.0
+leaf.keyframe_insert("location", frame=7)       # drawing 3: right in front of the sill
+leaf.location.x = 3.0
+leaf.keyframe_insert("location", frame=12)
+spin = box("set_spin", 0.5, x=-1.6, y=0.0, w=0.6)  # turns about its own centre: its centre does not move
+spin.rotation_euler.z = 0.0
+spin.keyframe_insert("rotation_euler", frame=1)
+spin.rotation_euler.z = math.radians(90)
+spin.keyframe_insert("rotation_euler", frame=12)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/reveal.blend")
+"""
+
+REVEAL_VALUES = {"background": 0.85, "lighting": "studio", "rules": [
+    {"match": "mira*", "role": "hero", "grey": 0.12}, {"match": "set*", "role": "set", "grey": 0.5}]}
+
+# runs render_clay.py with the temp dir moved under `tmp` (so leftovers can be counted) and one function broken
+WRAPPED = """
+import importlib.util, sys, tempfile
+args = sys.argv[sys.argv.index('--') + 1:]
+tempfile.tempdir, mode = args[0], args[1]
+from story_shorts import clay_ids
+from story_shorts.blender_lib import clay_measure
+if mode == "visible_areas":
+    def boom(ctx, *a, **k):
+        raise RuntimeError("forced id pass failure")
+    clay_measure.visible_areas = boom
+elif mode == "id_counts":
+    def boom(*a, **k):
+        raise RuntimeError("forced count failure")
+    clay_ids.id_counts = boom
+spec = importlib.util.spec_from_file_location("render_clay_under_test", args[2])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sys.exit(mod.main(args[3:]))
+"""
+
+
+def _reveal_args(tmp, out, spec=True):
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "rvalues.json"]
+    return args + (["--measure-spec", tmp / "rspec.json"] if spec else [])
+
+
+@pytest.fixture(scope="module")
+def reveal_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_reveal")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, REVEAL_SHOT, "reveal.py", None, [tmp.as_posix()]) == 0
+    (tmp / "rvalues.json").write_text(json.dumps(REVEAL_VALUES), encoding="utf-8")
+    (tmp / "rspec.json").write_text(json.dumps({"characters": ["mira"], "exclude": []}), encoding="utf-8")
+    (tmp / "wrapped.py").write_text(WRAPPED, encoding="utf-8")
+    out = tmp / "run"
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "reveal.blend", [str(a) for a in _reveal_args(tmp, out)]) == 0
+    return tmp, out, json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def _wrapped(tmp, out, mode, spec=True):
+    (tmp / "idtmp").mkdir(exist_ok=True)
+    args = [(tmp / "idtmp").as_posix(), mode, str(clay.SCRIPT), *[str(a) for a in _reveal_args(tmp, out, spec)]]
+    return bl.run_blender(None, tmp / "wrapped.py", tmp / "reveal.blend", args)
+
+
+def test_vis_size_is_640_on_the_long_side(reveal_measure):
+    _, _, m = reveal_measure
+    assert m["vis_size"] == [640, 360] and "vis_error" not in m
+
+
+def test_vis_px_matches_the_analytic_area_of_an_unoccluded_box(reveal_measure):
+    _, _, m = reveal_measure
+    sill = m["drawings"][0]["set"]["set_sill"]
+    f_px = FOCAL_MM / SENSOR_MM * 640
+    analytic = (1.0 * f_px / 6.0) * (0.5 * f_px / 6.0)  # 1 m wide, 0.5 m high, 6 m away
+    assert sill["vis_px"] == pytest.approx(analytic, rel=0.05)
+
+
+def test_vis_px_drops_while_a_leaf_covers_the_box_and_returns_when_it_leaves(reveal_measure):
+    _, _, m = reveal_measure
+    px = [d["set"]["set_sill"]["vis_px"] for d in m["drawings"]]
+    assert px[0] == px[1] and px[3] < 0.2 * px[0]  # drawing 3 (frame 7): the leaf hides the sill
+    assert px[-1] == px[0]
+    assert m["set_objects"]["set_leaf"]["kind"] == "moving" and "set_leaf" not in m["drawings"][0]["set"]
+
+
+def test_movers_hold_the_box_of_a_moving_set_object(reveal_measure):
+    _, _, m = reveal_measure
+    box3 = m["drawings"][3]["movers"]["set_leaf"]
+    sill3 = m["drawings"][3]["set"]["set_sill"]["box"]
+    assert box3[0] < 0.5 < box3[2] and box3[0] < sill3[0] and box3[2] > sill3[2]  # the leaf spans the sill
+    assert all(set(d["movers"]) == {"set_leaf"} for d in m["drawings"])
+
+
+def test_cam_pv_is_identical_for_a_still_camera(reveal_measure):
+    _, _, m = reveal_measure
+    pv = [d["cam_pv"] for d in m["drawings"]]
+    assert all(len(v) == 16 for v in pv) and all(v == pv[0] for v in pv)
+
+
+def test_corners_moved_m_catches_a_spin_about_the_centre(reveal_measure):
+    _, _, m = reveal_measure
+    objs = m["set_objects"]
+    assert objs["set_spin"]["moved_m"] == pytest.approx(0.0, abs=0.01)
+    assert objs["set_spin"]["corners_moved_m"] > 0.2 and objs["set_spin"]["kind"] == "mass"
+    assert objs["set_sill"]["corners_moved_m"] == pytest.approx(0.0, abs=0.001)
+    assert objs["set_leaf"]["corners_moved_m"] > 2.0
+
+
+def test_the_id_pass_leaves_every_clay_drawing_pixel_identical(reveal_measure):
+    """The PNG bytes differ from run to run (metadata), so the decoded pixels are compared."""
+    import numpy as np
+    from PIL import Image
+
+    tmp, out, _ = reveal_measure
+    plain = tmp / "plain"
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "reveal.blend", [str(a) for a in _reveal_args(tmp, plain, False)]) == 0
+
+    def digest(folder):
+        return {p.name: hashlib.sha256(np.asarray(Image.open(p).convert("RGB")).tobytes() if p.suffix == ".png"
+                                       else p.read_bytes()).hexdigest()
+                for p in sorted(folder.iterdir()) if p.name.startswith("clay_") or p.name == "render.json"}
+
+    assert len(digest(out)) == 7 and digest(out) == digest(plain)
+
+
+def test_a_failing_id_pass_keeps_the_measurement_and_the_render(reveal_measure):
+    tmp, _, _ = reveal_measure
+    for mode in ("visible_areas", "id_counts"):
+        out = tmp / f"fail_{mode}"
+        assert _wrapped(tmp, out, mode) == 0
+        m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+        assert "forced" in m["vis_error"] and "vis_size" not in m, mode
+        assert len(m["drawings"]) == 6 and "error" not in m
+        assert all("vis_px" not in d["set"]["set_sill"] for d in m["drawings"])  # all or nothing
+        assert len(list(out.glob("clay_*.png"))) == 6
+
+
+def test_no_id_files_are_left_after_a_run_or_a_failed_pass(reveal_measure):
+    tmp, _, _ = reveal_measure
+    for mode in ("none", "visible_areas", "id_counts"):
+        out = tmp / f"left_{mode}"
+        assert _wrapped(tmp, out, mode) == 0
+        assert sorted(p.name for p in out.iterdir() if not p.name.startswith("clay_")) == ["measure.json", "render.json"]
+        assert list((tmp / "idtmp").iterdir()) == [], mode

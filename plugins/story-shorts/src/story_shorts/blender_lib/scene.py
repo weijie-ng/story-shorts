@@ -9,7 +9,7 @@ import os
 import bpy
 from mathutils import Vector
 
-from story_shorts import clay_values
+from story_shorts import clay_ids, clay_values
 from story_shorts.media import FPS, frame_size
 
 CLAY_MATERIAL = "story_shorts_clay"
@@ -388,3 +388,31 @@ def apply_clay(scene, spec: dict) -> list[str]:
                         "append the collection (append_collection) instead of instancing it, "
                         "or give those objects one value")
     return sorted(set(missing))
+
+
+def use_id_look(scene) -> None:
+    """Switch the scene to the object-id look, after the clay is rendered: Workbench, flat light, no cavity,
+    shadows, outline, depth of field or anti-aliasing, a black world, the Standard view transform, so that an
+    object's colour comes out as the same bytes it was given (`clay_ids.id_rgb`); the long side at
+    `clay_ids.ID_LONG_SIDE` pixels. Changes the scene for good: the clay render never saves the .blend, and
+    nothing is drawn with this scene afterwards."""
+    r = scene.render
+    r.engine = "BLENDER_WORKBENCH"
+    r.resolution_percentage = clay_ids.id_percentage(r.resolution_x, r.resolution_y)
+    r.film_transparent = False
+    r.dither_intensity = 0.0
+    r.use_motion_blur = False
+    r.use_compositing = r.use_sequencer = False
+    scene.display.render_aa = "OFF"
+    sh = scene.display.shading
+    sh.light = "FLAT"
+    sh.color_type = "OBJECT"
+    sh.background_type = "WORLD"
+    sh.show_cavity = sh.show_shadows = sh.show_object_outline = sh.show_specular_highlight = False
+    sh.show_xray = sh.use_dof = False
+    vs = scene.view_settings
+    vs.view_transform, vs.look, vs.exposure, vs.gamma = "Standard", "None", 0.0, 1.0
+    vs.use_curve_mapping = False
+    world = bpy.data.worlds.new(CLAY_WORLD + "_ids")
+    world.color = (0.0, 0.0, 0.0)
+    scene.world = world
