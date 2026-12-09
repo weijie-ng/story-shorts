@@ -1579,3 +1579,38 @@ def test_credits_cover_every_vendored_skill():
     for folder in vendored:
         assert re.search(r"(?<![\w-])" + re.escape(folder) + r"(?![\w-])", readme), f"README.md never names {folder}"
     assert len(vendored) == 15 and "fifteen Blender skills" in " ".join(readme.split())
+
+
+def test_camera_has_frames_for_a_moving_camera():
+    camera = skill_md("camera")
+    text = section(camera, "Frames for a moving camera")
+    for needle in ("story-shorts clay S05 --stills", "Edit of the first attached image", "start frame", "--over",
+                   '"chain": true', "real last frame"):
+        assert needle in text, needle
+    same_set = next(p for p in section(camera, "Stage 9").split("\n") if p.startswith("- **Same set.**"))
+    assert "A moving camera is the exception" in same_set and "Frames for a moving camera" in same_set
+    assert "- Stills: layout renders the first and last frame (story-shorts clay S05 --stills)" in camera
+
+
+def test_layout_has_a_camera_only_blocking():
+    layout = skill_md("layout")
+    assert "a `frames` shot whose camera moves" in section(layout, "Stage 7: set blockouts")
+    text = section(layout, "A camera-only blocking")
+    for needle in ("--stills", "stills/", "no stand-ins", "never approved"):
+        assert needle in text, needle
+    assert "03_blender/shots/<shot>/stills/" in section(layout, "Files")
+
+
+def test_director_builds_blockouts_for_moving_frames_shots():
+    director = skill_md("director")
+    assert "a `frames` shot whose camera moves" in section(director, "7 Locations")
+    assert "a `frames` shot whose camera moves" in section(director, "9 Blocking and clay")
+
+
+def test_reviewer_checks_the_frame_pair():
+    reviewer = skill_md("reviewer")
+    text = section(reviewer, "The frame checklist")
+    for needle in ("Frame pair", "check-frame", "--over", "5 %", "must-fix"):
+        assert needle in text, needle
+    assert "--over" in section(reviewer, "Which check to run")
+    assert "stills" in section(reviewer, "Clay (stage 9)") and "not a clay" in section(reviewer, "Clay (stage 9)")

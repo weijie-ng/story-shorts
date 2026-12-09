@@ -30,6 +30,7 @@ You build each shot in Blender and render its clay: one flat base grey per eleme
 | `03_blender/locations/<location>.blend`, `standins/<name>.blend`, `shots/<shot>/<shot>.blend` | you | one file each, each with the script that builds it beside it |
 | `03_blender/clay-values.json` | you | object-name patterns to role and grey or colour, for the whole film |
 | `03_blender/shots/<shot>/clay/` | `story-shorts clay` | `frames/`, `<shot>_clay.mp4`, `clay.json`, `<shot>_clay_sheet.png` |
+| `03_blender/shots/<shot>/stills/` | `story-shorts clay` with `--stills` | `<shot>_first.png`, `<shot>_last.png`, `stills.json`; never approved |
 | `qc/standins/<name>.json`, `.md` and overlays | `story-shorts check-standin` | the silhouette report; read it, never edit it |
 | `qc/clay/<shot>.json`, `.md` | `story-shorts clay`, `story-shorts check-clay` | the measured clay report (sizes, facing, same-grey or same-colour overlap, parallax, set pieces uncovered by a moving object, feet); read it, never edit it |
 | `qc/standins/`, `qc/clay/`, `qc/locations/` | you | your own test renders, crops and comparison views; nothing reads them again. The clay's report files in `qc/clay/` are the commands' own |
@@ -55,7 +56,7 @@ Follow `scenario-blender-expert`'s loop at every stage: build one stage, gate it
 
 ## Stage 7: set blockouts
 
-One blockout per location that a `blender` shot uses: `03_blender/locations/<location>.blend`, built by `03_blender/locations/build_set.py` (template in the scripts reference). A location with only `frames` shots gets none. Build and render only the view cameras (C1, C2, ...) of the plan, to gate the blockout. A camera labelled with a `frames` shot's id is a composition note for its start frame: the set template skips it, and a `blender` shot's own camera is built in stage 9.
+One blockout per location that a `blender` shot uses, or that a `frames` shot whose camera moves uses (its stills are rendered from it): `03_blender/locations/<location>.blend`, built by `03_blender/locations/build_set.py` (template in the scripts reference). A location with only static-camera `frames` shots gets none. Build and render only the view cameras (C1, C2, ...) of the plan, to gate the blockout. A camera labelled with a `frames` shot's id on the plan stays a composition note for its start frame: the set template skips it, and a `blender` shot's own camera is built in stage 9.
 
 - **Build from `floor-plan.json`**, in metres: Blender X = x / 100 and Y = −y / 100, so the far wall sits at Y = 0, the room runs toward −Y and floor-plan cameras with aim 0 look along +Y. Heights come from `location.md`; the plan has none. Build each door as the plan swings it: the leaf hinged on the plan's `hinge` side, opening `in` or `out` as `swing` says, in the set and in every shot that opens it. Build the opening's floor as the plan's `threshold` says: `flush` is level with the room floor on both sides; a height and depth is a sill of that size, in the set and in every shot.
 - **Doors:** hang each leaf so the swing never uncovers floor, sill or threshold the camera did not already see on the first frame: from the shot's camera the shut leaf covers wall or open air, not the floor of the opening. Build the opening's floor as its own object with the role `threshold` (not `ground`, so `check-clay` judges it), the same grey and plank pattern as the room floor and flush with it on both sides (the plan's `threshold`; a raised sill only when the plan says so), with the floor beyond the doorway at the same height, grey and plank pattern as the room floor. Avoid a bright flat "light plane" floor beyond a doorway: a restyle reads it as a step or a platform. A shot that opens the door runs `check-clay`; it flags a set piece (any role but `ground`; backdrops are skipped) whose visible area changes by more than 20% while it and the camera stand still and a moving set object overlaps it. It cannot see a sill that is raised on every frame and still comes back too tall: the plan's `threshold` and the camera's prompt wording guard that. It judges only the still stretches of a shot, so a door that opens while the camera moves is not checked.
@@ -83,7 +84,7 @@ Then run `story-shorts check-standin <name>`. It checks the standing pose only: 
 
 ## Stage 9: blocking
 
-One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/shots/<shot>/build_<shot>.py`. Only `blender`-route shots; the camera makes frames for `frames`-route shots.
+One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/shots/<shot>/build_<shot>.py`. `blender`-route shots get a clay; a `frames` shot whose camera moves gets a camera-only blocking (below); the camera makes the frames.
 
 ### Set up the shot
 
@@ -125,6 +126,14 @@ The camera plans them with `story-shorts:transitions`; you build them inside the
 - **A full-frame foreground wipe does not.** Timing and direction carry, but the cover does not: peak cover came back at 82%. Build the occluder much wider than the frame, flat-edged and in a grey or colour nothing else uses, and report the peak-cover frame: the hard cover is finished in the edit.
 - **A whip pan has no blur in clay:** the clay turns motion blur off, because blur mixes neighbouring values. Block it as a fast camera move ending on a clean frame and tell the camera that the blur must be built in the edit.
 - Untested transitions need one short 360p test take before a film relies on them. That is the camera's paid call; say so in your report.
+
+### A camera-only blocking (a frames shot whose camera moves)
+
+The camera asks for the stills of a `frames` shot whose camera moves; they are the first and last frame of its camera in the clay look. The file is the same as for a `blender` shot, `03_blender/shots/<shot>/<shot>.blend`, built by `build_<shot>.py`: append the location's `SET_<location>`, delete its reference cameras, add the one scene camera and key the move on the plan's frames (first key on frame 1, last on frame `dur` x 24, a clean hold at each end). Build it with no stand-ins, props or beats table. Save on the first frame. Keep `frame_start` 1 and `frame_end` `dur` x 24: the command warns when they differ from the shot's `dur`.
+
+Run `story-shorts clay <shot> --stills` (free). It renders only the scene's first and last frame, in the same look as `story-shorts clay` (Workbench or EEVEE by the same rule, 720p, the film's shape), into `03_blender/shots/<shot>/stills/` as `<shot>_first.png`, `<shot>_last.png` and `stills.json`. It skips the measurement, the encode and the approval: no `clay/` folder, no `clay.json`, nothing for `story-shorts approve`: the stills are never approved and never count as a clay. It still refuses an unmapped object and a bad `clay-values.json`, and it warns when the camera is the same at both frames.
+
+Self-check: both stills against the plan's framing; the camera never passes through a set piece; set pieces at several distances (parallax is the point). A chained part is blocked only after the part before it has a final trim: its first key is the pose of the keeper's last frame (camera skill, "Frames for a moving camera", chained parts).
 
 ## Clay values
 
@@ -199,6 +208,8 @@ Run `story-shorts clay <shot>` (or `story-shorts clay <shot> --ones` for fast ac
 - writes `clay/<shot>_clay_sheet.png`, with 2.39 guide lines when the film is letterboxed (the guides are never in the clay itself);
 - says whether the result is still approved, replaces approved clay (stale until approved again), or is new.
 
+For a camera-only blocking, `story-shorts clay <shot> --stills` renders the two stills instead (see above).
+
 Never hand-edit the clay mp4 or its frames: re-render. Approval hashes the mp4, so identical pixels stay approved, and any change needs the user's yes again; `story-shorts status` lists clay that changed after approval.
 
 ## Check it yourself before the reviewer
@@ -240,6 +251,8 @@ For the director: S06 is mostly a walk, so it belongs on the frames route; anyth
 ```
 
 In a grey film the legend lists every role's grey instead: `Grey legend: mira 0.85, compass 0.30; set greys: floor 0.60, walls 0.45; eyes and mouth 0.08, background 0.70`.
+
+For stills, the report is shorter: `Stills S05: frames 1 and 168 in 03_blender/shots/S05/stills/, camera moves 1.5 m in x, Workbench studio`, then your self-check of both against the plan.
 
 The camera turns the move, the beats, the light changes, the colour or grey legend (the tie-lines take their colours or greys from it), the measured size and facing and the attachments into the restyle prompt, so give each in plain words with its times. Spend nothing; report "US$0, all local" as your spend.
 
