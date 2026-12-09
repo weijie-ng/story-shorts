@@ -41,6 +41,10 @@ TRAVEL_BODY_LENGTHS = 1.0  # the subject travels when it moves this many body le
 SUBJECT_MOVE_MIN = 0.25  # frame widths the subject must cross on screen
 SUBJECT_SCALE_MIN = 1.4  # approaching or leaving the lens reads as travel
 OBJECT_MOVE_MIN = 0.10  # frame widths a set object must cross for the travel to read
+REVEAL_CHANGE = 0.20  # a still set piece's visible area changes by more than this share of the larger area (#41)
+REVEAL_MIN_SHARE = 0.002  # of the frame: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
+CAM_STILL_EPS = 1e-3  # the camera is still while its world-to-clip matrix stays this close to the span's first drawing
+OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
 TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true ratio (stage-5 warning)
 # touching or overlapping elements should differ by this much (the skills' rule); MIN_ROLE_GAP is only the floor
 # check_spec enforces
@@ -752,9 +756,119 @@ def check_travel(m: dict, intents: dict, ctx: dict):
     return [flag], [], facts
 
 
+# ---------------------------------------------------------------- the reveal check (#41)
+
+def _still_spans(drawings: list) -> list:
+    """Runs of drawing indexes whose camera matrix (`cam_pv`) stays within CAM_STILL_EPS of the run's first drawing.
+    A drawing that moves further starts the next run, so a slow drift cannot hide inside one long span. A drawing
+    with no matrix is in no span."""
+    spans: list = []
+    for i, d in enumerate(drawings):
+        pv = d.get("cam_pv")
+        if not (isinstance(pv, list) and len(pv) == 16 and all(isinstance(v, (int, float)) for v in pv)):
+            spans.append([])  # no matrix: the next drawing starts a new span
+            continue
+        if spans and spans[-1] and spans[-1][-1] == i - 1:
+            base = drawings[spans[-1][0]]["cam_pv"]
+            if max(abs(a - b) for a, b in zip(pv, base)) <= CAM_STILL_EPS:
+                spans[-1].append(i)
+                continue
+        spans.append([i])
+    return [s for s in spans if len(s) >= MIN_DRAWINGS]
+
+
+def _vis_px(d: dict, name: str):
+    row = (d.get("set") or {}).get(name)
+    if not isinstance(row, dict) or row.get("behind") or row.get("box") is None:
+        return None
+    v = row.get("vis_px")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _covering_movers(m: dict, name: str, lo: int, hi: int) -> list:
+    """Names of the moving set objects whose screen box overlaps `name`'s box on a drawing from `lo` to `hi`."""
+    found: set = set()
+    drawings = m.get("drawings", [])
+    for i in range(lo, hi + 1):
+        row = (drawings[i].get("set") or {}).get(name)
+        if not isinstance(row, dict) or row.get("box") is None:
+            continue
+        for mover, box in (drawings[i].get("movers") or {}).items():
+            if isinstance(box, (list, tuple)) and len(box) == 4 and geo.box_overlap(row["box"], box) > 0:
+                found.add(mover)
+    return sorted(found)
+
+
+def check_reveal(m: dict, intents: dict, ctx: dict):
+    """A set mass that stands still, with the camera still, whose visible area changes by more than REVEAL_CHANGE
+    while a moving set object overlaps it: a door's floor or threshold that the leaf hides and then uncovers. The
+    restyle draws what a moving object uncovers as new geometry, so it can come back as a step. Should-fix only:
+    the numbers are uncalibrated and a cover is sometimes meant."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    if m.get("vis_error"):
+        return [], [f"reveal: not checked; the visible-area pass failed ({m['vis_error']})"], []
+    size = m.get("vis_size")
+    drawings = m.get("drawings", [])
+    if not (isinstance(size, (list, tuple)) and len(size) == 2 and size[0] * size[1] > 0):
+        return [], [], []
+    if not any(d.get("movers") for d in drawings):
+        return [], [], []
+    area = size[0] * size[1]
+    fs = int(m.get("frame_start", 1))
+    spans = _still_spans(drawings)
+    flags: list = []
+    for name in sorted(_masses(m)):
+        steady = (m["set_objects"][name]).get("corners_moved_m")
+        if not isinstance(steady, (int, float)) or steady > OBJ_STATIC_M + _EPS:
+            continue
+        marks: list = [None] * len(drawings)
+        base_of: dict = {}
+        base_px: dict = {}
+        for span in spans:
+            base = next((i for i in span if _vis_px(drawings[i], name) is not None), None)
+            if base is None:
+                continue
+            b = _vis_px(drawings[base], name)
+            for i in span:
+                v = _vis_px(drawings[i], name)
+                if v is None:
+                    continue
+                big = max(v, b)
+                marks[i] = big > 0 and abs(v - b) / big > REVEAL_CHANGE and big / area >= REVEAL_MIN_SHARE - _EPS
+                base_of[i], base_px[i] = base, b
+        stats = run_stats(marks, m, step_s)
+        level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
+        if level is None:
+            continue
+        found = geo.runs(marks, step_s, _breaks(drawings))
+        first, last, _s = max(found, key=lambda r: r[2])
+        movers = _covering_movers(m, name, base_of[first], last)
+        if not movers:
+            continue
+        marked = [i for i, f in enumerate(marks) if f]
+        wi = max(marked, key=lambda i: (abs(_vis_px(drawings[i], name) - base_px[i]), -i))
+        a, b = base_px[wi], _vis_px(drawings[wi], name)
+        t0, t1 = _t(drawings[base_of[wi]], step_s, base_of[wi], fs), _t(drawings[wi], step_s, wi, fs)
+        more = b > a
+        change = abs(b - a) / a if a > 0 else 1.0
+        text = (f"{sid}: {name} stands still with the camera still, but its visible area goes from "
+                f"{a / area:.1%} of the frame at {t0:.1f} s to {b / area:.1%} at {t1:.1f} s "
+                f"({change:.0%} {'more' if more else 'less'}); it is {'uncovered' if more else 'covered'} by "
+                f"something that moves ({', '.join(movers[:3])}). A restyle draws what a moving object uncovers "
+                "as new geometry, so it can come back as a step or a ledge.")
+        fix = (f"Hang or place {movers[0]} so it never hides {name} on the first drawn frames, or build {name} so "
+               "it shows the same on every drawn frame (a flush threshold: no height, no front face, the floor "
+               f"beyond at the same level and plank pattern). If the cover is meant, give {name}'s rule "
+               "\"measure\": false in clay-values.json.")
+        worst = {"i": wi, "t": t1, "from_px": int(a), "to_px": int(b)}
+        flags.append(Flag(f"{sid}:reveal:{name}", "reveal", MEDIUM, stats["flagged"] / stats["judged"],
+                          stats["longest_s"], stats["ranges"], worst, text, fix))
+    return flags, [], []
+
+
 # the checks in the order they run: (name, fn(measure, intents, ctx) -> (flags, notes, facts))
 CHECKS: list = [("size", check_size), ("facing", check_facing), ("same_grey", check_same_grey),
-                ("travel", check_travel)]
+                ("travel", check_travel), ("reveal", check_reveal)]
 
 
 # ---------------------------------------------------------------- evaluate
@@ -872,6 +986,9 @@ def build_report(sid: str, measure: dict, *, clay_sha256: str, blend_sha256: "st
               "unit_scale": measure.get("unit_scale", 1.0), "camera_names": measure.get("camera_names", []),
               "characters": measure.get("characters", {}), "set_objects": measure.get("set_objects", {}),
               "drawings": _round(drawings)}
+    for key in ("vis_size", "vis_error"):  # the visible-area pass (#41): the size its counts are at, or why not
+        if key in measure:
+            report[key] = measure[key]
     report["summary"] = _round(_summary(report))
     return report
 

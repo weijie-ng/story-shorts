@@ -1015,3 +1015,173 @@ def test_same_grey_a_small_depth_gap_does_not_flag():
 def test_same_grey_subject_a_little_off_a_mass_is_not_touching():
     m = depth_measure(subject_box=[0.85, 0.5, 0.95, 0.9])  # 0.05 from the log's edge
     assert grey_flags(m) == []
+
+
+# ---------------------------------------------------------------- the reveal check (#41)
+
+AREA = 640 * 360
+PLANK_BOX = [0.4, 0.5, 0.6, 0.6]
+LEAF_BOX = [0.3, 0.3, 0.5, 0.9]  # overlaps the plank
+FAR_BOX = [0.0, 0.0, 0.1, 0.1]   # does not
+
+
+def share(s):
+    """A visible area of `s` of the frame, in pixels at 640 x 360."""
+    return round(s * AREA)
+
+
+def reveal_measure(vis, cam=None, movers=None, step=2, corners=0.0, **meta_extra):
+    """One mass `plank` with `vis` pixels per drawing (None: no row), the camera's matrix `cam` per drawing (the
+    first of its 16 numbers; default still), and `movers` (a {name: box} for every drawing, default one leaf that
+    overlaps the plank)."""
+    movers = {"door_leaf": LEAF_BOX} if movers is None else movers
+    m = measure([{} for _ in vis], step=step)
+    for i, (d, v) in enumerate(zip(m["drawings"], vis)):
+        d["cam_pv"] = [(cam[i] if cam else 0.0)] + [0.5] * 15
+        d["movers"] = dict(movers)
+        if v is not None:
+            d["set"] = {"plank": {"box": PLANK_BOX, "seen": 1.0, "depth_range": [5.0, 6.0], "behind": False,
+                                  "vis_px": v}}
+    m["set_objects"] = {"plank": meta(corners_moved_m=corners, **meta_extra)}
+    for name in movers:
+        m["set_objects"][name] = meta(kind="moving", moved_m=2.0, corners_moved_m=2.0)
+    m["vis_size"] = [640, 360]
+    return m
+
+
+def reveal(m, intents=None):
+    flags, notes, facts = cc.evaluate_flags(m, intents or cc.parse_intents(None, "w"), ctx())
+    return [f for f in flags if f.check == "reveal"], [n for n in notes if n.startswith("reveal")]
+
+
+def test_reveal_flags_a_still_mass_whose_visible_area_more_than_doubles_and_names_the_mover():
+    m = reveal_measure([share(0.02)] * 4 + [share(0.045)] * 6)
+    (f,), _notes = reveal(m)
+    assert f.id == "S04:reveal:plank" and f.check == "reveal" and f.severity == cc.MEDIUM
+    assert "from 2.0% of the frame at 0.0 s to 4.5% at 0.3 s (125% more)" in f.message
+    assert "uncovered by something that moves (door_leaf)" in f.message and "plank stands still" in f.message
+    assert "door_leaf" in f.fix and "plank" in f.fix and '"measure": false' in f.fix
+    assert f.worst["i"] == 4 and f.worst["from_px"] == share(0.02) and f.worst["to_px"] == share(0.045)
+    assert f.ranges_s == [[pytest.approx(4 / 12), pytest.approx(10 / 12)]]
+
+
+def test_reveal_shrinking_says_covered_less_and_flags_too():
+    (f,), _ = reveal(reveal_measure([share(0.045)] * 4 + [share(0.02)] * 6))
+    assert "covered by something that moves (door_leaf)" in f.message and "(56% less)" in f.message
+
+
+@pytest.mark.parametrize("v,flagged", [(10000 / 0.81, False), (10000 / 0.79, True)])
+def test_reveal_change_boundary_20_percent(v, flagged):
+    flags, _ = reveal(reveal_measure([10000] * 4 + [round(v)] * 6))  # relative to the larger area: 19% and 21%
+    assert bool(flags) is flagged
+
+
+def test_reveal_is_silent_when_the_camera_moves():
+    vis = [share(0.02)] * 4 + [share(0.045)] * 6
+    cam = [0.01 * i for i in range(10)]  # a pan: every drawing is a new span
+    assert reveal(reveal_measure(vis, cam=cam)) == ([], [])
+
+
+def test_reveal_judges_only_the_still_part_of_a_shot():
+    cam = [0.0, 0.01, 0.02, 0.03] + [0.03] * 8  # moves for 3 drawings, still after
+    during = [share(0.02), share(0.03), share(0.04)] + [share(0.045)] * 9  # changes while it moves, steady after
+    assert reveal(reveal_measure(during, cam=cam)) == ([], [])
+    after = [share(0.02)] * 4 + [share(0.02)] * 4 + [share(0.045)] * 4
+    (f,), _ = reveal(reveal_measure(after, cam=cam))
+    assert "at 0.2 s to" in f.message and f.worst["i"] == 8  # the span began on drawing 3, where the camera settled
+
+
+def test_reveal_a_slow_camera_drift_ends_the_still_span():
+    vis = [share(0.02)] * 6 + [share(0.045)] * 6
+    cam = [0.9e-3 * i for i in range(12)]  # each step is under CAM_STILL_EPS; two steps are not
+    assert reveal(reveal_measure(vis, cam=cam)) == ([], [])
+    assert reveal(reveal_measure(vis, cam=[0.0] * 12))[0]  # the same shot with a still camera flags
+
+
+def test_reveal_is_silent_for_an_object_that_moves_itself():
+    vis = [share(0.02)] * 4 + [share(0.045)] * 6
+    assert reveal(reveal_measure(vis, corners=0.05)) == ([], [])
+    assert reveal(reveal_measure(vis, corners=0.02))[0]  # exactly OBJ_STATIC_M: still steady
+    assert reveal(reveal_measure(vis, corners=None)) == ([], [])  # an old report has no record: not judged
+
+
+def test_reveal_is_silent_without_a_moving_set_object():
+    assert reveal(reveal_measure([share(0.02)] * 4 + [share(0.045)] * 6, movers={})) == ([], [])
+
+
+def test_reveal_is_silent_when_the_mover_never_overlaps_the_changing_object():
+    vis = [share(0.02)] * 4 + [share(0.045)] * 6
+    assert reveal(reveal_measure(vis, movers={"door_leaf": FAR_BOX})) == ([], [])
+
+
+def test_reveal_names_only_the_overlapping_mover():
+    vis = [share(0.02)] * 4 + [share(0.045)] * 6
+    (f,), _ = reveal(reveal_measure(vis, movers={"door_leaf": LEAF_BOX, "cart": FAR_BOX}))
+    assert "(door_leaf)" in f.message and "cart" not in f.message and "cart" not in f.fix
+
+
+def test_reveal_ignores_a_tiny_object():
+    assert reveal(reveal_measure([share(0.0009)] * 4 + [share(0.0019)] * 6)) == ([], [])
+    assert reveal(reveal_measure([share(0.0009)] * 4 + [share(0.0021)] * 6))[0]
+
+
+def test_reveal_needs_three_drawings_in_a_span():
+    assert reveal(reveal_measure([share(0.02), share(0.045)])) == ([], [])
+    assert reveal(reveal_measure([share(0.02)] + [share(0.045)] * 3))[0]
+
+
+def test_reveal_is_never_must_fix_and_a_short_run_gives_no_flag():
+    (f,), _ = reveal(reveal_measure([share(0.02)] * 4 + [share(0.045)] * 36))  # a 3 s run
+    assert f.severity == cc.MEDIUM
+    assert reveal(reveal_measure([share(0.02)] * 10 + [share(0.045)] * 2)) == ([], [])  # 0.17 s
+
+
+def test_reveal_ones_and_twos_give_the_same_verdict():
+    twos = reveal(reveal_measure([share(0.02)] * 4 + [share(0.045)] * 6, step=2))[0][0]
+    ones = reveal(reveal_measure([share(0.02)] * 8 + [share(0.045)] * 12, step=1))[0][0]
+    assert (ones.severity, ones.message) == (twos.severity, twos.message)
+    assert ones.ranges_s[0] == pytest.approx(twos.ranges_s[0]) and ones.worst["t"] == pytest.approx(twos.worst["t"])
+
+
+def test_reveal_old_report_without_vis_data_is_silent_and_a_vis_error_is_one_note():
+    m = reveal_measure([share(0.02)] * 4 + [share(0.045)] * 6)
+    del m["vis_size"]
+    assert reveal(m) == ([], [])
+    m["vis_error"] = "RuntimeError: boom"
+    assert reveal(m) == ([], ["reveal: not checked; the visible-area pass failed (RuntimeError: boom)"])
+
+
+@pytest.mark.parametrize("extra", [{"kind": "ground"}, {"kind": "backdrop"}, {"kind": "excluded"},
+                                   {"sampled": False}, {"kind": "moving"}])
+def test_reveal_skips_an_excluded_or_unsampled_object(extra):
+    assert reveal(reveal_measure([share(0.02)] * 4 + [share(0.045)] * 6, **extra)) == ([], [])
+
+
+def test_reveal_skips_drawings_with_no_row_behind_or_no_count():
+    vis = [share(0.02)] * 4 + [None] * 3 + [share(0.045)] * 3
+    m = reveal_measure(vis)
+    (f,), _ = reveal(m)
+    assert f.worst["i"] == 7
+    for d in m["drawings"][7:]:
+        d["set"]["plank"]["vis_px"] = None  # the pass did not count it
+    assert reveal(m) == ([], [])
+
+
+def test_build_report_keeps_vis_size_and_vis_error(tmp_path):
+    m = reveal_measure([share(0.02)] * 4 + [share(0.045)] * 6)
+    r = cc.build_report("S04", m, clay_sha256="a" * 64)
+    assert r["vis_size"] == [640, 360] and "vis_error" not in r
+    flags, _n, _f = cc.evaluate_flags(r, cc.parse_intents(None, "w"), ctx())  # the check runs on the built report
+    assert [f.id for f in flags if f.check == "reveal"] == ["S04:reveal:plank"]
+    del m["vis_size"]
+    m["vis_error"] = "RuntimeError: boom"
+    r = cc.build_report("S04", m, clay_sha256="a" * 64)
+    assert r["vis_error"] == "RuntimeError: boom" and "vis_size" not in r
+
+
+def test_build_report_keeps_cam_pv_and_movers():
+    m = reveal_measure([share(0.02)] * 4)
+    m["drawings"][0]["cam_pv"][0] = 0.123456789
+    r = cc.build_report("S04", m, clay_sha256="a" * 64)
+    assert r["drawings"][0]["cam_pv"][0] == 0.1235 and len(r["drawings"][0]["cam_pv"]) == 16
+    assert r["drawings"][0]["movers"] == {"door_leaf": LEAF_BOX}
