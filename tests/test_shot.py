@@ -1451,3 +1451,34 @@ def test_edit_task_fields():
     unreadable = shot_mod.edit_task_fields("unreadable", "9:16", False)
     assert unreadable["wrong_shape"] is None and unreadable["got"] == "unreadable"
     assert "prompt_words" not in unreadable
+
+
+@pytest.mark.ffmpeg
+def test_restyle_spend_line_records_the_returned_shape(film):
+    _blender_film(film)
+    _fake_clay(film)
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    (line,) = spend_lines(film)
+    assert line["task"] == "edit" and line["aspect"] == "9:16" and line["wrong_shape"] is False
+    assert "got" not in line
+    assert isinstance(line["prompt_words"], int) and line["prompt_words"] > 0
+    assert line["detail"] == "api, clay restyle 5s, edit task, uploaded clip"
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_restyle_spend_line_records_got_and_wrong_shape(film):
+    _blender_film(film)
+    _fake_clay(film)
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0, size=WIDE))
+    (line,) = spend_lines(film)
+    assert line["got"] == "320x180" and line["wrong_shape"] is True and line["task"] == "edit"
+
+
+@pytest.mark.ffmpeg
+def test_unreadable_restyle_is_logged_apart_from_a_wrong_shape(film, monkeypatch):
+    _blender_film(film)
+    _fake_clay(film)
+    monkeypatch.setattr(shot_mod, "wrong_shape", lambda clip, aspect, lenient=False: "unreadable")
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    (line,) = spend_lines(film)
+    assert line["got"] == "unreadable" and line["wrong_shape"] is None

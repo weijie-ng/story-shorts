@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
-from story_shorts import approvals, check_clip, clay, folders, media, spend
+from story_shorts import approvals, check_clip, clay, folders, frame_sentence, media, spend
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
@@ -358,7 +358,9 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             size = wrong_shape(raw, cfg.aspect)  # the raw restyle, before the trim
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,
-                         shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect))
+                         shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect),
+                         extra=edit_task_fields(size, cfg.aspect, frame_sentence.PORTRAIT in shot.prompt,
+                                                len(shot.prompt.split())))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")

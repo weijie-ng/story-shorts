@@ -7,7 +7,7 @@ from story_shorts import folders, media, spend
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import (id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_detail,
+from story_shorts.shot import (edit_task_fields, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_detail,
                                shape_note, wrong_shape)
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes
 
@@ -129,7 +129,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
             raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
         size = wrong_shape(target, cfg.aspect)
         spend.record(root, "edit", item, cost,  # money before the row
-                     shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect))
+                     shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect),
+                     extra=edit_task_fields(size, cfg.aspect, False))  # an edit gets no portrait sentence (#40)
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
         raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "

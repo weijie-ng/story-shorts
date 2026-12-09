@@ -308,3 +308,25 @@ def test_wrong_shape_edit_is_paid_kept_in_raw_and_not_logged(kept, capsys):
     assert (kept / "06_generations" / "_raw" / "S01_T05_360p.mp4").exists()
     assert not (kept / "06_generations" / "S01_T05_360p.mp4").exists()
     assert "06_generations/_raw/S01_T05_360p.mp4" in capsys.readouterr().out
+
+
+def test_edit_spend_line_records_the_returned_shape(kept):
+    run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo())
+    line = spend_lines(kept)[-1]
+    assert line["task"] == "edit" and line["aspect"] == "9:16" and line["wrong_shape"] is False
+    assert line["frame_sentence"] is False and "got" not in line and "prompt_words" not in line
+    with pytest.raises(ProjectError):
+        run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo(size=(320, 180)))
+    line = spend_lines(kept)[-1]
+    assert line["wrong_shape"] is True and line["got"] == "320x180" and line["frame_sentence"] is False
+
+
+def test_edit_sends_no_portrait_sentence(kept):
+    from story_shorts.frame_sentence import PORTRAIT
+
+    _add_edits(kept, {"tag": "Write hello. Keep everything else the same."})
+    v = FakeVideo()
+    run_edit(kept, "S01", "T04", instruction="Add rain.", video=v)
+    run_edit(kept, "S01", "T04", named="tag", video=v)
+    for call in v.calls:
+        assert call["edit"].endswith("Keep everything else the same.") and PORTRAIT not in call["edit"]
