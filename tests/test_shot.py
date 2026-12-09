@@ -1438,3 +1438,16 @@ def test_a_prop_word_in_the_camera_line_is_not_a_named_prop(film, capsys):
     _, lines = _warnings(capsys)
     assert not any("props/compass" in ln for ln in lines)  # the action names the lamp only
     assert any("props/lamp" in ln for ln in lines)
+
+
+# --- the spend line records the shape an edit call returned (#40) -------------------------------------
+
+def test_edit_task_fields():
+    assert shot_mod.edit_task_fields(None, "9:16", True, 2090) == {
+        "task": "edit", "aspect": "9:16", "wrong_shape": False, "frame_sentence": True, "prompt_words": 2090}
+    assert shot_mod.edit_task_fields("640x360", "9:16", False, 12) == {
+        "task": "edit", "aspect": "9:16", "wrong_shape": True, "got": "640x360", "frame_sentence": False,
+        "prompt_words": 12}
+    unreadable = shot_mod.edit_task_fields("unreadable", "9:16", False)
+    assert unreadable["wrong_shape"] is None and unreadable["got"] == "unreadable"
+    assert "prompt_words" not in unreadable

@@ -190,8 +190,22 @@ def wrong_shape(clip: Path, aspect: str, lenient: bool = False) -> "str | None":
 
 
 def shape_detail(base: str, size: "str | None", aspect: str) -> str:
-    """The spend line's detail: `base`, plus a note when the video came back the wrong shape."""
+    """The spend line's detail: `base`, plus a note when the video came back the wrong shape. Its wording is read
+    by `status.shape_lines` for log rows written before the `task` key existed; change both together."""
     return base if size is None else f"{base}; video was {size}, not {aspect}: wrong shape, no take logged"
+
+
+def edit_task_fields(size: "str | None", aspect: str, with_sentence: bool, prompt_words: "int | None" = None) -> dict:
+    """The keys an Omni edit call's spend line records about the shape it returned. `size` is what `wrong_shape`
+    gave: None (right shape), "WxH" (wrong) or "unreadable" (says nothing about the shape: wrong_shape is null).
+    `with_sentence`: whether the sent text held the portrait-frame sentence."""
+    fields: dict = {"task": "edit", "aspect": aspect, "wrong_shape": None if size == "unreadable" else size is not None}
+    if size is not None:
+        fields["got"] = size
+    fields["frame_sentence"] = with_sentence
+    if prompt_words is not None:
+        fields["prompt_words"] = prompt_words
+    return fields
 
 
 def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str) -> Path:
