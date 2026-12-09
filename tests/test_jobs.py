@@ -827,3 +827,13 @@ def test_resolve_spec_records_variable_refs(project):
                                       "HERO": None}  # None: the file's own "variables"
     assert spec["variables"]["HERO"] == "a girl with a yellow raincoat"  # the value is still resolved
     assert spec["variables"]["INLINE"] == "plain words"
+
+
+def test_image_spend_line_records_the_shape_asked_and_got(project):
+    jobs = write_jobs(project, [img_job("a"), {**img_job("b"), "aspect": "16:9"}])
+    run_jobs(project, jobs, backend=FakeImages())
+    a, b = spend_lines(project)
+    assert a["task"] == "image" and a["asked"] == {"aspect": "9:16"} and a["got"] == {"size": "90x160"}
+    assert a["off"] == [] and a["model"] and a["res"]
+    assert b["off"] == ["shape"] and b["asked"] == {"aspect": "16:9"}  # recorded; the image is still saved
+    assert (project / "out/b.png").exists()

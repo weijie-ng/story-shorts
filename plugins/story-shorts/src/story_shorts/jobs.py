@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import spend
+from story_shorts import conformance, spend
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -421,10 +421,12 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             if data is None:
                 finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
                 continue
-            delta = None
+            delta, extra = None, None
             try:
                 img = Image.open(io.BytesIO(data))
                 dims = f"{img.width}x{img.height}"
+                extra = conformance.check_image(img.width, img.height, aspect).fields(
+                    "image", job_model, str(job.get("size", size)))
                 if edit and inputs and not job.get("allow_unchanged"):
                     delta = _edit_difference(inputs[0], img)
                 if delta is not None and delta < UNCHANGED_BELOW:
@@ -434,7 +436,8 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             except Exception as e:
                 dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
             if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has
-                spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved")
+                spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved",
+                             extra=extra)
                 aside = _save_aside(img, out, save_atomic)
                 note = (f"the edit came back unchanged (largest difference {delta:.1f}, below {UNCHANGED_BELOW:g}) and "
                         'was not saved; say in the prompt what must change, or set "allow_unchanged": true on the job')
@@ -447,7 +450,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, image not saved: {err[:200]}")
                 finish(job, "fail", err, usd=usd, line=f"FAIL   {job['id']}: {err}")
                 continue
-            spend.record(root, command, job["id"], usd, detail=job_model)
+            spend.record(root, command, job["id"], usd, detail=job_model, extra=extra)
         price = f", US${usd:.3f}" if usd else ""
         finish(job, "saved", usd=usd, line=f"saved  {job['out']} ({job_model}, {dims}{price})")
         if on_saved is not None:
