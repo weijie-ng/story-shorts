@@ -127,3 +127,22 @@ def test_no_close_up_of_a_numbered_24_fps_clip_copies_a_plain_still_whatever_the
             checked += 1
             assert img not in seen, f"the close-up at {t} s (flag at {centre} s) is a plain still"
     assert checked > 30
+
+
+def test_a_report_written_again_keeps_a_paid_review_in_old(tmp_path):
+    folder = tmp_path / "qc" / "clips"
+    write_report(tmp_path, "clips", "S01_T01", [], {"review": {"verdict": "ok"}, "summary": "first"})
+    write_report(tmp_path, "clips", "S01_T01", [], {"review": {"verdict": "bad"}, "summary": "second"})
+    kept = sorted(p.name for p in (folder / "_old").iterdir())
+    assert len(kept) == 2 and kept[0].startswith("S01_T01-") and {p.suffix for p in (folder / "_old").iterdir()} == {".json", ".md"}
+    old = next((folder / "_old").glob("*.json"))
+    assert json.loads(old.read_text(encoding="utf-8"))["review"] == {"verdict": "ok"}
+    assert json.loads((folder / "S01_T01.json").read_text(encoding="utf-8"))["summary"] == "second"
+
+
+def test_a_report_with_no_paid_result_or_the_same_one_keeps_nothing(tmp_path):
+    write_report(tmp_path, "frames", "a", [], {"summary": "free"})
+    write_report(tmp_path, "frames", "a", [], {"summary": "free again"})
+    write_report(tmp_path, "clips", "b", [], {"review": {"verdict": "ok"}})
+    write_report(tmp_path, "clips", "b", [], {"review": {"verdict": "ok"}, "notes": ["re-measured"]})
+    assert not (tmp_path / "qc" / "frames" / "_old").exists() and not (tmp_path / "qc" / "clips" / "_old").exists()

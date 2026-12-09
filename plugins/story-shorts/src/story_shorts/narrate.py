@@ -4,7 +4,10 @@ Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S0
 Output 07_edit/vo/<id>.wav and 07_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
 The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
-text changed. Auditions go to vo/audition/<voice>_<id>.wav and never touch takes.json."""
+text changed. A line recorded again (--force, or its words changed) first moves its WAV to vo/_old/<id>-<stamp>.wav
+and notes it under `old` in its takes.json entry. Auditions go to vo/audition/<voice>_<id>.wav (a repeated one moves the earlier to audition/_old/) and never touch
+takes.json.
+`--restore <id>` puts one of those earlier takes back, free."""
 import hashlib
 import json
 import os
@@ -14,7 +17,7 @@ import time
 import wave
 from pathlib import Path
 
-from story_shorts import folders, spend
+from story_shorts import folders, records, spend, versions
 from story_shorts.project import ProjectError, find_root, load_config
 
 VOICES = ("Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba "
@@ -82,12 +85,6 @@ def duration_warning(dur: float, text: str, delivery: str = "") -> "str | None":
     return msg
 
 
-def _save_atomic(path: Path, data: str) -> None:
-    tmp = path.with_name(path.name + ".part")
-    tmp.write_text(data, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _load_narration(root: Path) -> dict:
     path = Path(root) / NARRATION_FILE
     if not path.is_file():
@@ -101,11 +98,19 @@ def _load_narration(root: Path) -> dict:
     return data
 
 
-def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, voices=None, tts=None) -> list[str]:
+def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, voices=None, tts=None,
+               restore=None, take=None) -> list[str]:
     """Record (or dry-run, or audition) the narration; returns the ids recorded (or that would be)."""
     root = Path(root)
     cfg = load_config(root)
     data = _load_narration(root)
+    if take and not restore:
+        raise ProjectError("--take needs --restore")
+    if restore:
+        if force or only or audition or dry_run:
+            raise ProjectError("--restore cannot go with --force, --only, --audition or --dry-run")
+        restore_take(root, restore, take)
+        return [restore]
     lines = data["lines"]
     voice = data.get("voice") or DEFAULT_VOICE
     ids = {x["id"] for x in lines}
@@ -122,10 +127,7 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
 
     vo = root / VO_DIR
     takes_path = vo / "takes.json"
-    try:
-        takes = json.loads(takes_path.read_text(encoding="utf-8")) if takes_path.exists() else {}
-    except ValueError:
-        raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
+    takes = _read_takes(vo)
     price = cfg.prices["tts_per_s"]
 
     def have(x):
@@ -161,9 +163,12 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
         for v in voices:
             for x in todo:
                 dst = out_dir / f"{v}_{x['id']}.wav"
+                part = dst.with_name(dst.stem + ".part.wav")
                 with spend.reserve(root, cfg, _line_estimate(x, price), f"{x['id']} {v}"):
-                    usd = tts.speak(x["text"], v, line_style(style, x), dst)
+                    usd = tts.speak(x["text"], v, line_style(style, x), part)
                     spend.record(root, "narrate", x["id"], usd, f"audition {v}")
+                if versions.place(part, dst):  # an earlier audition of the same voice and line is kept
+                    print(f"{v}_{x['id']}: previous audition kept at {VO_DIR}/audition/_old/")
                 print(f"{v}_{x['id']}: {wav_seconds(dst):.2f}s")
                 done.append(x["id"])
         return done
@@ -190,43 +195,131 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             except Exception as e:  # the backend's ProjectError too: name the line
                 raise ProjectError(f"{i}: {e}") from None
             spend.record(root, "narrate", i, usd, voice)  # money first: the call is billed whatever happens next
-            moved = False  # once the recording is at `wav`, the .part.wav is gone
+            placed = False  # once the recording is at `wav`, the .part.wav is gone
             try:
                 dur = wav_seconds(part)
                 if dur <= 0:
                     part.unlink(missing_ok=True)
                     raise ProjectError(f"{i}: the audio is empty")
-                os.replace(part, wav)
-                moved = True
+                aside = _swap_in(i, part, wav)
+                placed = True
                 warn = duration_warning(dur, x["text"], x.get("delivery"))
                 if warn:
                     print(f"WARNING {i}: {warn}", file=sys.stderr)
-                takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
-                            "dur_s": round(dur, 2), "cost_usd": usd}
+                new = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
+                       "dur_s": round(dur, 2), "cost_usd": usd}
+                history = (old or {}).get("old", [])
+                if aside:
+                    kept = {k: v for k, v in (old or {}).items() if k != "old"}
+                    new["old"] = history + [{"file": f"_old/{aside.name}", **kept}]
+                elif history:
+                    new["old"] = history
+                takes[i] = new
                 _save_takes(takes_path, takes, i)
             except ProjectError:
                 raise
             except OSError as e:
-                if moved:
+                if placed:
                     raise ProjectError(_takes_unsaved(i, e, takes[i])) from None
                 raise ProjectError(f"{i}: could not save the take ({e}); the recording is left at {part}") from None
         total += usd
         recorded.append(i)
         print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
+        if aside:
+            print(f"{i}: previous take kept at {VO_DIR}/_old/{aside.name}")
     print(f"total ~US${total:.4f}")
     return recorded
 
 
-def _save_takes(path: Path, takes: dict, i: str, tries: int = 4, wait: float = 0.3) -> None:
-    """Save takes.json, trying again a few times over about a second: a lock on Windows is usually brief."""
-    for n in range(tries):
-        try:
-            _save_atomic(path, json.dumps(takes, indent=2))
-            return
-        except OSError:
-            if n == tries - 1:
-                raise
-            time.sleep(wait)
+def _read_takes(vo: Path) -> dict:
+    path = vo / "takes.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
+
+
+def _stamp_of(i: str, entry: dict) -> str:
+    """The stamp in an earlier take's file name: _old/N02-<stamp>[-n].wav."""
+    return Path(entry["file"]).stem[len(i) + 1:]
+
+
+def restore_take(root, i: str, which: "str | None" = None) -> Path:
+    """Put an earlier take of line `i` back (the newest, or the one whose _old file name has stamp `which`). Free:
+    no API call. The take it replaces goes to _old/, so restoring twice swaps back and nothing is lost."""
+    root = Path(root)
+    data = _load_narration(root)
+    line = next((x for x in data["lines"] if x["id"] == i), None)
+    if line is None:
+        raise ProjectError(f"unknown line id {i} (not in {NARRATION_FILE})")
+    vo = root / VO_DIR
+    wav = vo / f"{i}.wav"
+    takes = _read_takes(vo)
+    current = takes.get(i, {})
+    history = current.get("old", [])
+    if not history:
+        raise ProjectError(f"{i}: no earlier take to put back (takes.json lists none for it)")
+    if which is None:
+        chosen = history[-1]
+    else:
+        chosen = next((h for h in history if _stamp_of(i, h) == which), None)
+        if chosen is None:
+            raise ProjectError(f"{i}: no earlier take named {which}. Earlier takes: "
+                               + ", ".join(_stamp_of(i, h) for h in history))
+    src = vo / chosen["file"]
+    if not src.is_file():
+        raise ProjectError(f"{i}: the earlier take's file {VO_DIR}/{chosen['file']} is missing")
+    try:
+        aside = _swap_in(i, src, wav, restoring=True)
+    except OSError as e:
+        raise ProjectError(f"{i}: could not put the earlier take back ({e}); nothing was changed") from None
+    entry = {k: v for k, v in chosen.items() if k != "file"}
+    rest = [h for h in history if h is not chosen]
+    if aside:
+        rest.append({"file": f"_old/{aside.name}", **{k: v for k, v in current.items() if k != "old"}})
+    if rest:
+        entry["old"] = rest
+    takes[i] = entry
+    try:
+        _save_takes(vo / "takes.json", takes, i)
+    except OSError as e:
+        raise ProjectError(f"{i}: the earlier take is back at {VO_DIR}/{i}.wav but {VO_DIR}/takes.json was not "
+                           f"updated ({e}). Replace the entry for the line with: {json.dumps({i: entry})}") from None
+    note = f"; the take it replaced is at {VO_DIR}/_old/{aside.name}" if aside else ""
+    made = "text_sha1" in entry  # an entry with only "file": --force moved a WAV that narrate did not make
+    what = f" ({entry.get('voice', '?')}, {entry.get('dur_s', 0):.2f}s)" if made else ""
+    print(f"{i}: put back the take from {_stamp_of(i, chosen)}{what}{note}")
+    if not made:
+        print(f"{i}: narrate did not make this take, so takes.json records no words or length for it and "
+              "story-shorts timing refuses the line until it is recorded again. Run story-shorts narrate --dry-run "
+              "first: a plain run records the line again and costs money.")
+    elif entry["text_sha1"] != line_hash(line):
+        print(f"{i}: these words differ from the line in narration.json. Run story-shorts narrate --dry-run first: "
+              "a plain run records the line again and costs money. story-shorts timing refuses the line "
+              "until the words match: put the old words back in narration.json (free) or record it again.")
+    return wav
+
+
+def _swap_in(i: str, part: Path, wav: Path, restoring: bool = False) -> "Path | None":
+    """Put the new recording at `wav` (see versions.place). Returns where the old take went, or None when there
+    was none."""
+    try:
+        return versions.place(part, wav)
+    except versions.NotReturned as e:
+        aside = e.aside
+        if restoring:
+            raise ProjectError(f"{i}: could not put the earlier take back ({e}), nor return the current take to "
+                               f"its place. The current take is at {VO_DIR}/_old/{aside.name}: move it back to "
+                               f"{VO_DIR}/{i}.wav by hand (takes.json still describes it), then run "
+                               f"story-shorts narrate --restore {i} again. The earlier take is still at "
+                               f"{VO_DIR}/_old/{part.name}") from None
+        raise ProjectError(f"{i}: could not save the new take ({e}). The previous take is at "
+                           f"{VO_DIR}/_old/{aside.name}; the new recording is at {part}") from None
+
+
+def _save_takes(path: Path, takes: dict, i: str) -> None:
+    """Save takes.json with the entry for line `i` merged into the file as it is on disk just now (see records)."""
+    takes.update(records.update_json(path, lambda cur: cur.__setitem__(i, takes[i]), default=dict(takes), kind=dict))
 
 
 def _takes_unsaved(i: str, err: OSError, entry: dict) -> str:
@@ -252,13 +345,17 @@ def split_ids(s: "str | None") -> "list[str] | None":
 def register(sub) -> None:
     p = sub.add_parser("narrate", help=f"Record the narration lines with Gemini TTS into {folders.EDIT}/vo/.")
     p.add_argument("--only", help="comma-separated line ids")
-    p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV")
+    p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV (the old take moves to vo/_old/)")
     p.add_argument("--dry-run", action="store_true", help="list lines, words and the estimated cost; no API call")
     p.add_argument("--audition", help='line ids to try in several voices, e.g. "N01,N05"')
+    p.add_argument("--restore", metavar="ID", help="put an earlier take of this line back, free; the take it "
+                   "replaces goes to vo/_old/")
+    p.add_argument("--take", help="with --restore: which earlier take, by the stamp in its _old file name "
+                   "(default: the newest)")
     p.add_argument("--voices", help='voices for --audition, e.g. "Sulafat,Achird,Kore"')
 
 
 def run(args) -> int:
     run_narrate(find_root(), only=split_ids(args.only), force=args.force, dry_run=args.dry_run,
-                audition=split_ids(args.audition), voices=split_ids(args.voices))
+                audition=split_ids(args.audition), voices=split_ids(args.voices), restore=args.restore, take=args.take)
     return 0

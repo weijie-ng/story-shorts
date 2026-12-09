@@ -98,7 +98,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
 | `02_references/` | 2, 6, 7 | art designer | `style/`, `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
-| `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, camera, reviewer |
+| `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `stills/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
 | `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on; a shot's optional `clay_checks` (what the clay must measure) is in `shots.json` | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape | `check-clip`, `cut` |
@@ -109,8 +109,8 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 
 Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
-style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`; `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). `story-shorts refs --force` and
-`frames --force` move the image they replace to `_old/` in its folder.
+style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`, each with an optional fix type (`--fix`); `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). A paid result that a re-run replaces is never lost: `story-shorts refs --force` and
+`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up.
 
 ## What it costs
 

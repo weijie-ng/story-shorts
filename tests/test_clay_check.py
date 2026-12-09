@@ -1015,3 +1015,549 @@ def test_same_grey_a_small_depth_gap_does_not_flag():
 def test_same_grey_subject_a_little_off_a_mass_is_not_touching():
     m = depth_measure(subject_box=[0.85, 0.5, 0.95, 0.9])  # 0.05 from the log's edge
     assert grey_flags(m) == []
+
+
+# ---------------------------------------------------------------- the reveal check (#41)
+
+AREA = 640 * 360
+PLANK_BOX = [0.4, 0.5, 0.6, 0.6]
+
+
+def share(s):
+    """A number of pixels that is `s` of the frame at 640 x 360."""
+    return round(s * AREA)
+
+
+def reveal_measure(rows, held=None, mover="door_leaf", step=2, corners=0.0, name="plank", kind="mass",
+                   cameras=None, **meta_extra):
+    """One still piece (`name`, a mass unless `kind` says otherwise) and one moving set object. `rows` has one entry
+    per drawing: `(covered, uncovered)` pixels the mover takes from the piece against the held pass (an int is
+    `covered` alone, a dict is the whole `by`, None: the pass counted no pixel of the piece there). `held` is the
+    pixels the held pass shows of the piece (default 3% of the frame)."""
+    m = measure([{} for _ in rows], step=step, cameras=cameras)
+    for d, r in zip(m["drawings"], rows):
+        if r is not None:
+            by, unc = (r, 0) if isinstance(r, (int, dict)) else r
+            by = by if isinstance(by, dict) else ({mover: by} if by else {})
+            unc = unc if isinstance(unc, dict) else ({mover: unc} if unc else {})
+            held_px = share(0.03) if held is None else held
+            d["cover"] = {name: {"vis_px": held_px - sum(by.values()) + sum(unc.values()), "held_px": held_px,
+                                 "by": by, "unc": unc}}
+    m["set_objects"] = {name: meta(kind=kind, corners_moved_m=corners, **meta_extra),
+                        mover: meta(kind="moving", moved_m=2.0, corners_moved_m=2.0)}
+    m["vis_size"] = [640, 360]
+    return m
+
+
+def reveal(m, intents=None):
+    flags, notes, facts = cc.evaluate_flags(m, intents or cc.parse_intents(None, "w"), ctx())
+    return [f for f in flags if f.check == "reveal"], [n for n in notes if n.startswith("reveal")]
+
+
+def test_reveal_flags_a_still_mass_that_a_mover_uncovers_and_names_the_mover():
+    m = reveal_measure([0] * 4 + [(0, share(0.02))] * 6)
+    (f,), _notes = reveal(m)
+    assert f.id == "S04:reveal:plank" and f.check == "reveal"
+    assert "at 0.3 s what door_leaf hides of it differs from the same view with every moving object at its first pose" in f.message
+    assert "0.0% of the frame covered and 2.0% uncovered" in f.message and "plank stands still" in f.message
+    assert "door_leaf" in f.fix and "plank" in f.fix and '"measure": false' in f.fix
+    assert f.worst["i"] == 4 and f.worst["covered_px"] == 0 and f.worst["uncovered_px"] == share(0.02)
+    assert f.ranges_s == [[pytest.approx(4 / 12), pytest.approx(10 / 12)]]
+
+
+def test_reveal_a_mover_that_arrives_covers_the_piece():
+    (f,), _ = reveal(reveal_measure([0] * 4 + [share(0.02)] * 6))
+    assert "2.0% of the frame covered and 0.0% uncovered" in f.message
+
+
+def test_reveal_judges_every_drawing_and_says_nothing_about_the_camera():
+    # the measure holds no camera data: the same rows are judged the same whatever the camera did
+    flags, notes = reveal(reveal_measure([0] * 4 + [(share(0.01), share(0.02))] * 6))
+    assert [f.id for f in flags] == ["S04:reveal:plank"] and notes == []
+    assert "1.0% of the frame covered and 2.0% uncovered" in flags[0].message
+    assert reveal(reveal_measure([0] * 10)) == ([], [])  # a held pass equal to the full one: nothing changed
+
+
+def test_reveal_judges_the_net_change_not_the_sum_of_cover_and_uncover():
+    # a fan that turns, a cart that crosses a wall: as much covered as uncovered, the piece shows the same
+    assert reveal(reveal_measure([0] * 4 + [(share(0.02), share(0.02))] * 6, held=share(0.1))) == ([], [])
+    # the difference reaches the need (20% of 3% = 0.6% of the frame)
+    (f,), _ = reveal(reveal_measure([0] * 4 + [(share(0.03), share(0.02))] * 6))
+    assert "3.0% of the frame covered and 2.0% uncovered, so it shows 1.0% of the frame less" in f.message
+    (f,), _ = reveal(reveal_measure([0] * 4 + [(share(0.02), share(0.03))] * 6))
+    assert "so it shows 1.0% of the frame more" in f.message
+    assert reveal(reveal_measure([0] * 4 + [(share(0.025), share(0.02))] * 6)) == ([], [])
+
+
+@pytest.mark.parametrize("changed,flagged", [(0.0038, False), (0.0042, True)])
+def test_reveal_change_boundary_20_percent_of_a_small_piece(changed, flagged):
+    # the piece shows 2% of the frame in the held pass, so 20% of it is 0.4% of the frame
+    m = reveal_measure([0] * 4 + [(0, share(changed))] * 6, held=share(0.02))
+    assert bool(reveal(m)[0]) is flagged
+
+
+def test_reveal_ignores_a_tiny_patch():
+    assert reveal(reveal_measure([0] * 4 + [(0, share(0.0019))] * 6, held=share(0.0005))) == ([], [])
+    assert reveal(reveal_measure([0] * 4 + [(0, share(0.0021))] * 6, held=share(0.0005)))[0]
+
+
+def test_reveal_judges_a_big_floor_by_the_share_of_the_frame():
+    # a floor of 40% of the frame: 20% of it would be 8%, but a swinging door that hides 2.5% of the frame is a reveal
+    m = reveal_measure([0] * 4 + [share(0.025)] * 6, held=share(0.4), name="set_hall_floor", kind="ground")
+    (f,), _ = reveal(m)
+    assert f.id == "S04:reveal:set_hall_floor" and "set_hall_floor stands still" in f.message
+    assert reveal(reveal_measure([0] * 4 + [share(0.015)] * 6, held=share(0.4), name="set_hall_floor",
+                                 kind="ground")) == ([], [])
+
+
+def test_reveal_names_every_mover_that_changes_it_most_changing_first():
+    rows = [{}] * 4 + [{"door_leaf": share(0.01), "cart": share(0.02)}] * 6
+    (f,), _ = reveal(reveal_measure(rows))
+    assert "what cart, door_leaf hides of it" in f.message and f.fix.startswith("Place or time cart ")
+
+
+def test_reveal_severity_follows_the_share_and_the_longest_run():
+    (long_run,), _ = reveal(reveal_measure([0] * 4 + [share(0.02)] * 36))  # a 3 s run
+    assert long_run.severity == cc.HIGH
+    (mid,), _ = reveal(reveal_measure([0] * 14 + [share(0.02)] * 4 + [0] * 14))  # 0.33 s of 32 drawings
+    assert mid.severity == cc.MEDIUM
+    assert reveal(reveal_measure([0] * 10 + [share(0.02)] * 2)) == ([], [])  # 0.17 s: no flag
+
+
+def test_reveal_runs_do_not_cross_a_camera_cut():
+    cut = {i: "B" for i in range(6, 12)}
+    # each take's first drawing is its own base pose: a take that starts changed has no earlier drawing to flag
+    assert reveal(reveal_measure([0] * 5 + [share(0.02)] + [0] * 6, cameras=cut)) == ([], [])
+    (f,), _ = reveal(reveal_measure([0] * 6 + [0] * 3 + [share(0.02)] * 3, cameras=cut))
+    assert f.worst["i"] == 9
+
+
+def test_reveal_is_silent_for_an_object_that_moves_itself():
+    rows = [0] * 4 + [share(0.02)] * 6
+    assert reveal(reveal_measure(rows, corners=0.05)) == ([], [])
+    assert reveal(reveal_measure(rows, corners=0.02))[0]  # exactly OBJ_STATIC_M: still steady
+    assert reveal(reveal_measure(rows, corners=None)) == ([], [])  # an old report has no record: not judged
+
+
+def test_reveal_is_silent_when_nothing_changes_or_the_pass_counted_nothing():
+    assert reveal(reveal_measure([0] * 10)) == ([], [])
+    assert reveal(reveal_measure([None] * 10)) == ([], [])
+
+
+def test_reveal_needs_a_still_piece_and_ignores_backdrops_and_excluded_pieces():
+    for extra in ({"kind": "backdrop"}, {"kind": "excluded"}, {"sampled": False}, {"kind": "moving"}):
+        assert reveal(reveal_measure([0] * 4 + [share(0.02)] * 6, **extra)) == ([], []), extra
+
+
+def test_reveal_skips_drawings_with_no_count():
+    rows = [0] * 4 + [None] * 3 + [share(0.02)] * 3
+    (f,), _ = reveal(reveal_measure(rows))
+    assert f.worst["i"] == 7
+
+
+def test_reveal_ones_and_twos_give_the_same_verdict():
+    twos = reveal(reveal_measure([0] * 4 + [share(0.02)] * 6, step=2))[0][0]
+    ones = reveal(reveal_measure([0] * 8 + [share(0.02)] * 12, step=1))[0][0]
+    assert (ones.severity, ones.message) == (twos.severity, twos.message)
+    assert ones.ranges_s[0] == pytest.approx(twos.ranges_s[0]) and ones.worst["t"] == pytest.approx(twos.worst["t"])
+
+
+def test_reveal_old_report_without_cover_data_is_silent_and_a_vis_error_is_one_note():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6)
+    old = {**m, "drawings": [{k: v for k, v in d.items() if k != "cover"} for d in m["drawings"]]}
+    assert reveal(old) == ([], [])
+    del m["vis_size"]
+    assert reveal(m) == ([], [])
+    m["vis_error"] = "RuntimeError: boom"
+    assert reveal(m) == ([], ["reveal: not checked; the visible-area pass failed (RuntimeError: boom)"])
+
+
+def test_reveal_says_when_a_mover_sits_inside_a_collection_instance():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+    flags, notes = reveal(m)
+    assert len(notes) == 1 and "doors/leaf moves inside a collection instance" in notes[0]
+    assert reveal(reveal_measure([0] * 4 + [share(0.02)] * 6))[1] == []
+
+
+def test_build_report_keeps_cover_vis_size_and_vis_error():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6)
+    r = cc.build_report("S04", m, clay_sha256="a" * 64)
+    assert r["vis_size"] == [640, 360] and "vis_error" not in r
+    assert r["drawings"][4]["cover"]["plank"]["by"] == {"door_leaf": share(0.02)}
+    assert r["drawings"][4]["cover"]["plank"]["held_px"] == share(0.03)
+    flags, _n, _f = cc.evaluate_flags(r, cc.parse_intents(None, "w"), ctx())  # the check runs on the built report
+    assert [f.id for f in flags if f.check == "reveal"] == ["S04:reveal:plank"]
+    del m["vis_size"]
+    m["vis_error"] = "RuntimeError: boom"
+    r = cc.build_report("S04", m, clay_sha256="a" * 64)
+    assert r["vis_error"] == "RuntimeError: boom" and "vis_size" not in r
+
+
+def test_a_report_from_before_the_held_pass_still_runs_the_check():
+    """An old report holds `cam_pv`, `movers` and a `cover` of the open pass (no `held_px`, no `unc`): it is read
+    and the reveal is silent, as it is when the report has no `cover` at all."""
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6)
+    for d in m["drawings"]:
+        d["cover"] = {"plank": {"vis_px": share(0.01), "by": {"door_leaf": share(0.02)}}}
+        d["cam_pv"], d["movers"] = [0.0] * 16, {"door_leaf": [0.3, 0.3, 0.5, 0.9]}
+        d["set"] = {"plank": {"box": PLANK_BOX, "seen": 1.0, "depth_range": [5.0, 6.0], "behind": False, "vis_px": 5}}
+    assert reveal(m) == ([], [])
+
+
+# the low step
+
+def step_measure(piece=(0.0, 0.0, 0.0, 1.0, 0.12, 0.03), mover=(1.0, 0.0, 0.02, 2.0, 1.0, 2.0), floor_top=0.0,
+                 n=10, shown=share(0.003), kind="mass", **own):
+    """A floor (ground, top at `floor_top`), a low `piece` and a mover that sweeps `mover`, a world box
+    [x0, y0, z0, x1, y1, z1] in metres; the piece shows `shown` pixels on every drawing."""
+    m = measure([{} for _ in range(n)])
+    for d in m["drawings"]:
+        d["cover"] = {"sill": {"vis_px": shown, "held_px": shown, "by": {}, "unc": {}}}
+    m["set_objects"] = {
+        "floor": meta(kind="ground", corners_moved_m=0.0, world_box=[-5, -5, -0.1, 5, 5, floor_top]),
+        "sill": meta(**{"kind": kind, "corners_moved_m": 0.0, "world_box": list(piece), **own}),
+        "door_leaf": meta(kind="moving", moved_m=1.0, corners_moved_m=1.0, world_box=list(mover))}
+    m["vis_size"] = [640, 360]
+    return m
+
+
+def steps(m):
+    return [f for f in reveal(m)[0] if f.id.startswith("S04:reveal:step:")]
+
+
+def test_low_step_flags_a_still_sill_beside_a_mover_and_says_it_is_a_should_fix():
+    (f,) = steps(step_measure())
+    assert f.id == "S04:reveal:step:sill" and f.severity == cc.MEDIUM
+    assert "sill is a low step (3.0 cm high) 0 cm from where door_leaf moves" in f.message
+    assert "a step that grows" in f.message and "door_leaf" in f.fix and "level with the floor" in f.fix
+    assert f.worst == {"height_cm": 3.0, "gap_cm": 0.0, "mover": "door_leaf"}
+
+
+@pytest.mark.parametrize("height,flagged", [(0.004, False), (0.005, True), (0.08, True), (0.09, False)])
+def test_low_step_height_bounds(height, flagged):
+    assert bool(steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 0.12, height)))) is flagged
+
+
+@pytest.mark.parametrize("x0,flagged", [(1.04, True), (1.06, False)])
+def test_low_step_near_means_within_a_few_cm_of_the_swept_box(x0, flagged):
+    m = step_measure(piece=(0.0, 0.0, 0.0, 1.0, 0.12, 0.03), mover=(x0, 0.0, 0.02, x0 + 1.0, 1.0, 2.0))
+    assert bool(steps(m)) is flagged
+
+
+def test_low_step_must_stand_on_the_ground():
+    assert steps(step_measure(piece=(0.0, 0.0, 0.5, 1.0, 0.12, 0.53), mover=(1.0, 0.0, 0.5, 2.0, 1.0, 2.0))) == []
+    # a piece sunk into a thick floor stands on it when its top is a step above the floor's top
+    assert steps(step_measure(piece=(0.0, 0.0, -0.2, 1.0, 0.12, 0.03)))
+
+
+def test_low_step_is_measured_from_the_ground_top_not_from_zero():
+    m = step_measure(piece=(0.0, 0.0, 1.0, 1.0, 0.12, 1.03), mover=(1.0, 0.0, 1.0, 2.0, 1.0, 3.0), floor_top=1.0)
+    assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]
+
+
+def test_low_step_a_ground_piece_raised_above_the_floor_is_a_step_too():
+    m = step_measure(kind="ground")
+    assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]
+
+
+def test_low_step_the_floor_itself_and_a_tall_piece_are_not_steps():
+    assert steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 1.0, 0.0))) == []
+    assert steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 1.0, 1.0))) == []
+
+
+def test_low_step_needs_a_mover_a_visible_piece_and_a_still_piece():
+    m = step_measure()
+    del m["set_objects"]["door_leaf"]
+    assert steps(m) == []
+    assert steps(step_measure(shown=5)) == []                      # 5 px: not seen
+    assert steps(step_measure(corners_moved_m=0.5)) == []         # it moves itself
+    old = step_measure()
+    for o in old["set_objects"].values():
+        o.pop("world_box")
+    assert steps(old) == []                                        # an old report has no world boxes
+
+
+def test_low_step_shows_for_long_enough_to_count():
+    m = step_measure()
+    for d in m["drawings"][1:]:
+        d["cover"] = {}
+    assert steps(m) == []  # one drawing, 0.17 s
+
+
+def test_build_report_keeps_world_box():
+    r = cc.build_report("S04", step_measure(), clay_sha256="a" * 64)
+    assert r["set_objects"]["sill"]["world_box"] == [0.0, 0.0, 0.0, 1.0, 0.12, 0.03]
+
+
+# ---------------------------------------------------------------- the feet check (#42)
+
+def feet_measure(feet, step=2, cameras=None):
+    """One character `mira`. `feet` is {part: one entry per drawing}; an entry is a sole height in metres (a foot in
+    frame, 50 px visible, no support height), a (sole, seen, vis_px[, support]) tuple, or None (the part is not on this drawing)."""
+    feet = feet if isinstance(feet, dict) else {"mira_foot_L": feet}
+    rows = []
+    for i in range(max(len(v) for v in feet.values())):
+        c = char(0.3)
+        c["feet"] = {part: ([e, 1.0, 50] if isinstance(e, (int, float)) else list(e))
+                     for part, series in feet.items() for e in [series[i]] if e is not None}
+        rows.append({"mira": c})
+    return measure(rows, step=step, names=("mira",), cameras=cameras)
+
+
+def feet_flags(m, kind=None):
+    flags, notes, _facts = cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx())
+    return [f for f in flags if f.check == "feet" and (kind is None or f.id.split(":")[2] == kind)], notes
+
+
+HIDDEN = (0.0, 0.0, 0)  # a foot behind a door leaf: no pixels
+PLANTED = [0.0] * 10
+
+
+def test_feet_first_seen_in_the_air_flags_with_the_lift_and_time():
+    (f,), _ = feet_flags(feet_measure([HIDDEN] * 4 + [0.06] + PLANTED))
+    assert f.id == "S04:feet:entry:mira" and f.check == "feet" and f.severity == cc.MEDIUM  # 6 cm: under the 8 cm that is must-fix
+    assert "mira's foot_L first shows 6 cm above the surface under it at 0.3 s, as it comes into the frame." in f.message
+    assert "contact part in the air" in f.message and "reads as a jump or a drop" in f.message
+    assert "entries in all" not in f.message and "foot" not in f.message.split("foot_L", 1)[1]
+    assert "contact parts" in f.fix and "sliding in" in f.fix and "2 cm" in f.fix
+    assert f.worst == {"i": 4, "t": pytest.approx(4 / 12), "foot": "mira_foot_L", "lift_cm": 6.0}
+    assert f.ranges_s == [[pytest.approx(4 / 12), pytest.approx(5 / 12)]] and f.share == 1.0
+
+
+def test_feet_entering_standing_is_clean():
+    # the issue's working fix: planted at the frame edge, then lifts of 1.5 cm at 3 steps a second
+    cycle = [0.0, 0.015, 0.015, 0.0]
+    assert feet_flags(feet_measure([HIDDEN] * 3 + [0.0] * 3 + cycle * 3)) == ([], [])
+
+
+@pytest.mark.parametrize("lift,seen,expect", [(0.030, 1.0, None), (0.035, 1.0, cc.MEDIUM), (0.08, 1.0, cc.HIGH),
+                                               (0.08, 0.4, cc.MEDIUM), (0.079, 1.0, cc.MEDIUM)])
+def test_feet_entry_lift_edges(lift, seen, expect):
+    flags, _ = feet_flags(feet_measure([HIDDEN] * 2 + [(lift, seen, 50)] + PLANTED))
+    assert [f.severity for f in flags] == ([expect] if expect else [])
+
+
+def test_feet_hidden_behind_a_leaf_then_uncovered_in_the_air_is_flagged():
+    sole = [0.0] * 6 + [0.05] * 3 + [0.0] * 4
+    vis = [0] * 6 + [40] * 7  # hidden until drawing 6; lifted the whole time
+    (f,), _ = feet_flags(feet_measure([(z, 1.0, v) for z, v in zip(sole, vis)]))
+    assert f.worst["i"] == 6 and f.worst["lift_cm"] == 5.0
+
+
+def test_feet_hidden_then_uncovered_standing_is_clean():
+    assert feet_flags(feet_measure([(0.0, 1.0, 0)] * 6 + [(0.0, 1.0, 40)] * 6)) == ([], [])
+
+
+def test_feet_without_vis_px_fall_back_to_seen():
+    m = feet_measure([(0.0, 0.0, None)] * 4 + [(0.06, 0.5, None)] + [(0.0, 1.0, None)] * 8)
+    (f,), _ = feet_flags(m)
+    assert f.worst["i"] == 4  # seen above 0 counts as in frame when there are no pixel counts
+    assert feet_flags(feet_measure([(0.0, 0.0, None)] * 6 + [(0.0, 1.0, None)] * 6)) == ([], [])
+
+
+def test_feet_one_sunk_sample_does_not_move_the_floor():
+    sole = [0.0] * 8 + [-0.02] + [0.0] * 8
+    assert feet_flags(feet_measure(sole)) == ([], [])  # the floor stays 0, so no foot reads 2 cm up either
+    flags, _ = feet_flags(feet_measure([HIDDEN] * 2 + [0.05] + sole))
+    assert len(flags) == 1 and flags[0].worst["lift_cm"] == 5.0
+
+
+def test_feet_floor_is_the_robust_low_of_the_shot():
+    series = [(-0.10, 0.0, 0)] * 2 + [-0.05] + [-0.10] * 8  # a floor 10 cm below zero: the 5 cm lift is from it
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["lift_cm"] == 5.0 and f.worst["i"] == 2
+    assert feet_flags(feet_measure([-0.10] * 12)) == ([], [])  # everything planted: nothing is lifted
+
+
+def test_feet_in_frame_at_the_first_drawing_is_judged_there_too():
+    (f,), _ = feet_flags(feet_measure([0.05] + PLANTED))
+    assert f.worst["i"] == 0
+
+
+def test_feet_a_foot_leaving_and_reentering_is_judged_again():
+    series = PLANTED + [HIDDEN] * 3 + [0.06] + PLANTED
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["i"] == 13 and "2 entries in all." in f.message and f.share == 0.5
+
+
+def test_feet_a_camera_cut_makes_a_new_first_sight():
+    m = feet_measure(PLANTED + [0.06] + PLANTED[:4], cameras={i: "Cam2" for i in range(10, 15)})
+    (f,), _ = feet_flags(m)  # visible on drawing 9 and 10 alike; the cut makes drawing 10 a first sight
+    assert f.worst["i"] == 10 and "2 entries in all." in f.message
+
+
+def test_feet_step_rate_five_landings_in_one_second_flags_and_four_do_not():
+    cycle = [0.015, 0.0]  # a landing every second drawing: every 1/6 s
+    five = feet_measure([0.0] * 3 + cycle * 5 + [0.0] * 4)
+    (f,), _ = feet_flags(five, "rate")
+    assert f.id == "S04:feet:rate:mira" and f.worst["steps"] == 5
+    assert "land 5 times in one second" in f.message and "more than 4 a second reads as a scurry" in f.message
+    assert "child" not in f.message and "3 a second or fewer" in f.fix
+    four = feet_measure([0.0] * 3 + cycle * 4 + [0.0] * 8)
+    assert feet_flags(four, "rate") == ([], [])
+
+
+def test_feet_a_1_5_cm_six_steps_a_second_scurry_flags_on_twos():
+    (f,), _ = feet_flags(feet_measure([0.0] + [0.015, 0.0] * 12), "rate")  # 6 landings a second for 2 s
+    assert f.severity == cc.HIGH and f.worst["steps"] == 6
+    assert feet_flags(feet_measure([0.0] + [0.015, 0.0, 0.0, 0.0] * 6), "rate") == ([], [])  # 3 a second
+
+
+def test_feet_a_two_cm_apex_three_steps_a_second_on_twos_counts_three():
+    sole = [0.0] + [0.014, 0.014, 0.0, 0.0] * 3 + [0.0] * 2  # sampled apex 1.4 cm of a 2 cm lift, 4 drawings a cycle
+    m = feet_measure(sole)
+    assert [i for i, _t in cc.foot_landings(m, "mira")] == [3, 7, 11]
+    assert feet_flags(m) == ([], [])
+
+
+def test_feet_step_rate_twos_and_ones_agree():
+    twos = feet_measure([0.0] + [0.015, 0.0] * 12, step=2)
+    ones = feet_measure([z for z in [0.0] + [0.015, 0.0] * 12 for _ in (0, 1)], step=1)  # the same walk, every frame
+    (a,), _ = feet_flags(twos, "rate")
+    (b,), _ = feet_flags(ones, "rate")
+    assert (a.severity, a.worst["steps"]) == (b.severity, b.worst["steps"])
+    assert a.ranges_s[0][0] == pytest.approx(b.ranges_s[0][0], abs=0.1)
+
+
+def test_feet_lifts_under_one_centimetre_are_not_steps():
+    m = feet_measure([0.0, 0.007] * 12)
+    assert cc.foot_landings(m, "mira") == [] and feet_flags(m) == ([], [])
+
+
+def test_feet_hysteresis_counts_a_chatter_around_the_line_once():
+    m = feet_measure([0.0] * 3 + [0.009, 0.007, 0.009, 0.006, 0.009, 0.0] + [0.0] * 3)
+    assert [i for i, _t in cc.foot_landings(m, "mira")] == [8]
+
+
+def test_feet_out_of_frame_samples_are_ignored_for_steps():
+    off = (0.015, 0.0, 0)
+    m = feet_measure([0.0] * 3 + [off, (0.0, 0.0, 0)] * 8 + [0.0] * 3)  # lifting and landing out of frame
+    assert cc.foot_landings(m, "mira") == [] and feet_flags(m) == ([], [])
+
+
+def test_feet_without_data_is_silent_no_note():
+    m = measure([{"mira": char(0.3)}] * 12, names=("mira",))
+    assert cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx()) == ([], [], [])
+    assert feet_flags(feet_measure([0.0, 0.0])) == ([], [])  # fewer than 3 foot samples: not judged
+
+
+def test_evaluate_runs_reveal_and_feet_after_travel():
+    assert [n for n, _fn in cc.CHECKS] == ["size", "facing", "same_grey", "travel", "reveal", "feet"]
+    m = feet_measure([HIDDEN] * 2 + [0.05] + PLANTED)
+    flags, _n, _f = cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx())
+    assert [f.id for f in flags] == ["S04:feet:entry:mira"]
+
+
+def test_feet_step_rate_a_four_legged_walk_is_not_a_scurry():
+    paws = {f"mira_paw_{k}": [[0, 0, 0, 0, 0, 0.02, 0.02, 0][(i + o) % 8] for i in range(36)]
+            for k, o in zip(["FL", "FR", "BL", "BR"], [0, 4, 2, 6])}
+    assert feet_flags(feet_measure(paws), "rate") == ([], [])
+
+
+def test_feet_step_rate_a_four_legged_scurry_scales_the_limit():
+    paws = {f"mira_paw_{k}": [[0, 0, 0.02, 0][(i + o) % 4] for i in range(36)]
+            for k, o in zip(["FL", "FR", "BL", "BR"], [0, 2, 1, 3])}
+    (f,), _ = feet_flags(feet_measure(paws), "rate")
+    assert f.severity == cc.HIGH and f.worst["steps"] > 8
+    assert "4 contact parts" in f.message and "more than 8 a second" in f.message and "6 a second or fewer" in f.fix
+
+
+def test_feet_a_whole_foot_entry_stays_must_fix_beside_a_higher_edge_entry():
+    m = feet_measure({"mira_foot_R": [HIDDEN] * 2 + [(0.09, 1.0, 50)] + PLANTED,
+                      "mira_foot_L": [HIDDEN] * 4 + [(0.12, 0.4, 50)] + PLANTED[:8]})
+    (f,), _ = feet_flags(m)
+    assert f.severity == cc.HIGH and f.worst["foot"] == "mira_foot_R" and f.worst["lift_cm"] == 9.0
+    assert "foot_R first shows 9 cm" in f.message and "2 entries in all" in f.message
+
+
+def test_feet_entries_that_are_all_partly_in_frame_stay_should_fix():
+    m = feet_measure({"mira_foot_R": [HIDDEN] * 2 + [(0.09, 0.4, 50)] + PLANTED,
+                      "mira_foot_L": [HIDDEN] * 4 + [(0.12, 0.4, 50)] + PLANTED[:8]})
+    (f,), _ = feet_flags(m)
+    assert f.severity == cc.MEDIUM and f.worst["foot"] == "mira_foot_L"
+
+
+def test_feet_a_step_onto_a_raised_floor_is_not_a_lift():
+    # the sole rises 10 cm as the part steps up onto a platform: the support under it rises with it
+    sole = [(0.0, 1.0, 50, 0.0)] * 4 + [(0.10, 1.0, 50, 0.10)] * 8
+    assert feet_flags(feet_measure(sole)) == ([], [])
+    assert cc.foot_landings(feet_measure(sole), "mira") == []
+
+
+def test_feet_entering_onto_a_raised_floor_is_not_an_air_entry():
+    series = [HIDDEN] * 3 + [(0.10, 1.0, 50, 0.10)] * 4 + [(0.10, 1.0, 50, 0.10)] * 4
+    assert feet_flags(feet_measure(series)) == ([], [])
+
+
+def test_feet_entering_in_the_air_over_a_raised_floor_is_still_a_lift():
+    series = [HIDDEN] * 3 + [(0.16, 1.0, 50, 0.10)] + [(0.10, 1.0, 50, 0.10)] * 7
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["i"] == 3 and f.worst["lift_cm"] == 6.0  # 6 cm over the platform, not 16 over the floor
+
+
+def test_feet_steps_on_a_raised_floor_count_from_the_local_lift():
+    cycle = [(0.115, 1.0, 50, 0.10), (0.10, 1.0, 50, 0.10)]  # 1.5 cm lifts on a 10 cm platform
+    m = feet_measure([(0.0, 1.0, 50, 0.0)] * 3 + cycle * 6)
+    assert [i for i, _t in cc.foot_landings(m, "mira")] == [4, 6, 8, 10, 12, 14]
+
+
+def test_feet_with_no_support_under_a_part_fall_back_to_the_floor():
+    # over a void the ray hits nothing (None): the character's own low sole is the floor, as for older files
+    series = [(0.0, 0.0, 0, None)] * 4 + [(0.06, 1.0, 50, None)] + [(0.0, 1.0, 50, None)] * 8
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["i"] == 4 and f.worst["lift_cm"] == 6.0
+
+
+def test_feet_one_part_with_support_and_one_without_are_each_judged_their_own_way():
+    m = feet_measure({"mira_foot_L": [(0.10, 1.0, 50, 0.10)] * 12, "mira_foot_R": [(0.0, 1.0, 50, None)] * 12})
+    assert feet_flags(m) == ([], [])
+
+
+# ---------------------------------------------------------------- skating and sinking (#42)
+
+def _on(sole, support=0.0, x=0.0):
+    return (sole, 1.0, 50, support, [x, 0.0])
+
+
+def test_feet_a_planted_part_that_slides_along_its_support_is_skating():
+    slide = [_on(0.0, x=0.02 * i) for i in range(10)]  # 18 cm over 10 drawings, never lifted
+    (f,), _ = feet_flags(feet_measure(slide), "skate")
+    assert f.id == "S04:feet:skate:mira" and f.severity == cc.MEDIUM
+    assert "planted contact parts slide along the surface under them" in f.message and "4 cm" in f.message
+    assert "child" not in f.message and "Hold each of mira's planted" in f.fix
+
+
+def test_feet_a_planted_part_that_holds_still_or_shifts_a_little_is_clean():
+    assert feet_flags(feet_measure([_on(0.0)] * 12), "skate") == ([], [])
+    assert feet_flags(feet_measure([_on(0.0, x=0.01 * (i % 3)) for i in range(12)]), "skate") == ([], [])
+
+
+def test_feet_stance_then_stride_is_a_walk_not_skating():
+    walk = ([_on(0.0, x=0.0)] * 4 + [_on(0.05, x=0.1), _on(0.05, x=0.2)] + [_on(0.0, x=0.3)] * 4
+            + [_on(0.05, x=0.4), _on(0.05, x=0.5)])
+    assert feet_flags(feet_measure(walk), "skate") == ([], [])
+
+
+def test_feet_a_slide_over_two_drawings_is_a_step_not_a_stance():
+    short = [_on(0.0, x=0.0), _on(0.0, x=0.3), _on(0.05, x=0.3)] * 3
+    assert feet_flags(feet_measure(short), "skate") == ([], [])
+
+
+def test_feet_without_a_place_or_a_support_are_not_judged_for_skating():
+    old = [(0.0, 1.0, 50, 0.0)] * 10  # an older file: no place
+    assert feet_flags(feet_measure(old), "skate") == ([], [])
+    nothing = [(0.0, 1.0, 50, None, None)] * 10
+    assert feet_flags(feet_measure(nothing), "skate") == ([], [])
+
+
+def test_feet_a_part_sunk_into_its_support_is_flagged():
+    (f,), _ = feet_flags(feet_measure([_on(-0.03)] * 10), "sink")
+    assert f.id == "S04:feet:sink:mira" and f.severity == cc.MEDIUM
+    assert "sink into the surface under them" in f.message and "1.5 cm" in f.message
+    assert feet_flags(feet_measure([_on(-0.01)] * 10), "sink") == ([], [])
+    assert feet_flags(feet_measure([_on(0.10, support=0.13)] * 10), "sink")[0][0].id.endswith(":sink:mira")
+
+
+def test_feet_a_sink_needs_a_measured_support_and_a_stay():
+    assert feet_flags(feet_measure([(-0.1, 1.0, 50, None, None)] * 10), "sink") == ([], [])  # the fallback floor is not a surface
+    assert feet_flags(feet_measure([_on(0.0)] * 4 + [_on(-0.03)] + [_on(0.0)] * 5), "sink") == ([], [])  # one drawing

@@ -262,3 +262,394 @@ def test_takes_json_save_succeeds_on_a_later_try(narr, monkeypatch):
     monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
     assert run_narrate(narr, tts=FakeTts(), only=["N01"]) == ["N01"]
     assert "N01" in takes(narr)
+
+
+class LongTts(FakeTts):
+    """Like FakeTts but each recording is 2 s, so a first and a second take differ in bytes and length."""
+
+    def speak(self, text, voice, style, out):
+        super().speak(text, voice, style, out)
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(b"\x00\x00" * 96000)
+        return 0.002
+
+
+def _vo(root):
+    return root / "07_edit" / "vo"
+
+
+def _stamp(monkeypatch, stamp="20261209-101500"):
+    import time
+    monkeypatch.setattr(time, "strftime", lambda fmt: stamp)
+    return stamp
+
+
+def test_force_moves_the_old_take_to_old_and_notes_it_in_takes_json(narr, monkeypatch, capsys):
+    stamp = _stamp(monkeypatch)
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    first = (_vo(narr) / "N01.wav").read_bytes()
+    before = takes(narr)["N01"]
+    capsys.readouterr()
+    run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    second = (_vo(narr) / "N01.wav").read_bytes()
+    assert len(first) != len(second)
+    assert (_vo(narr) / "_old" / f"N01-{stamp}.wav").read_bytes() == first
+    t = takes(narr)["N01"]
+    assert t["dur_s"] == 2.0
+    assert t["old"] == [{"file": f"_old/N01-{stamp}.wav", **before}] and before["dur_s"] == 1.0
+    out = capsys.readouterr().out
+    assert f"N01: previous take kept at 07_edit/vo/_old/N01-{stamp}.wav" in out
+    assert out.index("N01: 2.00s") < out.index("previous take kept")
+
+
+def test_changed_text_moves_the_old_take_too(narr, monkeypatch):
+    stamp = _stamp(monkeypatch)
+    run_narrate(narr, tts=FakeTts())
+    old_hash = takes(narr)["N02"]["text_sha1"]
+    set_text(narr, 1, "Then the rain came down.")
+    run_narrate(narr, tts=LongTts())
+    t = takes(narr)["N02"]
+    assert t["old"][0]["file"] == f"_old/N02-{stamp}.wav" and t["old"][0]["text_sha1"] == old_hash
+    assert t["text_sha1"] != old_hash
+    assert "old" not in takes(narr)["N01"]
+
+
+def test_a_first_recording_moves_nothing_and_has_no_old_key(narr):
+    run_narrate(narr, tts=FakeTts())
+    assert not (_vo(narr) / "_old").exists()
+    assert all("old" not in v for v in takes(narr).values())
+
+
+def test_a_second_forced_run_adds_to_the_history_in_order(narr, monkeypatch):
+    stamp = _stamp(monkeypatch)
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
+    old = takes(narr)["N01"]["old"]
+    assert [o["file"] for o in old] == [f"_old/N01-{stamp}.wav", f"_old/N01-{stamp}-2.wav"]
+    assert [o["dur_s"] for o in old] == [1.0, 2.0]
+    assert takes(narr)["N01"]["dur_s"] == 1.0
+
+
+def test_a_line_recorded_after_its_wav_is_gone_keeps_its_earlier_takes(narr, monkeypatch):
+    stamp = _stamp(monkeypatch)
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    (_vo(narr) / "N01.wav").unlink()
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    assert [o["file"] for o in takes(narr)["N01"]["old"]] == [f"_old/N01-{stamp}.wav"]
+    assert len(list((_vo(narr) / "_old").glob("N01-*.wav"))) == 1
+
+
+def test_force_over_a_hand_made_wav_with_no_entry_keeps_it(narr, monkeypatch):
+    stamp = _stamp(monkeypatch)
+    _vo(narr).mkdir(parents=True)
+    (_vo(narr) / "N01.wav").write_bytes(b"hand made")
+    run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
+    assert (_vo(narr) / "_old" / f"N01-{stamp}.wav").read_bytes() == b"hand made"
+    assert takes(narr)["N01"]["old"] == [{"file": f"_old/N01-{stamp}.wav"}]
+
+
+def test_a_failing_speak_leaves_the_old_take_and_its_entry(narr):
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    wav, before = (_vo(narr) / "N01.wav").read_bytes(), takes(narr)
+
+    class Failing:
+        def speak(self, text, voice, style, out):
+            raise ProjectError("the TTS reply held no audio")
+
+    with pytest.raises(ProjectError):
+        run_narrate(narr, tts=Failing(), only=["N01"], force=True)
+    assert (_vo(narr) / "N01.wav").read_bytes() == wav and takes(narr) == before
+    assert not (_vo(narr) / "_old").exists()
+
+
+def test_an_empty_recording_leaves_the_old_take(narr):
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    wav, before = (_vo(narr) / "N01.wav").read_bytes(), takes(narr)
+
+    class Empty(FakeTts):
+        def speak(self, text, voice, style, out):
+            with wave.open(str(out), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+            return 0.001
+
+    with pytest.raises(ProjectError, match="the audio is empty"):
+        run_narrate(narr, tts=Empty(), only=["N01"], force=True)
+    assert (_vo(narr) / "N01.wav").read_bytes() == wav and takes(narr) == before
+    assert not (_vo(narr) / "_old").exists()
+
+
+def test_a_failed_swap_puts_the_old_take_back(narr, monkeypatch):
+    import os
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    wav = (_vo(narr) / "N01.wav").read_bytes()
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if str(src).endswith(".part.wav"):
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    with pytest.raises(ProjectError, match=r"N01.*\.part\.wav"):
+        run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    assert (_vo(narr) / "N01.wav").read_bytes() == wav
+    assert not list((_vo(narr) / "_old").glob("*.wav"))
+    assert (_vo(narr) / "N01.wav.part.wav").exists()
+    assert [s["item"] for s in spend_lines(narr)] == ["N01", "N01"]
+
+
+def test_a_failed_swap_and_put_back_names_both_files(narr, monkeypatch):
+    import os
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if str(dst).endswith("N01.wav"):
+            raise PermissionError("being used by another process")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    msg = str(e.value)
+    assert "_old/N01-" in msg and ".part.wav" in msg
+    assert len(list((_vo(narr) / "_old").glob("N01-*.wav"))) == 1
+
+
+def test_dry_run_with_force_moves_nothing(narr):
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    wav, tts = (_vo(narr) / "N01.wav").read_bytes(), FakeTts()
+    run_narrate(narr, dry_run=True, force=True, tts=tts)
+    assert (_vo(narr) / "N01.wav").read_bytes() == wav and tts.calls == []
+    assert not (_vo(narr) / "_old").exists()
+
+
+def test_audition_never_touches_the_line_wav_or_old(narr):
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    wav = (_vo(narr) / "N01.wav").read_bytes()
+    run_narrate(narr, audition=["N01"], voices=["Kore"], tts=LongTts())
+    assert (_vo(narr) / "N01.wav").read_bytes() == wav
+    assert not (_vo(narr) / "_old").exists()
+
+
+def test_takes_json_keeps_another_runs_entry_written_meanwhile(narr):
+    """Two runs on different lines: the later save must not drop the entry the other run wrote meanwhile."""
+    other = {"voice": "Sulafat", "model": "m", "text_sha1": "a" * 40, "dur_s": 1.0, "cost_usd": 0.001}
+
+    class Parallel(FakeTts):
+        def speak(self, text, voice, style, out):
+            if "snow" in text:
+                _vo(narr).mkdir(parents=True, exist_ok=True)
+                (_vo(narr) / "takes.json").write_text(json.dumps({"N01": other}), encoding="utf-8")
+            return super().speak(text, voice, style, out)
+
+    run_narrate(narr, tts=Parallel(), only=["N02"])
+    t = takes(narr)
+    assert t["N01"] == other and "N02" in t
+
+
+@pytest.mark.parametrize("bad", ["[]", "not json"])
+def test_takes_json_that_is_not_an_object_at_save_time_gets_the_run_takes(narr, bad):
+    class Clobber(FakeTts):
+        def speak(self, text, voice, style, out):
+            _vo(narr).mkdir(parents=True, exist_ok=True)
+            (_vo(narr) / "takes.json").write_text(bad, encoding="utf-8")
+            return super().speak(text, voice, style, out)
+
+    run_narrate(narr, tts=Clobber(), only=["N01"])
+    assert list(takes(narr)) == ["N01"]
+
+
+def _two_takes(narr, monkeypatch):
+    """N01 recorded at 1 s, then again at 2 s: the 1 s take is in _old/. Returns its stamp and bytes."""
+    stamp = _stamp(monkeypatch)
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    first = (_vo(narr) / "N01.wav").read_bytes()
+    run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
+    assert (_vo(narr) / "N01.wav").read_bytes() != first
+    return stamp, first
+
+
+def test_restore_puts_the_newest_take_back_for_free(narr, monkeypatch, capsys):
+    stamp, first = _two_takes(narr, monkeypatch)
+    second = (_vo(narr) / "N01.wav").read_bytes()
+    lines_before, current = len(spend_lines(narr)), takes(narr)["N01"]
+    capsys.readouterr()
+    monkeypatch.setattr("time.strftime", lambda fmt: "20261209-111111")
+    run_narrate(narr, restore="N01")
+    assert (_vo(narr) / "N01.wav").read_bytes() == first
+    assert len(spend_lines(narr)) == lines_before
+    t = takes(narr)["N01"]
+    assert t["dur_s"] == 1.0 and "file" not in t
+    cur = {k: v for k, v in current.items() if k != "old"}
+    assert t["old"] == [{"file": "_old/N01-20261209-111111.wav", **cur}]
+    assert (_vo(narr) / "_old" / "N01-20261209-111111.wav").read_bytes() == second
+    out = capsys.readouterr().out
+    assert f"N01: put back the take from {stamp} (Sulafat, 1.00s); the take it replaced is at " in out
+    assert "differ" not in out
+
+
+def test_restore_twice_swaps_back(narr, monkeypatch):
+    _, first = _two_takes(narr, monkeypatch)
+    second = (_vo(narr) / "N01.wav").read_bytes()
+    run_narrate(narr, restore="N01")
+    run_narrate(narr, restore="N01")
+    assert (_vo(narr) / "N01.wav").read_bytes() == second
+    assert takes(narr)["N01"]["dur_s"] == 2.0
+    assert len(takes(narr)["N01"]["old"]) == 1
+
+
+def test_restore_take_picks_by_stamp(narr, monkeypatch):
+    stamp, first = _two_takes(narr, monkeypatch)
+    run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)  # a third take; the 1 s and 2 s are in _old/
+    assert [o["file"] for o in takes(narr)["N01"]["old"]] == [f"_old/N01-{stamp}.wav", f"_old/N01-{stamp}-2.wav"]
+    run_narrate(narr, restore="N01", take=f"{stamp}-2")
+    assert takes(narr)["N01"]["dur_s"] == 2.0
+    assert [o["file"] for o in takes(narr)["N01"]["old"]][0] == f"_old/N01-{stamp}.wav"
+    assert len(takes(narr)["N01"]["old"]) == 2
+
+
+def test_restore_with_nothing_to_restore_says_so(narr):
+    run_narrate(narr, tts=FakeTts(), only=["N01"])
+    with pytest.raises(ProjectError, match="N01: no earlier take to put back"):
+        run_narrate(narr, restore="N01")
+
+
+def test_restore_unknown_take_lists_the_stamps(narr, monkeypatch):
+    stamp, _ = _two_takes(narr, monkeypatch)
+    with pytest.raises(ProjectError, match=rf"N01: no earlier take named nope. Earlier takes: {stamp}"):
+        run_narrate(narr, restore="N01", take="nope")
+
+
+def test_restore_with_missing_file_says_so(narr, monkeypatch):
+    stamp, _ = _two_takes(narr, monkeypatch)
+    (_vo(narr) / "_old" / f"N01-{stamp}.wav").unlink()
+    with pytest.raises(ProjectError, match=rf"N01: the earlier take's file 07_edit/vo/_old/N01-{stamp}.wav is missing"):
+        run_narrate(narr, restore="N01")
+
+
+def test_restore_unknown_line(narr):
+    with pytest.raises(ProjectError, match="N99"):
+        run_narrate(narr, restore="N99")
+
+
+@pytest.mark.parametrize("extra", [{"force": True}, {"only": ["N01"]}, {"audition": ["N01"]}, {"dry_run": True}])
+def test_restore_cannot_go_with_force_only_audition_or_dry_run(narr, extra):
+    with pytest.raises(ProjectError, match="--restore cannot go with --force, --only, --audition or --dry-run"):
+        run_narrate(narr, restore="N01", **extra)
+
+
+def test_take_needs_restore(narr):
+    with pytest.raises(ProjectError, match="--take needs --restore"):
+        run_narrate(narr, take="20261209-101500", tts=FakeTts())
+
+
+def test_restore_of_other_words_warns_and_a_plain_run_would_record_it(narr, monkeypatch, capsys):
+    _two_takes(narr, monkeypatch)
+    set_text(narr, 0, "Once there was a quiet valley.")
+    capsys.readouterr()
+    run_narrate(narr, restore="N01")
+    out = capsys.readouterr().out
+    assert "N01: these words differ from the line in narration.json." in out
+    assert "story-shorts narrate --dry-run" in out and "story-shorts timing refuses the line until the words match" in out and "put the old words back in narration.json" in out
+    assert run_narrate(narr, dry_run=True, only=["N01"]) == ["N01"]
+
+
+def test_restore_that_cannot_swap_the_file_says_nothing_changed(narr, monkeypatch):
+    _two_takes(narr, monkeypatch)
+    second = (_vo(narr) / "N01.wav").read_bytes()
+    before = takes(narr)
+    import os
+    from pathlib import Path
+    real, fails = os.replace, []
+
+    def locked(src, dst, *a, **k):
+        if Path(dst).name == "N01.wav" and Path(src).parent.name == "_old" and not fails:
+            fails.append(1)
+            raise PermissionError("locked")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    with pytest.raises(ProjectError, match="could not put the earlier take back .*nothing was changed"):
+        run_narrate(narr, restore="N01")
+    assert (_vo(narr) / "N01.wav").read_bytes() == second
+    assert takes(narr) == before
+
+
+def test_restore_whose_swap_and_put_back_both_fail_says_to_move_the_current_take_back(narr, monkeypatch):
+    stamp, _first = _two_takes(narr, monkeypatch)
+    before = takes(narr)
+    import os
+    from pathlib import Path
+    real = os.replace
+
+    def locked(src, dst, *a, **k):
+        if Path(dst).name == "N01.wav":
+            raise PermissionError("locked")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, restore="N01")
+    msg = str(e.value)
+    assert "could not put the earlier take back" in msg and f"07_edit/vo/_old/N01-{stamp}-2.wav" in msg
+    assert "move it back to 07_edit/vo/N01.wav" in msg and f"_old/N01-{stamp}.wav" in msg
+    assert "new recording" not in msg
+    assert takes(narr) == before
+    assert (_vo(narr) / "_old" / f"N01-{stamp}.wav").exists() and (_vo(narr) / "_old" / f"N01-{stamp}-2.wav").exists()
+
+
+def test_restore_of_a_take_narrate_did_not_make_says_so(narr, monkeypatch, capsys):
+    stamp = _stamp(monkeypatch)
+    _vo(narr).mkdir(parents=True)
+    (_vo(narr) / "N01.wav").write_bytes(b"hand made")
+    run_narrate(narr, tts=FakeTts(), only=["N01"], force=True)
+    capsys.readouterr()
+    run_narrate(narr, restore="N01")
+    assert (_vo(narr) / "N01.wav").read_bytes() == b"hand made"
+    out = capsys.readouterr().out
+    assert f"N01: put back the take from {stamp}; the take it replaced is at " in out
+    assert "N01: narrate did not make this take" in out and "0.00s" not in out and "differ" not in out
+
+
+def test_restore_whose_takes_save_fails_gives_the_entry_to_add(narr, monkeypatch):
+    _two_takes(narr, monkeypatch)
+    _locked_takes(monkeypatch)
+    with pytest.raises(ProjectError) as e:
+        run_narrate(narr, restore="N01")
+    msg = str(e.value)
+    assert "the earlier take is back at 07_edit/vo/N01.wav" in msg and "paid" not in msg
+    assert '"dur_s": 1.0' in msg
+
+
+def test_cli_restore(narr, monkeypatch, capsys):
+    _two_takes(narr, monkeypatch)
+    monkeypatch.chdir(narr)
+    assert main(["narrate", "--restore", "N01"]) == 0
+    assert "put back the take from" in capsys.readouterr().out
+    assert takes(narr)["N01"]["dur_s"] == 1.0
+
+
+def test_editor_and_director_skills_say_a_re_recorded_take_goes_to_old_and_how_to_restore():
+    from conftest import PLUGIN
+    editor = (PLUGIN / "skills" / "editor" / "SKILL.md").read_text(encoding="utf-8")
+    bullet = next(l for l in editor.splitlines() if "keeps its old take" in l)
+    assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`story-shorts timing` refuses the line until the words match" in bullet
+    director = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
+    assert "07_edit/vo/_old/" in director and "narrate --restore" in director
+
+
+def test_a_second_audition_keeps_the_first_in_old(narr):
+    run_narrate(narr, audition=["N01"], voices=["Kore"], tts=FakeTts())
+    aud = _vo(narr) / "audition"
+    first = (aud / "Kore_N01.wav").read_bytes()
+    run_narrate(narr, audition=["N01"], voices=["Kore"], tts=LongTts())
+    kept = list((aud / "_old").glob("Kore_N01-*.wav"))
+    assert len(kept) == 1 and kept[0].read_bytes() == first
+    assert (aud / "Kore_N01.wav").read_bytes() != first
+    assert not list(aud.glob("*.part*"))

@@ -12,12 +12,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import spend
+from story_shorts import conformance, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
-from story_shorts.variables import expand, read_md_section, resolve_variables
+from story_shorts.variables import expand, read_md_section, refs_of, resolve_variables
 
 LOCAL_KEYS = ("compose", "lineup", "floorplan", "crop")
 ATTEMPTS = 3
@@ -92,6 +92,9 @@ def resolve_spec(root: Path, spec: dict, read_style: bool = True) -> dict:
     style = spec.get("style_suffix", style)
     if style.startswith("@"):
         style = read_md_section(root, style) if read_style else ""
+    spec["variable_refs"] = refs_of(variables)  # where each resolved text came from (prompts' wording checks name it)
+    own = spec.get("variables", {})
+    spec["variable_files"] = {k: None if k in own else base_ref for k in variables}  # None: this file's own
     spec["variables"] = resolve_variables(root, variables)
     spec["style_suffix"] = style
     return spec
@@ -172,24 +175,13 @@ def _edit_difference(source: Path, result):
         return None
 
 
-def _old_name(out: Path) -> Path:
-    """_old/<name>-<YYYYMMDD-HHMMSS><suffix> beside `out`, with -2, -3 ... added until the name is free."""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    old = out.parent / "_old"
-    name, n = f"{out.stem}-{stamp}{out.suffix}", 1
-    while (old / name).exists():
-        n += 1
-        name = f"{out.stem}-{stamp}-{n}{out.suffix}"
-    return old / name
-
-
 def _save_replacing(img, out: Path, save):
     """Save `img` as `out`. An image already there (a `--force` run) is first moved to _old/ in the same folder,
     so a replaced version has one home. Called only once the new image is generated and decoded, so a failed call
     replaces nothing. When the save fails the old image goes back. Returns an error text or None, as `save` does."""
     moved = None
     if out.exists():
-        moved = _old_name(out)
+        moved = versions.old_name(out)
         moved.parent.mkdir(parents=True, exist_ok=True)
         out.replace(moved)
     try:
@@ -203,11 +195,14 @@ def _save_replacing(img, out: Path, save):
 
 
 def _save_aside(img, out: Path, save) -> "Path | None":
-    """Keep a result refused as unchanged at _old/<name>.unchanged<suffix> beside `out` (a later one overwrites it),
-    so the user can look at what was paid for. Returns the path, or None when it could not be written."""
+    """Keep a result refused as unchanged at _old/<name>.unchanged<suffix> beside `out`, so the user can look at
+    what was paid for; an earlier one there gets a stamped name first. Returns the path, or None when it could
+    not be written."""
     aside = out.parent / "_old" / f"{out.stem}.unchanged{out.suffix}"
     try:
         aside.parent.mkdir(parents=True, exist_ok=True)
+        if aside.exists():
+            aside.replace(versions.stamped(aside))
         return None if save(img, aside) else aside
     except Exception:
         return None
@@ -238,7 +233,8 @@ def _build_local(root: Path, job: dict):
         for k in drift:
             msg = k if k.startswith("could not") else f"'{k}' is on the plan but missing from the written layout"
             print(f"warn   {job['id']}: {msg}")
-        for msg in floor_plan.door_notes(json.loads((root / job["floorplan"]).read_text(encoding="utf-8"))):
+        plan = json.loads((root / job["floorplan"]).read_text(encoding="utf-8"))
+        for msg in floor_plan.door_notes(plan) + floor_plan.threshold_notes(plan):
             print(f"note   {job['id']}: {msg}")
         return sheet
     if "lineup" in job:
@@ -427,10 +423,12 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             if data is None:
                 finish(job, "fail", note, line=f"FAIL   {job['id']}: {note}")
                 continue
-            delta = None
+            delta, extra = None, None
             try:
                 img = Image.open(io.BytesIO(data))
                 dims = f"{img.width}x{img.height}"
+                extra = conformance.check_image(img.width, img.height, aspect).fields(
+                    "image", job_model, str(job.get("size", size)))
                 if edit and inputs and not job.get("allow_unchanged"):
                     delta = _edit_difference(inputs[0], img)
                 if delta is not None and delta < UNCHANGED_BELOW:
@@ -440,7 +438,8 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             except Exception as e:
                 dims, err = "", f"{type(e).__name__}: {str(e)[:300]}"
             if delta is not None and delta < UNCHANGED_BELOW:  # billed, and equal to an image the user already has
-                spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved")
+                spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, unchanged edit not saved",
+                             extra=extra)
                 aside = _save_aside(img, out, save_atomic)
                 note = (f"the edit came back unchanged (largest difference {delta:.1f}, below {UNCHANGED_BELOW:g}) and "
                         'was not saved; say in the prompt what must change, or set "allow_unchanged": true on the job')
@@ -453,7 +452,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 spend.record(root, command, job["id"], usd, detail=f"{job_model}; billed, image not saved: {err[:200]}")
                 finish(job, "fail", err, usd=usd, line=f"FAIL   {job['id']}: {err}")
                 continue
-            spend.record(root, command, job["id"], usd, detail=job_model)
+            spend.record(root, command, job["id"], usd, detail=job_model, extra=extra)
         price = f", US${usd:.3f}" if usd else ""
         finish(job, "saved", usd=usd, line=f"saved  {job['out']} ({job_model}, {dims}{price})")
         if on_saved is not None:

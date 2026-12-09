@@ -1438,3 +1438,68 @@ def test_a_prop_word_in_the_camera_line_is_not_a_named_prop(film, capsys):
     _, lines = _warnings(capsys)
     assert not any("props/compass" in ln for ln in lines)  # the action names the lamp only
     assert any("props/lamp" in ln for ln in lines)
+
+
+# --- the spend line records the shape an edit call returned (#40) -------------------------------------
+
+@pytest.mark.ffmpeg
+def test_restyle_spend_line_records_what_was_asked_and_got(film):
+    _blender_film(film)
+    _fake_clay(film)
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    (line,) = spend_lines(film)
+    assert line["task"] == "restyle" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 5} and line["got"]["size"] == "180x320"
+    assert line["off"] == []
+    assert isinstance(line["prompt_words"], int) and line["prompt_words"] > 0
+    assert line["detail"] == "api, clay restyle 5s, edit task, uploaded clip"
+
+
+@pytest.mark.ffmpeg
+def test_wrong_shape_restyle_spend_line_records_got_and_off(film):
+    _blender_film(film)
+    _fake_clay(film)
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0, size=WIDE))
+    (line,) = spend_lines(film)
+    assert line["got"]["size"] == "320x180" and line["off"] == ["shape"] and line["task"] == "restyle"
+
+
+@pytest.mark.ffmpeg
+def test_unreadable_restyle_is_logged_apart_from_a_wrong_shape(film, monkeypatch):
+    from story_shorts import conformance
+
+    _blender_film(film)
+    _fake_clay(film)
+    monkeypatch.setattr(conformance.media, "clip_size",
+                        lambda clip: (_ for _ in ()).throw(conformance.ProjectError("no stream")))
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    (line,) = spend_lines(film)
+    assert line["off"] == ["unreadable"] and line["got"] == {}
+
+
+@pytest.mark.ffmpeg
+def test_frames_take_spend_line_records_the_length_off_the_ask(film_with_shots):
+    run_shot(film_with_shots, "S01", video=FakeVideo(seconds=2.0), check=False)
+    line = spend_lines(film_with_shots)[-1]
+    assert line["task"] == "frames" and line["asked"]["aspect"] == "9:16" and line["got"]["size"] == "180x320"
+    assert line["asked"]["seconds"] == 6 and line["off"] == ["length"]  # 6 s asked, 2 s came back: recorded only
+
+
+@pytest.mark.ffmpeg
+def test_frame_sentence_flag_follows_the_prompt(film, capsys):
+    from story_shorts.frame_sentence import PORTRAIT
+
+    _blender_film(film)
+    _fake_clay(film)
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    assert spend_lines(film)[-1]["frame_sentence"] is True
+    assert "no portrait-frame sentence" not in capsys.readouterr().out
+    f = film / "05_prompts" / "S04.md"
+    f.write_text(f.read_text(encoding="utf-8").replace(" " + PORTRAIT, ""), encoding="utf-8")
+    note = ("note: S04's prompt has no portrait-frame sentence; run story-shorts prompts --only S04 to add it "
+            "(a 9:16 restyle has come back 640x360)")
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0), dry_run=True)
+    assert note in capsys.readouterr().out
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    assert note in capsys.readouterr().out
+    assert spend_lines(film)[-1]["frame_sentence"] is False

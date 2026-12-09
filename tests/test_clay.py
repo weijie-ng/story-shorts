@@ -778,6 +778,203 @@ def test_clay_cli(film, monkeypatch, capsys):
     assert "S04_clay.mp4" in out and "story-shorts approve S04:clay" in out
 
 
+# ---------------------------------------------------------------- stills
+
+def _fake_stills(frames=168, moves=True, code=0, write=True, first=1):
+    """A runner that does what render_clay.py --stills does: two PNGs and stills.json in --out."""
+
+    def runner(argv, **kw):
+        tail, arg = _tail(argv)
+        if code != 0 or not write:
+            return subprocess.CompletedProcess(argv, code)
+        out = Path(arg("--out"))
+        out.mkdir(parents=True, exist_ok=True)
+        sid = arg("--stills")
+        size = media.frame_size(arg("--aspect"), arg("--res"))
+        for name, grey in (("first", 200), ("last", 100)):
+            Image.new("RGB", size, (grey,) * 3).save(out / f"{sid}_{name}.png")
+        info = {"shot": sid, "renderer": "workbench", "lighting": "studio", "clay_kind": "grey",
+                "frames": [first, frames], "camera": "Camera", "camera_moves": moves,
+                "camera_at": [[0.0, -10.0, 1.6], [1.5 if moves else 0.0, -10.0, 1.6]]}
+        (out / "stills.json").write_text(json.dumps(info), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0)
+
+    return runner
+
+
+def test_stills_paths(film):
+    p = clay.stills_paths(film, "S05")
+    shot = film / "03_blender" / "shots" / "S05"
+    assert p.dir == shot / "stills"
+    assert p.first == shot / "stills" / "S05_first.png"
+    assert p.last == shot / "stills" / "S05_last.png"
+    assert p.json == shot / "stills" / "stills.json"
+    with pytest.raises(ProjectError, match="shot id"):
+        clay.stills_paths(film, "../S05")
+
+
+def test_run_stills_builds_blender_call(film):
+    p = _setup_shot(film, "S05", aspect="16:9")
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append(argv)
+        return _fake_stills()(argv, **kw)
+
+    clay.run_stills(film, "S05", runner=runner)
+    argv = seen[0]
+    assert Path(argv[argv.index("-P") + 1]).name == "render_clay.py"
+    assert Path(argv[2]).resolve() == p.blend.resolve()
+    tail, arg = _tail(argv)
+    assert arg("--stills") == "S05" and arg("--aspect") == "16:9" and arg("--res") == "720p"
+    assert Path(arg("--values")).resolve() == (film / "03_blender" / "clay-values.json").resolve()
+    out = Path(arg("--out"))
+    assert out.is_absolute() and out.resolve() == (p.dir.parent / "stills").resolve()
+    assert "--ones" not in tail and "--measure-spec" not in tail
+
+
+def test_run_stills_refuses_before_blender(film):
+    called = []
+    runner = lambda argv, **kw: called.append(argv)  # noqa: E731
+    with pytest.raises(ProjectError, match="S05.blend not found.*camera-only blocking"):
+        clay.run_stills(film, "S05", runner=runner)
+    _setup_shot(film, "S05")
+    bad = {"background": 0.85, "rules": [{"match": "a*", "role": "hero", "grey": 0.12},
+                                         {"match": "b*", "role": "chaser", "grey": 0.14}]}
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ProjectError, match="hero.*chaser"):
+        clay.run_stills(film, "S05", runner=runner)
+    (film / "03_blender" / "clay-values.json").unlink()
+    with pytest.raises(ProjectError, match="clay-values.json not found"):
+        clay.run_stills(film, "S05", runner=runner)
+    assert called == []
+
+
+def test_run_stills_writes_two_stills_and_nothing_else(film, monkeypatch):
+    def boom():
+        raise AssertionError("stills never need ffmpeg")
+
+    monkeypatch.setattr(clay, "require_ffmpeg", boom)
+    p = _setup_shot(film, "S05")
+    got = clay.run_stills(film, "S05", runner=_fake_stills())
+    assert got.first.is_file() and got.last.is_file()
+    assert json.loads(got.json.read_text(encoding="utf-8"))["shot"] == "S05"
+    assert not (p.dir.parent / "clay").exists()
+    assert not (film / "qc" / "clay" / "S05.json").exists()
+    assert not list(film.rglob("measure-spec.json"))
+
+
+@pytest.mark.ffmpeg
+def test_stills_leave_an_approved_clay_alone(film):
+    p = _approved_render(film)
+    clay_dir = p.dir
+    before = {f.relative_to(clay_dir): f.read_bytes() for f in clay_dir.rglob("*") if f.is_file()}
+    clay.run_stills(film, "S04", runner=_fake_stills())
+    after = {f.relative_to(clay_dir): f.read_bytes() for f in clay_dir.rglob("*") if f.is_file()}
+    assert before == after and clay.clay_state(film, "S04") == "approved"
+
+
+def test_stills_alone_are_never_a_clay(film):
+    _setup_shot(film, "S05")
+    clay.run_stills(film, "S05", runner=_fake_stills())
+    assert clay.clay_state(film, "S05") == "missing"
+    assert clay.stale_clay(film) == [] and clay.review_clay(film) == [] and clay._shot_dirs(film) == []
+    with pytest.raises(ProjectError, match="only stills"):
+        clay.approve_clay(film, "S05")
+    with pytest.raises(ProjectError, match="has no clay yet"):
+        clay.approve_clay(film, "S06")
+
+
+def test_a_failed_stills_render_leaves_no_old_stills(film):
+    _setup_shot(film, "S05")
+    got = clay.run_stills(film, "S05", runner=_fake_stills())
+    with pytest.raises(ProjectError, match="stills render of S05 failed"):
+        clay.run_stills(film, "S05", runner=_fake_stills(code=1))
+    assert not got.first.exists() and not got.last.exists() and not got.json.exists()
+    clay.run_stills(film, "S05", runner=_fake_stills())
+    with pytest.raises(ProjectError, match="wrote no stills"):
+        clay.run_stills(film, "S05", runner=_fake_stills(write=False))
+    assert not got.first.exists()
+
+
+def _shots_row(film, dur):
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": [{"id": "S05", "dur": dur}]}),
+                                                    encoding="utf-8")
+
+
+def _stills_cli(film, monkeypatch, capsys, *, moves=True, frames=168, first=1):
+    def fake(root, sid, *, runner=None):
+        paths = clay.stills_paths(root, sid)
+        _fake_stills(frames, moves, first=first)(["x", "--", "--out", str(paths.dir), "--aspect", "9:16", "--res", "720p",
+                                     "--stills", sid])
+        return paths
+
+    monkeypatch.setattr(clay, "run_stills", fake)
+    monkeypatch.chdir(film)
+    assert main(["clay", "S05", "--stills"]) == 0
+    return capsys.readouterr().out
+
+
+def test_stills_cli_output_and_warning(film, monkeypatch, capsys):
+    out = _stills_cli(film, monkeypatch, capsys)
+    assert out.splitlines() == [
+        "Stills S05: frame 1 and frame 168 of the shot camera, 720 x 1280 (workbench, studio lighting)",
+        "  03_blender/shots/S05/stills/S05_first.png",
+        "  03_blender/shots/S05/stills/S05_last.png",
+        "The camera moves between the two frames: (0.0, -10.0, 1.6) at frame 1, (1.5, -10.0, 1.6) at frame 168.",
+        "These are not a clay: nothing is measured or approved, and `story-shorts shot` never reads them. "
+        "Attach them to the frame jobs (camera skill, \"Frames from the shot camera\")."]
+    assert "story-shorts approve" not in out
+    out = _stills_cli(film, monkeypatch, capsys, moves=False)
+    assert ("The camera is the same at frame 1 and frame 168, so the two stills match. "
+            "If the shot should move the camera, key the move in the .blend and render again.") in out.splitlines()
+    assert "warn" not in out
+    assert "story-shorts approve" not in out
+
+
+def test_stills_cli_warns_when_the_length_is_not_the_shot(film, monkeypatch, capsys):
+    _shots_row(film, "8s")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250)
+    assert ("warn  S05: the blocking runs frames 1 to 250 (250 frames); the shot is 8 s, 192 frames; the last "
+            "still is not the frame Omni will hold. Set frame_end to 192 and render again.") in out.splitlines()
+    assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=192)
+    (film / "05_prompts" / "shots.json").unlink()
+    assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=250)
+
+
+def test_stills_cli_length_advice_counts_from_the_first_frame(film, monkeypatch, capsys):
+    _shots_row(film, "8s")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250, first=0)
+    assert "the blocking runs frames 0 to 250 (251 frames)" in out and "Set frame_end to 191 and render again." in out
+    assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=191, first=0)
+
+
+def test_stills_cli_reads_a_fractional_dur_and_survives_a_bad_shots_json(film, monkeypatch, capsys):
+    _shots_row(film, "5.5s")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250)
+    assert ("warn  S05: the blocking runs frames 1 to 250 (250 frames); the shot is 5.5 s, 132 frames; the last "
+            "still is not the frame Omni will hold. Set frame_end to 132 and render again.") in out.splitlines()
+    assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=132)
+    (film / "05_prompts" / "shots.json").write_text("{not json", encoding="utf-8")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250)
+    assert out.startswith("Stills S05:") and "the shot is" not in out
+
+
+def test_stills_with_ones_is_refused(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["clay", "S05", "--stills", "--ones"]) == 2
+    assert "--ones" in capsys.readouterr().err
+
+
+def test_clay_help_lists_stills(capsys):
+    try:
+        main(["clay", "--help"])
+    except SystemExit:
+        pass
+    assert "--stills" in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------- live Blender
 
 def _have_blender():
@@ -790,7 +987,7 @@ def _have_blender():
 
 BUILD = """
 import math, sys, bpy
-out, dof, stray = sys.argv[sys.argv.index('--') + 1:]
+out, dof, stray, move = sys.argv[sys.argv.index('--') + 1:]
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o, do_unlink=True)
 sc = bpy.context.scene
@@ -816,6 +1013,10 @@ cam.data.ortho_scale = 6
 cam.data.dof.use_dof = dof == '1'
 cam.data.dof.focus_distance = 10
 sc.camera = cam
+if move == '1':
+    cam.keyframe_insert('location', frame=1)
+    cam.location.x = 1.5
+    cam.keyframe_insert('location', frame=30)
 sc.frame_start, sc.frame_end = 1, 30
 bpy.ops.wm.save_as_mainfile(filepath=out)
 """
@@ -825,12 +1026,12 @@ LIVE_SPEC = {"background": 0.85, "rules": [{"match": "cubea*", "role": "hero", "
 FLAT_SPEC = {**LIVE_SPEC, "lighting": "flat"}
 
 
-def _build_live_shot(film, sid, *, dof=False, stray=False, spec=FLAT_SPEC):
+def _build_live_shot(film, sid, *, dof=False, stray=False, spec=FLAT_SPEC, move=False):
     p = clay.clay_paths(film, sid)
     p.blend.parent.mkdir(parents=True, exist_ok=True)
     script = film / "build_two_cubes.py"
     script.write_text(BUILD, encoding="utf-8")
-    assert bl.run_blender(film, script, None, [p.blend, "1" if dof else "0", "1" if stray else "0"]) == 0
+    assert bl.run_blender(film, script, None, [p.blend, "1" if dof else "0", "1" if stray else "0", "1" if move else "0"]) == 0
     (film / "03_blender" / "clay-values.json").write_text(json.dumps(spec), encoding="utf-8")
     return p
 
@@ -890,6 +1091,51 @@ def test_render_clay_live_refuses_unmapped(film, capfd):
     err = capfd.readouterr().err
     assert "Stray" in err and "no clay rule for 1 object(s)" in err and "no clay grey" not in err
     assert not p.mp4.exists() and not list((p.dir / "frames").glob("clay_*.png"))
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("move", [True, False], ids=["moving", "static"])
+def test_render_stills_live(film, move):
+    """Two 720p stills in the clay look; CubeB moves in the scene, so only CubeA's side (the left) is compared."""
+    p = _build_live_shot(film, "S01", spec=LIVE_SPEC, move=move)
+    s = clay.run_stills(film, "S01")
+    info = json.loads(s.json.read_text(encoding="utf-8"))
+    assert info["shot"] == "S01" and info["frames"] == [1, 30] and info["camera_moves"] is move
+    assert info["renderer"] == "workbench" and info["lighting"] == "studio"
+    first, last = (np.asarray(Image.open(f).convert("L"), dtype=int) for f in (s.first, s.last))
+    assert first.shape == (1280, 720) and last.shape == (1280, 720)
+    if move:
+        assert abs(info["camera_at"][1][0] - info["camera_at"][0][0] - 1.5) < 1e-3
+        assert np.abs(first[:, :300] - last[:, :300]).sum() > 0
+    else:
+        assert info["camera_at"][0] == info["camera_at"][1]
+        assert (first[:, :300] == last[:, :300]).all()
+    assert not (p.dir).exists()
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_stills_are_the_clay_drawings(film):
+    """The same look as the clay, and frame_end is the last drawn frame: pixel for pixel."""
+    p = _build_live_shot(film, "S01", spec=LIVE_SPEC, move=True)
+    s = clay.run_stills(film, "S01")
+    clay.run_clay(film, "S01", ones=True)
+    for still, drawing in ((s.first, "clay_0001.png"), (s.last, "clay_0030.png")):
+        assert (np.asarray(Image.open(still).convert("RGB")) ==
+                np.asarray(Image.open(p.frames / drawing).convert("RGB"))).all()
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_render_stills_live_refuses_unmapped(film, capfd):
+    _build_live_shot(film, "S01", stray=True)
+    with pytest.raises(ProjectError, match="stills render of S01 failed"):
+        clay.run_stills(film, "S01")
+    err = capfd.readouterr().err
+    assert "Stray" in err and "no clay rule for 1 object(s)" in err
+    assert not list(clay.stills_paths(film, "S01").dir.glob("*.png"))
 
 
 BUILD_INSTANCES = """

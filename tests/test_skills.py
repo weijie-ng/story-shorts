@@ -833,9 +833,24 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
         assert need in pop, need
     for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
         assert gone not in pop, gone
-    assert "around each `jump`, `dissolve` or `pop` time, at most 12" in takes
+    assert "around each `jump`, `dissolve`, `pop`, `snap` or `tone` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
+
+
+def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
+    """Issue 47: the set redrawn in one frame during a camera move."""
+    takes = section(skill_md("reviewer"), "Takes (stage 11)")
+    snap = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `snap`"))
+    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "one measurement"):
+        assert need in snap, need
+    assert "motion, pops, set snaps and exposure or colour jumps (medium)" in takes
+    setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
+    assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
+    assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
+    assert "9 bands across" in snap and "8 bands across" not in snap and "does not make up" in snap
+    assert "set_moving_steps" in snap and "S04_T02_snap_<t>.jpg" in skill_md("reviewer")
+    assert "`snap`" in (PLUGIN / "skills" / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8")
 
 
 def test_a_props_design_reaches_the_prompt_and_the_take_check():
@@ -855,9 +870,9 @@ def test_a_props_design_reaches_the_prompt_and_the_take_check():
 def test_logged_flaws_are_in_the_crew_skills():
     director, reviewer, editor = skill_md("director"), skill_md("reviewer"), skill_md("editor")
     assert 'story-shorts flaw <shot> <take> "<what, with its time>"' in director
-    assert '`--edit`' in director and "story-shorts flaw --answer N" in director
+    assert '`--hand-fix`' in director and "story-shorts flaw --answer N" in director
     assert "story-shorts flaw <shot> <take>" in section(reviewer, "Rough cut (stage 12)")
-    assert "--edit" in editor and "story-shorts flaw <shot> <take>" in editor
+    assert "--hand-fix" in editor and "story-shorts flaw <shot> <take>" in editor
     assert "story-shorts flaw" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
 
 
@@ -880,6 +895,77 @@ def test_camera_stage_10_names_the_door_swing():
     stage10 = section(skill_md("camera"), "Every prompt")
     assert "A door that opens in the shot" in stage10
     assert "swings" in stage10 and "hinge" in stage10
+
+
+def test_camera_stage_10_names_the_door_threshold():
+    door = " ".join(next(b for b in section(skill_md("camera"), "Every prompt").split("\n- ")
+                         if b.startswith("**A door that opens in the shot")).split())
+    assert "`threshold`" in door and "from the first frame to the last" in door and "flush" in door and "sill" in door
+    assert "no `threshold` in the plan goes to the director" in door
+    assert "any other still piece that a moving object covers or uncovers, or that is a low step beside one" in door
+
+
+def test_layout_says_how_to_place_a_mover_and_names_the_threshold():
+    stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
+    assert "**Anything that moves in front of a still piece" in stage7 and "a door leaf, a lid, a curtain, a cart" in stage7
+    assert "level with the room floor on both sides" in stage7
+    assert "uncovers none later" in stage7 and "the plan's `threshold`" in stage7 and "light plane" in stage7
+    assert "low step" in stage7 and "0.5 to 8 cm" in stage7 and "`check-clay`" in stage7
+    assert "set_<location>_threshold" not in stage7 and "*_threshold" not in stage7
+    assert "a moving character is not a cover" in stage7.lower()
+    layout = " ".join(skill_md("layout").split())
+    assert "set pieces a moving object covers or uncovers, low steps beside a mover" in layout
+    assert "No still piece covered or uncovered by a moving object" in layout
+    assert "what a moving object covers of each still set piece" in layout
+    assert "set pieces a moving object covers or uncovers" in " ".join(skill_md("reviewer").split())
+
+
+def test_the_reveal_numbers_in_the_layout_doc_are_the_checks():
+    from story_shorts import clay_check as cc
+
+    stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
+    assert f"more than {round(cc.REVEAL_CHANGE * 100)}% of the piece or {round(cc.REVEAL_FRAME_SHARE * 100)}% of the frame" in stage7
+    assert f"{cc.LOW_STEP_MIN_M * 100:g} to {cc.LOW_STEP_MAX_M * 100:g} cm" in stage7
+    assert f"within {round(cc.LOW_STEP_NEAR_M * 100)} cm" in stage7
+
+
+def test_layout_names_the_feet_and_the_entry_rule():
+    layout = skill_md("layout")
+    stage8 = " ".join(section(layout, "Stage 8: stand-ins").split())
+    assert "**Name the contact parts:**" in stage8 and "`<name>_foot_L`" in stage8 and "`<name>_foot_R`" in stage8
+    assert "`check-clay` finds a character's contact points by these names" in stage8 and "`_contact`" in stage8
+    assert "a step onto a stair, a platform or a bed is not a lift" in stage8
+    rules = " ".join(section(layout, "Staging rules the restyle taught").split())
+    assert "**Contact parts enter planted, step at a walk and stay planted.**" in rules and "mid-air" in rules and "skating" in rules and "sinks into it" in rules and "3 cm" in rules
+    assert "more than 4 steps in one second" in rules and "2 cm" in rules and "from any camera" in rules
+    assert "a ray straight down" in rules and "exclude that foot" not in rules and "reads as a lift" not in rules
+    flat = " ".join(layout.split())
+    assert "parallax, set pieces a moving object covers or uncovers, low steps beside a mover, contact parts)" in flat
+    assert "no contact part first seen in the air, sliding or sunk" in flat
+    assert "what a moving object covers of each still set piece, contact parts)" in flat
+    assert "low steps beside a mover, contact parts, measured" in " ".join(skill_md("reviewer").split())
+
+
+def test_layout_feet_opt_out_goes_through_the_camera_and_a_re_render():
+    text = skill_md("layout")
+    line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "contact" in l)
+    assert "camera" in line and "story-shorts clay" in line and "check-clay" in line and "`sizes`" in line
+
+
+def test_layout_rendering_bullet_names_the_must_fix_feet_flags():
+    from story_shorts import clay_check as cc
+
+    flat = " ".join(skill_md("layout").split())
+    assert f"a whole contact part first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the surface under it" in flat
+    assert f"more than {cc.MAX_STEPS_PER_S} steps a second held for half a second" in flat
+    assert cc.MUST_RUN_S == 0.5
+    assert f"{round(cc.SKATE_M * 100)} cm or more along its surface over a stance of {cc.SKATE_MIN_DRAWINGS} drawings" in flat
+    assert f"more than {cc.SINK_M * 100:g} cm below its surface" in flat
+
+
+def test_art_designer_records_the_door_threshold_in_the_plan():
+    text = " ".join(skill_md("art-designer").split())
+    assert 'its threshold' in text and '`"threshold"`' in text and "`story-shorts refs` prints a note for a door with" in text
 
 
 def _h2_section(text: str, heading: str) -> str:
@@ -1528,3 +1614,159 @@ def test_credits_cover_every_vendored_skill():
     for folder in vendored:
         assert re.search(r"(?<![\w-])" + re.escape(folder) + r"(?![\w-])", readme), f"README.md never names {folder}"
     assert len(vendored) == 15 and "fifteen Blender skills" in " ".join(readme.split())
+
+
+def test_camera_has_frames_from_the_shot_camera():
+    camera = skill_md("camera")
+    text = section(camera, "Frames from the shot camera")
+    for needle in ("story-shorts clay S05 --stills", "Edit of the first attached image", "start frame", "--over",
+                   '"chain": true', "real last frame"):
+        assert needle in text, needle
+    same_set = next(p for p in section(camera, "Stage 9").split("\n") if p.startswith("- **Same set.**"))
+    assert "which is the start frame's own render when the camera is still" in same_set and "Frames from the shot camera" in same_set
+    assert "- Stills: layout renders the first and last frame (story-shorts clay S05 --stills)" in camera
+    # the fit test of a chained part 2 names a path: the real frame is not a frame job
+    assert "story-shorts check-frame 04_frames/S05_base.png --over 03_blender/shots/S05/stills/S05_first.png" in text
+    assert "check-frame S05_base " not in text and "qc/frames/04_frames_S05_base_over.png" in text
+    # an edit job of a clay still gets the film's look only through use_style
+    block = re.search(r"\*\*The two jobs:\*\*\s+```json\n(.*?)```", text, re.S).group(1)
+    jobs = json.loads("[" + block + "]")
+    assert [j["id"] for j in jobs] == ["S05_start", "S05_end"] and all(j["edit"] and j["use_style"] for j in jobs)
+    # the start frame is made and approved before the end frame, in the first run and after new stills
+    assert "frames --only S05_start --force" in text and "frames --only S05_end --force" in text
+    ten = next(l for l in text.splitlines() if l.startswith("10. **New stills do not remake old frames.**"))
+    assert "--only S05 --force" not in ten
+
+
+def test_blender_need_and_sets_count_moving_frames_shots():
+    setup = " ".join(section(skill_md("director"), "0 Setup").split())
+    assert "A film with no `blender` shot can go on without Blender" not in setup
+    assert "moving-camera `frames` shot" in setup
+    look = " ".join(section(skill_md("art-designer"), "Stage 7").split())
+    assert "A location with only `frames` shots gets no set" not in look
+    assert "a `frames` shot moves its camera gets a blockout" in look
+
+
+def test_layout_has_a_camera_only_blocking():
+    layout = skill_md("layout")
+    assert "a `frames` shot whose camera moves" in section(layout, "Stage 7: set blockouts")
+    text = section(layout, "A camera-only blocking")
+    for needle in ("--stills", "stills/", "no stand-ins", "never approved"):
+        assert needle in text, needle
+    assert "03_blender/shots/<shot>/stills/" in section(layout, "Files")
+
+
+def test_director_builds_blockouts_for_moving_frames_shots():
+    director = skill_md("director")
+    assert "a `frames` shot whose camera moves" in section(director, "7 Locations")
+    assert "a `frames` shot whose camera moves" in section(director, "9 Blocking and clay")
+
+
+def test_reviewer_checks_the_frame_pair():
+    reviewer = skill_md("reviewer")
+    text = section(reviewer, "The frame checklist")
+    for needle in ("Frame pair", "check-frame", "--over", "5 %", "must-fix"):
+        assert needle in text, needle
+    assert "--over" in section(reviewer, "Which check to run")
+    assert "stills" in section(reviewer, "Clay (stage 9)") and "not a clay" in section(reviewer, "Clay (stage 9)")
+
+
+def test_director_offers_an_omni_edit_with_its_estimate():
+    director = " ".join(skill_md("director").split())
+    rough = " ".join(section(skill_md("director"), "12 Rough cut").split())
+    for word in ("Omni edit", "--dry-run", "free hand fix", "--fix <type>"):
+        assert word in rough, word
+    takes = " ".join(section(skill_md("director"), "11 Takes").split())
+    assert "Edit or retake" in takes and "an edit keeps the source's motion" in takes
+    assert "Edit the 720p keeper" in director
+
+
+def test_camera_has_the_edit_or_retake_rule_and_the_resolution_rule():
+    camera = skill_md("camera")
+    stage = " ".join(section(camera, "Stage 11: takes").split())
+    assert "Edit or retake" in stage and "--src" in stage
+    for cmd in re.findall(r"`story-shorts edit [^`]*`", stage):  # a 360p test is never edited at 360p
+        assert "T01" not in cmd or "--res 720p" in cmd, cmd
+    assert "on the 720p keeper" in stage and "once-per-film" in stage
+    edits = " ".join(section(camera, "Edits: fix a detail instead of rerolling").split())
+    for word in ("Edit the keeper by default", "--res 720p", "unmeasured", "once per film", "Check every edit"):
+        assert word in edits, word
+    omni = (PLUGIN / "skills" / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "not yet measured" in " ".join(section(omni, "Edits: a fix on a kept take").split())
+
+
+def test_reviewer_names_a_fix_type():
+    reviewer = " ".join(skill_md("reviewer").split())
+    for word in ("edit", "retake", "trim", "hand fix", "accept"):
+        assert f"`{word}`" in reviewer, word
+    assert "--fix <type>" in reviewer and "Each Fix item starts with its type word" in reviewer
+    assert "A kept reject line shows no type" in reviewer
+    assert "each with an optional fix type (`--fix`)" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+
+
+def test_editor_calls_ffmpeg_work_a_hand_fix():
+    editor = " ".join(skill_md("editor").split())
+    assert "a hand fix of yours" in editor and "hand fix in the cut" in editor
+    assert "`edit` in this plugin means `story-shorts edit`" in editor
+    assert "your own edit hides" not in editor
+
+
+def test_stage_11_budgets_one_wrong_shape_retry_per_blender_keeper():
+    director = skill_md("director")
+    assert "one retry for each `blender` keeper" in director and "US$13.20" in director and "US$4.32" in director
+    assert "usually does" in director and "3 of 7" in director
+
+
+def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
+    camera = skill_md("camera")
+    rules = section(camera, "Rules for the take log")
+    rule = next(ln for ln in rules.splitlines() if ln.startswith("- A wrong-shape refusal"))
+    assert "`frames` take" in rule and "do not retry" in rule
+    assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
+    assert "portrait-frame sentence" in camera
+    assert "or `story-shorts edit` the failure" not in rule
+    assert "`story-shorts edit`) is not retried" in rule
+    assert "request can set the shape" in rule
+    assert "recorded and left to `story-shorts check-clip`" in rule
+
+
+def test_omni_docs_say_the_output_shape_of_an_edit_cannot_be_set():
+    refs = SKILLS / "camera" / "references"
+    flow = (refs / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "**Output shape.**" in flow and "usually does" in flow and "OmniAPI.edit" in flow
+    prompting = (refs / "omni-prompting.md").read_text(encoding="utf-8")
+    assert "| Output frame shape on an edit |" in prompting
+
+
+def test_art_designer_asks_for_positive_wording_in_every_pasted_paragraph():
+    text = _flat(section(skill_md("art-designer"), "Your words in the restyle prompt"))
+    assert "Write every paragraph that reaches a prompt in positive wording" in text
+    for part in ("light states", "clay materials", "`## Locked description`", "`## Moving`", "`## Cannot`",
+                 "the restyle sentence", "`story-shorts prompts`"):
+        assert part in text, part
+    assert "teeth" not in skill_md("art-designer")
+    assert "positive wording" in _flat(section(skill_md("art-designer"), "Before stage 10: the clay materials"))
+
+
+def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
+    rule = _flat(section(skill_md("camera"), "Every prompt"))
+    negatives = _item_row(_item_rows(_omni_prompting()), "Negatives")["What we do"]
+    edits = _item_row(_item_rows(_omni_prompting()), "Simple edit prompts")["What we do"]
+    for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
+        assert "Three shipped negatives" in text, where
+        assert "has no materials yet" in text, where
+        assert "`story-shorts prompts` warns at each negative outside VOICE and SOUND" in text, where
+        assert "1,000 words" in text, where
+    assert "1,000 words" in edits and re.search(r"is \d+ words", edits)
+
+
+def test_camera_clay_checks_row_names_the_layout_feet_opt_out():
+    line = next(l for l in skill_md("camera").splitlines() if l.startswith("| `clay_checks`"))
+    assert "layout asks to exclude a part it cannot fix" in line
+    assert "next `story-shorts clay`" in line and "must-fix flags" in line
+
+
+def test_reviewer_names_the_tone_flag_and_its_limits():
+    takes = section(skill_md("reviewer"), "Takes (stage 11)")
+    assert "`tone` (\"the exposure or colour of the whole frame jumps in one frame\")" in takes
+    assert "step through every frame around it at full frame rate" in takes and "misses a slow ramp" in takes

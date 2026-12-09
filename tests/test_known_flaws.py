@@ -89,7 +89,7 @@ def test_logged_flaws_join_the_rejects_and_format(tmp_path):
     lines = format_known_flaws(items)
     assert "story-shorts flaw --answer N" in lines[0]
     assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats [open]" in lines
-    assert "  S01 T01 hidden by an edit #2 at 4.20s: trimmed over a pop [answered: keep it]" in lines
+    assert "  S01 T01 hidden by a hand fix #2 at 4.20s: trimmed over a pop [answered: keep it]" in lines
     assert any(ln.startswith("  S01 T01 reject 3/10 at 4.20s") for ln in lines)
 
 
@@ -106,7 +106,7 @@ def test_flaw_command_logs_answers_and_lists(film, monkeypatch, capsys):
     assert main(["flaw"]) == 0
     assert "no flaws logged" in capsys.readouterr().out
     assert main(["flaw", "S04", "T02", "the trunk lid floats at 2.1 s"]) == 0
-    assert main(["flaw", "S04", "T02", "trimmed over it", "--edit"]) == 0
+    assert main(["flaw", "S04", "T02", "trimmed over it", "--hand-fix"]) == 0
     data = json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))
     assert [(e["n"], e["kind"], e["answer"]) for e in data] == [(1, "must-fix", None), (2, "hidden by an edit", None)]
     assert data[0]["shot"] == "S04" and data[0]["take"] == "T02" and data[0]["logged"]
@@ -173,3 +173,121 @@ def test_header_says_a_kept_reject_has_no_number_and_where_its_answer_goes(tmp_p
     _report(tmp_path, "S01_T01", **REJECT)
     header = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
     assert "a kept reject has no number: write its answer under ## Decisions in production.md" in header
+
+
+# ---- the fix type (#45) ----
+
+from story_shorts.known_flaws import FIX_TYPES, display_kind, normalize_fix
+
+
+def _logged(root, *entries):
+    (root / "qc").mkdir(exist_ok=True)
+    (root / "qc" / "flaws.json").write_text(json.dumps(list(entries)), encoding="utf-8")
+
+
+def _entry(n=1, **kw):
+    return {"n": n, "shot": "S01", "take": "T01", "text": "the trunk lid floats", "kind": "must-fix",
+            "answer": None, **kw}
+
+
+def test_normalize_fix_accepts_the_five_types_and_spellings():
+    assert FIX_TYPES == ("edit", "retake", "trim", "hand fix", "accept")
+    for t in FIX_TYPES:
+        assert normalize_fix(t) == t
+    assert normalize_fix("Hand-Fix") == "hand fix"
+    assert normalize_fix("hand_fix") == "hand fix"
+    assert normalize_fix("nope") is None and normalize_fix(None) is None and normalize_fix(5) is None
+
+
+def test_a_logged_fix_is_shown_before_the_state(tmp_path):
+    _logged(tmp_path, _entry(fix="edit"), _entry(2, fix="retake", answer="x"))
+    lines = format_known_flaws(known_flaws(tmp_path, _rows()))
+    assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats (fix: edit) [open]" in lines
+    assert "  S01 T01 must-fix #2 at 4.20s: the trunk lid floats (fix: retake) [answered: x]" in lines
+
+
+def test_old_and_bad_fix_values_show_no_fix(tmp_path):
+    _logged(tmp_path, _entry(), _entry(2, fix="bogus"), _entry(3, fix=None))
+    lines = format_known_flaws(known_flaws(tmp_path, _rows()))
+    assert all("(fix:" not in ln for ln in lines)
+    assert "  S01 T01 must-fix #2 at 4.20s: the trunk lid floats [open]" in lines
+
+
+def test_a_reject_line_has_no_fix(tmp_path):
+    _report(tmp_path, "S01_T01", **REJECT)
+    assert all("(fix:" not in ln for ln in format_known_flaws(known_flaws(tmp_path, _rows())))
+
+
+def test_header_names_the_fix_type_only_when_one_is_typed(tmp_path):
+    _logged(tmp_path, _entry(fix="edit"))
+    typed = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
+    assert "(fix: ...)" in typed and "--dry-run" in typed and "export). A line's (fix: ...)" in typed and "next step" in typed
+    _logged(tmp_path, _entry())
+    plain = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
+    assert "(fix:" not in plain and plain.startswith("Known flaws")
+
+
+def test_hand_fix_kind_is_displayed_not_stored(tmp_path):
+    assert display_kind("hidden by an edit") == "hidden by a hand fix"
+    assert display_kind("must-fix") == "must-fix"
+    _logged(tmp_path, _entry(kind="hidden by an edit"))
+    (item,) = known_flaws(tmp_path, _rows())
+    assert item["kind"] == "hidden by an edit"
+
+
+def test_flaw_command_logs_a_fix(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04", "T02", "x", "--fix", "hand-fix"]) == 0
+    assert main(["flaw", "S04", "T02", "y", "--hand-fix"]) == 0
+    data = json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))
+    assert data[0]["fix"] == "hand fix" and data[1]["fix"] is None
+    capsys.readouterr()
+    assert main(["flaw", "--list"]) == 0
+    out = capsys.readouterr().out
+    assert "x (fix: hand fix) [open]" in out
+    assert "hidden by a hand fix: y [open]" in out
+
+
+def test_flaw_command_rejects_a_bad_fix(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04", "T02", "x", "--fix", "nope"]) == 2
+    assert "--fix must be one of edit, retake, trim, hand fix, accept, not 'nope'" in capsys.readouterr().err
+    assert main(["flaw", "S04", "T02", "x"]) == 0
+    before = (film / "qc" / "flaws.json").read_text(encoding="utf-8")
+    assert main(["flaw", "--answer", "1", "x", "--fix", "edit"]) == 2
+    assert "--fix goes with a new flaw" in capsys.readouterr().err
+    assert main(["flaw", "--list", "--fix", "edit"]) == 2
+    assert main(["flaw", "--fix", "edit"]) == 2
+    assert (film / "qc" / "flaws.json").read_text(encoding="utf-8") == before
+
+
+def test_every_fix_type_prints_its_next_step(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    want = {"edit": 'next: story-shorts edit S04 T02 "<one positive change>" --ref <character sheet> --dry-run',
+            "retake": "fix the shot in 05_prompts/shots.json (or its clay, for a blender shot), run story-shorts prompts, "
+                      "then story-shorts shot S04 --res 720p --dry-run",
+            "trim": "story-shorts cut",
+            "hand-fix": "--hand-fix; no paid call",
+            "accept": "next: none"}
+    for fix, text in want.items():
+        assert main(["flaw", "S04", "T02", "x", "--fix", fix]) == 0
+        out = capsys.readouterr().out
+        assert "next: " in out and text in out
+    assert main(["flaw", "S04", "T02", "y"]) == 0
+    assert "next:" not in capsys.readouterr().out
+
+
+def test_fix_survives_in_the_cut_block(tmp_path):
+    from story_shorts.known_flaws import cut_flaw_lines
+
+    _logged(tmp_path, _entry(fix="edit"))
+    cut = tmp_path / "07_edit" / "roughcut_v1.mp4"
+    cut.parent.mkdir()
+    cut.with_suffix(".edl.json").write_text(json.dumps({"shots": _rows()}), encoding="utf-8")
+    assert any("(fix: edit) [open]" in ln for ln in cut_flaw_lines(tmp_path, cut))
+
+
+def test_flaw_usage_line_names_the_fix_flag(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04"]) == 2
+    assert "--fix" in capsys.readouterr().err

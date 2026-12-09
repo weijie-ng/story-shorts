@@ -13,10 +13,10 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, omni_checks
+from story_shorts import clay, clay_check, folders, frame_sentence, prompt_checks
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
-from story_shorts.project import ProjectError, find_root
+from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, named_props, prop_locked
 from story_shorts.shotfile import CLAY_MODE, SHOT_ID, TAKES_HEADER
 from story_shorts.variables import expand
@@ -288,6 +288,14 @@ def _unpasted_prop_warnings(root: Path, spec: dict) -> list[str]:
     return out
 
 
+def _film_aspect(root: Path) -> str:
+    """The film's aspect, or "" for a bare project with no readable story-shorts.toml (no frame sentence then)."""
+    try:
+        return load_config(root).aspect
+    except ProjectError:
+        return ""
+
+
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
@@ -295,12 +303,13 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     defaults = spec.get("defaults", {})
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec) + omni_checks.warnings(root, spec)):
+                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)
     order = [x["id"] for x in spec["shots"]]
     built, problems, pending = [], 0, []
+    aspect = _film_aspect(root)
 
     for index, shot in enumerate(spec["shots"]):
         sid = shot["id"]
@@ -320,6 +329,8 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         lines = []
         for key, label in FIELDS:  # every field is there: _check saw to it
             text = re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
+            if key == "camera" and blender:  # a 9:16 restyle: the output frame, in words (#40)
+                text = frame_sentence.add_to_camera(text, aspect)
             left = re.findall(r"\{[A-Z_]+\}", text)
             if left:
                 print(f"error {sid}: unknown variable(s) {' '.join(left)} in {key}")

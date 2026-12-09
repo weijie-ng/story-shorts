@@ -1,6 +1,7 @@
 """Render a shot's value-coded clay pass. `story-shorts clay <shot>` runs this inside headless Blender:
 
     blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json [--ones] [--measure-spec FILE]
+    blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json --stills S05
 
 Writes DIR/clay_<local frame>.png for every drawing (odd local frames, on twos; every frame with --ones) and
 DIR/render.json ({"renderer", "lighting", "frame_start", "frame_end", "frames", "step", "clay_kind"}; "clay_kind" is
@@ -10,7 +11,15 @@ without rendering when an object that renders on any frame of the shot has no ru
 file has problems, or a collection instance draws objects with different clay values.
 With --measure-spec ({"characters": [...], "exclude": [...]}) it also writes DIR/measure.json: what the camera sees
 of each character on every drawing (blender_lib/clay_measure.py). A measurement error is recorded in that file
-({"schema": 1, "error": ...}) and never fails the render.
+({"schema": 1, "error": ...}) and never fails the render. After the last drawing it renders each drawing once more
+in flat object-id colours, and again with the moving set objects hidden when the shot has any, and counts what each
+still set piece shows and what a moving object covers of it (`cover`, `vis_size`); the clay drawings are finished by
+then, so that pass cannot change them.
+With --stills SHOT it renders two drawings only, the scene's frame_start and frame_end, in the same clay look, to
+DIR/SHOT_first.png and DIR/SHOT_last.png, and writes DIR/stills.json ({"shot", "renderer", "lighting", "clay_kind",
+"frames": [start, end], "camera", "camera_moves", "camera_at": [[x, y, z], [x, y, z]]}); "camera_moves" is true when
+the camera object, its world matrix, lens, ortho scale or shift differ between the two frames by more than 1e-4.
+No render.json, no measure.json.
 """
 import argparse
 import json
@@ -47,6 +56,39 @@ def _write_measure(out: str, measure, error: str | None) -> None:
         json.dump(data, f, indent=1)
 
 
+MOVE_EPS = 1e-4  # far below a visible move (0.1 mm of travel) and above float noise between two frames
+
+
+def _camera_snapshot(scene) -> tuple:
+    """(camera name, its world matrix, lens, ortho scale and shift as one list of numbers)."""
+    cam = scene.camera
+    numbers = [v for row in cam.matrix_world for v in row]
+    return cam.name, numbers + [cam.data.lens, cam.data.ortho_scale, cam.data.shift_x, cam.data.shift_y]
+
+
+def _snapshots_differ(a: tuple, b: tuple) -> bool:
+    return a[0] != b[0] or any(abs(x - y) > MOVE_EPS for x, y in zip(a[1], b[1]))
+
+
+def _render_stills(scene, spec, out: str, prefix: str, start: int, end: int) -> int:
+    """The two drawings of the shot camera at frame_start and frame_end, and stills.json."""
+    snaps, where = [], []
+    for frame, name in ((start, "first"), (end, "last")):
+        scene.frame_set(frame)
+        snaps.append(_camera_snapshot(scene))
+        where.append([round(v, 3) for v in scene.camera.matrix_world.translation])
+        scene.render.filepath = os.path.join(out, f"{prefix}_{name}.png")
+        bpy.ops.render.render(write_still=True)
+    info = {"shot": prefix, "renderer": RENDERERS.get(scene.render.engine, scene.render.engine.lower()),
+            "lighting": clay_values.lighting(spec), "clay_kind": scene[clay_scene.CLAY_KIND_KEY],
+            "frames": [start, end], "camera": snaps[0][0],
+            "camera_moves": _snapshots_differ(snaps[0], snaps[1]), "camera_at": where}
+    with open(os.path.join(out, "stills.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f, indent=2)
+    print(f"clay: 2 stills, {info['renderer']}, {info['lighting']} lighting, in {out}", flush=True)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="render_clay.py")
     ap.add_argument("--out", required=True, help="folder for the drawings and render.json")
@@ -55,7 +97,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--values", required=True, help="the clay values file (03_blender/clay-values.json)")
     ap.add_argument("--ones", action="store_true", help="render every frame instead of every second frame")
     ap.add_argument("--measure-spec", help="a JSON file naming the characters to measure; writes measure.json")
+    ap.add_argument("--stills", metavar="SHOT",
+                    help="render only the first and last frame, as DIR/SHOT_first.png and DIR/SHOT_last.png")
     a = ap.parse_args(argv)
+    if a.stills and (a.ones or a.measure_spec):
+        ap.error("--stills renders two drawings only; it takes neither --ones nor --measure-spec")
 
     try:
         spec = clay_values.load(a.values)
@@ -83,6 +129,11 @@ def main(argv: list[str]) -> int:
 
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
+    if a.stills:
+        if end == start:
+            return _fail(f"the shot has one frame (frame_start {start} = frame_end {end}); "
+                         "stills need a first and a last frame")
+        return _render_stills(scene, spec, out, a.stills, start, end)
     step = 1 if a.ones else 2
     measure, measure_error = None, None
     if a.measure_spec:
@@ -106,6 +157,11 @@ def main(argv: list[str]) -> int:
             "frames": end - start + 1, "step": step, "clay_kind": scene[clay_scene.CLAY_KIND_KEY]}
     with open(os.path.join(out, "render.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
+    if measure is not None and measure_error is None:
+        try:
+            clay_measure.visible_areas(measure)
+        except Exception as e:  # the pass records its own failures; this is the last guard
+            measure.vis_size, measure.vis_error = None, f"{type(e).__name__}: {e}"
     if a.measure_spec:
         _write_measure(out, measure, measure_error)
     print(f"clay: {len(range(start, end + 1, step))} drawings, {info['renderer']}, {info['lighting']} lighting, "

@@ -234,7 +234,9 @@ def test_redo_an_image_with_force_in_camera_and_art_designer_skills():
     for name in ("camera", "art-designer"):
         text = _read(f"skills/{name}/SKILL.md")
         assert "`_old/`" in text and "--force" in text and "Never copy a file to a new name" in text
-    assert "Narration takes keep their own history" in _read("skills/camera/SKILL.md")
+    for name in ("camera", "art-designer"):
+        assert "story-shorts restore" in _read(f"skills/{name}/SKILL.md")
+    assert "Every paid result that a re-run replaces is kept" in _read("skills/camera/SKILL.md")
 
 
 def test_director_says_init_dot_shots_json_source_and_the_crew_may_write_qc():

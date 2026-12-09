@@ -3,12 +3,11 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import folders, media, spend
+from story_shorts import conformance, folders, media, spend
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import (id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_detail,
-                               shape_note, wrong_shape)
+from story_shorts.shot import id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes
 
 KEEP = "Keep everything else the same."
@@ -127,9 +126,11 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         if cost is None:
             record_billed_failure(root, "edit", item, video)
             raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
-        size = wrong_shape(target, cfg.aspect)
+        result = conformance.check_video(target, cfg.aspect, seconds)
+        size = result.refused
         spend.record(root, "edit", item, cost,  # money before the row
-                     shape_detail(f"{cfg.backend}, edit of {take}{shape_note(video)}", size, cfg.aspect))
+                     result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
+                     extra=result.fields("edit", cfg.models["video"], res))
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
         raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "

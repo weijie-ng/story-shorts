@@ -6,6 +6,23 @@ frame, with the top at 0, so 0..1 is the frame. A box is not clipped to the fram
 a box that runs past 1, and `seen_fraction` says how much of it shows.
 """
 import math
+import re
+
+# the words that name a part of a character that touches the ground (layout skill, Stage 8: `<name>_foot_L`,
+# `<name>_paw`, ...); `contact` is the plain word for anything else, such as a robot's pads
+CONTACT_WORDS = ("foot", "feet", "paw", "paws", "hoof", "hooves", "shoe", "shoes", "boot", "boots", "contact")
+
+
+def is_contact(name: str, owner: str = "") -> bool:
+    """True when `name` is a ground-contact part by the naming rule: split lower-case on `_`, `.`, `-` and spaces,
+    and any word after the first is a contact word (`mira_foot_L`, `fox_paw.001`, `deer_hoof_R`, `bot_contact_2`; not
+    `mira_footstool` or `mira_bootlace`). The first word is the character's own name; give its folder name as
+    `owner` and the whole of it counts as the first word, so a character named `little_foot` does not make every part
+    of it a contact."""
+    low, own = name.lower(), owner.lower()
+    if own and low.startswith(own):
+        low = low[len(own):]
+    return any(w in CONTACT_WORDS for w in re.split(r"[_.\- ]+", low)[1:])
 
 
 def box_of(points) -> list:

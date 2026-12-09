@@ -8,7 +8,7 @@ import pytest
 from cast import edit_rule, write_character
 from conftest import PLUGIN
 from helpers import _clay_shot, _prop, _refs, _shot, _shots
-from story_shorts import omni_checks, prompts
+from story_shorts import omni_checks, prompt_checks, prompts
 from story_shorts.cli import main
 from story_shorts.omni_checks import MOVE, camera_move_gap
 from story_shorts.prompts import build_prompts
@@ -225,7 +225,7 @@ def test_non_path_attach_entries_and_non_text_fields_do_not_crash(project, monke
 
     _shots(project, [_clay_shot("S01", camera=None, sound=5), _shot("S02", camera=["x"], voice=None, location=7)])
     spec = prompts._load(project, Path(prompts.SHOTS_FILE))
-    assert omni_checks.warnings(project, spec) == []  # a field that is not text is skipped, never an error
+    assert prompt_checks.warnings(project, spec) == []  # a field that is not text is skipped, never an error
 
 
 # ---------------------------------------------------------------- checks 7 and 8: the clay's colour against the prompt
@@ -481,3 +481,329 @@ def test_a_malformed_values_file_is_quiet(project, monkeypatch, capsys):
         assert main(["prompts"]) == 0
         out = _out(capsys)
         assert _lines_with(out, MARK[7]) == [] and _lines_with(out, MARK[8]) == [], rules
+
+
+# ---------------------------------------------------------------- check 9: a negative outside VOICE and SOUND
+
+MARK[9] = "has a negative"
+NEG_TAIL = "(Omni draws what a negative names)"
+OWN_FANGS = ("warn  S01: action has a negative in the shot's own text: \"no fangs\"; say the state you want "
+             f"(\"the lid is shut\") and reword it in shots.json {NEG_TAIL}")
+
+
+def _write_ref(project, rel, heading, text):
+    path = project / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# Title\n\n## {heading}\n> {text}\n", encoding="utf-8")
+
+
+def _warnings_for(project, shots, variables=None, refs_vars=None, **extra):
+    """The warn lines of a shots.json built from `shots`; `refs_vars` go in refs.json, `variables` in shots.json."""
+    (project / "02_references").mkdir(exist_ok=True)
+    (project / "02_references" / "refs.json").write_text(
+        json.dumps({"variables": {"PLACE": "mossy glade", **(refs_vars or {})}}), encoding="utf-8")
+    _shots(project, shots, **({"variables": variables} if variables else {}), **extra)
+    spec = prompts._load(project, Path(prompts.SHOTS_FILE))
+    return prompt_checks.warnings(project, spec)
+
+
+def _neg(lines):
+    return [line for line in lines if MARK[9] in line]
+
+
+def test_check_9_own_text_fires_with_the_exact_message(project, capsys):
+    _refs(project)
+    _shots(project, [_clay_shot("S01", camera="Static, holds still.", action="Hero walks, no fangs.")])
+    assert len(build_prompts(project)) == 1  # advice, never an error
+    assert OWN_FANGS in _out(capsys).splitlines()
+
+
+@pytest.mark.parametrize("field", ["voice", "sound", "text"])
+def test_check_9_skips_voice_sound_and_on_screen_text(project, field):
+    shot = _clay_shot("S01", camera="Static, holds still.", **{field: "No music. Do not touch. NO ENTRY."})
+    assert _neg(_warnings_for(project, [shot])) == []
+
+
+@pytest.mark.parametrize("field", ["camera", "style", "lighting", "location", "action"])
+def test_check_9_scans_every_other_field_on_both_routes(project, field):
+    for make in (_clay_shot, _shot):
+        shot = make("S01", **{"camera": "One continuous shot, no jump cuts. Static.", field: "She never smiles."})
+        (line,) = _neg(_warnings_for(project, [shot]))
+        assert line.startswith(f"warn  S01: {field} has a negative in the shot's own text: \"never smiles\"")
+
+
+def test_negative_from_a_variable_names_the_variable_and_its_ref(project):
+    ref = "02_references/locations/attic/location.md"
+    _write_ref(project, ref, "Dusk", "The bulb is not lit and the room is dim.")
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{ATTIC_DUSK} Then it fades.")],
+                          refs_vars={"ATTIC_DUSK": f"@{ref}#Dusk"})
+    assert _neg(lines) == [
+        f"warn  S01: lighting has a negative in {{ATTIC_DUSK}} ({ref}#Dusk): \"not lit and the room\"; say the state "
+        'you want ("the lid is shut") and ask the art designer to reword it there '
+        f"{NEG_TAIL}"]
+
+
+def test_a_negative_in_an_inline_variable_names_refs_json(project):
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
+                          refs_vars={"DIM": "Never bright."})
+    assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (refs.json): "Never bright"; say the state '
+                           'you want ("the lid is shut") and reword it in 02_references/refs.json '
+                           f"{NEG_TAIL}"]
+
+
+def test_a_negative_in_a_shots_json_variable_names_shots_json(project):
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
+                          variables={"DIM": "Never bright."})
+    assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (shots.json): "Never bright"; say the state '
+                           f'you want ("the lid is shut") and reword it in shots.json {NEG_TAIL}']
+
+
+def test_locked_style_restyle_sentence_and_locked_words_are_skipped(project):
+    grey, _colour = _restyle_sentences()
+    sentence = _with_style(grey[0])
+    assert "no materials yet" in sentence
+    base = "02_references"
+    _write_ref(project, "style/style.md", "Locked style", "Clay, not photorealistic. No text, no watermark, no logos.")
+    _write_ref(project, f"{base}/characters/mira/character.md", "Locked description", "A girl with no hands.")
+    _write_ref(project, f"{base}/characters/mira/moving.md", "Moving", "No pose lengthens the legs.")
+    _write_ref(project, f"{base}/characters/mira/cannot.md", "Cannot", "Mira has no hands: holds nothing in them.")
+    refs = {"STYLE": "@style/style.md#Locked style", "RESTYLE": sentence,
+            "MIRA": f"@{base}/characters/mira/character.md#Locked description",
+            "MIRA_MOVING": f"@{base}/characters/mira/moving.md#Moving",
+            "MIRA_CANNOT": f"@{base}/characters/mira/cannot.md#Cannot"}
+    shot = _clay_shot("S01", camera="{RESTYLE} Static.", style="{STYLE}", action="{MIRA} {MIRA_MOVING} {MIRA_CANNOT}")
+    assert _neg(_warnings_for(project, [shot], refs_vars=refs)) == []
+
+
+def test_exempt_variable_names_work_without_any_ref(project):
+    grey, _colour = _restyle_sentences()
+    shot = _clay_shot("S01", camera="{RESTYLE} Static.", style="{STYLE}")
+    variables = {"RESTYLE": _with_style(grey[0]), "STYLE": "Clay, not photorealistic. No text, no logos."}
+    assert _neg(_warnings_for(project, [shot], variables=variables)) == []
+
+
+def test_a_non_exempt_heading_is_still_checked(project):
+    _write_ref(project, "02_references/characters/mira/character.md", "Clay materials", "No shine on her coat.")
+    shot = _clay_shot("S01", camera="Static.", action="{MIRA_CLAY}")
+    refs = {"MIRA_CLAY": "@02_references/characters/mira/character.md#Clay materials"}
+    (line,) = _neg(_warnings_for(project, [shot], refs_vars=refs))
+    assert "in {MIRA_CLAY} (02_references/characters/mira/character.md#Clay materials)" in line
+
+
+def test_a_frames_camera_ending_one_continuous_shot_is_not_a_negative(project):
+    grey, _colour = _restyle_sentences()
+    camera = f"Slow push in. One continuous shot, no jump cuts. {_with_style(grey[0])}"
+    assert _neg(_warnings_for(project, [_shot("S01", camera=camera)])) == []
+    camera = "Slow push in. ONE CONTINUOUS SHOT, NO JUMP CUTS."
+    assert _neg(_warnings_for(project, [_shot("S01", camera=camera)])) == []
+
+
+@pytest.mark.parametrize("text", [
+    'Mira reads the sign "no entry" aloud.', "A knot of rope. A note on the door.", "Nothingness fills the room.",
+    "Nobody's coat. Nonetheless wet.", "The No. 7 bus passes.", "Not only wet but cold.",
+    "A no-nonsense nurse.", "Mira's coat. A non-reflective wall.", "She knows the way.",
+    "Mira says \u201cdon't go\u201d to him.", "Not just wet but cold."])
+def test_false_positives_stay_quiet(project, text):
+    shot = _clay_shot("S01", camera="Static.", action=text)
+    assert _neg(_warnings_for(project, [shot])) == []
+
+
+@pytest.mark.parametrize("text, phrase", [
+    ("She isn't holding the compass.", "isn't holding the compass"), ("Don't look.", "Don't look"),
+    ("It can't move.", "can't move"), ("She won't stop.", "won't stop"),
+    ("She won\u2019t stop.", "won\u2019t stop"), ("She cannot hold a cup.", "cannot hold a cup"),
+    ("A figure without a hat.", "without a hat"), ("Never a band.", "Never a band"),
+    ("NOT lit.", "NOT lit"), ("No.", "No")])
+def test_contractions_and_without_are_flagged(project, text, phrase):
+    (line,) = _neg(_warnings_for(project, [_clay_shot("S01", camera="Static.", action=text)]))
+    assert f'"{phrase}"' in line
+
+
+def test_one_line_per_field_and_origin_lists_every_phrase(project):
+    shot = _clay_shot("S01", camera="Static, never zooms.", action="No fangs, never striding. Not lit; no hat.")
+    lines = _neg(_warnings_for(project, [shot]))
+    assert len(lines) == 2
+    assert 'camera has a negative' in lines[0] and '"never zooms"' in lines[0]
+    assert '"No fangs", "never striding", "Not lit", "no hat"' in lines[1]
+
+
+def test_the_phrase_list_caps_at_four_and_counts_the_rest(project):
+    shot = _clay_shot("S01", camera="Static.", action="No a. No b. No c. No d. No e. No f.")
+    (line,) = _neg(_warnings_for(project, [shot]))
+    assert '"No a", "No b", "No c", "No d", and 2 more;' in line
+
+
+def test_a_phrase_runs_to_five_words_and_stops_at_punctuation(project):
+    shot = _clay_shot("S01", camera="Static.", action="There is no road leading on to the far hill, ok.")
+    (line,) = _neg(_warnings_for(project, [shot]))
+    assert '"no road leading on to"' in line
+
+
+def test_a_negative_is_reported_under_its_variable_once_per_shot(project):
+    refs = {"DIM": "Never bright."}
+    shots = [_clay_shot("S01", camera="Static.", lighting="{DIM}"), _clay_shot("S02", camera="Static.", lighting="{DIM}")]
+    lines = _neg(_warnings_for(project, shots, refs_vars=refs))
+    assert [line.split(":")[0] for line in lines] == ["warn  S01", "warn  S02"]
+
+
+def test_the_camera_skills_built_s04_example_passes_check_9(project):
+    text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+    block = re.search(r"^```\n(SHOT & CAMERA: <\{RESTYLE\}>.*?)\n```", text, re.S | re.M).group(1)
+    for line in block.splitlines():
+        if line.startswith(("VOICE:", "SOUND:", "ON-SCREEN TEXT:")):
+            continue
+        assert not omni_checks.NEGATIVE.search(line.replace("<{RESTYLE}>", "")), line
+
+
+def test_the_camera_skill_item_8_has_no_negative():
+    text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+    item = re.search(r"^\d+\. \*\*In-shot transitions\*\*.*$", text, re.M).group(0)
+    assert "edge to edge" in item
+    assert "no gaps" not in item
+
+
+def test_check_9_reads_none_nobody_nowhere_neither_and_nor(project):
+    action = "None of the faces show. Nobody speaks, nowhere to hide, neither hand, nor foot."
+    lines = _neg(_warnings_for(project, [_clay_shot("S01", camera="Static.", action=action)]))
+    assert len(lines) == 1
+    for word in ("None of the faces", "Nobody speaks", "nowhere to hide", "neither hand", "nor foot"):
+        assert word.split()[0] in lines[0] or "more" in lines[0]
+
+
+# ---------------------------------------------------------------- check 10: a beat said in two fields
+
+MARK[10] = "restates a beat"
+LID_CAMERA = "At 2.6 s the lid of the trunk flies open."
+LID_ACTION = "The lid of the trunk flies open as she watches."
+
+
+def _restated(lines):
+    return [line for line in lines if MARK[10] in line]
+
+
+def test_check_10_fires_on_the_later_field_only(project):
+    shot = _clay_shot("S01", camera=LID_CAMERA, action=LID_ACTION)
+    assert _restated(_warnings_for(project, [shot])) == [
+        'warn  S01: action restates a beat given in camera: "The lid of the trunk flies open as she watches"; '
+        "say each beat once, in the field it belongs to "
+        "(Google: overly descriptive prompts can lead to unintended changes)"]
+
+
+def test_check_10_keeps_a_decimal_time_in_one_sentence(project):
+    shot = _clay_shot("S01", camera="Between 0.4 s and 2.6 s the camera swings round to face her, then holds.",
+                      action="Then the camera swings round to face her and holds.")
+    (line,) = _restated(_warnings_for(project, [shot]))
+    assert 'action restates a beat given in camera: "Then the camera swings round to face her and holds"' in line
+
+
+@pytest.mark.parametrize("shot", [
+    _clay_shot("S01", camera=LID_CAMERA, sound="Rain on the roof; old hinges creak at 2.6 s."),
+    _clay_shot("S01", camera=f"{LID_CAMERA} {LID_ACTION}"),
+    _clay_shot("S01", camera=LID_CAMERA, action="{LID}"),
+    _clay_shot("S01", camera="The camera holds still.", action="The camera holds still. Hero walks."),
+    _clay_shot("S01", camera="Slow push in.", action="Slow push in."),
+], ids=["timed-sound", "same-field", "pasted-variable", "short-sentences", "fewer-than-four-words"])
+def test_check_10_stays_quiet(project, shot):
+    lines = _warnings_for(project, [shot], refs_vars={"LID": LID_ACTION})
+    assert _restated(lines) == []
+
+
+def test_check_10_reports_at_most_three_lines_a_shot(project):
+    beats = ["The brass lantern swings above the wooden table.", "A silver kettle whistles beside the cold window.",
+             "Green curtains billow around the open doorway.", "Yellow petals scatter across the dusty floorboards."]
+    shot = _clay_shot("S01", camera=" ".join(beats), action=" ".join(beats))
+    assert len(_restated(_warnings_for(project, [shot]))) == 3
+
+
+# ---------------------------------------------------------------- check 11: a prompt over 1,000 words
+
+MARK[11] = "the prompt is"
+
+
+def _long(words):
+    return " ".join(["word"] * words)
+
+
+def _prompt_words(project, sid="S01"):
+    text = (project / "05_prompts" / f"{sid}.md").read_text(encoding="utf-8")
+    return int(re.search(r"## Prompt \((\d+) words\)", text).group(1))
+
+
+def _sized(project, total):
+    """A shot whose built prompt has exactly `total` words (the labels count)."""
+    shot = _clay_shot("S01", camera="Static.")
+    _refs(project)
+    _shots(project, [shot])
+    build_prompts(project)
+    return {**shot, "action": shot["action"] + " " + _long(total - _prompt_words(project))}
+
+
+def test_check_11_fires_over_1000_words_and_stays_quiet_at_1000(project, capsys):
+    over = _sized(project, 1001)
+    _shots(project, [over])
+    build_prompts(project)
+    assert _prompt_words(project) == 1001
+    (line,) = _lines_with(_out(capsys), MARK[11])
+    assert line.startswith("warn  S01: the prompt is 1,001 words (own text 99")
+    _shots(project, [_sized(project, 1000)])
+    build_prompts(project)
+    assert _prompt_words(project) == 1000
+    assert _lines_with(_out(capsys), MARK[11]) == []
+
+
+def test_check_11_advises_on_own_text_when_that_is_the_bigger_part(project):
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", action=_long(1000))])
+    (line,) = [x for x in lines if MARK[11] in x]
+    assert line.endswith("Google warns that overly descriptive prompts can lead to unintended changes. "
+                         "Say each beat once and drop what the references already show.")
+    assert "(own text 1,0" in line and ", pasted 2)." in line
+
+
+def test_check_11_names_the_biggest_pasted_variables_when_they_are_the_bigger_part(project):
+    refs = {"BIG": _long(600), "MID": _long(300), "SMALL": _long(150), "TINY": _long(10)}
+    shot = _clay_shot("S01", camera="Static.", action="{BIG} {MID} {SMALL} {TINY} {SMALL}")
+    (line,) = [x for x in _warnings_for(project, [shot], refs_vars=refs) if MARK[11] in x]
+    assert "pasted 1,212: {BIG} 600, {MID} 300, {SMALL} 300)." in line
+    assert line.endswith("Ask the art designer to shorten those paragraphs; the camera pastes them as written.")
+
+
+def test_the_word_count_is_the_one_the_built_file_reports(project, capsys):
+    _shots(project, [_sized(project, 1200)])
+    build_prompts(project)
+    out = _out(capsys)
+    assert "is 1,200 words (" in _lines_with(out, MARK[11])[0]
+    assert f"built  05_prompts/S01.md ({_prompt_words(project)} words)" in out
+    assert _prompt_words(project) == 1200
+
+
+def test_the_camera_skills_s04_example_has_the_word_count_omni_prompting_states(project):
+    """Built through the real path (refs.json variables, `story-shorts prompts`, the default 9:16 film), the camera
+    skill's S04 example has the word count omni_prompting.md states, and checks 9 to 11 are quiet on it."""
+    import shutil
+
+    example = Path(omni_checks.__file__).parent / "templates" / "example" / "02_references"
+    shutil.copytree(example, project / "02_references")
+    refs_path = project / "02_references" / "refs.json"
+    refs = json.loads(refs_path.read_text(encoding="utf-8"))
+    style = "@02_references/style/example_style.md"
+    refs["variables"].update({"STYLE": f"{style}#Locked style", "MOTION": f"{style}#Motion feel",
+                              "RESTYLE": f"{style}#Restyle sentence"})
+    refs_path.write_text(json.dumps(refs), encoding="utf-8")
+    text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+    block = re.search(r"^```\n(SHOT & CAMERA: <\{RESTYLE\}>.*?)\n```", text, re.S | re.M).group(1)
+    fields = {}
+    for line in block.splitlines():
+        label, _, rest = line.partition(": ")
+        key = {"SHOT & CAMERA": "camera", "STYLE": "style", "LIGHTING": "lighting", "LOCATION": "location",
+               "ACTION": "action", "VOICE": "voice", "SOUND": "sound", "ON-SCREEN TEXT": "text"}[label]
+        fields[key] = re.sub(r"<\{(\w+)\}>", r"{\1}", rest)
+    _shots(project, [{"id": "S04", "dur": "5s", **fields}], variables_from="02_references/refs.json")
+    build_prompts(project)
+    built = int(re.search(r"## Prompt \((\d+) words\)", (project / "05_prompts" / "S04.md").read_text(
+        encoding="utf-8")).group(1))
+    row = next(l for l in (SKILLS / "camera" / "references" / "omni-prompting.md").read_text(
+        encoding="utf-8").splitlines() if "Simple edit prompts" in l)
+    stated = int(re.search(r"built S04 example, with the example film's paragraphs[^.]*? is (\d+) words", row).group(1))
+    assert stated == built and built < 1000
+    spec = prompts._load(project, Path(prompts.SHOTS_FILE))
+    assert [x for x in prompt_checks.warnings(project, spec) if any(MARK[n] in x for n in (9, 10, 11))] == []

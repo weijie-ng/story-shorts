@@ -152,3 +152,25 @@ def test_lock_deadline_raises_project_error(project, monkeypatch):
     monkeypatch.setattr(spend, "LOCK_TIMEOUT_S", 0)
     with pytest.raises(ProjectError, match="could not lock .story-shorts/spend.lock for 60 s"):
         record(project, "shot", "a", 0.1)
+
+
+def test_record_merges_extra_fields_and_core_keys_win(project):
+    record(project, "shot", "S01_T01_360p", 0.1, "d", extra={"task": "edit", "usd": 99, "wrong_shape": False})
+    line = json.loads((project / ".story-shorts/spend.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert line["task"] == "edit" and line["wrong_shape"] is False
+    assert line["usd"] == 0.1 and line["detail"] == "d"
+
+
+def test_total_ignores_extra_fields(project):
+    record(project, "shot", "a", 0.25, extra={"task": "edit", "prompt_words": 3})
+    assert total(project) == pytest.approx(0.25)
+
+
+def test_entries_skips_unreadable_lines_quietly(project):
+    assert spend.entries(project) == []
+    record(project, "shot", "a", 0.1)
+    path = project / ".story-shorts/spend.jsonl"
+    with path.open("a", encoding="utf-8") as f:
+        f.write("\nnot json\n[1, 2]\n")
+    record(project, "refs", "b", 0.2)
+    assert [e["item"] for e in spend.entries(project)] == ["a", "b"]

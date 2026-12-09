@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, migrate
+from story_shorts import __version__, approvals, clay, conformance, migrate, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -105,11 +105,12 @@ def table_matches(prod: Production) -> bool:
 
 def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
                   unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = (),
-                  needs_review: Sequence[str] = ()) -> list[str]:
+                  needs_review: Sequence[str] = (), spec_lines: Sequence[str] = ()) -> list[str]:
     """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay).
     `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
     (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
-    something that changed since (clay.review_clay, approvals.frame_review)."""
+    something that changed since (clay.review_clay, approvals.frame_review). `spec_lines`: how often the film's paid
+    results were not what was asked for (spec_lines below)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
@@ -125,10 +126,85 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     if changed_frames:
         lines.append(f"Changed frames: {', '.join(changed_frames)} (changed after approval; check each, then "
                      "story-shorts approve <id>)")
+    lines += spec_lines
     if not table_matches(prod):
         lines.append(OLD_TABLE)
     if prod.version != __version__:
         lines.append(f"This film started with story-shorts {prod.version}; installed is {__version__}.")
+    return lines
+
+
+def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None":
+    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent) for a spend line of a
+    paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
+    doctor probes). Rows written before `task` existed are read from their detail text, which
+    `conformance.Result.detail` writes: change both together."""
+    task = entry.get("task")
+    if task in conformance.TASKS:
+        off = entry.get("off")
+        off = off if isinstance(off, list) and "unreadable" not in off else None
+        return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
+            entry.get("frame_sentence") is True
+    detail = entry.get("detail")
+    if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
+        return None
+    command = entry.get("command")
+    if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
+        task = "restyle" if command == "shot" else "edit"
+        if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
+            return task, "unknown model", _resolution(entry), None, False
+        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False
+    return None
+
+
+def _resolution(entry: dict) -> str:
+    item = entry.get("item")
+    last = item.rsplit("_", 1)[-1] if isinstance(item, str) else ""
+    return last if re.fullmatch(r"\d+p", last) else "unknown resolution"
+
+
+def _calls(n: int) -> str:
+    return f"{n} call" + ("" if n == 1 else "s")
+
+
+def spec_lines(root) -> list[str]:
+    """How often the film's paid results were not what was asked for (shape, length), from its spend log: one line
+    per task, model and resolution, never pooled (the 360p rate must not be diluted by 720p calls, nor a restyle's
+    by an edit's). Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
+    groups: dict[tuple, list] = {}
+    for entry in spend.entries(root):
+        call = _result_call(entry)
+        if call is not None:
+            groups.setdefault(call[:3], []).append(call[3:])
+    lines: list[str] = []
+    for key in sorted(groups, key=lambda k: (conformance.TASKS.index(k[0]), k[2][:-1].isdigit() is False,
+                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1])):
+        task, model, res = key
+        calls = groups[key]
+        read = [c for c in calls if c[0] is not None]
+        label = f"Off spec, {task} on {model} at {res}"
+        if not read:
+            lines.append(f"{label}: no readable result in {_calls(len(calls))}.")
+            continue
+        off = [c for c in read if c[0]]
+        if not off:
+            lines.append(f"{label}: none in {_calls(len(read))}.")
+        else:
+            kinds = ", ".join(f"{k} {sum(k in c[0] for c in read)}" for k in ("shape", "length")
+                              if any(k in c[0] for c in read))
+            lines.append(f"{label}: {len(off)} of {_calls(len(read))} ({round(100 * len(off) / len(read))}%; {kinds})."
+                         + (" " + conformance.retry_note(task) if any("shape" in c[0] for c in off) else ""))
+        if task == "restyle":  # the portrait sentence is judged on clay restyles only: nothing else carries it
+            with_s = [c[0] for c in read if c[1]]
+            without = [c[0] for c in read if not c[1]]
+            if with_s:
+                lines.append(f"  With the portrait sentence: {sum('shape' in o for o in with_s)} of {len(with_s)} "
+                             f"wrong shape. " + (f"Without it: {sum('shape' in o for o in without)} of {len(without)}."
+                                                 if without else "Without it: none sent."))
+        unread = len(calls) - len(read)
+        if unread:  # with nothing read, the first line already says so
+            lines.append(f"  {unread} result{'' if unread == 1 else 's'} could not be read and "
+                         f"{'is' if unread == 1 else 'are'} left out of the rate.")
     return lines
 
 
@@ -176,7 +252,8 @@ def run(args) -> int:
         return 0
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):
+    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
+                              spec_lines(root)):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

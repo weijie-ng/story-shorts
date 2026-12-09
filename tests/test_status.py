@@ -248,3 +248,160 @@ def test_status_shows_the_latest_cuts_known_flaws(film, monkeypatch, capsys):
     (film / "07_edit" / "roughcut_v2.edl.json").write_text("{bad", encoding="utf-8")
     assert main(["status"]) == 0
     assert "Latest cut" not in capsys.readouterr().out
+
+
+# --- the wrong-shape rate of a film's Omni edits (#40) -----------------------------------------------
+
+def _log(root, *entries):
+    import json
+
+    path = root / ".story-shorts" / "spend.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({"ts": "t", "usd": 0.1, **e}) + "\n" for e in entries), encoding="utf-8")
+
+
+M = "gemini-omni-1.2-flash"
+RETRY = ("The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.")
+
+
+def _row(item, wrong, sentence=None, task="restyle", model=M, length=False, **kw):
+    """A new-format row (`wrong` is True, False or None for an unreadable video)."""
+    off = ["unreadable"] if wrong is None else (["shape"] if wrong else []) + (["length"] if length else [])
+    row = {"command": "edit" if task == "edit" else "shot", "item": item, "detail": "d", "task": task, "model": model,
+           "asked": {"aspect": "9:16"}, "got": {}, "off": off, "frame_sentence": bool(sentence)}
+    return {**row, **kw}
+
+
+def test_status_shows_nothing_when_the_log_has_no_checked_results(film):
+    from story_shorts.status import spec_lines
+
+    assert spec_lines(film) == []
+    _log(film, {"command": "narrate", "item": "L01", "detail": "tts"})
+    assert spec_lines(film) == []
+
+
+def test_status_counts_old_log_rows(film):
+    from story_shorts.status import spec_lines
+
+    wrong = "api, clay restyle 5s, edit task, uploaded clip; video was 640x360, not 9:16: wrong shape, no take logged"
+    _log(film,
+         {"command": "shot", "item": "S04_T01_360p", "detail": "api, clay restyle 5s, edit task, uploaded clip"},
+         {"command": "shot", "item": "S04_T02_360p", "detail": wrong},
+         {"command": "shot", "item": "S04_T03_360p", "detail": "billed, no video; interaction abc, edit task"},
+         {"command": "edit", "item": "S04_T04_360p", "detail": "api, edit of T01, edit task, uploaded clip"},
+         {"command": "doctor", "item": "probe_360p", "detail": "api, probe; video was 640x360, not 9:16: wrong shape"},
+         {"command": "shot", "item": "S05_T01_360p", "detail": "api, frames take; wrong shape"},
+         {"command": "narrate", "item": "L01", "detail": "tts"})
+    assert spec_lines(film) == [
+        "Off spec, restyle on unknown model at 360p: 1 of 2 calls (50%; shape 1). " + RETRY,
+        "Off spec, edit on unknown model at 360p: none in 1 call."]
+
+
+def test_status_splits_the_rate_by_the_portrait_sentence(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_360p", True), _row("S01_T02_360p", True), _row("S01_T03_360p", True),
+         _row("S01_T04_360p", False), _row("S01_T05_360p", False),
+         _row("S02_T01_360p", False, True), _row("S02_T02_360p", False, True))
+    assert spec_lines(film) == [
+        f"Off spec, restyle on {M} at 360p: 3 of 7 calls (43%; shape 3). " + RETRY,
+        "  With the portrait sentence: 0 of 2 wrong shape. Without it: 3 of 5."]
+
+
+def test_status_reports_each_resolution_apart(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_720p", False), _row("S01_T02_720p", False),
+         _row("S01_T03_360p", True), _row("S01_T04_360p", False))
+    lines = spec_lines(film)
+    assert lines[0].startswith(f"Off spec, restyle on {M} at 360p: 1 of 2 calls (50%; shape 1)")
+    assert lines[1] == f"Off spec, restyle on {M} at 720p: none in 2 calls."
+
+
+def test_status_rates_each_task_and_model_apart(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_360p", True), _row("S01_T02_360p", False, task="edit"),
+         _row("S01_T03_360p", True, task="frames", model="happywan"),
+         _row("hero", True, task="image", model="nano-banana-3", res="2K"),
+         _row("S01_T04_360p", False, task="frames", model="other"))
+    lines = spec_lines(film)
+    assert [ln.split(":")[0] for ln in lines] == [
+        f"Off spec, restyle on {M} at 360p", f"Off spec, edit on {M} at 360p",
+        "Off spec, frames on happywan at 360p", "Off spec, frames on other at 360p",
+        "Off spec, image on nano-banana-3 at 2K"]
+    assert "do not retry; run story-shorts doctor --live" in lines[2]
+    assert "check the job's aspect and model" in lines[4]
+    assert "none in 1 call" in lines[3]
+
+
+def test_status_counts_a_wrong_length_apart_and_adds_no_retry_advice(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_360p", False, task="frames", length=True), _row("S01_T02_360p", False, task="frames"))
+    assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: 1 of 2 calls (50%; length 1)."]
+
+
+def test_status_leaves_unreadable_rows_out_of_the_rate(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_360p", None), _row("S01_T02_360p", True), _row("S01_T03_360p", False))
+    lines = spec_lines(film)
+    assert lines[0].startswith(f"Off spec, restyle on {M} at 360p: 1 of 2 calls (50%")
+    assert any("1 result could not be read" in l for l in lines)
+
+
+def test_status_prints_the_spec_lines_through_the_cli(film, monkeypatch, capsys):
+    _log(film, _row("S01_T01_360p", True))
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert f"Off spec, restyle on {M} at 360p: 1 of 1 call (100%; shape 1)" in capsys.readouterr().out
+
+
+def test_format_status_without_spec_lines_is_unchanged(film):
+    from story_shorts.status import format_status
+
+    prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
+    assert format_status("T", prod) == format_status("T", prod, spec_lines=())
+    assert "Off spec, x" in format_status("T", prod, spec_lines=["Off spec, x"])
+
+
+def test_status_splits_only_clay_restyles_by_the_portrait_sentence(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, *[_row(f"S0{i}_T01_360p", False, True) for i in range(1, 7)],
+         *[_row(f"S0{i}_T02_360p", w, task="edit") for i, w in enumerate([True, True, False, False], 1)])
+    lines = spec_lines(film)
+    assert lines[0] == f"Off spec, restyle on {M} at 360p: none in 6 calls."
+    assert lines[1] == "  With the portrait sentence: 0 of 6 wrong shape. Without it: none sent."
+    assert lines[2].startswith(f"Off spec, edit on {M} at 360p: 2 of 4 calls (50%; shape 2)")
+    assert len(lines) == 3
+
+
+def test_status_reads_an_old_unreadable_row_as_unreadable(film):
+    from story_shorts.status import spec_lines
+
+    unreadable = ("api, clay restyle 5s, edit task, uploaded clip; video was unreadable, not 9:16: wrong shape, "
+                  "no take logged")
+    _log(film, {"command": "shot", "item": "S04_T01_360p", "detail": unreadable},
+         {"command": "shot", "item": "S04_T02_360p", "detail": "api, clay restyle 5s, edit task, uploaded clip"})
+    assert spec_lines(film) == ["Off spec, restyle on unknown model at 360p: none in 1 call.",
+                                 "  1 result could not be read and is left out of the rate."]
+
+
+def test_status_says_the_unreadable_count_once_when_nothing_was_read(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_720p", None))
+    assert spec_lines(film) == [f"Off spec, restyle on {M} at 720p: no readable result in 1 call."]
+
+
+def test_status_image_native_sizes_are_not_off_spec(film):
+    from story_shorts import conformance
+    from story_shorts.status import spec_lines
+
+    rows = [{"command": "image", "item": f"hero{i}", "detail": "d",
+             **conformance.check_image(w, h, "9:16").fields("image", "nano-banana-3", "2K")}
+            for i, (w, h) in enumerate([(572, 1024), (768, 1376), (768, 1344), (1536, 2752)])]
+    _log(film, *rows)
+    assert spec_lines(film) == ["Off spec, image on nano-banana-3 at 2K: none in 4 calls."]

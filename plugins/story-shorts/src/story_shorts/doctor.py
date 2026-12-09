@@ -124,7 +124,7 @@ def _billed_note(video) -> str:
 def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
     """One Omni edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
     anything that can fail, since the call is paid either way."""
-    from story_shorts import shot, spend
+    from story_shorts import conformance, shot, spend
     from story_shorts.backends import video_backend_for
 
     name = f"omni edit ({cfg.models['video']}, {PROBE_SECONDS} s at {PROBE_RES})"
@@ -150,11 +150,15 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:
-        size = shot.wrong_shape(out, cfg.aspect)
+        size = conformance.check_video(out, cfg.aspect).refused
     except Exception:
         size = "unreadable"
-    if size:
+    if size == "unreadable":
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}; {_CHANGED}")
+    if size:  # the API took the request, and an edit's output shape varies from call to call
+        return Check(name, False, f"the video came back {size}, not {cfg.aspect}. The API accepted the request; an "
+                                  "Omni edit sometimes comes back in the wrong shape, so one wrong shape does "
+                                  "not show a change")
     return Check(name, True, "")
 
 

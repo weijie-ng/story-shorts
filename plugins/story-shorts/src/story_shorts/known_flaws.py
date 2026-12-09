@@ -13,6 +13,31 @@ from story_shorts import folders
 CLIP_NAME = re.compile(r"^(S\w+?)_(T\d+)")
 MAX_FLAW = 80
 FLAWS_FILE = "qc/flaws.json"
+FIX_TYPES = ("edit", "retake", "trim", "hand fix", "accept")
+
+
+def normalize_fix(value) -> str | None:
+    """A fix type from its spelling ('Hand-Fix' -> 'hand fix'), or None when it is not one of FIX_TYPES."""
+    v = " ".join(str(value).lower().replace("-", " ").replace("_", " ").split())
+    return v if v in FIX_TYPES else None
+
+
+def next_step(fix: str, shot: str, take: str) -> str:
+    """The line that says what follows a flaw of this fix type: the next command, or that none is needed.
+    Nothing is computed or sent."""
+    return {
+        "edit": f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run',
+        "retake": (f"next: fix the shot in {folders.PROMPTS}/shots.json (or its clay, for a blender shot), run story-shorts prompts, "
+                   f"then story-shorts shot {shot} --res 720p --dry-run"),
+        "trim": f"next: write the new trim in {shot} {take}'s row in {folders.PROMPTS}/{shot}.md, then story-shorts cut",
+        "hand fix": "next: the editor makes it in the cut and logs what it hides with --hand-fix; no paid call",
+        "accept": "next: none; log the user's answer with story-shorts flaw --answer N",
+    }[fix]
+
+
+def display_kind(kind) -> str:
+    """The kind as printed. The stored kind 'hidden by an edit' reads 'hidden by a hand fix'."""
+    return "hidden by a hand fix" if kind == "hidden by an edit" else kind
 
 
 def latest_cut(root) -> Path | None:
@@ -72,7 +97,7 @@ def known_flaws(root, rows) -> list:
             if e.get("shot") == m.group(1) and e.get("take") == m.group(2):
                 found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
-                              "flaw": _text(e.get("text") or "no text"), "answer": e.get("answer") or None})
+                              "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")), "answer": e.get("answer") or None})
         try:
             report = json.loads((Path(root) / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -99,6 +124,10 @@ def format_known_flaws(items) -> list:
              "accept a flaw. Log the user's answer to a numbered line (#N) with story-shorts flaw --answer N; a kept "
              "reject has no number: write its answer under ## Decisions in production.md (the line is shown again "
              "on every cut and export):"]
+    if any(x.get("fix") for x in items):
+        lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the cheapest route: show its cost beside it "
+                                    "(an edit or a retake: the --dry-run estimate). story-shorts flaw printed "
+                                    "its next step when it was logged:")
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"
@@ -106,7 +135,8 @@ def format_known_flaws(items) -> list:
             lines.append(f"{head} reject {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}")
         else:
             state = f"[answered: {_text(x['answer'], 120)}]" if x.get("answer") else "[open]"
-            lines.append(f"{head} {x['kind']} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)} {state}")
+            fix = f" (fix: {x['fix']})" if x.get("fix") else ""
+            lines.append(f"{head} {display_kind(x['kind'])} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)}{fix} {state}")
     return lines
 
 

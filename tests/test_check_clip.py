@@ -1968,6 +1968,7 @@ def test_a_pop_adds_one_zoom_image_with_its_layout_line_and_note(film_with_shots
     assert 740 <= im.size[0] <= 780 and im.size[1] > 0
     assert "pop zoom images: 1" in _report(film_with_shots, "S01_T01")["notes"]
     assert "CLIP zoom" in prompt and "object_permanence issue" in prompt
+    assert "labelled CLIP zoom on a possible pop, it shows" in prompt  # the snap zoom has its own sentence
 
 
 def test_the_zoom_pair_shows_the_patch_after_and_not_before(tmp_path):
@@ -2161,3 +2162,641 @@ def test_ends_labels_are_readable_on_a_landscape_clip(tmp_path):
     bar = img[:16, :img.shape[1] // 4]
     assert (bar[:14].max(axis=2) < 10).sum(axis=1).min() > 0  # a black bar at least 14 px tall
     assert (bar.min(axis=2) > 200).any()  # with white text
+
+
+# ---- set snap during a camera move (#47) ----
+
+SNAP_FPS = 24
+SNAP_PERM = (3, 4, 5, 0, 1, 2)  # six chunks of the row, each moved 180 px: well outside the 36 px the move is searched over
+
+
+def _row_world(rs, width):
+    """A 1-D smooth and edged 'world' row, like a band of a set: blurred noise plus steps."""
+    import numpy as np
+
+    k = np.exp(-0.5 * (np.arange(-12, 13) / 2.5) ** 2)
+    row = np.convolve(rs.randn(width + 24), k / k.sum(), mode="same")[12:-12] * 90.0
+    for _ in range(width // 70):
+        x = rs.randint(0, width - 40)
+        row[x:x + rs.randint(10, 40)] += rs.choice((-45.0, 45.0))
+    return (row + 128.0).astype(np.float32)
+
+
+def _shuffled(row, chunk=60, perm=SNAP_PERM):
+    import numpy as np
+
+    return np.concatenate([row[p * chunk:(p + 1) * chunk] for p in perm])[:len(row)]
+
+
+def _truck_profiles(n=168, speed=4.0, bands=8, L=360, seed=3, positions=None, noise=1.0, flat=()):
+    """(n, bands, L) column profiles of a sideways truck, one world row per band; `positions` overrides the
+    x position of each frame; bands in `flat` hold one grey (a blank wall)."""
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    pos = np.round(np.arange(n) * speed).astype(int) if positions is None else np.asarray(positions, dtype=int)
+    width = int(pos.max()) + L + 40
+    worlds = [np.full(width, 120.0, np.float32) if b in flat else _row_world(rs, width) for b in range(bands)]
+    out = np.stack([[w[p:p + L] for w in worlds] for p in pos]).astype(np.float32)
+    return out + rs.normal(0, noise, out.shape).astype(np.float32), worlds, pos
+
+
+def _static_rows(n=168, seed=9):
+    """(n, 5, 320) row profiles of a camera that does not move vertically."""
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    base = np.stack([_row_world(rs, 320) for _ in range(5)])
+    return np.repeat(base[None], n, axis=0) + rs.normal(0, 1.0, (n, 5, 320)).astype(np.float32)
+
+
+def _snaps(cols, rows=None, jumps=(), pop_times=(), fps=SNAP_FPS):
+    from story_shorts.check_clip import find_set_snaps
+
+    info = {}
+    rows = _static_rows(len(cols)) if rows is None else rows
+    return find_set_snaps(cols, rows, fps, jumps, pop_times, info=info), info
+
+
+def test_a_one_frame_rearranged_row_during_a_truck_is_a_snap():
+    cols, _, _ = _truck_profiles()
+    k = 68
+    for b in (3, 4):
+        cols[k, b] = _shuffled(cols[k, b])
+    found, _ = _snaps(cols)
+    assert len(found) == 1
+    r = found[0]
+    assert abs(r["t"] - round(k / SNAP_FPS, 2)) <= 1 / SNAP_FPS + 0.01
+    assert r["axis"] == "x" and r["kind"] == "match" and r["bands"] >= 2
+    assert r["match"] <= 0.9 and r["ref"] >= 0.9
+
+
+def test_a_permanent_redraw_in_one_frame_is_a_snap():
+    import numpy as np
+
+    cols, worlds, pos = _truck_profiles()
+    k = 68
+    for b in (3, 4):
+        w2 = np.concatenate([_shuffled(worlds[b][i:i + 360]) for i in range(0, len(worlds[b]) - 360, 360)])
+        w2 = np.concatenate([w2, worlds[b][len(w2):]])
+        for i in range(k, len(cols)):
+            cols[i, b] = w2[pos[i]:pos[i] + 360] + np.random.RandomState(i).normal(0, 1, 360)
+    found, _ = _snaps(cols)
+    assert found and found[0]["kind"] == "match"
+
+
+def test_a_smooth_move_with_ease_in_and_out_is_not_a_snap():
+    import numpy as np
+
+    speed = 8 * np.sin(np.linspace(0, np.pi, 168)) ** 2
+    pos = np.round(np.cumsum(speed)).astype(int)
+    cols, _, _ = _truck_profiles(positions=pos)
+    assert _snaps(cols)[0] == []
+
+
+def test_a_still_camera_gets_no_snap_even_with_a_rearranged_band():
+    import numpy as np
+
+    cols, _, _ = _truck_profiles(speed=0)
+    for b in (3, 4):
+        cols[68, b] = _shuffled(cols[68, b])
+    found, info = _snaps(cols)
+    assert found == [] and info["moving_steps"]["x"] == 0  # a pop covers a still camera
+    rs = np.random.RandomState(4)
+    jitter = np.round(rs.uniform(-1, 1, 168)).astype(int) + 2
+    cols, _, _ = _truck_profiles(positions=jitter)
+    for i in range(80, 168):  # a character enters across one segment
+        cols[i, 2, 100:140] += 90.0
+    assert _snaps(cols)[0] == []
+
+
+def test_a_thing_moving_in_two_bands_of_a_still_camera_is_not_a_camera_move():
+    """The bands must agree: a figure crossing the top two bands of a still frame shifts them and leaves the rest."""
+    import numpy as np
+
+    cols, _, _ = _truck_profiles(speed=0)
+    base, _, _ = _truck_profiles(speed=0, seed=21)
+    for b in (0, 1):  # these two bands slide 6 px a frame, the other six hold still
+        for i in range(168):
+            cols[i, b] = np.roll(base[0, b], 6 * i)[:360]
+    cols[68, 3] = _shuffled(cols[68, 3])
+    found, info = _snaps(cols)
+    assert found == [] and info["moving_steps"]["x"] == 0
+
+
+def test_a_cut_is_left_to_the_jump_measure():
+    import numpy as np
+
+    cols, _, _ = _truck_profiles()
+    other, _, _ = _truck_profiles(seed=11)
+    k = 68
+    cols[k:] = other[k:]
+    assert _snaps(cols, jumps=[round(k / SNAP_FPS, 2)])[0] == []
+    assert len(_snaps(cols)[0]) >= 1  # with no `jumps` the cut would be flagged: the gate is the jump measure
+
+
+def test_a_pop_within_a_tenth_of_a_second_hides_the_snap():
+    cols, _, _ = _truck_profiles()
+    for b in (3, 4):
+        cols[68, b] = _shuffled(cols[68, b])
+    found, _ = _snaps(cols)
+    assert found
+    assert _snaps(cols, pop_times=[found[0]["t"] + 0.05])[0] == []
+
+
+def test_a_move_on_twos_is_not_judged():
+    import numpy as np
+
+    pos = np.cumsum(np.tile([0, 8], 84))
+    cols, _, _ = _truck_profiles(positions=pos)
+    assert _snaps(cols)[0] == []
+
+
+def test_a_whip_pan_and_a_blur_are_not_snaps():
+    import numpy as np
+
+    def blur(p, n=15):
+        return np.convolve(p, np.ones(n) / n, mode="same")
+
+    steps = np.full(167, 4)
+    steps[60:70] = 40  # (a) ten frames of 40 px a frame inside a truck
+    cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
+    assert _snaps(cols)[0] == []
+    steps = np.full(167, 4)
+    steps[80:82] = 40  # (b) a two-frame whip
+    pos = np.concatenate([[0], np.cumsum(steps)])
+    cols, _, _ = _truck_profiles(positions=pos)
+    assert _snaps(cols)[0] == []
+    for i in (81, 82):  # (c) the same whip, blurred on its frames
+        cols[i] = np.stack([blur(p) for p in cols[i]])
+    assert _snaps(cols)[0] == []
+    cols, _, _ = _truck_profiles()  # (d) a profile that blurs a little more each frame, then a little less
+    for i in range(60, 100):
+        cols[i] = np.stack([blur(p, 1 + 2 * (min(i - 60, 99 - i) // 2)) for p in cols[i]])
+    assert _snaps(cols)[0] == []
+
+
+def test_a_character_crossing_the_band_is_not_a_snap():
+    cols, _, _ = _truck_profiles()
+    for i in range(70, 130):  # a 70 px wide bright block, appearing at one frame, moving 3 px a frame against the set
+        x = 40 + 3 * (i - 70)
+        cols[i, :, x:x + 70] += 80.0
+    assert _snaps(cols)[0] == []
+
+
+def test_a_static_character_over_a_truck_still_finds_the_snap():
+    cols, _, _ = _truck_profiles()
+    cols[:, 2:5, 84:174] = 40.0 + 150.0 * (cols[:, 2:5, 84:174] > 128)  # a static high-contrast block: the character stays
+    clean = cols.copy()
+    found, info = _snaps(clean)
+    assert found == [] and info["moving_steps"]["x"] > 100
+    k = 68
+    for b in (3, 4):
+        cols[k, b] = _shuffled(cols[k, b])
+        cols[k, b, 84:174] = clean[k, b, 84:174]
+    found, _ = _snaps(cols)
+    assert any(r["kind"] == "match" for r in found)
+
+
+def test_a_step_in_a_smooth_move_is_a_shift_snap():
+    import numpy as np
+
+    pos = np.round(np.arange(168) * 4.0)
+    pos[68:] += 12  # an isolated step the move goes on from
+    cols, _, _ = _truck_profiles(positions=pos)
+    found, _ = _snaps(cols)
+    assert len(found) == 1 and found[0]["kind"] == "shift"
+    assert abs(found[0]["t"] - round(68 / SNAP_FPS, 2)) <= 1 / SNAP_FPS + 0.01
+    assert abs(found[0]["shift"] - found[0]["ref_shift"]) >= 4.0
+
+
+def test_a_duplicated_or_dropped_frame_is_not_a_snap():
+    import numpy as np
+
+    steps = np.full(167, 4)
+    steps[67], steps[68] = 0, 8  # frame 68 repeated, the timeline kept
+    cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
+    found, _ = _snaps(cols)
+    assert found == []
+    steps = np.full(167, 4)
+    steps[67], steps[68] = 8, 0  # a frame dropped, then one held to keep the count
+    cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
+    found, _ = _snaps(cols)
+    assert found == []
+
+
+def test_one_band_alone_is_not_flagged_unless_the_drop_is_large():
+    import numpy as np
+
+    cols, _, _ = _truck_profiles()
+    cols[68, 4] = _shuffled(cols[68, 4])  # all six segments of one band: a big drop
+    # a gentle change of one band: a mix with another row of the same texture, the match 0.85 and the contrast the same
+    gentle, _, _ = _truck_profiles()
+    gentle[68, 4] = 0.85 * gentle[68, 4] + 0.527 * _shuffled(gentle[68, 4])
+    small = _snaps(gentle)[0]
+    assert small == []
+    big = _snaps(cols)[0]
+    assert len(big) == 1 and big[0]["bands"] == 1
+    only, _, _ = _truck_profiles(flat=(0, 1, 2, 3, 5, 6, 7))  # one textured band on the axis
+    only[68, 4] = 0.85 * only[68, 4] + 0.527 * _shuffled(only[68, 4])
+    assert len(_snaps(only)[0]) == 1
+
+
+def test_a_vertical_move_is_found_on_the_y_axis():
+    import numpy as np
+    from story_shorts.check_clip import find_set_snaps
+
+    rs = np.random.RandomState(2)
+    n, L = 168, 320
+    worlds = [_row_world(rs, L + 4 * n + 40) for _ in range(5)]
+    rows = np.stack([[w[int(i * 4):int(i * 4) + L] for w in worlds] for i in range(n)]).astype(np.float32)
+    rows += rs.normal(0, 1, rows.shape).astype(np.float32)
+    for b in (1, 2):
+        rows[68, b] = np.concatenate([rows[68, b][p * 53:(p + 1) * 53] for p in (3, 4, 5, 0, 1, 2)] + [rows[68, b][318:]])[:L]
+    cols = _truck_profiles(speed=0)[0]
+    found = find_set_snaps(cols, rows, SNAP_FPS)
+    assert found and found[0]["axis"] == "y" and found[0]["band"][0] >= 0 and found[0]["band"][1] <= 320
+
+
+def test_a_blank_band_is_skipped_and_a_short_clip_has_no_snap():
+    import numpy as np
+
+    cols, _, _ = _truck_profiles(flat=(0, 7))
+    for b in (3, 4):
+        cols[68, b] = _shuffled(cols[68, b])
+    found, _ = _snaps(cols)
+    assert found and all(np.isfinite(v) for r in found for v in (r["match"], r["ref"], r["shift"], r["ref_shift"]))
+    assert _snaps(_truck_profiles(n=8)[0])[0] == []
+    cols, _, _ = _truck_profiles(speed=0)  # a dolly: the shift runs opposite ways across the frame
+    rs = np.random.RandomState(1)
+    base = [_row_world(rs, 1200) for _ in range(8)]
+    for i in range(168):
+        for b in range(8):
+            d = int(round((b - 3.5) * i * 0.5))
+            cols[i, b] = base[b][400 + d:760 + d]
+    for b in (3, 4):
+        cols[68, b] = _shuffled(cols[68, b])
+    assert _snaps(cols)[0] == []  # the stated limit: a dolly is not judged
+
+
+def test_snaps_are_capped_at_three_and_time_ordered():
+    import json
+
+    cols, _, _ = _truck_profiles()
+    for k, bands in ((30, (1, 2)), (55, (3, 4)), (80, (2, 3)), (105, (5, 6)), (130, (3, 4))):
+        for b in bands:
+            cols[k, b] = _shuffled(cols[k, b])
+    found, _ = _snaps(cols)
+    assert len(found) == 3 and [r["t"] for r in found] == sorted(r["t"] for r in found)
+    assert json.loads(json.dumps(found)) == found
+    assert all(type(r[k]) in (int, float) for r in found for k in ("t", "step", "bands", "match", "ref", "shift", "ref_shift"))
+
+
+def test_find_set_snaps_is_fast():
+    import time
+
+    import numpy as np
+
+    rs = np.random.RandomState(0)
+    cols, rows = rs.rand(168, 8, 360).astype(np.float32) * 255, rs.rand(168, 5, 320).astype(np.float32) * 255
+    t0 = time.perf_counter()
+    from story_shorts.check_clip import find_set_snaps
+
+    find_set_snaps(cols, rows, SNAP_FPS)
+    assert time.perf_counter() - t0 < 3.0
+    cols, _, _ = _truck_profiles()
+    t0 = time.perf_counter()
+    find_set_snaps(cols, _static_rows(168), SNAP_FPS)
+    assert time.perf_counter() - t0 < 3.0
+
+
+def test_snap_box_maps_a_band_to_blocks():
+    from story_shorts.check_clip import snap_box
+
+    assert snap_box({"axis": "x", "band": [160, 256]}) == (10, 0, 16, 23)
+    assert snap_box({"axis": "y", "band": [64, 160]}) == (0, 4, 40, 10)
+
+
+# the same on encoded clips: the real path through H.264
+
+def _snap_frames(redraw_from=None, total=168, redraw_rows=(200, 360)):
+    """A sideways truck over a wide picture; from frame `redraw_from` the rows `redraw_rows` show the same picture
+    with its pieces in a different order."""
+    import numpy as np
+
+    world = _world(1)
+    r0, r1 = redraw_rows
+    other = world.copy()
+    chunks = [world[r0:r1, i:i + 80] for i in range(0, world.shape[1] - 79, 80)]
+    order = np.random.RandomState(3).permutation(len(chunks))
+    other[r0:r1, :len(chunks) * 80] = np.concatenate([chunks[j] for j in order], axis=1)
+    frames = []
+    for i in range(total):
+        img = _view(world, i, 4).copy()
+        if redraw_from is not None and i >= redraw_from:
+            img[r0:r1] = _view(other, i, 4)[r0:r1]
+        frames.append(img)
+    return frames
+
+
+def _snap_flags(clip):
+    from story_shorts.check_clip import local_checks
+
+    flags, metrics = local_checks(clip, 7.0)
+    return [f for f in flags if f.category == "snap"], flags, metrics
+
+
+@pytest.mark.ffmpeg
+def test_a_sideways_truck_with_the_set_redrawn_in_one_frame_is_a_snap_flag(tmp_path):
+    clip = _encode(tmp_path / "x.mp4", _snap_frames(redraw_from=68))
+    snaps, flags, metrics = _snap_flags(clip)
+    assert [(f.severity, f.category) for f in snaps] == [("medium", "snap")]
+    assert abs(snaps[0].at - 68 / FPS) <= 0.1 and metrics["snaps_s"] == [snaps[0].at]
+    assert not any(f.category == "pop" for f in flags)
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("gop", [None, 12])
+def test_a_smooth_truck_has_no_snap_flag(tmp_path, gop):
+    snaps, _, metrics = _snap_flags(_encode(tmp_path / "x.mp4", _snap_frames(), gop=gop))
+    assert snaps == [] and metrics["snaps_s"] == [] and metrics["set_moving_steps"]["x"] > 100
+
+
+@pytest.mark.ffmpeg
+def test_a_still_clip_and_the_slow_pan_clip_have_no_snap_flag(tmp_path):
+    from helpers import make_pan_clip
+
+    assert _snap_flags(_encode(tmp_path / "x.mp4", _still_frames()))[0] == []
+    assert _snap_flags(make_pan_clip(tmp_path / "p.mp4"))[0] == []
+
+
+@pytest.mark.ffmpeg
+def test_an_encoded_frame_repeat_is_not_a_flag(tmp_path):
+    import numpy as np
+
+    steps = np.full(167, 4)
+    steps[67], steps[68] = 0, 8  # frame 68 shown twice, the timeline kept
+    world = _world(1)
+    frames = [_view(world, p / 4.0, 4) for p in np.concatenate([[0], np.cumsum(steps)])]
+    snaps, _, _ = _snap_flags(_encode(tmp_path / "x.mp4", frames))
+    assert snaps == []
+
+
+@pytest.mark.ffmpeg
+def test_a_hard_cut_in_a_truck_is_a_jump_and_not_a_snap(tmp_path):
+    a, b = _world(1), _world(2)
+    frames = [_view(a, i, 4) for i in range(68)] + [_view(b, i, 4) for i in range(68, 168)]
+    snaps, flags, _ = _snap_flags(_encode(tmp_path / "x.mp4", frames))
+    assert snaps == [] and any(f.category == "jump" for f in flags)
+
+
+def _snap_take(root, redraw=True):
+    clip = _encode(root / "06_generations" / "S01_T01_360p.mp4", _snap_frames(redraw_from=68 if redraw else None))
+    f = root / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip() + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
+    return clip
+
+
+@pytest.mark.ffmpeg
+def test_a_snap_writes_its_crop_even_local_only_and_notes_it(film_with_shots):
+    from story_shorts.review import imread
+
+    qc = film_with_shots / "qc" / "clips"
+    qc.mkdir(parents=True, exist_ok=True)
+    other = qc / "S01_T10_snap_9.99.jpg"
+    other.write_bytes(b"x")
+    _snap_take(film_with_shots)
+    check_clip(film_with_shots, "S01", local_only=True)
+    check_clip(film_with_shots, "S01", local_only=True)
+    crops = sorted(qc.glob("S01_T01_snap_*.jpg"))
+    assert len(crops) == 1 and other.exists()
+    img = imread(crops[0])
+    assert img is not None and img.shape[1] > img.shape[0]
+    data = _report(film_with_shots, "S01_T01")
+    assert data["local"]["snap_regions"][0]["image"] == crops[0].relative_to(film_with_shots).as_posix()
+    assert any(n.startswith("snap zoom: ") for n in data["notes"])
+    # a clip without a snap leaves none, and another take's crop stays
+    _encode(film_with_shots / "06_generations" / "S01_T01_360p.mp4", _snap_frames())
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert list(qc.glob("S01_T01_snap_*.jpg")) == [] and other.exists()
+
+
+def test_a_snap_flag_gets_close_ups_two_frames_apart_and_a_zoom_in_the_review(film_with_shots, monkeypatch):
+    from story_shorts import check_clip as cc
+    from story_shorts.review import Flag
+
+    clip = film_with_shots / "06_generations" / "S01_T01_360p.mp4"
+    _encode(clip, _still_frames(total=72))
+    f = film_with_shots / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip() + "\n| T01 | 360p |  | api |\n", encoding="utf-8")
+    real = cc.local_checks
+
+    def checks(*a, **k):
+        flags, metrics = real(*a, **k)
+        metrics["snap_regions"] = [{"t": 1.88, "step": 44, "axis": "x", "band": [192, 288], "bands": 2, "kind": "match",
+                                    "match": 0.8, "ref": 0.98, "shift": 4.0, "ref_shift": 4.0}]
+        return flags + [Flag("snap", "medium", "the set may redraw in one frame around 1.88s", 1.88)], metrics
+
+    monkeypatch.setattr(cc, "local_checks", checks)
+    rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    images, prompt = rev.calls[0]
+    legend = [ln for ln in prompt.splitlines() if "CLIP close-up frame at" in ln]
+    assert 4 <= len(legend) <= 5
+    times = sorted(float(ln.split(" at ")[1].split("s")[0]) for ln in legend)
+    assert times[0] >= 1.88 - 0.17 and times[-1] <= 1.88 + 0.17
+    assert any("CLIP zoom" in ln and "possible set snap" in ln for ln in prompt.splitlines())
+    assert _report(film_with_shots, "S01_T01")["adjusted_verdict"] == "keep"
+
+
+def test_the_prompt_tells_the_model_how_to_read_a_set_snap_zoom(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    prompt = rev.calls[0][1]
+    assert "possible set snap" in prompt and "set_continuity" in prompt
+
+
+def _bands_with_slide(slide, bands_slid=(3, 4), from_frame=68, speeds=None, n=168, seed=3):
+    """A truck whose bands may run at their own speed; from `from_frame` the `bands_slid` jump `slide` px further."""
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    speeds = speeds or (4,) * 8
+    cols = np.zeros((n, 8, 360), np.float32)
+    for b, v in enumerate(speeds):
+        world = _row_world(rs, n * v + abs(slide) + 700)
+        for i in range(n):
+            at = v * i + (slide if b in bands_slid and i >= from_frame else 0) + (200 if slide < 0 else 0)
+            cols[i, b] = world[at:at + 360]
+    return cols + rs.normal(0, 1.0, cols.shape).astype(np.float32)
+
+
+@pytest.mark.parametrize("slide", [50, 70, -50])
+def test_a_row_that_slides_far_in_one_frame_while_the_rest_keeps_the_move_is_a_snap(slide):
+    found, _ = _snaps(_bands_with_slide(slide))
+    assert len(found) == 1 and found[0]["kind"] == "match" and found[0]["bands"] >= 2
+    assert abs(found[0]["t"] - round(68 / SNAP_FPS, 2)) <= 1 / SNAP_FPS + 0.01
+
+
+def test_a_whip_over_a_tracked_character_is_still_not_a_snap():
+    import numpy as np
+
+    steps = np.full(167, 4)
+    steps[80:82] = 40
+    cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
+    cols[:, 1:7, 135:225] = 40.0 + 150.0 * (cols[:, 1:7, 135:225] > 128)  # a character the camera tracks
+    assert _snaps(cols)[0] == []
+
+
+def test_a_truck_with_parallax_across_the_bands_is_still_judged():
+    """A back wall in the top bands, a floor that runs faster toward the bottom: the bands do not all move alike."""
+    cols = _bands_with_slide(0, bands_slid=(), speeds=(3, 3, 3, 4, 5, 6, 7, 8), seed=3)
+    import numpy as np
+
+    rs = np.random.RandomState(5)
+    for b in (3, 4):
+        cols[68, b] = _shuffled(cols[68, b])
+    found, info = _snaps(cols)
+    assert info["moving_steps"]["x"] > 100
+    assert [r["kind"] for r in found] == ["match"] and abs(found[0]["t"] - round(68 / SNAP_FPS, 2)) <= 0.05
+
+
+def test_the_snap_profiles_have_9_column_bands_and_5_row_bands():
+    import numpy as np
+
+    from story_shorts import check_clip
+
+    cols, rows = check_clip._snap_profiles(np.random.RandomState(0).randint(0, 255, (1280, 720, 3)).astype(np.uint8))
+    assert cols.shape == (9, 360) and rows.shape == (5, 320)
+
+
+def _crop_regions(*axes):
+    return {"snap_regions": [{"t": 2.83, "axis": a, "band": [0, 96], "bands": 2, "kind": "match"} for a in axes]}
+
+
+def test_a_step_that_snaps_on_both_axes_writes_one_crop_each(tmp_path, monkeypatch):
+    from story_shorts import check_clip
+
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: region["axis"].encode())
+    metrics, notes = _crop_regions("x", "y"), []
+    check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", metrics, notes)
+    assert sorted(p.name for p in (tmp_path / "qc" / "clips").glob("*.jpg")) == [
+        "S01_T01_snap_2.83_x.jpg", "S01_T01_snap_2.83_y.jpg"]
+    assert [r["image"] for r in metrics["snap_regions"]] == ["qc/clips/S01_T01_snap_2.83_x.jpg",
+                                                             "qc/clips/S01_T01_snap_2.83_y.jpg"]
+    one, notes = _crop_regions("x"), []
+    check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", one, notes)  # a single region keeps the plain name
+    assert one["snap_regions"][0]["image"] == "qc/clips/S01_T01_snap_2.83.jpg"
+    assert [p.name for p in (tmp_path / "qc" / "clips").glob("*.jpg")] == ["S01_T01_snap_2.83.jpg"]
+
+
+def test_an_old_snap_crop_that_cannot_be_removed_is_a_note_not_a_crash(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from story_shorts import check_clip
+
+    out = tmp_path / "qc" / "clips"
+    out.mkdir(parents=True)
+    (out / "S01_T01_snap_1.00.jpg").write_bytes(b"old")
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: b"new")
+
+    def locked(self, *a, **k):
+        raise PermissionError("in use")
+    monkeypatch.setattr(Path, "unlink", locked)
+    notes = []
+    check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", _crop_regions("x"), notes)
+    assert any(n.startswith("old snap zoom not removed: ") and "in use" in n for n in notes)
+
+
+# ---- the tone check: a whole-frame exposure or colour jump in one frame, on a still or a moving camera ----
+
+def _tone_frames(step_at=None, gain=(1.0, 1.0, 1.0), add=(0, 0, 0), back_at=None, total=120, speed=4, camera=True):
+    """BGR frames of a truck (or a still camera); from frame `step_at` (to `back_at`) each channel is scaled by `gain`
+    and `add` is added: an exposure or a colour jump over the whole frame."""
+    import numpy as np
+
+    world = _world(1)
+    out = []
+    for i in range(total):
+        g = _view(world, i if camera else 0, speed) * 0.8 + 20
+        img = np.stack([g, g, g], axis=2)
+        if step_at is not None and i >= step_at and (back_at is None or i < back_at):
+            img = img * np.array(gain, np.float32) + np.array(add, np.float32)
+        out.append(np.clip(img, 0, 255))
+    return out
+
+
+def _encode_colour(path, frames, crf=20):
+    import subprocess
+
+    import numpy as np
+
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(crf), str(path)]
+    r = subprocess.run(cmd, input=b"".join(f.astype(np.uint8).tobytes() for f in frames), capture_output=True)
+    assert r.returncode == 0, r.stderr.decode()[-300:]
+    return path
+
+
+def _tone_flags(clip):
+    from story_shorts.check_clip import local_checks
+
+    flags, metrics = local_checks(clip, 5.0)
+    return [f for f in flags if f.category == "tone"], flags, metrics
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("camera", [True, False])
+@pytest.mark.parametrize("kind, kw", [("exposure", {"add": (9, 9, 9)}), ("colour", {"add": (-8, 0, 8)}),
+                                      ("gain", {"gain": (1.07, 1.07, 1.07)})])
+def test_a_whole_frame_exposure_or_colour_jump_is_a_tone_flag(tmp_path, camera, kind, kw):
+    clip = _encode_colour(tmp_path / "x.mp4", _tone_frames(step_at=60, camera=camera, **kw))
+    tones, flags, metrics = _tone_flags(clip)
+    assert [(f.severity, f.category) for f in tones] == [("medium", "tone")]
+    assert abs(tones[0].at - 60 / FPS) <= 0.1 and metrics["tones_s"] == [tones[0].at]
+    assert "exposure or colour" in tones[0].text
+
+
+@pytest.mark.ffmpeg
+def test_a_one_frame_exposure_blip_is_one_tone_flag(tmp_path):
+    clip = _encode_colour(tmp_path / "x.mp4", _tone_frames(step_at=60, back_at=61, add=(10, 10, 10)))
+    tones, _, _ = _tone_flags(clip)
+    assert len(tones) == 1 and abs(tones[0].at - 60 / FPS) <= 0.1
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("crf", [20, 30, 38])
+@pytest.mark.parametrize("camera", [True, False])
+def test_a_steady_clip_has_no_tone_flag_even_heavily_compressed(tmp_path, crf, camera):
+    clip = _encode_colour(tmp_path / "x.mp4", _tone_frames(camera=camera), crf=crf)
+    assert _tone_flags(clip)[0] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_slow_fade_or_exposure_ramp_is_not_a_tone_flag(tmp_path):
+    import numpy as np
+
+    frames = [f + min(max(i - 30, 0), 60) * 0.5 for i, f in enumerate(_tone_frames())]  # +30 over 2.5 s
+    assert _tone_flags(_encode_colour(tmp_path / "x.mp4", [np.clip(f, 0, 255) for f in frames]))[0] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_patch_changing_is_a_pop_and_not_a_tone_flag(tmp_path):
+    frames = _tone_frames(camera=False)
+    for f in frames[60:]:
+        f[300:400, 100:260] = 235.0
+    tones, _, _ = _tone_flags(_encode_colour(tmp_path / "x.mp4", frames))
+    assert tones == []
+
+
+@pytest.mark.ffmpeg
+def test_a_hard_cut_is_a_jump_and_not_a_tone_flag(tmp_path):
+    import numpy as np
+
+    a, b = _world(1), _world(2)
+    frames = [_view(a, i, 4) for i in range(60)] + [_view(b, i, 4) for i in range(60, 120)]
+    tones, flags, _ = _tone_flags(_encode_colour(tmp_path / "x.mp4", [np.stack([f] * 3, axis=2) for f in frames]))
+    assert tones == [] and any(f.category == "jump" for f in flags)
