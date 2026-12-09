@@ -9,7 +9,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from story_shorts import clay, clay_values, folders
+from story_shorts import clay, clay_values, folders, frame_sentence
 from story_shorts.characters import _display_name, _words
 from story_shorts.project import ProjectError
 from story_shorts.props import named_props, prop_display_name
@@ -98,6 +98,9 @@ def warnings(root: Path, spec: dict) -> list[str]:
     ties = _ties(values) if values is not None and clay_values.is_colour_film(values) else None
     film_wide = list(_missing_folders(root, values)) if ties is not None else []
     out = []
+    from story_shorts.prompts import _film_aspect  # lazily: prompts imports this module
+
+    aspect = _film_aspect(root)
     for raw in spec["shots"]:
         shot = {**defaults, **raw}
         texts = {key: re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
@@ -107,7 +110,11 @@ def warnings(root: Path, spec: dict) -> list[str]:
         if route == "blender":
             messages += _clay_problems(root, raw["id"], shot, texts, values, ties) + film_wide
             film_wide = []
-        messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), prompt_family(root, shot))
+        # the built prompt ends a blender shot's camera field with the portrait sentence (#40): its words count (#44)
+        built = {**texts, "camera": frame_sentence.add_to_camera(texts["camera"], aspect)} \
+            if route == "blender" and "camera" in texts else texts
+        messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), prompt_family(root, shot),
+                                      built)
         out += [f"warn  {raw['id']}: {message}" for message in messages]
     return out
 
@@ -133,14 +140,15 @@ def _phrases(text: str) -> list[str]:
     return found
 
 
-def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict, family: str) -> list[str]:
+def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict, family: str,
+                      built: dict | None = None) -> list[str]:
     """Checks 9 to 11 on one shot, each only for a family whose PROMPT_RULES switch it on. 9: a negative in a field
     other than VOICE, SOUND and ON-SCREEN TEXT, one message per field and origin (the shot's own text, or one
     variable) listing up to four phrases. 10: a beat said in two fields. 11: a prompt over the word limit."""
     rules = PROMPT_RULES.get(family, {})
     return ((_negatives(shot, variables, refs) if rules.get("negatives") else [])
             + (_restated_beats(shot, variables) if rules.get("restated") else [])
-            + (_length_problem(texts, shot, variables, rules["max_words"]) if rules.get("max_words") else []))
+            + (_length_problem(built or texts, shot, variables, rules["max_words"]) if rules.get("max_words") else []))
 
 
 def _negatives(shot: dict, variables: dict, refs: dict) -> list[str]:
