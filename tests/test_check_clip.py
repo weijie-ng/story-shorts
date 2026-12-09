@@ -2315,9 +2315,9 @@ def test_a_whip_pan_and_a_blur_are_not_snaps():
     for i in (81, 82):  # (c) the same whip, blurred on its frames
         cols[i] = np.stack([blur(p) for p in cols[i]])
     assert _snaps(cols)[0] == []
-    cols, _, _ = _truck_profiles()  # (d) a profile that blurs a little more each frame
+    cols, _, _ = _truck_profiles()  # (d) a profile that blurs a little more each frame, then a little less
     for i in range(60, 100):
-        cols[i] = np.stack([blur(p, 1 + 2 * ((i - 60) // 3)) for p in cols[i]])
+        cols[i] = np.stack([blur(p, 1 + 2 * (min(i - 60, 99 - i) // 2)) for p in cols[i]])
     assert _snaps(cols)[0] == []
 
 
@@ -2375,15 +2375,15 @@ def test_one_band_alone_is_not_flagged_unless_the_drop_is_large():
 
     cols, _, _ = _truck_profiles()
     cols[68, 4] = _shuffled(cols[68, 4])  # all six segments of one band: a big drop
-    # a gentle change of one band: blend a quarter of the shuffled row into it, so the match falls only a little
+    # a gentle change of one band: a mix with another row of the same texture, the match 0.85 and the contrast the same
     gentle, _, _ = _truck_profiles()
-    gentle[68, 4] = 0.55 * gentle[68, 4] + 0.45 * _shuffled(gentle[68, 4])
+    gentle[68, 4] = 0.85 * gentle[68, 4] + 0.527 * _shuffled(gentle[68, 4])
     small = _snaps(gentle)[0]
     assert small == []
     big = _snaps(cols)[0]
     assert len(big) == 1 and big[0]["bands"] == 1
     only, _, _ = _truck_profiles(flat=(0, 1, 2, 3, 5, 6, 7))  # one textured band on the axis
-    only[68, 4] = 0.55 * only[68, 4] + 0.45 * _shuffled(only[68, 4])
+    only[68, 4] = 0.85 * only[68, 4] + 0.527 * _shuffled(only[68, 4])
     assert len(_snaps(only)[0]) == 1
 
 
@@ -2414,11 +2414,11 @@ def test_a_blank_band_is_skipped_and_a_short_clip_has_no_snap():
     assert _snaps(_truck_profiles(n=8)[0])[0] == []
     cols, _, _ = _truck_profiles(speed=0)  # a dolly: the shift runs opposite ways across the frame
     rs = np.random.RandomState(1)
-    base = [_row_world(rs, 800) for _ in range(8)]
+    base = [_row_world(rs, 1200) for _ in range(8)]
     for i in range(168):
         for b in range(8):
             d = int(round((b - 3.5) * i * 0.5))
-            cols[i, b] = base[b][200 + d:560 + d]
+            cols[i, b] = base[b][400 + d:760 + d]
     for b in (3, 4):
         cols[68, b] = _shuffled(cols[68, b])
     assert _snaps(cols)[0] == []  # the stated limit: a dolly is not judged
