@@ -377,6 +377,28 @@ def test_video_backend_for_api(film_with_shots):
     assert backend.api_key == "test-key"
 
 
+def test_video_backend_for_happywan(film_with_shots):
+    from story_shorts.backends.openrouter import OpenRouterVideo
+
+    happywan_film(film_with_shots, "alibaba/happywan-prime")
+    cfg = load_config(film_with_shots)
+    with pytest.raises(ProjectError, match="OPENROUTER_API_KEY not found"):
+        video_backend_for(cfg, film_with_shots)
+    (film_with_shots / ".env").write_text("OPENROUTER_API_KEY=or-key\n", encoding="utf-8")
+    backend = video_backend_for(cfg, film_with_shots)
+    assert isinstance(backend, OpenRouterVideo) and backend.model == "alibaba/happywan-prime"
+    assert backend.api_key == "or-key" and backend.aspect == "9:16"
+
+
+def test_video_backend_for_refuses_gflow_with_happywan(film_with_shots):
+    import dataclasses
+
+    happywan_film(film_with_shots)
+    cfg = dataclasses.replace(load_config(film_with_shots), backend="gflow")
+    with pytest.raises(ProjectError, match="runs Omni only"):
+        video_backend_for(cfg, film_with_shots)
+
+
 # --- OmniAPI, with urllib.request.urlopen patched: no network ---------------------------------
 
 class FakeResponse:

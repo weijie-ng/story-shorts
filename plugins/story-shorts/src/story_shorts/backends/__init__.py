@@ -54,9 +54,15 @@ class TtsBackend(Protocol):
 
 
 def video_backend_for(cfg, root: Path) -> VideoBackend:
-    """cfg.backend picks it: "api" is Omni on the Gemini API, "gflow" is Google Flow through gflow."""
+    """A "/" in [models] video is HappyWan on OpenRouter. Otherwise cfg.backend picks it: "api" is Omni on the
+    Gemini API, "gflow" is Google Flow through gflow."""
     from story_shorts.project import load_key
 
+    video_models.video_model_for(cfg, "frames")  # refuses gflow with a HappyWan model, and an unknown "/" model
+    if "/" in cfg.models["video"]:
+        from story_shorts.backends.openrouter import OpenRouterVideo
+
+        return OpenRouterVideo(load_key(root, "OPENROUTER_API_KEY"), cfg.models["video"], cfg.prices, cfg.aspect)
     if cfg.backend == "gflow":
         from story_shorts.backends.gflow import GflowBackend
 
