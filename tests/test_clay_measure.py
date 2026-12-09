@@ -1011,3 +1011,50 @@ def test_an_excluded_foot_is_not_recorded(reveal_measure):
     assert all(sorted(d["chars"]["mira"]["feet"]) == ["mira_foot_L"] for d in m["drawings"])
     assert m["characters"]["mira"]["feet"] == ["mira_foot_L"]
 
+
+
+# ---------------------------------------------------------------- an opening's floor is judged (#41)
+
+THRESHOLD_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+character("mira", 0.60)
+me = bpy.data.meshes.new("set_hall_floor")
+me.from_pydata([(-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0)], [], [(0, 1, 2, 3)])
+floor = bpy.data.objects.new("set_hall_floor", me)
+sc.collection.objects.link(floor)
+strip = box("set_hall_threshold", 0.01, x=0.0, y=1.0, w=0.9)   # a flush strip, under the floor's own grey
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 4
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/threshold.blend")
+"""
+
+THRESHOLD_VALUES = {"background": 0.85, "lighting": "flat", "rules": [
+    {"match": "mira*", "role": "hero", "grey": 0.12},
+    {"match": "set_*_floor", "role": "ground", "grey": 0.58},
+    {"match": "set_*_threshold", "role": "ground", "grey": 0.58}]}
+
+
+def test_an_object_named_as_a_threshold_is_a_mass_in_the_ground_role(tmp_path):
+    """The room floor's own rule can hold the opening's floor (one role, one grey) and `check-clay` still judges it."""
+    assert check_spec(THRESHOLD_VALUES) == []
+    assert _run(tmp_path, THRESHOLD_SHOT, "threshold_shot.py", None, [tmp_path.as_posix()]) == 0
+    stand = tmp_path / "stand"
+    stand.mkdir()
+    assert _run(tmp_path, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    (tmp_path / "values.json").write_text(json.dumps(THRESHOLD_VALUES), encoding="utf-8")
+    (tmp_path / "spec.json").write_text(json.dumps({"characters": ["mira"], "exclude": []}), encoding="utf-8")
+    out = tmp_path / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp_path / "values.json",
+            "--measure-spec", tmp_path / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp_path / "threshold.blend", [str(a) for a in args]) == 0
+    measure = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    kinds = {k: v["kind"] for k, v in measure["set_objects"].items()}
+    assert kinds["set_hall_floor"] == "ground" and kinds["set_hall_threshold"] == "mass"
+    assert "vis_px" in measure["drawings"][0]["set"]["set_hall_threshold"]

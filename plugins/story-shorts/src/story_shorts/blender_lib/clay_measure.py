@@ -62,6 +62,7 @@ STATIC_EPS_M = 0.02  # an object that moves less than this over the shot is stat
 BACKDROP_COVER = 0.8  # a backdrop covers this share of the frame ...
 BACKDROP_SHARE = 0.5  # ... on at least this share of the drawings
 FLAT_RATIO = 0.05  # flat: thickness under this share of its larger horizontal extent
+THRESHOLD_GLOB = "*_threshold*"  # an opening's floor: never ground, so the reveal check judges it
 WIDE_BODIES = 3.0  # wide: that extent at least this many times the tallest character
 
 
@@ -315,7 +316,7 @@ def _add_feet(ctx, name, found, entry) -> None:
     `visible_areas`."""
     feet: dict = {}
     for o in _parts(ctx, found):
-        if not geo.is_foot(o.name):
+        if not geo.is_foot(o.name, name):
             continue
         pts, _src = _object_points(o, ctx.dg)
         if not len(pts):
@@ -442,7 +443,8 @@ def _cover(row) -> float:
 def classify(ctx) -> dict:
     """Give every candidate its kind, once, in this order: `excluded` (the rule's `"measure": false` or an exclude
     glob); `ground` (the role is `ground`, or it is flat and wide: thinner than FLAT_RATIO of its larger
-    horizontal extent, and that extent at least WIDE_BODIES tallest characters); `moving` (its centre moves more
+    horizontal extent, and that extent at least WIDE_BODIES tallest characters; an object named `*_threshold*`
+    is never ground, so an opening's floor can share the room floor's rule and still be judged); `moving` (its centre moves more
     than STATIC_EPS_M over the shot); `backdrop` (its box covers BACKDROP_COVER of the frame on at least
     BACKDROP_SHARE of the drawings); `mass` (the rest). Keeps the MAX_MASSES most-often-seen masses in the
     per-drawing `set` samples and drops every other object from them. Returns `set_objects`."""
@@ -462,8 +464,9 @@ def classify(ctx) -> dict:
         entry["corners_moved_m"] = _r(rec["corner_d"])
         ext = rec["ext"] or [0.0, 0.0, 0.0]
         wide = max(ext[0], ext[1])
-        if rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
-                                              and ext[2] < FLAT_RATIO * wide):
+        doorway = fnmatch.fnmatch(name.lower(), THRESHOLD_GLOB)
+        if not doorway and (rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
+                                                               and ext[2] < FLAT_RATIO * wide)):
             entry["kind"] = "ground"
         elif entry["moved_m"] > STATIC_EPS_M:
             entry["kind"] = "moving"
@@ -532,7 +535,7 @@ def _character_summary(ctx) -> dict:
         source = facing_source(ctx, name, found)
         entry = {"instances": names, "found_by": found["found_by"], "unmeasured": False,
                  "facing_source": source.name if source is not None else None}
-        feet = sorted(o.name for o in found["parts_fn"]() if geo.is_foot(o.name) and not _excluded(ctx, o))
+        feet = sorted(o.name for o in found["parts_fn"]() if geo.is_foot(o.name, name) and not _excluded(ctx, o))
         if feet:
             entry["feet"] = feet
         if len(names) > 1:

@@ -903,7 +903,8 @@ def test_camera_stage_10_names_the_door_threshold():
 
 def test_layout_says_how_to_hang_a_door_and_names_the_threshold():
     stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
-    assert "**Doors:**" in stage7 and "role `threshold`" in stage7 and "flush" in stage7
+    assert "**Doors:**" in stage7 and "`set_<location>_threshold`" in stage7 and "flush" in stage7
+    assert "the room floor's role and grey" in stage7 and "role `threshold`" not in stage7
     assert "never uncovers floor" in stage7 or "never uncovers" in stage7
     assert "the plan's `threshold`" in stage7 and "light plane" in stage7 and "`check-clay`" in stage7
     layout = " ".join(skill_md("layout").split())
@@ -926,6 +927,33 @@ def test_layout_names_the_feet_and_the_entry_rule():
     assert "no foot first seen in the air" in flat
     assert "each set piece's visible area, feet)" in flat
     assert "set pieces uncovered by a moving object, feet, measured" in " ".join(skill_md("reviewer").split())
+
+
+def test_layouts_door_threshold_rule_passes_check_spec():
+    """The values file the Doors bullet describes is one `story-shorts clay` accepts."""
+    layout = skill_md("layout")
+    block = re.search(r"```json\n(\{\"background\": 0\.70.*?)```", layout, re.S).group(1)
+    spec = json.loads(block)
+    rule = {"match": "set_*_threshold", "role": "ground", "grey": 0.58}
+    assert rule in spec["rules"]
+    assert spec["rules"].index(rule) < spec["rules"].index({"match": "set_*", "role": "set", "grey": 0.25})
+    assert check_spec(spec) == []
+    assert json.dumps(rule) in layout.replace("\n", " ")
+
+
+def test_layout_feet_opt_out_goes_through_the_camera_and_a_re_render():
+    text = skill_md("layout")
+    line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "foot" in l)
+    assert "camera" in line and "story-shorts clay" in line and "check-clay" in line and "`sizes`" in line
+
+
+def test_layout_rendering_bullet_names_the_must_fix_feet_flags():
+    from story_shorts import clay_check as cc
+
+    flat = " ".join(skill_md("layout").split())
+    assert f"a whole foot first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the floor" in flat
+    assert f"more than {cc.MAX_STEPS_PER_S} steps a second held for half a second" in flat
+    assert cc.MUST_RUN_S == 0.5
 
 
 def test_art_designer_records_the_door_threshold_in_the_plan():
