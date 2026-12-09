@@ -103,6 +103,7 @@ def test_live_probe_files_stay_out_of_the_film(film):
 def test_live_wrong_shape_fails_the_omni_line_with_the_size(film):
     checks = doctor.live_probes(film, video=FakeVideo(size=(640, 360)), tts=FakeTts())
     assert not checks[0].ok and "640x360" in checks[0].fix and "9:16" in checks[0].fix
+    assert "may have changed" not in checks[0].fix and "does not show a change" in checks[0].fix
     assert checks[1].ok
     assert len(spend_lines(film)) == 2  # money first: the wrong-shape video was paid for
 

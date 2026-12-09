@@ -237,6 +237,8 @@ SOUND: Rain on the roof; old hinges creak at 2.6 s. No music.
 ON-SCREEN TEXT: none
 ```
 
+In a 9:16 film the built SHOT & CAMERA line also ends with the portrait-frame sentence that `story-shorts prompts` appends (item 1); the example above leaves it out.
+
 Never ask the restyle for a different framing, size or camera than the clay shows: Omni is meant to keep the clay, and a prompt that asks for another view then fights it. A change of framing goes back to layout. Wording that treats the video "only as a guide for movement" gave a free restyle that kept the beats but reframed the shot and swapped the set; don't use it.
 
 ### Prompts for `frames` shots

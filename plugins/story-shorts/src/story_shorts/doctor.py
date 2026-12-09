@@ -153,8 +153,12 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
         size = shot.wrong_shape(out, cfg.aspect)
     except Exception:
         size = "unreadable"
-    if size:
+    if size == "unreadable":
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}; {_CHANGED}")
+    if size:  # the API took the request, and an edit's output shape varies from call to call
+        return Check(name, False, f"the video came back {size}, not {cfg.aspect}. The API accepted the request; an "
+                                  "Omni edit sometimes comes back in the wrong shape (about 3 in 7 at 360p in "
+                                  "testing), so one wrong shape does not show a change")
     return Check(name, True, "")
 
 

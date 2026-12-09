@@ -73,9 +73,10 @@ class OmniAPI:
         `aspect_ratio`. The output shape cannot be set on an edit, and it has come back 640x360 from a 9:16 clip
         (#40); if the API adds a way, send it here.
 
-        Why: the API answers 400 to either of them on an edit task; an inline clip with the edit
-        task came back 16:9 from a 9:16 clay, while the uploaded clip came back 9:16; and a request with no task
-        is accepted but is not an edit (Omni takes the clip as a loose guide and redraws the shot).
+        Why: the API answers 400 to `duration` or `aspect_ratio` on an edit task; in one test an inline clip with
+        the edit task came back 16:9 from a 9:16 clay while the uploaded clip came back 9:16 (an uploaded clip has
+        since come back 640x360 too, #40); and a request with no task is accepted but is not an edit (Omni takes
+        the clip as a loose guide and redraws the shot).
 
         Returns the cost, or None (the reason is printed). A failed upload costs nothing and leaves `billed` None."""
         refs = list(refs)
