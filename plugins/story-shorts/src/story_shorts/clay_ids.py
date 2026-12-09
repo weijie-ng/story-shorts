@@ -5,10 +5,11 @@ colour. An object's id is an integer 1..MAX_ID written as the colour (red = id %
 the background is id 0. `blender_lib/clay_measure.py` does the Blender side; this module is kept apart so its
 numbers are tested without Blender.
 
-The pass renders a drawing twice: once as it is (the full drawing) and once with every moving set object hidden (the
-open drawing). `id_counts` counts what each object shows in the full drawing; `cover_counts` finds, for each pair of
-objects, the pixels where the open drawing shows one and the full drawing shows another: what the second covers of
-the first.
+The pass renders a drawing twice: once as it is (the full drawing) and once from the same view with the scene at
+its base frame and the characters hidden (the held drawing, where every moving set object sits at its base pose).
+`id_counts` counts what each object shows in one drawing; `cover_counts` finds, for each pair of objects, the pixels
+where one drawing shows one and the other shows another. Called both ways it gives what a mover covers and what it
+uncovers.
 """
 import numpy as np
 
@@ -44,13 +45,13 @@ def id_counts(rgb, max_id: int) -> list:
     return out
 
 
-def cover_counts(open_rgb, full_rgb, max_id: int) -> dict:
-    """`{(under, over): pixels}` for two images of one frame: the pixels where `open_rgb` shows object `under` and
-    `full_rgb` shows a different object `over`, that is, how much `over` covers of `under`. Pixels of the background
-    (id 0) on either side, and ids above `max_id`, are dropped."""
-    a, b = id_map(open_rgb), id_map(full_rgb)
+def cover_counts(under_rgb, over_rgb, max_id: int) -> dict:
+    """`{(under, over): pixels}` for two images of one view: the pixels where `under_rgb` shows object `under` and
+    `over_rgb` shows a different object `over`. Pixels of the background (id 0) on either side, and ids above
+    `max_id`, are dropped."""
+    a, b = id_map(under_rgb), id_map(over_rgb)
     if a.shape != b.shape:
-        raise ValueError(f"the open drawing is {a.shape} and the full drawing {b.shape}")
+        raise ValueError(f"the first image is {a.shape} and the second {b.shape}")
     keep = (a != b) & (a > 0) & (b > 0) & (a <= max_id) & (b <= max_id)
     keys, counts = np.unique(a[keep] * (max_id + 1) + b[keep], return_counts=True)
     return {(int(k) // (max_id + 1), int(k) % (max_id + 1)): int(n) for k, n in zip(keys, counts)}

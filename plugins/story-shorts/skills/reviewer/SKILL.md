@@ -70,7 +70,7 @@ The user is asked to approve the pose sheet, the acting poses and every alternat
 
 Layout checks its own clay; you check it again from the files, not from layout's report. Stills in `03_blender/shots/<shot>/stills/` are not a clay: they have no `clay.json` and nothing to approve; you use them only as the render in the frame pair check. Inputs:
 - `03_blender/shots/<shot>/clay/<shot>_clay_sheet.png`: every drawing as a tile labelled with its frame (time = (frame - 1) / 24 s), with 2.39 guide lines when the film is letterboxed; single drawings in `clay/frames/clay_<frame>.png`; `clay.json` (`real_s`, `frames`, `lighting`);
-- `qc/clay/<shot>.md` and `.json`: the measured report that `story-shorts clay` wrote (`story-shorts check-clay <shot>` re-reads it against the current `shots.json`, and exits 1 while a must-fix remains; the same-brightness check uses the colours and greys of the render, not the current file: the report stores them, not the current `clay-values.json`);
+- `qc/clay/<shot>.md` and `.json`: the measured report that `story-shorts clay` wrote (`story-shorts check-clay <shot>` re-reads it against the current `shots.json`, and exits 1 while a must-fix remains; the same-brightness check uses the colours and greys of the render, not the current file: the report stores them, not the current `clay-values.json`; the reveal check compares each drawing with the same view with every moving set object at its first pose, so it holds on a moving camera too);
 - the shot's section of `05_prompts/camera-plan.md`, its `clay_checks` in `05_prompts/shots.json`, `01_story/timing.json` (narrated films), the approved stand-ins, and the composition handoff note when one was written.
 
 Check:

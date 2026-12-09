@@ -47,24 +47,24 @@ def test_id_map_reads_the_two_bytes():
 
 def test_cover_counts_pairs_what_one_object_covers_of_another():
     full = np.zeros((4, 4, 3), dtype=np.uint8)
-    open_ = np.zeros((4, 4, 3), dtype=np.uint8)
-    open_[:, :] = (1, 0, 0)          # id 1 fills the open drawing
+    held_ = np.zeros((4, 4, 3), dtype=np.uint8)
+    held_[:, :] = (1, 0, 0)          # id 1 fills the held drawing
     full[:, :] = (1, 0, 0)
     full[0, :3] = (2, 0, 0)          # id 2 covers three pixels of id 1
     full[1, :1] = (3, 0, 0)          # id 3 covers one
     full[2, :2] = (1, 1, 0)          # id 257 covers two, above max_id below
     full[3, :2] = (0, 0, 0)          # the background shows through two: not a cover
-    got = clay_ids.cover_counts(open_, full, 3)
+    got = clay_ids.cover_counts(held_, full, 3)
     assert got == {(1, 2): 3, (1, 3): 1}
-    assert clay_ids.cover_counts(open_, full, 257)[(1, 257)] == 2
+    assert clay_ids.cover_counts(held_, full, 257)[(1, 257)] == 2
 
 
 def test_cover_counts_is_empty_when_nothing_differs_and_ignores_the_background_under():
     img = np.zeros((2, 2, 3), dtype=np.uint8)
     img[0, 0] = (4, 0, 0)
     assert clay_ids.cover_counts(img, img, 5) == {}
-    open_ = np.zeros((2, 2, 3), dtype=np.uint8)  # an empty open drawing: the mover covers no object
-    assert clay_ids.cover_counts(open_, img, 5) == {}
+    held_ = np.zeros((2, 2, 3), dtype=np.uint8)  # an empty held drawing: the mover covers no object
+    assert clay_ids.cover_counts(held_, img, 5) == {}
 
 
 def test_cover_counts_refuses_two_shapes():

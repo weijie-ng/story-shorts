@@ -11,6 +11,7 @@ import pytest
 
 from story_shorts import blender as bl
 from story_shorts import clay
+from story_shorts import clay_check as cc
 from story_shorts.clay_values import PALETTE, check_spec, luma
 from story_shorts.project import ProjectError
 
@@ -190,7 +191,7 @@ def test_measure_json_sits_beside_render_json(built):
     assert m["drawings"][3]["t"] == pytest.approx(6 / 24, abs=1e-3)
     assert m["set_objects"] == {}
     assert "vis_size" not in m and "vis_error" not in m  # no mass survives: no visible-area pass
-    assert all(len(d["cam_pv"]) == 16 and "movers" not in d and "cover" not in d for d in m["drawings"])
+    assert all("cam_pv" not in d and "movers" not in d and "cover" not in d for d in m["drawings"])
 
 
 def test_no_measure_spec_writes_no_measure_json(built):
@@ -870,6 +871,20 @@ if mode == "visible_areas":
     def boom(ctx, *a, **k):
         raise RuntimeError("forced id pass failure")
     clay_measure.visible_areas = boom
+elif mode == "state":
+    import bpy, json, os
+    orig = clay_measure.visible_areas
+    def look(ctx):
+        sc = ctx.scene
+        return {"camera": sc.camera.name, "cameras": len(bpy.data.cameras), "objects": len(bpy.data.objects),
+                "markers": [[m.name, m.camera.name if m.camera else None] for m in sc.timeline_markers],
+                "hidden": sorted(o.name for o in bpy.data.objects if o.hide_render)}
+    def spy(ctx, *a, **k):
+        before = look(ctx)
+        orig(ctx, *a, **k)
+        with open(os.path.join(tempfile.tempdir, "state.json"), "w") as f:
+            json.dump([before, look(ctx)], f)
+    clay_measure.visible_areas = spy
 elif mode == "id_counts":
     def boom(*a, **k):
         raise RuntimeError("forced count failure")
@@ -924,30 +939,35 @@ def test_vis_px_matches_the_analytic_area_of_an_unoccluded_box(reveal_measure):
     assert sill["vis_px"] == pytest.approx(analytic, rel=0.05) and sill["by"] == {}
 
 
-def test_a_leaf_covers_the_box_in_the_open_pass_and_stops_when_it_leaves(reveal_measure):
+def test_a_leaf_covers_the_box_against_the_held_pass_and_stops_when_it_leaves(reveal_measure):
     _, _, m = reveal_measure
     covers = [_cover(m, i, "set_sill") for i in range(6)]
-    open_px = covers[0]["vis_px"]
-    assert covers[3]["vis_px"] < 0.2 * open_px  # drawing 3 (frame 7): the leaf hides the sill ...
-    assert covers[3]["by"]["set_leaf"] == pytest.approx(open_px - covers[3]["vis_px"], abs=3)  # ... and is named
-    assert covers[0]["by"] == {} and covers[5]["by"] == {} and covers[5]["vis_px"] == open_px
+    held_px = covers[0]["vis_px"]  # frame 1 is the base frame: the leaf is clear of the sill
+    assert all(c["held_px"] == held_px for c in covers)  # the held pass is the same on every drawing
+    assert covers[3]["vis_px"] < 0.2 * held_px  # drawing 3 (frame 7): the leaf hides the sill ...
+    assert covers[3]["by"]["set_leaf"] == pytest.approx(held_px - covers[3]["vis_px"], abs=3)  # ... and is named
+    assert covers[3]["unc"] == {}
+    assert covers[0]["by"] == {} and covers[5]["by"] == {} and covers[5]["vis_px"] == held_px
     assert m["set_objects"]["set_leaf"]["kind"] == "moving" and "set_leaf" not in m["drawings"][0]["set"]
     assert all("set_leaf" not in d["cover"] for d in m["drawings"])  # a mover is not judged
 
 
-def test_ground_is_counted_and_covered_too(reveal_measure):
+def test_ground_is_counted_covered_and_uncovered_too(reveal_measure):
     _, _, m = reveal_measure
     assert m["set_objects"]["set_floor"]["kind"] == "ground"
     assert "set_floor" not in m["drawings"][0]["set"]
-    assert set(_cover(m, 0, "set_floor")["by"]) <= {"set_spin"} and _cover(m, 3, "set_floor")["by"]["set_leaf"] > 500
-    assert _cover(m, 3, "set_floor")["vis_px"] < _cover(m, 0, "set_floor")["vis_px"]
+    assert _cover(m, 0, "set_floor")["by"] == {} and _cover(m, 0, "set_floor")["unc"] == {}
+    assert _cover(m, 3, "set_floor")["by"]["set_leaf"] > 500
+    assert _cover(m, 3, "set_floor")["vis_px"] < _cover(m, 3, "set_floor")["held_px"]
+    assert "set_leaf" not in _cover(m, 5, "set_floor")["by"]  # it has gone by drawing 5, and its base is out of frame
     assert all(set(d["cover"]) == {"set_floor", "set_sill"} for d in m["drawings"][:1])
 
 
-def test_a_character_in_front_is_not_hidden_in_the_open_pass(reveal_measure):
+def test_a_character_in_front_is_not_a_mover_in_either_pass(reveal_measure):
     _, _, m = reveal_measure
-    # mira's body (x = 1.6) is not a mover: nothing of it appears under "by"
-    assert all(set(v["by"]) <= {"set_leaf", "set_spin"} for d in m["drawings"] for v in d["cover"].values())
+    # mira's body (x = 1.6) is not a mover: nothing of it appears under "by" or "unc"
+    assert all(set(v[k]) <= {"set_leaf", "set_spin"} for d in m["drawings"] for v in d["cover"].values()
+               for k in ("by", "unc"))
 
 
 def test_world_box_is_the_swept_space_of_a_mover_and_the_box_of_a_still_object(reveal_measure):
@@ -965,6 +985,125 @@ def test_an_object_that_only_turns_in_place_is_a_mover(reveal_measure):
     assert objs["set_spin"]["corners_moved_m"] > 0.2 and objs["set_spin"]["kind"] == "moving"
     assert objs["set_sill"]["corners_moved_m"] == pytest.approx(0.0, abs=0.001)
     assert objs["set_leaf"]["corners_moved_m"] > 2.0
+
+
+# a door that slides off a floor, seen by a still camera, a moving one, and a camera that cuts to a push-in
+DOOR_SHOT = BOX + """
+import math, sys
+out, kind = sys.argv[sys.argv.index('--') + 1:][:2]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-8, -3, 0), (8, -3, 0), (8, 3, 0), (-8, 3, 0)], [], [(0, 1, 2, 3)])
+sc.collection.objects.link(bpy.data.objects.new("set_floor", fl))
+door = box("set_door", 2.0, x=0.0, y=-1.0, w=1.0)  # 5 m from the camera, hides the floor behind it
+shut_until = 9 if kind == "shut" else 1             # a shut door opens only on the last drawing
+door.keyframe_insert("location", frame=1)
+door.keyframe_insert("location", frame=shut_until)
+door.location.x = 3.0
+door.keyframe_insert("location", frame=shut_until + (2 if kind == "shut" else 11))
+def camera(name, y0, y1, f0, f1):
+    c = bpy.data.objects.new(name, bpy.data.cameras.new(name))
+    sc.collection.objects.link(c)
+    c.rotation_euler = (math.radians(90), 0, 0)
+    c.location = (0, y0, 1)
+    c.keyframe_insert("location", frame=f0)
+    c.location = (0, y1, 1)
+    c.keyframe_insert("location", frame=f1)
+    return c
+if kind == "shut":      # a still camera, then a cut to a push-in toward the door
+    a, b = camera("CamA", -6, -6, 1, 12), camera("CamB", -6, -3.2, 7, 12)
+    sc.timeline_markers.new("a", frame=1).camera = a
+    sc.timeline_markers.new("b", frame=7).camera = b
+    sc.camera = a
+elif kind == "dolly":   # the camera moves in while the door opens
+    sc.camera = camera("CamA", -6, -4.0, 1, 12)
+else:                   # a still camera while the door opens
+    sc.camera = camera("CamA", -6, -6, 1, 12)
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/door_{kind}.blend")
+"""
+
+
+def _door_measure(tmp_path_factory, kind):
+    tmp = tmp_path_factory.mktemp(f"clay_door_{kind}")
+    assert _run(tmp, DOOR_SHOT, "door.py", None, [tmp.as_posix(), kind]) == 0
+    (tmp / "rvalues.json").write_text(json.dumps(REVEAL_VALUES), encoding="utf-8")
+    (tmp / "rspec.json").write_text(json.dumps({"characters": [], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    assert bl.run_blender(None, clay.SCRIPT, tmp / f"door_{kind}.blend", [str(a) for a in _reveal_args(tmp, out)]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def door_shut(tmp_path_factory):
+    return _door_measure(tmp_path_factory, "shut")
+
+
+@pytest.fixture(scope="module")
+def door_still(tmp_path_factory):
+    return _door_measure(tmp_path_factory, "still")
+
+
+@pytest.fixture(scope="module")
+def door_dolly(tmp_path_factory):
+    return _door_measure(tmp_path_factory, "dolly")
+
+
+def _reveal_flags(m):
+    flags, _notes, _facts = cc.evaluate_flags(m, cc.parse_intents(None, "w"),
+                                              {"sid": "S01", "step_s": m["step"] / 24, "fps": 24, "spec": {}, "heights": {}})
+    return [f for f in flags if f.check == "reveal"]
+
+
+def _moved(m, i, name="set_floor"):
+    row = m["drawings"][i]["cover"][name]
+    return sum(row["by"].values()) + sum(row["unc"].values())
+
+
+def test_a_push_in_toward_a_door_that_stays_shut_is_no_reveal(door_shut):
+    m = door_shut
+    assert m["set_objects"]["set_door"]["kind"] == "moving" and len(m["drawings"]) == 6
+    assert m["drawings"][3]["camera"] == "CamB" and m["drawings"][2]["camera"] == "CamA"
+    # the camera pushes in on drawings 3 to 5 and the door's footprint on the floor grows with it ...
+    full = [m["drawings"][i]["cover"]["set_floor"]["vis_px"] for i in range(3, 6)]
+    assert full[0] > 1.1 * full[1] or full[1] > 1.1 * full[0]
+    # ... but nothing of the door's own: up to the drawing where it starts to slide, held and full pass agree
+    assert [_moved(m, i) for i in range(5)] == [0] * 5
+    assert _moved(m, 5) > 500  # the door slides on the last drawing: a reveal, of one drawing
+    assert _reveal_flags(m) == []  # one drawing is not a run
+
+
+def test_a_still_camera_while_a_door_opens_over_floor_is_a_reveal(door_still):
+    m = door_still
+    moved = [_moved(m, i) for i in range(6)]
+    assert moved[0] == 0 and all(x > 2000 for x in moved[1:])
+    assert all(m["drawings"][i]["cover"]["set_floor"]["unc"].get("set_door") for i in range(1, 6))
+    assert [f.id for f in _reveal_flags(m)] == ["S01:reveal:set_floor"]
+
+
+def test_a_moving_camera_while_a_door_opens_over_floor_is_a_reveal(door_dolly):
+    m = door_dolly
+    assert m["camera_names"] == ["CamA"]
+    moved = [_moved(m, i) for i in range(6)]
+    assert moved[0] == 0 and all(x > 0 for x in moved[1:]) and moved[5] > 2000
+    assert [f.id for f in _reveal_flags(m)] == ["S01:reveal:set_floor"]
+
+
+def test_the_held_pass_leaves_the_scene_as_it_found_it(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_held_state")
+    assert _run(tmp, DOOR_SHOT, "door.py", None, [tmp.as_posix(), "shut"]) == 0
+    (tmp / "rvalues.json").write_text(json.dumps(REVEAL_VALUES), encoding="utf-8")
+    (tmp / "rspec.json").write_text(json.dumps({"characters": [], "exclude": []}), encoding="utf-8")
+    (tmp / "wrapped.py").write_text(WRAPPED, encoding="utf-8")
+    (tmp / "idtmp").mkdir()
+    out = tmp / "run"
+    args = [(tmp / "idtmp").as_posix(), "state", str(clay.SCRIPT), *[str(a) for a in _reveal_args(tmp, out)]]
+    assert bl.run_blender(None, tmp / "wrapped.py", tmp / "door_shut.blend", args) == 0
+    before, after = json.loads((tmp / "idtmp" / "state.json").read_text(encoding="utf-8"))
+    assert before == after and len(before["markers"]) == 2 and all(c for _n, c in before["markers"])
+    assert json.loads((out / "measure.json").read_text(encoding="utf-8"))["vis_size"] == [640, 360]
 
 
 def test_the_id_pass_leaves_every_clay_drawing_pixel_identical(reveal_measure):

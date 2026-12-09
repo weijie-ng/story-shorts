@@ -30,15 +30,17 @@ metres: the box of its bound_box corners over every drawing, so for a still obje
 space it sweeps) and `sampled` (False for a mass past the MAX_MASSES most-seen). An object a collection instance puts in the shot is
 measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there.
 
-Every drawing also holds `cam_pv` (16 floats: the camera's world-to-clip matrix, row by row, so a move, a lens change
-and a marker cut all show).
-
 `visible_areas(ctx)` runs after the clay is drawn and renders each drawing once more, every object in its own flat
 colour (an id), at most 640 px on the long side (clay_ids.py). When the shot has a moving set object it renders the
-drawing a second time with every moving set object hidden (characters stay), so it knows what each still object
-shows with nothing moving in front of it. Every drawing then holds `cover`: `{name: {"vis_px": pixels of the object
-that show with everything drawn, "by": {mover: pixels of the object that the mover covers}}}` for each still set
-piece (a mass or a piece of ground) that has a pixel in the open drawing. The third number of each contact part is its
+drawing a third time, the held pass: from that drawing's own view (a helper camera given the shot camera's matrix and
+lens values at that drawing), with the scene at the base frame of that drawing's camera segment (the first drawing
+of the shot, or of the stretch after a marker cut), so every moving set object sits at its base pose, and with the
+characters hidden. Held and full pass share the view, so a camera move changes both alike and only a mover's own
+motion tells them apart. Every drawing then holds `cover`: `{name: {"vis_px": pixels of the object that show in the
+full pass, "held_px": the same in the held pass, "by": {mover: pixels where the held pass shows the object and the
+full pass shows the mover (it covers them)}, "unc": {mover: pixels where the full pass shows the object and the held
+pass shows the mover (it uncovered them)}}}` for each still set piece (a mass or a piece of ground) with a pixel in
+either pass. The third number of each contact part is its
 visible pixels, and `vis_size` [w, h] is put in measure.json. A failure is recorded as `vis_error` and the rest of
 the measurement is kept. An object an instancer draws has no id of its own and is not counted.
 """
@@ -554,7 +556,7 @@ def sample(ctx, local) -> dict:
     ctx.rendered_list = clay_scene.rendered_objects(scene, direct=True)  # instanced ones are measured as instances
     _camera_state(ctx)
     row = {"i": len(ctx.drawings), "frame": scene.frame_current, "t": round((local - 1) / FPS, 4),
-           "camera": ctx.cam["name"], "cam_pv": [round(float(v), 6) for v in ctx.cam["proj_view"].ravel()],
+           "camera": ctx.cam["name"],
            "chars": sample_characters(ctx, local), "set": sample_set_objects(ctx)}
     ctx.drawings.append(row)
     return row
@@ -623,60 +625,139 @@ def _render_ids(path):
     return np.rint(px.reshape(h, w, 4)[..., :3] * 255.0).astype(np.uint8), [int(w), int(h)]
 
 
+_VIEW_PROPS = ("type", "lens", "sensor_width", "sensor_height", "sensor_fit", "shift_x", "shift_y", "clip_start",
+               "clip_end", "ortho_scale")
+
+
+def _camera_view(scene, dg) -> dict:
+    """The scene camera as it is on this frame: its world matrix and the lens values that decide what it sees."""
+    ev = scene.camera.evaluated_get(dg)
+    return {"matrix": ev.matrix_world.copy(), **{k: getattr(ev.data, k) for k in _VIEW_PROPS}}
+
+
+def _set_view(helper, view) -> None:
+    for k in _VIEW_PROPS:
+        setattr(helper.data, k, view[k])
+    helper.matrix_world = view["matrix"]
+
+
+def _paint_ids(scene, ids: dict) -> None:
+    """Give every object the scene renders now its id colour (a new object gets the next id)."""
+    for o in clay_scene.rendered_objects(scene, direct=True):
+        if o.name_full not in ids:
+            ids[o.name_full] = len(ids) + 1 if len(ids) < clay_ids.MAX_ID else 0
+        r, g = clay_ids.id_rgb(ids[o.name_full]) if ids[o.name_full] else (0, 0)
+        o.color = (*clay_values.linear_rgb((r / 255.0, g / 255.0, 0.0)), 1.0)
+
+
+def _segments(drawings: list) -> list:
+    """Runs of drawing indexes with one camera: a marker cut starts the next run."""
+    runs: list = []
+    for i, d in enumerate(drawings):
+        if runs and drawings[runs[-1][-1]].get("camera") == d.get("camera"):
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    return runs
+
+
+def _cast_parts(ctx) -> list:
+    return [o for found in ctx.found.values() if found is not None for inst in found["instances"]
+            for o in inst["objects"]()]
+
+
+def _held_renders(ctx, ids: dict, views: list, tmp: str, path: str) -> None:
+    """Per drawing, render the ids from that drawing's own view with the scene at the base frame of its camera
+    segment (every moving set object at its base pose) and the characters hidden, into `tmp/held_<i>.npy`. The
+    frame is set once per segment; only a helper camera, which has no animation, moves between renders."""
+    scene = ctx.scene
+    helper = bpy.data.objects.new("story_shorts_held_view", bpy.data.cameras.new("story_shorts_held_view"))
+    scene.collection.objects.link(helper)
+    markers = [(m, m.camera) for m in scene.timeline_markers]  # a marker would rebind the camera at the render
+    was_camera = scene.camera
+    cast = _cast_parts(ctx)
+    try:
+        for m, _cam in markers:
+            m.camera = None
+        for seg in _segments(ctx.drawings):
+            scene.frame_set(ctx.drawings[seg[0]]["frame"])
+            _paint_ids(scene, ids)
+            hidden = [(o, o.hide_render) for o in cast]
+            try:
+                for o, _was in hidden:
+                    o.hide_render = True
+                scene.camera = helper
+                for i in seg:
+                    _set_view(helper, views[i])
+                    held, _size = _render_ids(path)
+                    np.save(os.path.join(tmp, f"held_{i}.npy"), held)
+            finally:
+                for o, was in hidden:
+                    o.hide_render = was
+    finally:
+        for m, cam in markers:
+            m.camera = cam
+        scene.camera = was_camera
+        scene.collection.objects.unlink(helper)
+        data = helper.data
+        bpy.data.objects.remove(helper)
+        bpy.data.cameras.remove(data)
+
+
 def _visible_areas(ctx) -> None:
     scene = ctx.scene
     objs = _classified(ctx)  # prunes the set rows to the masses first
     feet = _foot_targets(ctx)
     pieces = _still_pieces(objs)
     movers = [k for k, v in objs.items() if v["kind"] == "moving" and bpy.data.objects.get(k) is not None]
-    if not (any(feet) or (pieces and movers)):
+    held = bool(pieces and movers)
+    if not (any(feet) or held):
         return
     ids: dict = {}  # object name_full -> id (0: past MAX_ID, drawn black and not counted)
-    seen = []  # per drawing: (counts per id, {(under, over): pixels}, the ids so far)
     size = None
+    views = []
     tmp = tempfile.mkdtemp(prefix="story_shorts_ids_")
     try:
         path = os.path.join(tmp, "ids.png")
         clay_scene.use_id_look(scene)
         scene.render.filepath = path
-        for d in ctx.drawings:
+        for i, d in enumerate(ctx.drawings):
             scene.frame_set(d["frame"])
-            for o in clay_scene.rendered_objects(scene, direct=True):
-                if o.name_full not in ids:
-                    ids[o.name_full] = len(ids) + 1 if len(ids) < clay_ids.MAX_ID else 0
-                r, g = clay_ids.id_rgb(ids[o.name_full]) if ids[o.name_full] else (0, 0)
-                o.color = (*clay_values.linear_rgb((r / 255.0, g / 255.0, 0.0)), 1.0)
+            _paint_ids(scene, ids)
+            if held:
+                views.append(_camera_view(scene, bpy.context.evaluated_depsgraph_get()))
             full, size = _render_ids(path)
-            top = max(ids.values(), default=0)
-            covers: dict = {}
-            if pieces and movers:  # the open drawing: the same frame with every moving set object hidden
-                hidden = [(bpy.data.objects[k], bpy.data.objects[k].hide_render) for k in movers]
-                try:
-                    for o, _was in hidden:
-                        o.hide_render = True
-                    open_, _size = _render_ids(path)
-                finally:
-                    for o, was in hidden:
-                        o.hide_render = was
-                covers = clay_ids.cover_counts(open_, full, top)
-            seen.append((clay_ids.id_counts(full, top), covers, dict(ids)))
+            np.save(os.path.join(tmp, f"full_{i}.npy"), full)
+        if held:
+            _held_renders(ctx, ids, views, tmp, path)
+        top = max(ids.values(), default=0)
+        seen = []  # per drawing: (counts per id in the full pass, the same in the held pass or None, covered, uncovered)
+        for i in range(len(ctx.drawings)):
+            full = np.load(os.path.join(tmp, f"full_{i}.npy"))
+            if held:
+                held_img = np.load(os.path.join(tmp, f"held_{i}.npy"))
+                seen.append((clay_ids.id_counts(full, top), clay_ids.id_counts(held_img, top),
+                             clay_ids.cover_counts(held_img, full, top), clay_ids.cover_counts(full, held_img, top)))
+            else:
+                seen.append((clay_ids.id_counts(full, top), None, {}, {}))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    for found, (counts, _covers, got) in zip(feet, seen):  # all or nothing: only when every drawing counted
+    for found, (counts, *_rest) in zip(feet, seen):  # all or nothing: only when every drawing counted
         for name, vals in found:
             n = bpy.data.objects[name].name_full
-            vals[2] = counts[got[n]] if got.get(n) else None
-    for d, (counts, covers, got) in zip(ctx.drawings, seen):
+            vals[2] = counts[ids[n]] if ids.get(n) else None
+    for d, (counts, held_counts, covered, uncovered) in zip(ctx.drawings, seen):
         cover = {}
-        for name in pieces if movers else ():
-            under = got.get(bpy.data.objects[name].name_full)
+        for name in pieces if held else ():
+            under = ids.get(bpy.data.objects[name].name_full)
             if not under:
                 continue
-            by = {mv: covers.get((under, got[bpy.data.objects[mv].name_full]), 0) for mv in movers
-                  if got.get(bpy.data.objects[mv].name_full)}
-            by = {mv: px for mv, px in by.items() if px}
-            if counts[under] or by:
-                cover[name] = {"vis_px": counts[under], "by": by}
+            mover_ids = {mv: ids.get(bpy.data.objects[mv].name_full) for mv in movers}
+            by = {mv: covered.get((under, m_id), 0) for mv, m_id in mover_ids.items() if m_id}
+            unc = {mv: uncovered.get((under, m_id), 0) for mv, m_id in mover_ids.items() if m_id}
+            by, unc = {k: v for k, v in by.items() if v}, {k: v for k, v in unc.items() if v}
+            if counts[under] or held_counts[under] or by or unc:
+                cover[name] = {"vis_px": counts[under], "held_px": held_counts[under], "by": by, "unc": unc}
         if cover:
             d["cover"] = cover
     ctx.vis_size = size
