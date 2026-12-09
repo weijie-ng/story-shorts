@@ -1644,3 +1644,10 @@ def test_reviewer_names_a_fix_type():
     assert "--fix <type>" in reviewer and "Each Fix item starts with its type word" in reviewer
     assert "A kept reject line shows no type" in reviewer
     assert "each can carry a fix type (`--fix`)" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+
+
+def test_editor_calls_ffmpeg_work_a_hand_fix():
+    editor = " ".join(skill_md("editor").split())
+    assert "a hand fix of yours" in editor and "hand fix in the cut" in editor
+    assert "`edit` in this plugin means `story-shorts edit`" in editor
+    assert "your own edit hides" not in editor

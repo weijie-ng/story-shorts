@@ -48,7 +48,7 @@ Inputs: `01_story/narration.json` (`voice`, and per line `id`, `shot`, `offset_s
    - Options: `--only S01-S04` (a range in `shots.json` order), `--out qc/cuts/attic_only.mp4` (relative to the film folder; a partial cut is a test), `--no-narration` (picture and shot sound alone), `--plain` (plain cuts, only to compare with the smooth cut).
 3. **Read the printout.** When a kept take was rejected by `check-clip` or a flaw was logged with `story-shorts flaw`, `cut` ends with a `Known flaws:` block: copy it word for word into your report, or write "Known flaws: none printed". The `saved` line gives the length and frame size. Each shot gets a line: start, frames, trim, "eases +2.4% into the next shot" where a chained cut was eased, and its sound tail. Each narration line gets a line with its start in the cut and its recorded length. The peak line gives the gain that kept the mix under −1 dBFS. `warn  the kept takes are not all one size` names shots whose kept take is another size, usually a 360p test: the cut scales them up, so tell the director; the camera supplies a 720p keeper.
 
-When your own edit hides a flaw (a trim or a cut-away that covers a pop, a sound laid over an action the picture never shows), log it when you make it: `story-shorts flaw <shot> <take> "<what it hides, with its time>" --edit`. The next `Known flaws:` block then lists it for the director.
+When your own hand fix hides a flaw (a trim or a cut-away that covers a pop, a sound laid over an action the picture never shows), log it when you make it: `story-shorts flaw <shot> <take> "<what it hides, with its time>" --edit` (add `--fix <type>` when another fix is better). The next `Known flaws:` block then lists it for the director.
 4. **Known limits, until fixed:**
    - A narration line placed at or past the cut's end is left out of that cut, with a `warn  narration <id>` line; tell the director. A line that starts inside the cut but runs past its end is cut off. Keeping every line inside its shot (step 1) avoids both, with `--only` too.
    - A `head` on a narrated shot moves the picture against the words: the line keeps its offset from the first frame shown, so every beat in the shot lands that much earlier than its word. Avoid heads on narrated shots, or ask the director to lower the line's `offset_s` by the head, then run `story-shorts timing` again.
@@ -64,7 +64,7 @@ When your own edit hides a flaw (a trim or a cut-away that covers a pop, a sound
 
 It cannot hide a continuity change, a lighting jump (`dL` in `check-cuts`), a same-framing time jump, an edited take whose change is missing from the chained shot after it, or a sound whose action a re-cut moved into another shot.
 
-### `edit.reframe`: a free fix in the cut
+### `edit.reframe`: a free hand fix in the cut
 
 ```json
 "edit": {"reframe": {"zoom": 1.06, "anchor_y": 0.5, "ease_in_s": 1.5}}
@@ -90,13 +90,15 @@ The rough cut shows a hard cut where a dissolve or dip is planned. Say so when y
 
 ## Fixing a cut
 
+`edit` in this plugin means `story-shorts edit`, an Omni edit (paid, camera). Your ffmpeg and reframe work is a hand fix in the cut.
+
 | Problem the reviewer confirmed | Fix (owner) |
 |---|---|
 | A frozen tail or a pause before the cut | a new `trim` (camera) |
 | A bad first second on a hard-cut shot (a size pop) | `head N.NNs` (camera); on a narrated shot, with the line's `offset_s` lowered by the same amount (director) |
 | A detail that appears or vanishes at the frame edge | `edit.reframe` (camera adds it) |
 | The same framing, but time has passed | a dissolve (you, on the export), or a shot that shows the change (camera) |
-| Continuity or lighting that doesn't match | a retake or an edit (camera, with a new cost gate) |
+| Continuity or lighting that doesn't match | a retake or an Omni edit (camera, with a new cost gate) |
 | A sound with no visible cause, or a leftover sound after a re-cut | `audio` mute or duck, or a `head` or `trim` (camera), or a retake |
 | A sound the picture doesn't show, carried past the cut | trim the take earlier (camera), or a retake |
 | The shot's sound fights the narration | `audio` duck or mute (camera) |
@@ -144,4 +146,4 @@ For the user: approve the cut; the music track to use, and that they may use it
 
 At stage 13, add one line per effect you laid, with the file its time is measured in: `Effects: sfx_door.wav at 7.25 s in <slug>_v1_sfx.mp4 (S03: her hand closes the door at 7.20 s)`. The director hands that line to the reviewer.
 
-Name any flaw an edit of yours hides (a sound added for an action the picture never shows, a trim or reframe that covers a problem), with its shot, so the director can list it for the user. Give what you made, the paths, the cut's length, the money spent (from the command output), and anything the user must decide.
+Name any flaw a hand fix of yours hides (a sound added for an action the picture never shows, a trim or reframe that covers a problem), with its shot, so the director can list it for the user. Give what you made, the paths, the cut's length, the money spent (from the command output), and anything the user must decide.
