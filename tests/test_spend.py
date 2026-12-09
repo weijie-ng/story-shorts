@@ -222,3 +222,48 @@ def test_entries_skips_unreadable_lines_quietly(project):
         f.write("\nnot json\n[1, 2]\n")
     record(project, "refs", "b", 0.2)
     assert [e["item"] for e in spend.entries(project)] == ["a", "b"]
+
+
+# --- a grouped take ---
+
+DURS = {"S02": 7, "S03": 5, "S04": 5}
+
+
+def test_estimate_group_numbers_at_480p_and_720p(project):
+    cfg = _happywan(project)
+    est = spend.estimate_group(cfg, DURS, "480p")
+    assert est.seconds == 17 and est.group_usd == pytest.approx(0.85)
+    assert est.alone_usd == {"S02": pytest.approx(0.35), "S03": pytest.approx(0.25), "S04": pytest.approx(0.25)}
+    assert spend.estimate_group(cfg, DURS, "720p").group_usd == pytest.approx(1.70)
+    with pytest.raises(ProjectError, match="Unsupported resolution '360p'"):
+        spend.estimate_group(cfg, DURS, "360p")
+
+
+def test_group_estimate_lines_with_and_without_check(project):
+    cfg = _happywan(project)
+    assert spend.group_estimate_lines(cfg, "G01", DURS, "480p", 2, False) == [
+        ("G01 480p 17s x2, 3 shots in one call", pytest.approx(1.70))]
+    lines = spend.group_estimate_lines(cfg, "G01", DURS, "480p", 2, True)
+    assert lines[1:] == [("G01 check-clip review x6", pytest.approx(0.06)), ("G01 group check review x2", pytest.approx(0.02))]
+
+
+def test_retake_text_wording_and_it_is_not_in_the_total(project):
+    cfg = _happywan(project)
+    est = spend.estimate_group(cfg, DURS, "480p")
+    assert spend.retake_text(est, "G01", DURS, "480p") == (
+        "If a shot needs a retake: S02 alone US$0.35 (7 s); S03 alone US$0.25 (5 s); S04 alone US$0.25 (5 s); "
+        "the whole group again US$0.85 (17 s).")
+    out = spend.format_estimate(spend.group_estimate_lines(cfg, "G01", DURS, "480p", 1, False))
+    assert "retake" not in out and "Total US$0.85" in out
+
+
+def test_the_cap_counts_the_whole_group(project):
+    import dataclasses
+
+    cfg = dataclasses.replace(_happywan(project), cap_usd=0.80)
+    est = spend.estimate_group(cfg, DURS, "480p")
+    with pytest.raises(ProjectError, match="the budget cap is US\\$0.80 and this call would pass it"):
+        with spend.reserve(project, cfg, est.group_usd, "G01"):
+            pass
+    with spend.reserve(project, cfg, est.alone_usd["S02"], "S02"):  # one shot alone fits
+        pass
