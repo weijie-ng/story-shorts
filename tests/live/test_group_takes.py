@@ -11,7 +11,7 @@ It never runs in the normal suite. It is skipped unless every one of these is se
 
 It spends the estimate of the group and of each member alone, at the test resolution. It asserts only that the
 run happened and the comparison table exists, never a quality number. The procedure, who reads the result and
-the decision rules are in skills/camera/references/happywan-group-test.md.
+the decision rules are in skills/camera/references/grouped-takes-test.md.
 """
 import importlib.util
 import json
@@ -110,7 +110,7 @@ def test_grouped_take_against_the_same_shots_one_by_one():
     assert sidecars, "the group run left no sidecar"
     run = sidecars[-1].name.split("_")[1]
 
-    for sid in ids:  # the first as it is, the rest chained from the piece before it: today's way
+    for sid in ids:  # the first with the group's references and map, the rest chained from the piece before it: today's way
         alone = _story_shorts(film, "shot", sid, "--alone")
         assert alone.returncode == 0, alone.stdout + alone.stderr
         _keep_newest_take(film, sid)  # the next shot chains from this one, so its take must be kept

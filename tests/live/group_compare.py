@@ -8,7 +8,7 @@ This module spends no money and calls no API. It only reads files a live run lef
   - the group check's report, `qc/groups/<gid>_<run>.json`.
 
 `compare(root, gid, run)` returns a dict and writes `qc/groups/<gid>_comparison.md`. `render(result)` makes the
-markdown table. The procedure that uses it is `skills/camera/references/happywan-group-test.md`.
+markdown table. The procedure that uses it is `skills/camera/references/grouped-takes-test.md`.
 
 Rules the numbers follow:
 
@@ -216,5 +216,5 @@ def render(result: dict) -> str:
     if not g["cut_error_s"]:
         out.append("| none | | | |")
     out += ["", "A shot made alone has no cut. Every number is one run: the decision rules in "
-            "`happywan-group-test.md` need at least 3 groups.", ""]
+            "`grouped-takes-test.md` need at least 3 groups.", ""]
     return "\n".join(out)
