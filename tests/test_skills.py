@@ -847,6 +847,9 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     assert "motion, pops and set snaps (medium)" in takes
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
     assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
+    assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
+    assert "9 bands across" in snap and "8 bands across" not in snap and "does not make up" in snap
+    assert "set_moving_steps" in snap and "S04_T02_snap_<t>.jpg" in skill_md("reviewer")
     assert "`snap`" in (PLUGIN / "skills" / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8")
 
 

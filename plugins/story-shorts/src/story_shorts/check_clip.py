@@ -233,7 +233,7 @@ POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # slow pan of a test pattern with a changing clock fell 0.29 in one band, hence SNAP_DROP_ALONE. At crf 30 and above
 # the low-contrast bands (under 7 grey levels after the high-pass) dip by 0.3 to 0.4 here and there, and one band can
 # be flagged: a poorly compressed take can raise a false snap.
-# How it decides: per band of the frame (8 across it for a sideways move, 5 down it for a vertical one) it takes a
+# How it decides: per band of the frame (9 across it for a sideways move, 5 down it for a vertical one) it takes a
 # 1-D profile, removes slow changes of light, and finds from each frame to the next how far the band moved: the best
 # shift of each of 6 segments, and the shift that at least 3 segments agree on (so a character, still or moving,
 # covering a few of them cannot pull it). The match is the third best of the 6 segments' correlations at that shift.
@@ -482,7 +482,7 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         across = np.nanmedian(shifts, axis=0)  # what the bands did: a character in a few of them does not move it
-    agree = (np.abs(shifts - across) <= 1.0).sum(axis=0)
+    agree = (np.abs(shifts - across) <= np.maximum(1.0, 0.5 * np.abs(across))).sum(axis=0)  # 1 px, or half the move
     across[(~np.isnan(shifts)).sum(axis=0) < min(2, int(textured.sum()))] = np.nan  # (one band alone can be all there is)
     across[agree * 2 < (~np.isnan(shifts)).sum(axis=0)] = np.nan  # the bands disagree (a dolly, a thing moving): no move
     valid = ~np.isnan(across)
@@ -496,6 +496,12 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     if not moving.any():
         return []
     alone = int(textured.sum()) == 1
+
+    def kept(j):  # the bands agree on a move within the usual search, near the move around it: not a whip
+        near = _around(across, j)
+        near = near[~np.isnan(near)]
+        return not np.isnan(across[j]) and len(near) >= 3 and abs(across[j] - float(np.median(near))) <= 2.0
+
     cand = {}  # (band, step) -> (kind, drop)
     hitches = {}
     for b in range(nb):
@@ -554,8 +560,9 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     for r in regions:
         i, here = r["step"], r["_all"]
         bands = sorted({b for b, _, _ in here})
-        if any(_fast_step(prof[:, b], j) for b in bands for j in (i - 1, i, i + 1) if 0 <= j < steps):
-            continue
+        if any(not kept(j) and any(_fast_step(prof[:, b], j) for b in bands)
+               for j in (i - 1, i, i + 1) if 0 <= j < steps):
+            continue  # a whip moves the whole frame; a row that jumped alone while the rest kept its move is a snap
         kind = "match" if any(kd == "match" for _, kd, _ in here) else "shift"
         first = [b for b, kd, _ in here if kd == kind]
         refs = [_nanmedian(_around(matches[b], i)) for b in first]
@@ -577,7 +584,7 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
 def find_set_snaps(cols, rows, fps: float, jumps=(), pop_times=(), info: "dict | None" = None) -> list:
     """The one-frame changes of the set during a sideways or vertical camera move, in time order:
     [{"t", "step", "axis": "x" | "y", "band": [lo, hi], "bands", "kind": "match" | "shift", "match", "ref", "shift",
-    "ref_shift"}]. `cols`: (frames, 8, 360), the column profile of each of 8 horizontal bands of the frame (a sideways
+    "ref_shift"}]. `cols`: (frames, 9, 360), the column profile of each of 9 horizontal bands of the frame (a sideways
     move shows as a left-right shift of it); `rows`: (frames, 5, 320), the row profile of each of 5 vertical bands (an
     up-down move). `step` i is the step from frame i to i + 1 and `t` the first frame that shows the change, as in
     `find_pop_regions`. `band` is in the 360x640 frame: rows lo..hi for axis x, columns for axis y. Kind `match`: the
@@ -746,7 +753,7 @@ def frame_series(clip, *, pictures: bool = False, blocks: "list | None" = None, 
     the first frame, and (when `pictures`) every frame as a small grey 2-D array for the dissolve check. When
     `blocks` is a list, the change of each 8x8 block from each frame to the next is appended to it (for `find_pop_regions`).
     When `profiles` is a list, each frame adds (cols, rows) to it (for `find_set_snaps`): the frame, grey at 360x640, as
-    the mean of each of 8 horizontal bands (shape 8 x 360) and of each of 5 vertical bands (5 x 320, a 640-row profile
+    the mean of each of 9 horizontal bands (shape 9 x 360) and of each of 5 vertical bands (5 x 320, a 640-row profile
     averaged in pairs), the bands SNAP_BAND long every SNAP_BAND_STEP."""
     import cv2
     import numpy as np
@@ -784,7 +791,7 @@ def _snap_profiles(frame) -> tuple:
     top = np.arange(0, 640 - SNAP_BAND + 1, SNAP_BAND_STEP)
     left = np.arange(0, 360 - SNAP_BAND + 1, SNAP_BAND_STEP)
     rc = np.concatenate([np.zeros((1, 360), np.float32), g.cumsum(axis=0)])
-    cols = (rc[top + SNAP_BAND] - rc[top]) / SNAP_BAND  # (8, 360)
+    cols = (rc[top + SNAP_BAND] - rc[top]) / SNAP_BAND  # (9, 360)
     cc = np.concatenate([np.zeros((640, 1), np.float32), g.cumsum(axis=1)], axis=1)
     rows = ((cc[:, left + SNAP_BAND] - cc[:, left]) / SNAP_BAND).T  # (5, 640)
     return cols, rows.reshape(len(left), 320, 2).mean(axis=2)
@@ -991,7 +998,7 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
-Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a character or prop that moves by itself and moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom, it shows the region of a possible pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Where an image is labelled CLIP zoom on a possible set snap, compare the set pieces in the band on the left with those on the right: if their order, gaps or sizes differ although the camera moved only a little between the two frames, that is a set_continuity issue, high when a viewer would notice it. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, a possible set snap, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
+Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a character or prop that moves by itself and moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom on a possible pop, it shows the region of the pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Where an image is labelled CLIP zoom on a possible set snap, compare the set pieces in the band on the left with those on the right: if their order, gaps or sizes differ although the camera moved only a little between the two frames, that is a set_continuity issue, high when a viewer would notice it. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, a possible set snap, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
 
 The set must hold still too, and a slow change is tiny between two neighbouring stills. So also compare the FIRST still with the LAST still, and the middle one with both, for slow changes to the set: a floor, wall, doorway or set piece widening, shifting or bending. On a still camera the set does not change at all. While the camera moves, static set pieces at about the same depth keep their order and the gaps between them. A nearer piece moves farther across the frame than a farther one, in the same direction, and may pass in front of it: that is parallax and correct. A piece that slides against its neighbours at the same depth, moves the opposite way across the frame from the rest of the set, or changes size without the camera nearing it is set_continuity.
 
@@ -1312,7 +1319,10 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
     the JPEG bytes of the crops that were written, in order, for the review."""
     out_dir = Path(root) / "qc" / KIND
     for old in out_dir.glob(f"{sid}_{take}_snap_*.jpg"):
-        old.unlink()
+        try:
+            old.unlink()
+        except OSError as e:  # held open elsewhere: the checks go ahead without removing it
+            notes.append(f"old snap zoom not removed: {_one_line(e)}")
     regions, written = metrics.get("snap_regions", [])[:MAX_SNAP_FLAGS], []
     if not regions:
         return written
@@ -1323,7 +1333,10 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
             data = snap_zoom(clip, region, clip_fps)
             if not data:
                 raise ValueError("the clip ends before the step")
-            name = out_dir / f"{sid}_{take}_snap_{region['t']:.2f}.jpg"
+            stem = f"{sid}_{take}_snap_{region['t']:.2f}"
+            if sum(r["t"] == region["t"] for r in regions) > 1:  # the same step snaps on both axes: one crop each
+                stem += f"_{region['axis']}"
+            name = out_dir / f"{stem}.jpg"
             name.write_bytes(data)
         except Exception as e:  # a help for the reviewer; the checks go ahead without it
             notes.append(f"snap zoom not written: {_one_line(e)}")

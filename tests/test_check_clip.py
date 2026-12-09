@@ -1968,6 +1968,7 @@ def test_a_pop_adds_one_zoom_image_with_its_layout_line_and_note(film_with_shots
     assert 740 <= im.size[0] <= 780 and im.size[1] > 0
     assert "pop zoom images: 1" in _report(film_with_shots, "S01_T01")["notes"]
     assert "CLIP zoom" in prompt and "object_permanence issue" in prompt
+    assert "labelled CLIP zoom on a possible pop, it shows" in prompt  # the snap zoom has its own sentence
 
 
 def test_the_zoom_pair_shows_the_patch_after_and_not_before(tmp_path):
@@ -2614,3 +2615,97 @@ def test_the_prompt_tells_the_model_how_to_read_a_set_snap_zoom(film_with_shots)
     check_clip(film_with_shots, "S01", reviewer=rev)
     prompt = rev.calls[0][1]
     assert "possible set snap" in prompt and "set_continuity" in prompt
+
+
+def _bands_with_slide(slide, bands_slid=(3, 4), from_frame=68, speeds=None, n=168, seed=3):
+    """A truck whose bands may run at their own speed; from `from_frame` the `bands_slid` jump `slide` px further."""
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    speeds = speeds or (4,) * 8
+    cols = np.zeros((n, 8, 360), np.float32)
+    for b, v in enumerate(speeds):
+        world = _row_world(rs, n * v + abs(slide) + 700)
+        for i in range(n):
+            at = v * i + (slide if b in bands_slid and i >= from_frame else 0) + (200 if slide < 0 else 0)
+            cols[i, b] = world[at:at + 360]
+    return cols + rs.normal(0, 1.0, cols.shape).astype(np.float32)
+
+
+@pytest.mark.parametrize("slide", [50, 70, -50])
+def test_a_row_that_slides_far_in_one_frame_while_the_rest_keeps_the_move_is_a_snap(slide):
+    found, _ = _snaps(_bands_with_slide(slide))
+    assert len(found) == 1 and found[0]["kind"] == "match" and found[0]["bands"] >= 2
+    assert abs(found[0]["t"] - round(68 / SNAP_FPS, 2)) <= 1 / SNAP_FPS + 0.01
+
+
+def test_a_whip_over_a_tracked_character_is_still_not_a_snap():
+    import numpy as np
+
+    steps = np.full(167, 4)
+    steps[80:82] = 40
+    cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
+    cols[:, 1:7, 135:225] = 40.0 + 150.0 * (cols[:, 1:7, 135:225] > 128)  # a character the camera tracks
+    assert _snaps(cols)[0] == []
+
+
+def test_a_truck_with_parallax_across_the_bands_is_still_judged():
+    """A back wall in the top bands, a floor that runs faster toward the bottom: the bands do not all move alike."""
+    cols = _bands_with_slide(0, bands_slid=(), speeds=(3, 3, 3, 4, 5, 6, 7, 8), seed=3)
+    import numpy as np
+
+    rs = np.random.RandomState(5)
+    for b in (3, 4):
+        cols[68, b] = _shuffled(cols[68, b])
+    found, info = _snaps(cols)
+    assert info["moving_steps"]["x"] > 100
+    assert [r["kind"] for r in found] == ["match"] and abs(found[0]["t"] - round(68 / SNAP_FPS, 2)) <= 0.05
+
+
+def test_the_snap_profiles_have_9_column_bands_and_5_row_bands():
+    import numpy as np
+
+    from story_shorts import check_clip
+
+    cols, rows = check_clip._snap_profiles(np.random.RandomState(0).randint(0, 255, (1280, 720, 3)).astype(np.uint8))
+    assert cols.shape == (9, 360) and rows.shape == (5, 320)
+
+
+def _crop_regions(*axes):
+    return {"snap_regions": [{"t": 2.83, "axis": a, "band": [0, 96], "bands": 2, "kind": "match"} for a in axes]}
+
+
+def test_a_step_that_snaps_on_both_axes_writes_one_crop_each(tmp_path, monkeypatch):
+    from story_shorts import check_clip
+
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: region["axis"].encode())
+    metrics, notes = _crop_regions("x", "y"), []
+    check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", metrics, notes)
+    assert sorted(p.name for p in (tmp_path / "qc" / "clips").glob("*.jpg")) == [
+        "S01_T01_snap_2.83_x.jpg", "S01_T01_snap_2.83_y.jpg"]
+    assert [r["image"] for r in metrics["snap_regions"]] == ["qc/clips/S01_T01_snap_2.83_x.jpg",
+                                                             "qc/clips/S01_T01_snap_2.83_y.jpg"]
+    one, notes = _crop_regions("x"), []
+    check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", one, notes)  # a single region keeps the plain name
+    assert one["snap_regions"][0]["image"] == "qc/clips/S01_T01_snap_2.83.jpg"
+    assert [p.name for p in (tmp_path / "qc" / "clips").glob("*.jpg")] == ["S01_T01_snap_2.83.jpg"]
+
+
+def test_an_old_snap_crop_that_cannot_be_removed_is_a_note_not_a_crash(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from story_shorts import check_clip
+
+    out = tmp_path / "qc" / "clips"
+    out.mkdir(parents=True)
+    (out / "S01_T01_snap_1.00.jpg").write_bytes(b"old")
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: b"new")
+
+    def locked(self, *a, **k):
+        raise PermissionError("in use")
+    monkeypatch.setattr(Path, "unlink", locked)
+    notes = []
+    check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", _crop_regions("x"), notes)
+    assert any(n.startswith("old snap zoom not removed: ") and "in use" in n for n in notes)
