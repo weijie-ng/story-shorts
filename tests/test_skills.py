@@ -902,19 +902,31 @@ def test_camera_stage_10_names_the_door_threshold():
                          if b.startswith("**A door that opens in the shot")).split())
     assert "`threshold`" in door and "from the first frame to the last" in door and "flush" in door and "sill" in door
     assert "no `threshold` in the plan goes to the director" in door
+    assert "any other still piece that a moving object covers or uncovers, or that is a low step beside one" in door
 
 
-def test_layout_says_how_to_hang_a_door_and_names_the_threshold():
+def test_layout_says_how_to_place_a_mover_and_names_the_threshold():
     stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
-    assert "**Doors:**" in stage7 and "`set_<location>_threshold`" in stage7 and "flush" in stage7
-    assert "the room floor's role and grey" in stage7 and "role `threshold`" not in stage7
-    assert "never uncovers floor" in stage7 or "never uncovers" in stage7
-    assert "the plan's `threshold`" in stage7 and "light plane" in stage7 and "`check-clay`" in stage7
+    assert "**Anything that moves in front of a still piece" in stage7 and "a door leaf, a lid, a curtain, a cart" in stage7
+    assert "level with the room floor on both sides" in stage7
+    assert "uncovers none later" in stage7 and "the plan's `threshold`" in stage7 and "light plane" in stage7
+    assert "low step" in stage7 and "0.5 to 8 cm" in stage7 and "`check-clay`" in stage7
+    assert "set_<location>_threshold" not in stage7 and "*_threshold" not in stage7
+    assert "a moving character is not a cover" in stage7.lower()
     layout = " ".join(skill_md("layout").split())
-    assert "set pieces uncovered by a moving object" in layout
-    assert "No set piece uncovered by a moving object" in layout
-    assert "each set piece's visible area" in layout
-    assert "set pieces uncovered by a moving object" in " ".join(skill_md("reviewer").split())
+    assert "set pieces a moving object covers or uncovers, low steps beside a mover" in layout
+    assert "No still piece covered or uncovered by a moving object" in layout
+    assert "what a moving object covers of each still set piece" in layout
+    assert "set pieces a moving object covers or uncovers" in " ".join(skill_md("reviewer").split())
+
+
+def test_the_reveal_numbers_in_the_layout_doc_are_the_checks():
+    from story_shorts import clay_check as cc
+
+    stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
+    assert f"more than {round(cc.REVEAL_CHANGE * 100)}% of the piece or {round(cc.REVEAL_FRAME_SHARE * 100)}% of the frame" in stage7
+    assert f"{cc.LOW_STEP_MIN_M * 100:g} to {cc.LOW_STEP_MAX_M * 100:g} cm" in stage7
+    assert f"within {round(cc.LOW_STEP_NEAR_M * 100)} cm" in stage7
 
 
 def test_layout_names_the_feet_and_the_entry_rule():
@@ -926,22 +938,10 @@ def test_layout_names_the_feet_and_the_entry_rule():
     assert "**Feet enter standing or sliding.**" in rules and "mid-air" in rules and "3 cm" in rules
     assert "more than 4 steps in one second" in rules and "2 cm" in rules
     flat = " ".join(layout.split())
-    assert "parallax, set pieces uncovered by a moving object, feet)" in flat
+    assert "parallax, set pieces a moving object covers or uncovers, low steps beside a mover, feet)" in flat
     assert "no foot first seen in the air" in flat
-    assert "each set piece's visible area, feet)" in flat
-    assert "set pieces uncovered by a moving object, feet, measured" in " ".join(skill_md("reviewer").split())
-
-
-def test_layouts_door_threshold_rule_passes_check_spec():
-    """The values file the Doors bullet describes is one `story-shorts clay` accepts."""
-    layout = skill_md("layout")
-    block = re.search(r"```json\n(\{\"background\": 0\.70.*?)```", layout, re.S).group(1)
-    spec = json.loads(block)
-    rule = {"match": "set_*_threshold", "role": "ground", "grey": 0.58}
-    assert rule in spec["rules"]
-    assert spec["rules"].index(rule) < spec["rules"].index({"match": "set_*", "role": "set", "grey": 0.25})
-    assert check_spec(spec) == []
-    assert json.dumps(rule) in layout.replace("\n", " ")
+    assert "what a moving object covers of each still set piece, feet)" in flat
+    assert "low steps beside a mover, feet, measured" in " ".join(skill_md("reviewer").split())
 
 
 def test_layout_feet_opt_out_goes_through_the_camera_and_a_re_render():
