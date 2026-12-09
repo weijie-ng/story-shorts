@@ -400,3 +400,4 @@ def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     run_edit(film, "S01", "T01", instruction="Add rain.")
     assert seen == ["gemini-omni-1.2-flash"]
     assert "with gemini-omni-1.2-flash:" in capsys.readouterr().out
+    assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"

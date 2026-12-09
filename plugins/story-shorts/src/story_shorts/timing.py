@@ -33,8 +33,8 @@ def shot_timings(narration: dict, takes: dict, *, tail_s: float = 0.5, min_s: in
     return {"tail_s": tail_s, "shots": out}
 
 
-def _limits(root: Path, default: int) -> "tuple[callable, int]":
-    """(shot id -> the longest clip its route makes, the film's longest Frames clip). A Frames shot on a HappyWan
+def _limits(root: Path, default: int) -> "tuple[callable, object]":
+    """(shot id -> the longest clip its route makes, the film's Frames model record). A Frames shot on a HappyWan
     film runs longer than `default`. The route comes from 05_prompts/shots.json (the default route is blender); the
     lookup raises KeyError for a shot with no route yet (the file is still the template at stage 4) and gives
     `default` when the file or config is unreadable."""
@@ -43,24 +43,24 @@ def _limits(root: Path, default: int) -> "tuple[callable, int]":
 
     try:
         cfg = load_config(root)
-        frames_max = video_models.video_model_for(cfg, "frames").max_s
+        frames = video_models.video_model_for(cfg, "frames")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ProjectError):
-        return (lambda shot: default), default
+        return (lambda shot: default), None
     try:
         spec = json.loads((root / folders.PROMPTS / "shots.json").read_text(encoding="utf-8"))
         defaults = spec.get("defaults") or {}
         routes = {s["id"]: {**defaults, **s}.get("route", "blender") for s in spec["shots"]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return (lambda shot: default), frames_max
+        return (lambda shot: default), frames
 
     def lookup(shot):
         return video_models.video_model_for(cfg, routes[shot]).max_s
-    return lookup, frames_max
+    return lookup, frames
 
 
 def run_timing(root, *, max_s: int = 15) -> Path:
     root = Path(root)
-    limit, frames_max = _limits(root, max_s)
+    limit, frames = _limits(root, max_s)
     narration = _load_narration(root)
     takes_path = root / VO_DIR / "takes.json"
     try:
@@ -75,8 +75,8 @@ def run_timing(root, *, max_s: int = 15) -> Path:
         except (KeyError, ProjectError):  # a shot not in shots.json, or a config that stops a Frames route
             top, planned = max_s, False
         if s["min_s"] > top:
-            more = (f", or plan it on the frames route (HappyWan runs a frames shot up to {frames_max} s)"
-                    if not planned and top < s["min_s"] <= frames_max else "")
+            more = (f", or plan it on the frames route ({frames.family} runs a frames shot up to {frames.max_s} s)"
+                    if not planned and frames and top < s["min_s"] <= frames.max_s else "")
             print(f"warn  {shot}: needs {s['min_s']} s, more than {top} s: split the shot{more}")
     path = root / TIMING_FILE
     path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

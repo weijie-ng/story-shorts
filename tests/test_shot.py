@@ -1263,6 +1263,7 @@ def test_blender_shot_on_a_happywan_film_runs_on_omni(film, monkeypatch, capsys)
             "not on alibaba/happywan") in capsys.readouterr().out
     (line,) = spend_lines(film)
     assert line["usd"] == pytest.approx(0.138)
+    assert line["task"] == "restyle" and line["model"] == "gemini-omni-1.2-flash"
 
 
 def test_blender_shot_on_a_happywan_film_refuses_480p(film):

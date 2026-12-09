@@ -333,7 +333,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,
                          result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
-                         extra={**result.fields("restyle", cfg.models["video"], res),
+                         extra={**result.fields("restyle", video_models.edit_model(cfg), res),
                                 "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
                                 "prompt_words": len(shot.prompt.split())})
         if size:

@@ -113,7 +113,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
     except ProjectError:
         if row is not None and row.res not in video_models.OMNI.resolutions:
-            raise ProjectError("HappyWan's clip is not a whole number of seconds; Omni edits need that") from None
+            family = video_models.video_model(cfg.models["video"]).family if video_models.on_openrouter(cfg.models["video"]) else "the take"
+            raise ProjectError(f"{family}'s clip is not a whole number of seconds; Omni edits need that") from None
         raise
     seconds = media.clip_frames(src) / media.FPS
     omni = video_models.OMNI
@@ -143,7 +144,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         size = result.refused
         spend.record(root, "edit", item, cost,  # money before the row
                      result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
-                     extra=result.fields("edit", cfg.models["video"], res))
+                     extra=result.fields("edit", video_models.edit_model(cfg), res))
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
         raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "
