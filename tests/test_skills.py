@@ -581,7 +581,7 @@ def test_happywan_facts_agree_with_the_route():
     text = _happywan_facts()
     rows = {row["Item"]: " ".join(row.values()) for row in _rows(text, "Facts")}
     assert "not offered" in rows["Resolution"] and "720p" in rows["Resolution"]
-    assert "OR" in rows["Frames and references"].upper()
+    assert "never both" in rows["Frames and references"] and "frames win" in rows["Frames and references"]
     assert "public https" in section(text, "Edit and extend")
     assert "send" in rows["Audio"] and "always" in rows["Audio"]
     assert "blender" in section(text, "Edit and extend") and "Omni" in section(text, "Edit and extend")
