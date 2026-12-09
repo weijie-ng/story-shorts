@@ -621,7 +621,8 @@ def register(sub) -> None:
                    help="a group: go to the keeper resolution with no test run")
     p.add_argument("--recover", metavar="INTERACTION_ID",
                    help="save the video of an earlier call that was billed but gave none (an interaction id, or a HappyWan "
-                        "job id), as a new take (no new spend)")
+                        "job id), as a new take (no new spend). For a group: a run id such as R02 splits that run's kept video "
+                        "again, when the split failed (no call, no new spend)")
 
 
 def run(args) -> int:

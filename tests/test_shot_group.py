@@ -307,6 +307,67 @@ def test_a_billed_failure_prints_the_recover_command_and_recover_splits_with_no_
     assert "recovered from job-9" in notes and "US$0.000 of the group's recovered call" in notes
 
 
+def _failing_first_cut(monkeypatch):
+    real, state = media.cut_segment, {"n": 0}
+
+    def cut(*a, **k):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise ProjectError("ffmpeg failed")
+        return real(*a, **k)
+
+    monkeypatch.setattr(media, "cut_segment", cut)
+    return real
+
+
+def test_the_group_spend_line_carries_the_job_id_and_the_cost_note(gfilm):
+    fake = CutVideo(ON_PLAN)
+    fake.cost_note = "cost estimated: the poll gave no usage.cost"
+    group_take.run_group(gfilm, "G01", video=fake, check=False)
+    (line,) = spend_lines(gfilm)
+    assert ", id fake-1" in line["detail"] and "; cost estimated: the poll gave no usage.cost" in line["detail"]
+
+
+def test_a_failed_split_names_the_kept_video_and_the_resplit_spends_nothing(gfilm, capsys, monkeypatch):
+    real = _failing_first_cut(monkeypatch)
+    with pytest.raises(ProjectError, match="ffmpeg failed"):
+        group_take.run_group(gfilm, "G01", video=CutVideo(ON_PLAN), check=False)
+    out = capsys.readouterr().out
+    assert "the paid video is kept at 06_generations/_groups/G01_R01_480p.mp4 and was not split" in out
+    assert "story-shorts shot G01 --recover R01 --res 480p" in out
+    assert takes(gfilm, "S01") == [] and group_runs(gfilm, "G01") == []
+    monkeypatch.setattr(media, "cut_segment", real)
+    monkeypatch.chdir(gfilm)
+    n = len(spend_lines(gfilm))
+    from story_shorts.cli import main
+
+    assert main(["shot", "G01", "--recover", "R01", "--res", "480p", "--no-check"]) == 0
+    assert len(spend_lines(gfilm)) == n == 1  # the call's own line only: no new call, no new spend
+    assert piece_clips(gfilm) == ["S01_T01_480p.mp4", "S02_T01_480p.mp4", "S03_T01_480p.mp4"]
+    (run,) = group_runs(gfilm, "G01")
+    assert run.run == "R01" and [p for p in run.pieces] == [("S01", "T01"), ("S02", "T01"), ("S03", "T01")]
+    side = json.loads(group_sidecar(gfilm, "G01", "R01", "480p").read_text(encoding="utf-8"))
+    assert side["job"] == "fake-1" and side["run"] == "R01" and len(side["pieces"]) == 3
+    assert "split again from R01" in takes(gfilm, "S02")[0].notes
+    assert "of US$" in takes(gfilm, "S02")[0].notes and "recovered call" not in takes(gfilm, "S02")[0].notes
+
+
+def test_a_resplit_of_a_run_that_is_already_split_or_missing_is_refused(gfilm):
+    group_take.run_group(gfilm, "G01", video=CutVideo(ON_PLAN), check=False)
+    with pytest.raises(ProjectError, match="G01 R01 is already split into takes"):
+        group_take.resplit_group(gfilm, "G01", "R01", res="480p", check=False)
+    with pytest.raises(ProjectError, match="no kept video 06_generations/_groups/G01_R05_480p.mp4"):
+        group_take.resplit_group(gfilm, "G01", "R05", res="480p", check=False)
+
+
+def test_a_resplit_dry_run_writes_nothing(gfilm, capsys, monkeypatch):
+    _failing_first_cut(monkeypatch)
+    with pytest.raises(ProjectError):
+        group_take.run_group(gfilm, "G01", video=CutVideo(ON_PLAN), check=False)
+    assert group_take.resplit_group(gfilm, "G01", "R01", res="480p", dry_run=True) is None
+    assert group_runs(gfilm, "G01") == [] and "dry run: nothing sent" in capsys.readouterr().out
+
+
 def test_recover_dry_run_sends_nothing(gfilm, capsys):
     fake = CutVideo(ON_PLAN)
     assert group_take.recover_group(gfilm, "G01", "job-9", res="480p", video=fake, dry_run=True) is None

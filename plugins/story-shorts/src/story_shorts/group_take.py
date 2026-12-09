@@ -7,6 +7,7 @@ into one take per shot (`<shot>_T##_<res>.mp4`, a row in that shot's Takes table
 model name."""
 import dataclasses
 import json
+import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
@@ -80,10 +81,10 @@ def _min_s(root: Path, sid: str) -> "int | None":
 
 
 def _job_id(tail: str) -> "str | None":
-    """The call's id from the note tail: ', id X' on a live run, ', recovered from X' on a recovery."""
+    """The call's id from a note tail or a spend detail: ', id X' on a live run, ', recovered from X' on a recovery."""
     for key in (", id ", ", recovered from "):
         if key in tail:
-            return tail.rsplit(key, 1)[1].split(",")[0]
+            return tail.rsplit(key, 1)[1].split(",")[0].split(";")[0]
     return None
 
 
@@ -165,6 +166,20 @@ def split_group(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: floa
     shotfile.append_group_run(root, gid, rid, res, [(p["shot"], p["take"]) for p in pieces],
                               f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {_num(total)}s, cuts at {at}{tail}")
     return [(p["shot"], p["take"]) for p in pieces]
+
+
+def _split_kept(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: float, tail: str) -> list:
+    """split_group, and when it fails say where the paid video is kept and how to split it again with no new spend."""
+    try:
+        return split_group(root, g, caps, cfg, raw, rid, res, cost=cost, tail=tail)
+    except Exception as e:
+        print(f"{g.id} {rid}: the paid video is kept at {_rel(root, raw)} and was not split ({e}). Split it again, "
+              f"with no new call and no new spend: {_resplit_line(g.id, rid, res)}")
+        raise
+
+
+def _resplit_line(gid: str, rid: str, res: str) -> str:
+    return f"story-shorts shot {gid} --recover {rid} --res {res}"
 
 
 def _check_pieces(root, gid: str, rid: str, made: list) -> None:
@@ -271,15 +286,17 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
             result = conformance.check_video(raw, cfg.aspect, g.total)
             size = result.refused
             # money first: one spend line for the whole group, before the split and any row
+            cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
             spend.record(root, "shot", item, cost,
-                         result.detail(f"{cfg.backend}, group of {len(g.members)}, {g.total}s{shape_note(video)}"),
+                         result.detail(f"{cfg.backend}, group of {len(g.members)}, {g.total}s{shape_note(video)}"
+                                       f"{id_note(video)}" + (f"; {cost_note}" if cost_note else "")),
                          extra={**result.fields("frames", cfg.models["video"], res), "group": gid, "run": rid,
                                 "shots": [m.id for m in g.members], "seconds": g.total})
         if size:
             keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
             print(f"{gid} run {i + 1}: wrong shape; stopping ({len(made)} of {count} run(s) made)")
             break
-        pieces = split_group(root, g, caps, cfg, raw, rid, res, cost=cost, tail=f"{shape_note(video)}{id_note(video)}")
+        pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=cost, tail=f"{shape_note(video)}{id_note(video)}")
         made.append(rid)
         print(f"saved  {_rel(root, raw)}  (US${cost:.3f}, {g.total} s)", flush=True)
         print(f"{gid} {rid}: " + ", ".join(f"{s} {t} {p['from_s']:.2f}-{p['to_s']:.2f} s"
@@ -324,8 +341,39 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
     if size:
         keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
         raise ProjectError(f"{gid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
-    pieces = split_group(root, g, caps, cfg, raw, rid, res, cost=0.0, tail=f", recovered from {interaction_id}")
+    pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=0.0, tail=f", recovered from {interaction_id}")
     print(f"saved  {_rel(root, raw)}  (recovered, no new spend)", flush=True)
+    if check:
+        _check_pieces(root, gid, rid, pieces)
+    return rid
+
+
+def resplit_group(root, gid, rid, *, res, check=True, dry_run=False) -> "str | None":
+    """Split the group video of run `rid`, kept in 06_generations/_groups/ and paid for, that was never split into
+    takes (the split failed). No call and no spend line: the call's own line is already in the spend log. Returns the
+    run id (None for a dry run)."""
+    root = Path(root)
+    cfg, caps = _load(root, gid)
+    g = shotfile.parse_group(root, gid)
+    spend._check_res(res, caps)
+    raw = shotfile.group_clip(root, gid, rid, res)
+    if not raw.is_file():
+        raise ProjectError(f"{gid}: no kept video {_rel(root, raw)} for run {rid} at {res}; nothing to split")
+    if any(r.run == rid for r in shotfile.group_runs(root, gid)) or shotfile.group_sidecar(root, gid, rid, res).exists():
+        raise ProjectError(f"{gid} {rid} is already split into takes (see ## Runs in {folders.PROMPTS}/{gid}.md)")
+    print(f"{gid}: splitting the kept {_rel(root, raw)} again (already billed: no new call, no new spend)")
+    if dry_run:
+        print("dry run: nothing sent")
+        return None
+    media.require_ffmpeg()  # for the split
+    cost, job = 0.0, None
+    for e in spend.entries(root):
+        if e.get("group") == gid and e.get("run") == rid:
+            cost = float(e.get("usd") or 0.0)
+            job = _job_id(str(e.get("detail", "")))
+    tail = f", split again from {rid}" + (f", id {job}" if job else "")
+    pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=cost, tail=tail)
+    print(f"saved  {_rel(root, raw)}  (split again, no new spend)", flush=True)
     if check:
         _check_pieces(root, gid, rid, pieces)
     return rid
@@ -363,6 +411,9 @@ def run(args) -> int:
     if args.recover:
         if not args.res:
             raise ProjectError("--recover needs --res: the resolution the lost take was made at")
+        if re.fullmatch(r"R\d+", args.recover):  # a run whose video is kept and paid for: split it again
+            resplit_group(find_root(), gid, args.recover, res=args.res, check=not args.no_check, dry_run=args.dry_run)
+            return 0
         if args.count != 1 or args.backend == "gflow":
             raise ProjectError("--recover saves one run from the API that made the call; leave out --count and --backend gflow")
         recover_group(find_root(), gid, args.recover, res=args.res, check=not args.no_check, dry_run=args.dry_run)
