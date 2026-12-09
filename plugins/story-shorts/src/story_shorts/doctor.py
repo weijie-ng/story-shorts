@@ -89,7 +89,7 @@ def run_checks(root: Path | None) -> list[Check]:
             cfg = load_config(root)
         except ProjectError:
             cfg = None
-        if cfg is not None and any("/" in cfg.models[k] for k in ("image", "video")):  # a model on OpenRouter
+        if cfg is not None and any(video_models.on_openrouter(cfg.models[k]) for k in ("image", "video")):  # a model on OpenRouter
             try:
                 load_key(root, "OPENROUTER_API_KEY")
                 ok = True
@@ -254,7 +254,7 @@ def live_probes(root: Path, *, video=None, tts=None, happywan=None) -> list[Chec
     cfg = load_config(root)
     with tempfile.TemporaryDirectory(prefix="story-shorts-doctor-") as d:
         tmp = Path(d)
-        probes = [_happywan_probe(root, cfg, happywan, tmp)] if "/" in cfg.models["video"] else []
+        probes = [_happywan_probe(root, cfg, happywan, tmp)] if video_models.on_openrouter(cfg.models["video"]) else []
         if cfg.backend == "api":
             probes.append(_omni_probe(root, cfg, video, tmp))
         else:
@@ -269,7 +269,7 @@ def live_estimate(root: Path) -> str:
     cfg = load_config(root)
     lines = []
     if cfg.backend == "api":
-        if "/" in cfg.models["video"]:
+        if video_models.on_openrouter(cfg.models["video"]):
             lines.append((f"happywan probe, {HW_PROBE_SECONDS} s at {HW_PROBE_RES} ({cfg.models['video']})",
                           spend.estimate_video(cfg, HW_PROBE_SECONDS, HW_PROBE_RES)))
         lines.append((f"omni edit probe, {PROBE_SECONDS} s at {PROBE_RES} ({video_models.edit_model(cfg)})",

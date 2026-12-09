@@ -19,23 +19,28 @@ class VideoModel:
     test_res: str             # the cheap resolution, and the --res default
     keeper_res: str
     frames_with_refs: bool    # may one call send frames AND references
-    set_refs: bool            # may a location (set) reference be sent
-    edit: bool                # does story-shorts edit or restyle with this model
+    set_ref_refusal: str      # why a location (set) reference is refused; "" when it may be sent
+    long_wait: bool           # a take can run for many minutes: say so, and run it in the background
     max_prompt_chars: "int | None"  # advice only; nothing refuses on it
     price_slug: str           # "" for Omni; the [prices] key is video_<slug><res>_per_s
     res_message: str          # the text after "Unsupported resolution 'x'. "
 
 
-OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, False, True, None, "",
+OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
                   "Omni's top resolution is 720p; use 360p or 720p.")
-HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, False, False,
+HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.")
 HAPPYWAN_MODELS = {"alibaba/happywan": "happywan_", "alibaba/happywan-prime": "happywan_prime_"}
 
 
+def on_openrouter(name: str) -> bool:
+    """Is this model served through OpenRouter? A "/" in the name says so."""
+    return "/" in name
+
+
 def video_model(name: str) -> VideoModel:
     """The record for a [models] video value: no "/" is Omni, else a HappyWan id."""
-    if "/" not in name:
+    if not on_openrouter(name):
         return OMNI
     if name not in HAPPYWAN_MODELS:
         raise ProjectError(f"[models] video = {name!r} is not a model story-shorts can run on OpenRouter; "
@@ -57,11 +62,11 @@ def video_model_for(cfg, route: str) -> VideoModel:
 def edit_model(cfg) -> str:
     """The Omni model that restyles and edits: the film's video model, or the default when that is on OpenRouter."""
     name = cfg.models["video"]
-    return name if "/" not in name else DEFAULT_MODELS["video"]
+    return DEFAULT_MODELS["video"] if on_openrouter(name) else name
 
 
 def omni_cfg(cfg):
     """`cfg` itself on an Omni film; else a copy whose video model is the Omni one that restyles and edits."""
-    if "/" not in cfg.models["video"]:
+    if not on_openrouter(cfg.models["video"]):
         return cfg
     return dataclasses.replace(cfg, models={**cfg.models, "video": edit_model(cfg)})

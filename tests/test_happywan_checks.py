@@ -39,7 +39,7 @@ def test_h2_dur_outside_2_to_45():
 
 def test_h4_many_references_none_named():
     (line,) = _warn(_refshot("S01", 5))
-    assert line.startswith("warn  S01: 5 reference images are attached but the prompt names none by number; name each")
+    assert line.startswith("warn  S01: 5 reference images are attached but the prompt does not write 'Image N' for any of them; write")
     assert '("Image 1 is Mira: her face and costume only")' in line and '"attach" order' in line
     assert "story-shorts shot" in line
 
@@ -62,8 +62,8 @@ def test_h4b_a_number_above_the_images_attached():
 
 def test_h4c_fewer_names_than_images():
     (line,) = _warn(_refshot("S01", 5, action="Image 1 is Mira and Image 2 is Tom."))
-    assert line == ("warn  S01: names 2 of 5 attached images (3, 4, 5 are unnamed); "
-                    "an unnamed reference is used loosely")
+    assert line == ("warn  S01: writes 'Image N' for 2 of 5 attached images (not for 3, 4, 5); "
+                    "an image the prompt does not name is used loosely")
 
 
 def test_a_shot_with_frames_gets_no_reference_advice():

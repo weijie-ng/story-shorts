@@ -59,7 +59,7 @@ def video_backend_for(cfg, root: Path) -> VideoBackend:
     from story_shorts.project import load_key
 
     video_models.video_model_for(cfg, "frames")  # refuses gflow with a HappyWan model, and an unknown "/" model
-    if "/" in cfg.models["video"]:
+    if video_models.on_openrouter(cfg.models["video"]):
         from story_shorts.backends.openrouter import OpenRouterVideo
 
         return OpenRouterVideo(load_key(root, "OPENROUTER_API_KEY"), cfg.models["video"], cfg.prices, cfg.aspect)
@@ -76,7 +76,7 @@ def image_backend_for(model: str, root: Path) -> ImageBackend:
     """A "/" in the model name means OpenRouter; anything else runs on the Gemini API."""
     from story_shorts.project import load_config, load_key
 
-    if "/" in model:
+    if video_models.on_openrouter(model):
         from story_shorts.backends.openrouter import OpenRouterImages
 
         return OpenRouterImages(load_key(root, "OPENROUTER_API_KEY"))

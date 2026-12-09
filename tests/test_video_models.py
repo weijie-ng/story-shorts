@@ -20,7 +20,7 @@ def test_omni_record_keeps_todays_numbers():
     assert (m.min_s, m.max_s, m.max_two_frames_s, m.max_images) == (3, 15, 10, 6)
     assert m.resolutions == ("360p", "720p")
     assert (m.test_res, m.keeper_res) == ("360p", "720p")
-    assert m.frames_with_refs is True and m.edit is True and m.set_refs is False
+    assert m.frames_with_refs is True and m.set_ref_refusal and not m.long_wait
     assert m.price_slug == ""
 
 
@@ -29,8 +29,13 @@ def test_happywan_record():
     assert (m.min_s, m.max_s, m.max_two_frames_s, m.max_images) == (2, 45, 45, 50)
     assert m.resolutions == ("480p", "720p")
     assert (m.test_res, m.keeper_res) == ("480p", "720p")
-    assert m.frames_with_refs is False and m.edit is False and m.set_refs is False
+    assert m.frames_with_refs is False and m.set_ref_refusal and m.long_wait
     assert m.max_prompt_chars == 25000
+
+
+def test_on_openrouter_is_a_slash_in_the_name():
+    assert vm.on_openrouter("alibaba/happywan") and vm.on_openrouter("google/other-image")
+    assert not vm.on_openrouter("gemini-omni-1.2-flash")
 
 
 def test_video_model_by_name():

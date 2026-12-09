@@ -50,10 +50,8 @@ def _plan(root: Path, shot, caps):
     else:
         files = list(shot.attach)
         sets = [n for n in files if _is_set_ref(n)]
-        if sets and not caps.set_refs:
-            why = ("which makes Omni drift or dissolve toward its view" if caps.family == "Omni"
-                   else f"which story-shorts has not tried with {caps.family}")
-            raise ProjectError(f"{sid}: {', '.join(sets)} is a set reference, {why}; take it out of the shot's "
+        if sets and caps.set_ref_refusal:
+            raise ProjectError(f"{sid}: {', '.join(sets)} is a set reference, {caps.set_ref_refusal}; take it out of the shot's "
                                f"\"attach\" in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
         if len(files) > caps.max_images:
             raise ProjectError(f"{sid}: {len(files)} reference images on its **Attach:** line, but {caps.family} takes "
@@ -313,7 +311,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
     p, real_s, padded_s = _approved_clay(root, shot, cfg)
-    if "/" in cfg.models["video"]:  # the film's video model is on OpenRouter; a restyle is an Omni edit
+    if video_models.on_openrouter(cfg.models["video"]):  # the film's video model is on OpenRouter; a restyle is an Omni edit
         print(f"note: {sid} is a Blender shot: its clay restyle runs on Omni ({video_models.edit_model(cfg)}), "
               f"not on {cfg.models['video']}")
     est = spend.estimate_edit(cfg, padded_s * count, res)  # Omni gets the padded clay; also rejects an unsupported res
@@ -411,7 +409,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     shot = parse_shot(root, sid)
     caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is an Omni restyle; also refuses gflow + HappyWan
     res = res or caps.test_res
-    if caps is video_models.OMNI and "/" in cfg.models["video"] and res not in caps.resolutions:
+    if caps is video_models.OMNI and video_models.on_openrouter(cfg.models["video"]) and res not in caps.resolutions:
         raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
     left = sorted(set(VARIABLE.findall(shot.prompt)))
@@ -494,9 +492,8 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     for i in range(count):
         tid = next_free_take(root, sid)
         target = dest / f"{sid}_{tid}_{res}.mp4"
-        wait = ("this can take a few minutes" if caps.family != "HappyWan" else
-                f"a HappyWan take can take up to {openrouter.poll_timeout_s(shot.duration) // 60} minutes; "
-                "run it in the background")
+        wait = (f"a {caps.family} take can take up to {openrouter.poll_timeout_s(shot.duration) // 60} minutes; "
+                "run it in the background" if caps.long_wait else "this can take a few minutes")
         print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
         # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
         with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):

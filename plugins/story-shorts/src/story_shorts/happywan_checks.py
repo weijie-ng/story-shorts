@@ -20,8 +20,8 @@ def _reference_lines(n: int, text: str):
     """H4, H4b, H4c on a reference shot: `n` images are sent in "attach" order; `text` is its built prompt."""
     named = _numbers(text)
     if n >= 2 and not named:
-        yield (f"{n} reference images are attached but the prompt names none by number; name each one and say what it "
-               'supplies ("Image 1 is Mira: her face and costume only"), in "attach" order, as '
+        yield (f"{n} reference images are attached but the prompt does not write 'Image N' for any of them; write "
+               'one sentence per image saying what it supplies ("Image 1 is Mira: her face and costume only"), in "attach" order, as '
                "`story-shorts shot` prints it")
         return
     above = [k for k in named if k > n]
@@ -30,8 +30,8 @@ def _reference_lines(n: int, text: str):
     inside = {k for k in named if 1 <= k <= n}
     unnamed = [k for k in range(1, n + 1) if k not in inside]
     if inside and unnamed and n >= 2:
-        yield (f"names {len(inside)} of {n} attached images ({', '.join(str(k) for k in unnamed)} are unnamed); "
-               "an unnamed reference is used loosely")
+        yield (f"writes 'Image N' for {len(inside)} of {n} attached images (not for {', '.join(str(k) for k in unnamed)}); "
+               "an image the prompt does not name is used loosely")
 
 
 def warnings(root: Path, spec: dict) -> list[str]:

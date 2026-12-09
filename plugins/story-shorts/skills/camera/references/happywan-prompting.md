@@ -93,7 +93,7 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 4. Audio default. OpenRouter's catalog says on; Morphic's UI says off. The backend sends audio on every time.
 5. Time-range form and gaps. "Shot 1 [0-3 s]" with gaps (Alibaba page) against "0-7s:" with none (Martini, eachlabs). We use Martini's form with no gaps, the only one measured on HappyWan.
 6. Dialogue symbols. eachlabs credits Alibaba with corner brackets and braces; Martini and varg used plain quotes and it worked. We use plain quotes.
-7. Prompt length. OpenRouter documents none; varg and Runware state 25,000 characters on their own APIs, and Runware says a short prompt with every layer named steers better. We stay under about 4,000 characters, varg's budget for comparing models.
+7. Prompt length. OpenRouter documents none; varg and Runware state 25,000 characters on their own APIs, and Runware says a short prompt with every layer named steers better. The check warns above 25,000, so keep the prompt short because it steers better, not because anything refuses it.
 8. Exact on-screen text. The Alibaba page says "approximately"; examples from OpenRouter, Martini and varg read fine. We keep titles in the edit and test any shown words at 480p.
 
 ## What to test first

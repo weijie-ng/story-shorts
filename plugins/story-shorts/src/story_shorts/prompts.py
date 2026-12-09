@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, happywan_checks, omni_checks
+from story_shorts import clay, clay_check, folders, frame_sentence, happywan_checks, omni_checks, video_models
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -297,10 +297,10 @@ def _film_aspect(root: Path) -> str:
 
 
 def _video_family(root: Path) -> str:
-    """"HappyWan" when the film's video model is on OpenRouter (a "/" in [models] video), else "Omni" (also when
+    """"HappyWan" when the film's video model is on OpenRouter (a "/" in [models] video; see video_models.on_openrouter), else "Omni" (also when
     story-shorts.toml is missing or unreadable)."""
     try:
-        return "HappyWan" if "/" in load_config(root).models["video"] else "Omni"
+        return video_models.video_model(load_config(root).models["video"]).family
     except ProjectError:
         return "Omni"
 
