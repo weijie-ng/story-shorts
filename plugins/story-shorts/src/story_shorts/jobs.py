@@ -12,12 +12,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import conformance, spend
+from story_shorts import conformance, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
-from story_shorts.versions import old_name
 from story_shorts.variables import expand, read_md_section, refs_of, resolve_variables
 
 LOCAL_KEYS = ("compose", "lineup", "floorplan", "crop")
@@ -182,7 +181,7 @@ def _save_replacing(img, out: Path, save):
     replaces nothing. When the save fails the old image goes back. Returns an error text or None, as `save` does."""
     moved = None
     if out.exists():
-        moved = old_name(out)
+        moved = versions.old_name(out)
         moved.parent.mkdir(parents=True, exist_ok=True)
         out.replace(moved)
     try:
@@ -196,11 +195,14 @@ def _save_replacing(img, out: Path, save):
 
 
 def _save_aside(img, out: Path, save) -> "Path | None":
-    """Keep a result refused as unchanged at _old/<name>.unchanged<suffix> beside `out` (a later one overwrites it),
-    so the user can look at what was paid for. Returns the path, or None when it could not be written."""
+    """Keep a result refused as unchanged at _old/<name>.unchanged<suffix> beside `out`, so the user can look at
+    what was paid for; an earlier one there gets a stamped name first. Returns the path, or None when it could
+    not be written."""
     aside = out.parent / "_old" / f"{out.stem}.unchanged{out.suffix}"
     try:
         aside.parent.mkdir(parents=True, exist_ok=True)
+        if aside.exists():
+            aside.replace(versions.stamped(aside))
         return None if save(img, aside) else aside
     except Exception:
         return None

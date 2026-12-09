@@ -2,12 +2,11 @@
 
 Entries live in qc/flaws.json (a list). `cut`, `export` and `status` print them with the kept rejects."""
 import json
-import os
 import re
-import time
 from pathlib import Path
 from datetime import date
 
+from story_shorts import records
 from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
@@ -28,18 +27,12 @@ def _read(path) -> list:
     return data
 
 
-def _write(path, entries) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes((json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-    for attempt in range(1, 6):  # Windows can briefly lock a file
-        try:
-            os.replace(tmp, path)
-            return
-        except OSError as e:
-            if attempt == 5:
-                raise ProjectError(f"could not write {path.name} ({e})") from None
-            time.sleep(attempt)
+def _update(path, change) -> None:
+    """Apply `change(entries)` to the flaws as they are on disk just now and save (see records)."""
+    try:
+        records.update_json(path, change, default=[], kind=list)
+    except OSError as e:
+        raise ProjectError(f"could not write {path.name} ({e})") from None
 
 
 def format_entry(e: dict) -> str:
@@ -58,11 +51,16 @@ def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, f
     if not text.strip():
         raise ProjectError("say what the flaw is, with its time")
     path = root / FLAWS_FILE
-    entries = _read(path)
-    n = max([e["n"] for e in entries if isinstance(e, dict) and isinstance(e.get("n"), int)] or [0]) + 1
-    entry = {"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind, "fix": fix,
-             "logged": date.today().isoformat(), "answer": None, "answered": None}
-    _write(path, entries + [entry])
+    _read(path)  # a file that cannot be read stops here with its own message
+    entry = {}
+
+    def add(entries):
+        n = max([e["n"] for e in entries if isinstance(e, dict) and isinstance(e.get("n"), int)] or [0]) + 1
+        entry.update({"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind, "fix": fix,
+                      "logged": date.today().isoformat(), "answer": None, "answered": None})
+        entries.append(entry)
+
+    _update(path, add)
     return entry
 
 
@@ -88,14 +86,20 @@ def answer_flaw(root, n: int, answer: str) -> dict:
     if not answer.strip():
         raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
     path = root / FLAWS_FILE
-    entries = _read(path)
-    for e in entries:
-        if isinstance(e, dict) and e.get("n") == n:
-            e["answer"] = answer.strip()
-            e["answered"] = date.today().isoformat()
-            _write(path, entries)
-            return e
-    raise ProjectError(f"no logged flaw number {n} (story-shorts flaw lists them)")
+    _read(path)
+    found = []
+
+    def put(entries):
+        for e in entries:
+            if isinstance(e, dict) and e.get("n") == n:
+                e["answer"] = answer.strip()
+                e["answered"] = date.today().isoformat()
+                found.append(e)
+                return
+        raise ProjectError(f"no logged flaw number {n} (story-shorts flaw lists them)")  # nothing is written
+
+    _update(path, put)
+    return found[0]
 
 
 def register(sub) -> None:

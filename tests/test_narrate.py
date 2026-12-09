@@ -642,3 +642,14 @@ def test_editor_and_director_skills_say_a_re_recorded_take_goes_to_old_and_how_t
     assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`story-shorts timing` refuses the line until the words match" in bullet
     director = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
     assert "07_edit/vo/_old/" in director and "narrate --restore" in director
+
+
+def test_a_second_audition_keeps_the_first_in_old(narr):
+    run_narrate(narr, audition=["N01"], voices=["Kore"], tts=FakeTts())
+    aud = _vo(narr) / "audition"
+    first = (aud / "Kore_N01.wav").read_bytes()
+    run_narrate(narr, audition=["N01"], voices=["Kore"], tts=LongTts())
+    kept = list((aud / "_old").glob("Kore_N01-*.wav"))
+    assert len(kept) == 1 and kept[0].read_bytes() == first
+    assert (aud / "Kore_N01.wav").read_bytes() != first
+    assert not list(aud.glob("*.part*"))

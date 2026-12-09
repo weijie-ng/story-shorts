@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
-from story_shorts import media, spend
+from story_shorts import media, spend, versions
 from story_shorts.project import ProjectError
 
 SEVERITIES = ("high", "medium", "low")
@@ -220,6 +220,24 @@ def print_dry_run(command: str, items: list, calls: int, price: float, notes=(),
     print("dry run: nothing sent")
 
 
+PAID_RESULTS = ("review", "listen", "blind")  # report keys that hold what a paid review call returned
+
+
+def _keep_paid(folder: Path, item: str, data: dict) -> None:
+    """A report written again must not destroy a paid review the old one holds: the old .json and .md move to
+    _old/ in the same folder, unless the new report carries the same paid results (a free re-measure does)."""
+    path = folder / f"{item}.json"
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(old, dict) or all(old.get(k) in (None, data.get(k)) for k in PAID_RESULTS):
+        return
+    for f in (path, path.with_suffix(".md")):
+        if f.is_file():
+            versions.move_aside(f)
+
+
 def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
     """Write qc/<kind>/<item>.json and .md; returns the .md path.
 
@@ -227,6 +245,7 @@ def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
     folder = Path(root) / "qc" / kind
     folder.mkdir(parents=True, exist_ok=True)
     data = {"item": item, **extra, "flags": [asdict(f) for f in flags]}
+    _keep_paid(folder, item, data)
     (folder / f"{item}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     lines = [f"# {item}", ""]
     if extra.get("summary"):

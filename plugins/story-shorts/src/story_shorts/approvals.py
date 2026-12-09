@@ -11,12 +11,10 @@ rule or an input that has since changed. An approval with no record (made by an 
 """
 import hashlib
 import json
-import os
 import re
-import time
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import folders, records
 from story_shorts.project import ProjectError
 
 FRAMES = f"{folders.FRAMES}/frames.json"
@@ -44,17 +42,11 @@ def _read_json(path: Path) -> dict | None:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    """Atomic write: UTF-8, LF, indent 2, non-ASCII kept as is."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes((json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-    for attempt in range(1, 6):  # Windows can briefly lock a file (editor, antivirus)
-        try:
-            os.replace(tmp, path)
-            return
-        except OSError as e:
-            if attempt == 5:
-                raise ProjectError(f"could not write {path.name} ({e}); the new version is in {tmp.name}") from None
-            time.sleep(attempt)
+    """Atomic write: UTF-8, LF, indent 2, non-ASCII kept as is (see records)."""
+    try:
+        records.write_json(path, data)
+    except OSError as e:
+        raise ProjectError(f"could not write {path.name} ({e}); the new version is in {path.name}.part") from None
 
 
 # ---------------------------------------------------------------- inputs: what an approved item was built from
@@ -243,14 +235,23 @@ def approve(root: Path, item_id: str, override: str | None = None) -> str:
         return approve_clay(root, item_id[: -len(":clay")], override)
     if override is not None:
         raise ProjectError("--override applies only to <shot>:clay")
-    data = _read_json(root / FRAMES)
-    jobs = (data or {}).get("jobs", [])
-    job = next((j for j in jobs if j.get("id") == item_id), None)
-    if job is None:
-        raise ProjectError(f"unknown id {item_id!r}; known ids: {', '.join(j.get('id') for j in jobs) or 'none'}")
-    digest = _sha256(root / job["out"])
-    if digest is None:
-        raise ProjectError(f"{item_id} has no image yet ({job['out']}); make it before approving")
-    job.update(status="approved", approved_hash=digest, inputs=frame_inputs(root, job))
-    _write_json(root / FRAMES, data)
-    return f"approved {item_id}: {job['out']}"
+    if _read_json(root / FRAMES) is None:
+        raise ProjectError(f"unknown id {item_id!r}; known ids: none")
+    out = []
+
+    def mark(data):  # applied to the file as it is on disk just now
+        jobs = (data or {}).get("jobs", [])
+        job = next((j for j in jobs if j.get("id") == item_id), None)
+        if job is None:
+            raise ProjectError(f"unknown id {item_id!r}; known ids: {', '.join(j.get('id') for j in jobs) or 'none'}")
+        digest = _sha256(root / job["out"])
+        if digest is None:
+            raise ProjectError(f"{item_id} has no image yet ({job['out']}); make it before approving")
+        job.update(status="approved", approved_hash=digest, inputs=frame_inputs(root, job))
+        out.append(job["out"])
+
+    try:
+        records.update_json(root / FRAMES, mark, default={}, kind=dict)
+    except OSError as e:
+        raise ProjectError(f"could not write {FRAMES} ({e})") from None
+    return f"approved {item_id}: {out[0]}"
