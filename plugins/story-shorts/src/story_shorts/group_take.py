@@ -79,6 +79,14 @@ def _min_s(root: Path, sid: str) -> "int | None":
         return None
 
 
+def _job_id(tail: str) -> "str | None":
+    """The call's id from the note tail: ', id X' on a live run, ', recovered from X' on a recovery."""
+    for key in (", id ", ", recovered from "):
+        if key in tail:
+            return tail.rsplit(key, 1)[1].split(",")[0]
+    return None
+
+
 def split_group(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: float, tail: str) -> list:
     """Cut the group video `raw` into one take per member; returns [(sid, take)].
 
@@ -121,7 +129,6 @@ def split_group(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: floa
                  + (f", trim {p['planned_s']}s" if trim else "") + tail)
         shotfile.append_take(root, p["shot"], p["take"], res, notes)
 
-    reported: set = set()
     for k, c in enumerate(cuts):
         if abs(c.found_s - c.planned_s) <= tol:
             continue
@@ -129,27 +136,24 @@ def split_group(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: floa
         a, b = members[k], members[k + 1]
         print(f"warning: {gid} {rid}: the cut between {a.id} and {b.id} landed at {_num(c.found_s)} s, "
               f"{_num(abs(diff))} s {'after' if diff > 0 else 'before'} its plan ({_num(c.planned_s)} s).")
-        for j in (k, k + 1):
-            if j in reported:
-                continue
-            reported.add(j)
-            p = pieces[j]
-            sid, plan, got = p["shot"], p["planned_s"], p["length_s"]
-            if got > plan + tol:
-                print(f"{sid}'s piece runs {_num(got)} s against {plan} s planned; its row has trim {plan}s, so the "
-                      "cut keeps the narration in sync.")
-            elif got < plan - tol:
-                need = _min_s(root, sid)
-                more = (f" If its narration needs more than {_num(got)} s (min_s in {timing.TIMING_FILE} is {need}), "
-                        "retake it alone or rerun the group." if need else "")
-                print(f"{sid}'s piece runs {_num(got)} s against {plan} s planned ({_num(plan - got)} s short). "
-                      f"A trim cannot lengthen it.{more}")
-            if j > 0 and cuts[j - 1].planned_s - cuts[j - 1].found_s > tol:
-                print(f"{sid} opens {_num(cuts[j - 1].planned_s - cuts[j - 1].found_s)} s before its planned beat; "
-                      f"write head {_num(cuts[j - 1].planned_s - cuts[j - 1].found_s)}s in its row to start it on the beat.")
+    for j, p in enumerate(pieces):  # every piece off its plan, the last one too: a short video shortens only that piece
+        sid, plan, got = p["shot"], p["planned_s"], p["length_s"]
+        if got > plan + tol:
+            print(f"{sid}'s piece runs {_num(got)} s against {plan} s planned; its row has trim {plan}s, so the "
+                  "cut keeps the narration in sync.")
+        elif got < plan - tol:
+            need = _min_s(root, sid)
+            more = (f" If its narration needs more than {_num(got)} s (min_s in {timing.TIMING_FILE} is {need}), "
+                    "retake it alone or rerun the group." if need else "")
+            print(f"{sid}'s piece runs {_num(got)} s against {plan} s planned ({_num(plan - got)} s short). "
+                  f"A trim cannot lengthen it.{more}")
+        if j > 0 and cuts[j - 1].planned_s - cuts[j - 1].found_s > tol:
+            early = cuts[j - 1].planned_s - cuts[j - 1].found_s
+            print(f"{sid} opens {_num(early)} s before its planned beat; write head {_num(early)}s in its row "
+                  "to start it on the beat.")
 
     sidecar = {"group": gid, "run": rid, "res": res, "clip": _rel(root, raw),
-               "job": tail.rsplit(", id ", 1)[1].split(",")[0] if ", id " in tail else None, "cost_usd": cost, "seconds": total,
+               "job": _job_id(tail), "cost_usd": cost, "seconds": total,
                "cuts": [{"after": members[k].id, "before": members[k + 1].id, "planned_s": c.planned_s,
                          "found_s": round(c.found_s, 3), "found": c.found, "step": round(c.step, 2)}
                         for k, c in enumerate(cuts)],

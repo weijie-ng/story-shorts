@@ -144,10 +144,10 @@ def test_group_video_is_outside_the_check_clip_pattern(gfilm):
     from story_shorts import check_clip
 
     run_group(gfilm)
-    names = {p.name for p in (gfilm / "06_generations").glob("S*_T*_*.mp4")}
-    assert not any(n.startswith("G01") for n in names)
-    assert not list((gfilm / "06_generations").glob("G01_*"))
-    assert check_clip is not None
+    listed = check_clip.check_all_pending(gfilm, local_only=True, dry_run=True)
+    names = [str(x) for x in listed]
+    assert not any("_groups" in n or "G01_R" in n for n in names)
+    assert sorted(piece_clips(gfilm)) == ["S01_T01_480p.mp4", "S02_T01_480p.mp4", "S03_T01_480p.mp4"]
 
 
 def test_a_late_cut_trims_the_long_piece_and_says_the_short_one_is_short(gfilm, capsys):
@@ -160,6 +160,33 @@ def test_a_late_cut_trims_the_long_piece_and_says_the_short_one_is_short(gfilm, 
     assert re.search(r"S02's piece runs 4\.3\d* s against 5 s planned \(0\.6\d* s short\)\. A trim cannot lengthen it\.", out)
     assert "min_s in 01_story/timing.json" in out
     assert takes(gfilm, "S01")[0].trim == 7.0 and takes(gfilm, "S02")[0].trim is None
+
+
+def test_a_short_video_reports_its_short_last_piece_though_every_cut_is_on_plan(gfilm, capsys):
+    run_group(gfilm, video=CutVideo([(7, "white"), (5, "gray"), (3.9, "black")]))
+    out = capsys.readouterr().out
+    assert "warning: G01 R01: the cut" not in out
+    assert re.search(r"S03's piece runs 3\.9\d* s against 5 s planned \(1\.0\d* s short\)\. A trim cannot lengthen it\.", out)
+    run_group(gfilm, video=CutVideo([(7, "white"), (5, "gray"), (6.2, "black")]))
+    out = capsys.readouterr().out
+    assert re.search(r"S03's piece runs 6\.\d+ s against 5 s planned; its row has trim 5s", out)
+
+
+def test_a_recovered_group_logs_the_job_id_in_its_sidecar(gfilm):
+    group_take.recover_group(gfilm, "G01", "job-9", res="480p", video=CutVideo(ON_PLAN), check=False)
+    d = json.loads(group_sidecar(gfilm, "G01", "R01", "480p").read_text(encoding="utf-8"))
+    assert d["job"] == "job-9"
+
+
+def test_a_lone_retake_of_a_chained_member_estimates_once_the_piece_before_it_is_kept(gfilm, capsys, monkeypatch):
+    from story_shorts.cli import main
+
+    monkeypatch.chdir(gfilm)
+    with pytest.raises(ProjectError, match=r"S02 is chained from S01, but no S01 take is marked kept"):
+        run_shot(gfilm, "S02", alone=True, dry_run=True, video=FakeVideo())
+    keep(gfilm, "S01", res="480p")
+    assert main(["shot", "S02", "--alone", "--dry-run"]) == 0
+    assert "Estimate (not a quote)" in capsys.readouterr().out
 
 
 def test_a_short_piece_without_timing_json_stops_after_lengthen_it(gfilm, capsys):
