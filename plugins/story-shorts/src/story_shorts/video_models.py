@@ -27,8 +27,8 @@ class VideoModel:
     cuts_in_take: bool = False       # the model can cut between shots inside one take (a "grouped" take)
     group_max_shots: int = 0         # PROVISIONAL: most shots in one grouped take; 0 when cuts_in_take is False
     group_min_shot_s: int = 3        # PROVISIONAL: a shot in a group is at least this long
-    cut_tol_s: float = 0.5           # a cut this far off its plan is reported
-    cut_search_s: float = 1.0        # the split looks this far either side of a planned cut
+    cut_tol_s: float = 0.5           # PROVISIONAL: a cut this far off its plan is reported; set from the live test
+    cut_search_s: float = 1.0        # PROVISIONAL: the split looks this far either side of a planned cut
 
 
 # Provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md).

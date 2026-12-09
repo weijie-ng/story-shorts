@@ -47,7 +47,7 @@ Several shots can be one call when a model's record says it can cut within a tak
 | `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `video_models.py` |
 | `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `video_models.py` |
 | the cut finder | `PROVISIONAL_CUT_MIN_STEP` (8.0 grey levels) and `PROVISIONAL_CUT_RATIO` (3.0): the smallest frame change that counts as a cut, and its ratio to the change around it | `group_take.py` |
-| light and colour jump at a cut | `look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`; these are #78's, and its calibration owns the numbers | `look_light.py` |
+| light and colour jump at a cut | `look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`; these belong to the look and light checks, and their calibration owns the numbers | `look_light.py` |
 | longest group | the record's `max_s` (45 s); with a start and an end frame, `max_two_frames_s` | `video_models.py` |
 
 - **Price.** The price is per second of output, so one call and several calls of the same seconds cost the same.

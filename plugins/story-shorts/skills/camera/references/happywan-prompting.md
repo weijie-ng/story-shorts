@@ -24,7 +24,7 @@ Read 2026-12-09:
 - [Alibaba Model Studio text-to-video prompt page](https://www.alibabacloud.com/help/en/model-studio/text-to-video-prompt), called the Alibaba page. It was last updated Oct 11, 2026 and covers Wan 2.x to 3.0, not HappyWan.
 - [OpenRouter video guide](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) and [API reference](https://openrouter.ai/docs/api_reference/videos), called OpenRouter.
 
-Read 2026-12-10, for grouped takes (issue #79):
+Read 2026-12-10, for grouped takes:
 
 - [ComfyUI wiki](https://comfyui-wiki.com/en/news/2026-12-08-happywan), called ComfyUI wiki, and [Runware multi-shot sequences](https://runware.ai/docs/models/alibaba-happywan/guides/multi-shot-sequences), also called Runware: timed segments for each shot in one request.
 - [kie.ai](https://kie.ai/blog/what-is-happywan), called kie.ai: identity drift in the last 10 s with many references.

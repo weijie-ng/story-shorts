@@ -90,7 +90,7 @@ One row per shot, in film order. That order is the film's order everywhere: the 
 
 ### Grouped takes
 
-Some video models can cut between shots inside one take. The model's record says so (`story-shorts doctor` and [happywan-facts.md](references/happywan-facts.md) list it). On such a model several shots can be one call. One take per shot stays the default. On a model that cannot cut, a `group` is refused.
+Some video models can cut between shots inside one take. The model's record in `video_models.py` says so, and [happywan-facts.md](references/happywan-facts.md) lists it. On such a model several shots can be one call. One take per shot stays the default. On a model that cannot cut, a `group` is refused.
 
 - **When to group.** Group consecutive `frames` shots that are in one scene, or where the colour script plans the change of place between them. No `blender` shot may sit between them. Each shot is at least 3 s. The group is no longer than the model's longest clip and has at most 4 shots to start with (both numbers are provisional: the live test in [happywan-group-test.md](references/happywan-group-test.md) sets them). The cast comes from references, since only the first shot can take a start frame. Group when continuity across the cuts matters most: one conversation, or one action across angles.
 - **When to keep a shot alone.** A hero beat, a shot with a hard effect and a shot likely to need retakes stay alone (`"solo": true`). A bad shot costs the whole call to redo the group, against its own seconds alone: 45 s at 720p is US$4.50 standard, US$6.30 Prime. Short, cheap, low-risk shots group best.
@@ -352,7 +352,7 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
 | a `frames` shot with no inputs, a missing image, or a chain with no kept take before it | nothing to start from | make the frames or references first; for a chain, the user picks the previous shot's keeper and you mark it ✓ |
 | a grouped shot run without `--alone` | a lone call may not match its neighbours, and a rerun of the group costs more | the director chooses: `story-shorts shot S03 --alone`, or `story-shorts shot G01` for the whole group |
 | a group on a model that cannot cut within a take | the model's record says it cannot | take `"group"` out of `shots.json` and run `story-shorts prompts`: one take per shot |
-| members not consecutive, a `blender` member, or a total over the longest clip | a group is a run of consecutive `frames` shots that fits one take | change the group in `shots.json`, or split it |
+| a group of one shot, members not consecutive, a member that is not a `frames` shot, or a total over the longest clip (shorter with a start and an end frame) | a group is a run of consecutive `frames` shots that fits one take | change the group in `shots.json`, or split it |
 | a group asked for at 720p with no 480p run yet | the first run of a group is the test, and a group costs the most to get wrong | run `story-shorts shot G01` at 480p first; `--skip-test` only when the user says so |
 | `G01.md` missing or out of date | the group prompt was not rebuilt | run `story-shorts prompts` |
 

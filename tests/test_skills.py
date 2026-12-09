@@ -2152,7 +2152,8 @@ def test_camera_refusals_and_the_take_log_cover_groups():
     camera = skill_md("camera")
     refusals = section(camera, "`story-shorts shot` refusals, and the way out of each")
     for need in ("a grouped shot run without `--alone`", "a group on a model that cannot cut within a take",
-                 "members not consecutive", "no 480p run yet", "`G01.md` missing or out of date", "story-shorts prompts"):
+                 "members not consecutive", "a group of one shot", "a member that is not a `frames` shot",
+                 "shorter with a start and an end frame", "no 480p run yet", "`G01.md` missing or out of date", "story-shorts prompts"):
         assert need in refusals, need
     log = section(camera, "Rules for the take log")
     assert "A group's pieces are ordinary takes" in log and "one ✓ per shot" in log and "_groups/" in log
@@ -2216,7 +2217,7 @@ def test_the_happywan_guide_has_the_grouped_take_rows_with_marks():
 def test_the_facts_list_every_provisional_value_and_name_light_and_colour_as_78s():
     facts = section(_happywan_facts(), "Grouped takes")
     for need in ("PROVISIONAL_GROUP_SHOTS", "PROVISIONAL_GROUP_MIN_SHOT_S", "PROVISIONAL_CUT_MIN_STEP",
-                 "PROVISIONAL_CUT_RATIO", "look_light.PROVISIONAL_LIGHT_DL", "look_light.PROVISIONAL_LOOK_CHROMA", "#78",
+                 "PROVISIONAL_CUT_RATIO", "look_light.PROVISIONAL_LIGHT_DL", "look_light.PROVISIONAL_LOOK_CHROMA", "look and light checks",
                  "cuts_in_take", "group_max_shots", "group_min_shot_s", "cut_tol_s", "cut_search_s", "US$4.50", "US$6.30",
                  "10 to 12 minutes", "new draw", "never both", "only the first shot", "only the last"):
         assert need in facts, need
