@@ -12,11 +12,15 @@ import re
 FOOT_WORDS = ("foot", "feet", "paw", "hoof", "shoe", "boot")
 
 
-def is_foot(name: str) -> bool:
+def is_foot(name: str, owner: str = "") -> bool:
     """True when `name` is a foot part by the naming rule: split lower-case on `_`, `.`, `-` and spaces, and any word
     after the first is a foot word (`mira_foot_L`, `fox_paw.001`, `deer_hoof_R`; not `mira_footstool` or
-    `mira_bootlace`). The first word is the character's own name."""
-    return any(w in FOOT_WORDS for w in re.split(r"[_.\- ]+", name.lower())[1:])
+    `mira_bootlace`). The first word is the character's own name; give its folder name as `owner` and the whole of
+    it counts as the first word, so a character named `little_foot` does not make every part of it a foot."""
+    low, own = name.lower(), owner.lower()
+    if own and low.startswith(own):
+        low = low[len(own):]
+    return any(w in FOOT_WORDS for w in re.split(r"[_.\- ]+", low)[1:])
 
 
 def box_of(points) -> list:

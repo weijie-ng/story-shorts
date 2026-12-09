@@ -1343,3 +1343,38 @@ def test_evaluate_runs_reveal_and_feet_after_travel():
     m = feet_measure([HIDDEN] * 2 + [0.05] + PLANTED)
     flags, _n, _f = cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx())
     assert [f.id for f in flags] == ["S04:feet:entry:mira"]
+
+
+def test_feet_step_rate_a_four_legged_walk_is_not_a_scurry():
+    paws = {f"mira_paw_{k}": [[0, 0, 0, 0, 0, 0.02, 0.02, 0][(i + o) % 8] for i in range(36)]
+            for k, o in zip(["FL", "FR", "BL", "BR"], [0, 4, 2, 6])}
+    assert feet_flags(feet_measure(paws), "rate") == ([], [])
+
+
+def test_feet_step_rate_a_four_legged_scurry_flags_without_the_child_wording():
+    paws = {f"mira_paw_{k}": [[0, 0, 0.02, 0][(i + o) % 4] for i in range(36)]
+            for k, o in zip(["FL", "FR", "BL", "BR"], [0, 2, 1, 3])}
+    (f,), _ = feet_flags(feet_measure(paws), "rate")
+    assert f.severity == cc.HIGH and f.worst["steps"] > 8
+    assert "a child" not in f.message and "4 feet" in f.message and "for each foot" in f.fix
+
+
+def test_feet_a_whole_foot_entry_stays_must_fix_beside_a_higher_edge_entry():
+    m = feet_measure({"mira_foot_R": [HIDDEN] * 2 + [(0.09, 1.0, 50)] + PLANTED,
+                      "mira_foot_L": [HIDDEN] * 4 + [(0.12, 0.4, 50)] + PLANTED[:8]})
+    (f,), _ = feet_flags(m)
+    assert f.severity == cc.HIGH and f.worst["foot"] == "mira_foot_R" and f.worst["lift_cm"] == 9.0
+    assert "foot_R first shows 9 cm" in f.message and "2 entries in all" in f.message
+
+
+def test_feet_entries_that_are_all_partly_in_frame_stay_should_fix():
+    m = feet_measure({"mira_foot_R": [HIDDEN] * 2 + [(0.09, 0.4, 50)] + PLANTED,
+                      "mira_foot_L": [HIDDEN] * 4 + [(0.12, 0.4, 50)] + PLANTED[:8]})
+    (f,), _ = feet_flags(m)
+    assert f.severity == cc.MEDIUM and f.worst["foot"] == "mira_foot_L"
+
+
+def test_reveal_from_a_fully_hidden_start_gives_no_percentage():
+    (f,), _ = reveal(reveal_measure([0] * 4 + [share(0.02)] * 6))
+    assert "from 0.0% of the frame at 0.0 s to 2.0% at 0.3 s; it is uncovered by" in f.message
+    assert "100%" not in f.message and f.worst["from_px"] == 0

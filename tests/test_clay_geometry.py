@@ -31,6 +31,14 @@ def test_box_touch_margin():
     assert not geo.box_touch(a, [0.5, 0.5, 0.9, 0.9], 0.05)
 
 
+def test_is_foot_reads_the_whole_character_name_as_the_first_word():
+    for name in ("little_foot_head", "Little_Foot_body", "little_foot_root", "little_foot", "little_foot.001"):
+        assert not geo.is_foot(name, "little_foot"), name
+    for name in ("little_foot_foot_L", "Little_Foot_paw.001"):
+        assert geo.is_foot(name, "little_foot"), name
+    assert geo.is_foot("mira_foot_L", "mira") and not geo.is_foot("mira_body", "mira")
+
+
 def test_is_foot_matches_the_names_case_insensitively():
     for name in ("mira_foot_L", "Mira_Foot_L", "fox_paw.001", "deer_hoof_R", "mira_feet", "mira_shoe_R", "mira_boot-L",
                  "mira leg foot", "mira_L_foot"):

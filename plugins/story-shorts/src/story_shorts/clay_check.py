@@ -859,10 +859,10 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
         a, b = base_px[wi], _vis_px(drawings[wi], name)
         t0, t1 = _t(drawings[base_of[wi]], step_s, base_of[wi], fs), _t(drawings[wi], step_s, wi, fs)
         more = b > a
-        change = abs(b - a) / a if a > 0 else 1.0
+        change = f" ({abs(b - a) / a:.0%} {'more' if more else 'less'})" if a > 0 else ""  # from none: no share
         text = (f"{sid}: {name} stands still with the camera still, but its visible area goes from "
-                f"{a / area:.1%} of the frame at {t0:.1f} s to {b / area:.1%} at {t1:.1f} s "
-                f"({change:.0%} {'more' if more else 'less'}); it is {'uncovered' if more else 'covered'} by "
+                f"{a / area:.1%} of the frame at {t0:.1f} s to {b / area:.1%} at {t1:.1f} s"
+                f"{change}; it is {'uncovered' if more else 'covered'} by "
                 f"something that moves ({', '.join(movers[:3])}). A restyle draws what a moving object uncovers "
                 "as new geometry, so it can come back as a step or a ledge.")
         fix = (f"Hang or place {movers[0]} so it never hides {name} on the first drawn frames, or build {name} so "
@@ -954,8 +954,10 @@ def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
     events = [e for e in entries if e[2] > ENTRY_LIFT_M + _EPS]
     if not events:
         return None
-    wi, wpart, wlift, wseen = max(events, key=lambda e: (e[2], -e[0]))
-    must = wlift >= ENTRY_LIFT_MUST_M - _EPS and isinstance(wseen, (int, float)) and wseen >= ENTRY_FULL_SEEN - _EPS
+    whole = [e for e in events if e[2] >= ENTRY_LIFT_MUST_M - _EPS and isinstance(e[3], (int, float))
+             and e[3] >= ENTRY_FULL_SEEN - _EPS]  # any whole foot that high makes the flag must-fix
+    must = bool(whole)
+    wi, wpart, wlift, _seen = max(whole or events, key=lambda e: (e[2], -e[0]))
     t = _t(drawings[wi], step_s, wi, fs)
     text = (f"{sid}: {name}'s {_foot_name(name, wpart)} first shows {wlift * 100:.0f} cm above the floor at {t:.1f} s, "
             "as it comes into the frame. A foot in the air at the frame edge reads as a jump or a drop.")
@@ -975,6 +977,8 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
     fs = int(m.get("frame_start", 1))
     window = max(1, round(STEP_WINDOW_S / step_s))  # drawings in a second: counted, so rounding in "t" cannot matter
     landed = [i for i, _t_ in foot_landings(m, name)]
+    nfeet = max(2, len(parts))
+    limit = MAX_STEPS_PER_S * nfeet / 2  # the limit is for two feet: more feet land more often
     marks: list = []
     counts: list = []
     for i in range(len(drawings)):
@@ -984,17 +988,24 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
             continue
         n = sum(1 for j in landed if i - window < j <= i)
         counts.append(n)
-        marks.append(n > MAX_STEPS_PER_S)
+        marks.append(n > limit + _EPS)
     stats = run_stats(marks, m, step_s)
     level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
     if level is None:
         return None
     wi = max((i for i, f in enumerate(marks) if f), key=lambda i: (counts[i], -i))
     t = _t(drawings[wi], step_s, wi, fs)
-    text = (f"{sid}: {name}'s feet land {counts[wi]} times in one second at {t:.1f} s "
-            f"({_fmt_range(stats['longest_range'])}); a child walks at about 2 to 3 steps a second, and more than "
-            f"{MAX_STEPS_PER_S} reads as a scurry.")
-    fix = f"Space {name}'s steps at 3 a second or fewer: fewer, longer strides or a slower cadence."
+    if nfeet > 2:
+        text = (f"{sid}: {name}'s {nfeet} feet land {counts[wi]} times in one second at {t:.1f} s "
+                f"({_fmt_range(stats['longest_range'])}); more than {limit:g} ({MAX_STEPS_PER_S // 2} a second for "
+                "each foot) reads as a scurry.")
+        fix = (f"Space {name}'s steps at {MAX_STEPS_PER_S // 2} a second or fewer for each foot: fewer, longer "
+               "strides or a slower cadence.")
+    else:
+        text = (f"{sid}: {name}'s feet land {counts[wi]} times in one second at {t:.1f} s "
+                f"({_fmt_range(stats['longest_range'])}); a child walks at about 2 to 3 steps a second, and more "
+                f"than {MAX_STEPS_PER_S} reads as a scurry.")
+        fix = f"Space {name}'s steps at 3 a second or fewer: fewer, longer strides or a slower cadence."
     return Flag(f"{sid}:feet:rate:{name}", "feet", level, stats["flagged"] / stats["judged"], stats["longest_s"],
                 stats["ranges"], {"i": wi, "t": t, "steps": counts[wi]}, text, fix)
 
@@ -1002,7 +1013,9 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
 def check_feet(m: dict, intents: dict, ctx: dict):
     """Feet recorded on a character's parts named like feet (layout Stage 8): a foot first seen more than ENTRY_LIFT_M
     above the floor, which reads as a jump or a drop (must-fix only for a whole foot above ENTRY_LIFT_MUST_M), and
-    more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S, which reads as a scurry. The floor is the
+    more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (scaled up for a character with more than two
+    feet: MAX_STEPS_PER_S for each pair), which reads as a scurry. An entry is must-fix when any whole foot is at or
+    above ENTRY_LIFT_MUST_M. The floor is the
     character's own robust low sole (`foot_floor`); a character with no foot data is not judged and gives no note."""
     names: list = []
     for d in m.get("drawings", []):
