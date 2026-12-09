@@ -1676,3 +1676,25 @@ def test_omni_docs_say_the_output_shape_of_an_edit_cannot_be_set():
     assert "**Output shape.**" in flow and "usually does" in flow and "OmniAPI.edit" in flow
     prompting = (refs / "omni-prompting.md").read_text(encoding="utf-8")
     assert "| Output frame shape on an edit |" in prompting
+
+
+def test_art_designer_asks_for_positive_wording_in_every_pasted_paragraph():
+    text = _flat(section(skill_md("art-designer"), "Your words in the restyle prompt"))
+    assert "Write every paragraph that reaches a prompt in positive wording" in text
+    for part in ("light states", "clay materials", "`## Locked description`", "`## Moving`", "`## Cannot`",
+                 "the restyle sentence", "`story-shorts prompts`"):
+        assert part in text, part
+    assert "teeth" not in skill_md("art-designer")
+    assert "positive wording" in _flat(section(skill_md("art-designer"), "Before stage 10: the clay materials"))
+
+
+def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
+    rule = _flat(section(skill_md("camera"), "Every prompt"))
+    negatives = _item_row(_item_rows(_omni_prompting()), "Negatives")["What we do"]
+    edits = _item_row(_item_rows(_omni_prompting()), "Simple edit prompts")["What we do"]
+    for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
+        assert "Three shipped negatives" in text, where
+        assert "has no materials yet" in text, where
+        assert "`story-shorts prompts` warns at each negative outside VOICE and SOUND" in text, where
+        assert "1,000 words" in text, where
+    assert "1,000 words" in edits and "467 words" in edits
