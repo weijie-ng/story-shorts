@@ -72,6 +72,12 @@ def keep(root, sid, take="T01", res="360p", notes=""):
     return make_clip(root / "06_generations" / f"{sid}_{take}_{res}.mp4", seconds=3.0)
 
 
+def happywan_film(root, model="alibaba/happywan"):
+    """Point the film's video model at HappyWan on OpenRouter."""
+    (root / "story-shorts.toml").write_text(f'title = "Test Film"\n[models]\nvideo = "{model}"\n', encoding="utf-8")
+    return root
+
+
 def test_dry_run_estimate_no_calls(film_with_shots, capsys):
     fake = FakeVideo()
     assert run_shot(film_with_shots, "S01", dry_run=True, video=fake) == []
@@ -211,6 +217,52 @@ def test_720p_keeper_row(film_with_shots):
 def test_unsupported_res_rejected(film_with_shots):
     with pytest.raises(ProjectError, match="720p"):
         run_shot(film_with_shots, "S01", res="1080p", video=FakeVideo())
+
+
+@pytest.mark.ffmpeg
+def test_happywan_default_res_is_480p_and_names_the_take(film_with_shots):
+    happywan_film(film_with_shots)
+    fake = FakeVideo()
+    assert run_shot(film_with_shots, "S01", video=fake) == ["T01"]
+    assert fake.calls[0]["res"] == "480p"
+    assert (film_with_shots / "06_generations" / "S01_T01_480p.mp4").exists()
+    assert "| T01 | 480p |" in (film_with_shots / "05_prompts" / "S01.md").read_text(encoding="utf-8")
+
+
+def test_happywan_dry_run_estimate(film_with_shots, capsys):
+    happywan_film(film_with_shots)
+    assert run_shot(film_with_shots, "S01", dry_run=True, check=False, video=FakeVideo()) == []
+    assert "US$0.30" in capsys.readouterr().out  # 6 s at US$0.05
+
+
+def test_happywan_allows_45_s_and_refuses_46(film):
+    build_film(film, [_shot("S01", dur="45s", attach=["hero"]), _shot("S02", dur="46s", attach=["hero"])])
+    happywan_film(film)
+    run_shot(film, "S01", dry_run=True, video=FakeVideo())
+    with pytest.raises(ProjectError, match=r"S02 is 46s, but a clip runs 2-45 s"):
+        run_shot(film, "S02", dry_run=True, video=FakeVideo())
+
+
+def test_omni_still_refuses_16_s(film):
+    build_film(film, [_shot("S01", dur="16s", attach=["hero"])])
+    with pytest.raises(ProjectError, match=r"S01 is 16s, but a clip runs 3-15 s"):
+        run_shot(film, "S01", dry_run=True, video=FakeVideo())
+
+
+def test_happywan_unsupported_res(film_with_shots):
+    with pytest.raises(ProjectError, match="Omni's top resolution is 720p"):
+        run_shot(film_with_shots, "S01", res="480p", video=FakeVideo())
+    happywan_film(film_with_shots)
+    with pytest.raises(ProjectError, match="HappyWan runs at 480p or 720p here"):
+        run_shot(film_with_shots, "S01", res="360p", video=FakeVideo())
+
+
+def test_register_leaves_res_open_so_the_film_decides(film_with_shots, monkeypatch, capsys):
+    happywan_film(film_with_shots)
+    monkeypatch.chdir(film_with_shots)
+    assert main(["shot", "S01", "--res", "480p", "--dry-run", "--no-check"]) == 0
+    assert main(["shot", "S01", "--dry-run", "--no-check"]) == 0
+    assert "480p" in capsys.readouterr().out
 
 
 @pytest.mark.ffmpeg

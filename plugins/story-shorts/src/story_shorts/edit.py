@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import folders, media, spend
+from story_shorts import folders, media, spend, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -40,7 +40,7 @@ def _named(root: Path, sid: str, name: str) -> str:
     return text
 
 
-MAX_REFS = 6
+MAX_REFS = video_models.OMNI.max_images
 
 
 def _resolve_refs(root: Path, refs) -> list:
@@ -81,7 +81,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     cfg = load_config(root)
     if (instruction is None) == (named is None):
         raise ProjectError("give either an instruction or --named NAME")
-    if res is not None and res not in ("360p", "720p"):
+    if res is not None and res not in video_models.OMNI.resolutions:
         raise ProjectError(f"--res must be 360p or 720p, not {res!r}")
     ref_paths = _resolve_refs(root, refs)
     row = None

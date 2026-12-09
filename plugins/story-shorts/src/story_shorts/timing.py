@@ -33,8 +33,26 @@ def shot_timings(narration: dict, takes: dict, *, tail_s: float = 0.5, min_s: in
     return {"tail_s": tail_s, "shots": out}
 
 
+def _limits(root: Path, default: int) -> "callable":
+    """shot id -> the longest clip its route makes: HappyWan's for a Frames shot on a HappyWan film, else `default`.
+    The route comes from 05_prompts/shots.json (the default route is blender); a missing or unreadable file or
+    config gives `default`."""
+    from story_shorts import video_models
+    from story_shorts.project import load_config
+
+    try:
+        spec = json.loads((root / folders.PROMPTS / "shots.json").read_text(encoding="utf-8"))
+        defaults = spec.get("defaults") or {}
+        routes = {s["id"]: {**defaults, **s}.get("route", "blender") for s in spec["shots"]}
+        cfg = load_config(root)
+        return lambda shot: video_models.video_model_for(cfg, routes[shot]).max_s
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ProjectError):
+        return lambda shot: default
+
+
 def run_timing(root, *, max_s: int = 15) -> Path:
     root = Path(root)
+    limit = _limits(root, max_s)
     narration = _load_narration(root)
     takes_path = root / VO_DIR / "takes.json"
     try:
@@ -43,8 +61,12 @@ def run_timing(root, *, max_s: int = 15) -> Path:
         raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
     result = shot_timings(narration, takes, max_s=max_s)
     for shot, s in result["shots"].items():
-        if s["min_s"] > max_s:
-            print(f"warn  {shot}: needs {s['min_s']} s, more than {max_s} s: split the shot")
+        try:
+            top = limit(shot)
+        except (KeyError, ProjectError):  # a shot not in shots.json, or a config that stops a Frames route
+            top = max_s
+        if s["min_s"] > top:
+            print(f"warn  {shot}: needs {s['min_s']} s, more than {top} s: split the shot")
     path = root / TIMING_FILE
     path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {TIMING_FILE} ({len(result['shots'])} shots)")

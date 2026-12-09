@@ -52,6 +52,43 @@ def test_over_15_warns(film, capsys):
     assert "warn  S04: needs 17 s, more than 15 s: split the shot" in capsys.readouterr().out
 
 
+def _long_shot(film, sid="S04", dur=19.0):
+    x = line("N01", sid, 0.3, "hello")
+    (film / "01_story" / "narration.json").write_text(json.dumps({"lines": [x]}), encoding="utf-8")
+    vo = film / "07_edit" / "vo"
+    vo.mkdir(parents=True)
+    (vo / "takes.json").write_text(json.dumps({"N01": take(x, dur)}), encoding="utf-8")
+
+
+def _route(film, route, model=None):
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": [{"id": "S04", "route": route}]}),
+                                                    encoding="utf-8")
+    if model:
+        (film / "story-shorts.toml").write_text(f'title = "T"\n[models]\nvideo = "{model}"\n', encoding="utf-8")
+
+
+def test_a_20_s_happywan_frames_shot_is_not_warned_about(film, capsys):
+    _long_shot(film)
+    _route(film, "frames", "alibaba/happywan")
+    run_timing(film)
+    assert "split the shot" not in capsys.readouterr().out
+
+
+def test_the_same_shot_on_an_omni_film_is_warned_about(film, capsys):
+    _long_shot(film)
+    _route(film, "frames")
+    run_timing(film)
+    assert "split the shot" in capsys.readouterr().out
+
+
+def test_a_blender_shot_on_a_happywan_film_keeps_omnis_15_s(film, capsys):
+    _long_shot(film)
+    _route(film, "blender", "alibaba/happywan")
+    run_timing(film)
+    assert "needs 20 s, more than 15 s" in capsys.readouterr().out
+
+
 def test_missing_recording_raises(film):
     x = line("N01", "S01", 0.3, "hello")
     (film / "01_story" / "narration.json").write_text(json.dumps({"lines": [x]}), encoding="utf-8")

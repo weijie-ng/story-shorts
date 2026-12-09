@@ -2,6 +2,8 @@
 from pathlib import Path
 from typing import Protocol, Sequence
 
+from story_shorts import video_models
+
 
 # How the prompt tells a video backend what each attached image is (shared by shot.py and the backends)
 ROLES_R2V = ("The attached images are references for the characters, props and set. "
@@ -14,7 +16,7 @@ ROLES_ONE = "The attached image is the opening frame of this shot: begin exactly
 ROLES_REFS = ("The other attached images are references only, for how the characters and props look: keep their "
               "shapes, head-to-body proportions, colours and materials exactly as in them. Do not copy their "
               "backgrounds, framing or poses, and never show them as pictures in the video.")
-MAX_IMAGES = 6  # the Gemini API takes up to 6 reference images; the frames count toward it here, to be safe
+MAX_IMAGES = video_models.OMNI.max_images  # Omni takes up to 6 images; the frames count toward it here, to be safe
 
 
 def frame_roles(frames: int, refs: int) -> str:

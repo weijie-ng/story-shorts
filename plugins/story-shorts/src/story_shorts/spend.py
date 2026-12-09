@@ -199,19 +199,27 @@ def cap_note(root: Path, cfg: Config, usd: float) -> str | None:
     return f"Budget cap US${cfg.cap_usd:.2f}: US${spent:.2f} spent, {verdict}"
 
 
-def _check_res(res: str) -> None:
-    if res not in ("360p", "720p"):
-        raise ProjectError(f"Unsupported resolution {res!r}. Omni's top resolution is 720p; use 360p or 720p.")
+def _check_res(res: str, model=None) -> None:
+    """Refuse a resolution the video model (Omni when not given) does not make."""
+    from story_shorts import video_models
+
+    model = model or video_models.OMNI
+    if res not in model.resolutions:
+        raise ProjectError(f"Unsupported resolution {res!r}. {model.res_message}")
 
 
 def estimate_video(cfg: Config, seconds: float, res: str) -> float:
-    """A generation (a Frames shot): seconds at [prices] video_<res>_per_s."""
-    _check_res(res)
-    return seconds * cfg.prices[f"video_{res}_per_s"]
+    """A generation (a Frames shot): seconds at [prices] video_<res>_per_s (video_happywan_<res>_per_s on HappyWan)."""
+    from story_shorts import video_models
+
+    model = video_models.video_model(cfg.models["video"])
+    _check_res(res, model)
+    return seconds * cfg.prices[f"video_{model.price_slug}{res}_per_s"]
 
 
 def estimate_edit(cfg: Config, seconds: float, res: str) -> float:
-    """An Omni edit (a blender take's clay restyle, or `story-shorts edit`): seconds at [prices] edit_<res>_per_s."""
+    """An Omni edit (a blender take's clay restyle, or `story-shorts edit`): seconds at [prices] edit_<res>_per_s.
+    Always Omni's price, also on a film whose video model is HappyWan."""
     _check_res(res)
     return seconds * cfg.prices[f"edit_{res}_per_s"]
 
