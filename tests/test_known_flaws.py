@@ -106,7 +106,7 @@ def test_flaw_command_logs_answers_and_lists(film, monkeypatch, capsys):
     assert main(["flaw"]) == 0
     assert "no flaws logged" in capsys.readouterr().out
     assert main(["flaw", "S04", "T02", "the trunk lid floats at 2.1 s"]) == 0
-    assert main(["flaw", "S04", "T02", "trimmed over it", "--edit"]) == 0
+    assert main(["flaw", "S04", "T02", "trimmed over it", "--hand-fix"]) == 0
     data = json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))
     assert [(e["n"], e["kind"], e["answer"]) for e in data] == [(1, "must-fix", None), (2, "hidden by an edit", None)]
     assert data[0]["shot"] == "S04" and data[0]["take"] == "T02" and data[0]["logged"]
@@ -238,7 +238,7 @@ def test_hand_fix_kind_is_displayed_not_stored(tmp_path):
 def test_flaw_command_logs_a_fix(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["flaw", "S04", "T02", "x", "--fix", "hand-fix"]) == 0
-    assert main(["flaw", "S04", "T02", "y", "--edit"]) == 0
+    assert main(["flaw", "S04", "T02", "y", "--hand-fix"]) == 0
     data = json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))
     assert data[0]["fix"] == "hand fix" and data[1]["fix"] is None
     capsys.readouterr()

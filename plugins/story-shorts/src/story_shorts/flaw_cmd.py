@@ -108,7 +108,7 @@ def register(sub) -> None:
     p.add_argument("shot", nargs="?", help="shot id, e.g. S04")
     p.add_argument("take", nargs="?", help="take id, e.g. T02")
     p.add_argument("text", nargs="?", help="what the flaw is, with its time")
-    p.add_argument("--edit", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
+    p.add_argument("--hand-fix", "--edit", dest="hand_fix", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
     p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand-fix or accept")
     p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
     p.add_argument("--list", action="store_true", help="print every logged flaw")
@@ -140,8 +140,8 @@ def run(args) -> int:
         print("\n".join(format_entry(e) for e in entries) if entries else "no flaws logged")
         return 0
     if not (args.shot and args.take and args.text):
-        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit] [--fix TYPE]')
-    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX, fix)
+        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--hand-fix] [--fix TYPE]')
+    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.hand_fix else KIND_MUST_FIX, fix)
     print(f"logged #{e['n']}: {e['shot']} {e['take']} {display_kind(e['kind'])}")
     note = not_in_latest_cut(root, e["shot"], e["take"])
     if note:
