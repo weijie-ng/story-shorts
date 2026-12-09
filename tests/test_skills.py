@@ -1752,3 +1752,9 @@ def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
         assert "`story-shorts prompts` warns at each negative outside VOICE and SOUND" in text, where
         assert "1,000 words" in text, where
     assert "1,000 words" in edits and re.search(r"is \d+ words", edits)
+
+
+def test_camera_clay_checks_row_names_the_layout_feet_opt_out():
+    line = next(l for l in skill_md("camera").splitlines() if l.startswith("| `clay_checks`"))
+    assert "layout asks to exclude a part it cannot fix" in line
+    assert "next `story-shorts clay`" in line and "must-fix flags" in line
