@@ -92,3 +92,21 @@ def test_probe_size_follows_the_resolution():
     from story_shorts.doctor import _probe_size
     assert _probe_size("9:16", "480p") == (480, 854)
     assert _probe_size("16:9", "720p") == (1280, 720)
+
+
+def test_happywan_record_can_cut_omni_cannot():
+    assert vm.HAPPYWAN.cuts_in_take is True and vm.OMNI.cuts_in_take is False
+    assert (vm.HAPPYWAN.group_max_shots, vm.HAPPYWAN.group_min_shot_s) == (vm.PROVISIONAL_GROUP_SHOTS, vm.PROVISIONAL_GROUP_MIN_SHOT_S)
+    assert vm.OMNI.group_max_shots == 0
+    assert (vm.HAPPYWAN.cut_tol_s, vm.HAPPYWAN.cut_search_s) == (0.5, 1.0)
+
+
+def test_new_fields_have_safe_defaults():
+    m = vm.VideoModel("X", 1, 2, 2, 3, ("a",), "a", "a", True, "", False, None, "", "")
+    assert m.cuts_in_take is False and m.group_max_shots == 0
+
+
+def test_prime_inherits_group_fields():
+    prime = vm.OPENROUTER_MODELS["alibaba/happywan-prime"]
+    assert prime.cuts_in_take and prime.group_max_shots == vm.PROVISIONAL_GROUP_SHOTS
+    assert prime.price_slug == "happywan_prime_"
