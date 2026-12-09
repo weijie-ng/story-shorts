@@ -659,3 +659,49 @@ def test_the_word_count_is_reported_twice_and_agrees(project, capsys):
     words = len(prompt.split())  # the labels count
     assert f"## Prompt ({words} words)" in text
     assert f"built  05_prompts/S01.md ({words} words)" in capsys.readouterr().out
+
+
+# --- a shot's colour-script key, "mood" (#78) ---
+
+def test_a_bad_mood_raises_naming_the_shot_and_writes_nothing(project):
+    import pytest
+
+    from story_shorts.project import ProjectError
+
+    _refs(project)
+    for bad in (7, "Warm Attic", "", None, ["a"]):
+        _shots(project, [_shot("S01"), _shot("S02", mood=bad)])
+        with pytest.raises(ProjectError, match=r'S02 has "mood" .*colour-script key such as "warm-attic"'):
+            build_prompts(project)
+        assert not (project / "05_prompts" / "S01.md").exists()
+
+
+def test_a_shot_with_mood_gets_a_mood_line_and_still_parses(project):
+    from story_shorts import shotfile
+
+    _refs(project)
+    (project / "04_frames").mkdir()
+    (project / "04_frames" / "S02_end.png").write_bytes(b"x")
+    _shots(project, [_shot("S01", mood="cold-night"), _shot("S02", chain=True, frames=["-", "S02_end"]),
+                     _shot("S03", state="Night.", mood="cold-night")])
+    build_prompts(project)
+    one = (project / "05_prompts" / "S01.md").read_text(encoding="utf-8")
+    assert "**Mood:** cold-night\n" in one
+    two = (project / "05_prompts" / "S02.md").read_text(encoding="utf-8")
+    assert "**Mood:**" not in two
+    three = (project / "05_prompts" / "S03.md").read_text(encoding="utf-8")
+    assert three.index("**Continuity:** Night.") < three.index("**Mood:** cold-night") < three.index("## Prompt")
+    parsed = shotfile.parse_shot(project, "S02")
+    assert parsed is not None
+
+
+def test_a_default_mood_is_applied_to_every_shot(project):
+    _refs(project)
+    _shots(project, [_shot("S01"), _shot("S02")])
+    path = project / "05_prompts" / "shots.json"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    spec["defaults"]["mood"] = "warm-attic"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    build_prompts(project)
+    for sid in ("S01", "S02"):
+        assert "**Mood:** warm-attic\n" in (project / "05_prompts" / f"{sid}.md").read_text(encoding="utf-8")
