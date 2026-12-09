@@ -478,11 +478,12 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     steps = frames - 1
     shifts, matches, sharps = (np.array(v) for v in zip(*(_band_shifts(prof[:, b]) for b in range(nb))))
     k = SNAP_NEIGHBOURS
+    textured = np.median(sharps, axis=1) >= SNAP_MIN_STD
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         across = np.nanmedian(shifts, axis=0)  # what the bands did: a character in a few of them does not move it
     agree = (np.abs(shifts - across) <= 1.0).sum(axis=0)
-    across[(~np.isnan(shifts)).sum(axis=0) < 2] = np.nan
+    across[(~np.isnan(shifts)).sum(axis=0) < min(2, int(textured.sum()))] = np.nan  # (one band alone can be all there is)
     across[agree * 2 < (~np.isnan(shifts)).sum(axis=0)] = np.nan  # the bands disagree (a dolly, a thing moving): no move
     valid = ~np.isnan(across)
     total = np.pad(np.where(valid, across, 0.0), (1, 0)).cumsum()
@@ -494,7 +495,6 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     info["moving_steps"][axis] = int(moving.sum())
     if not moving.any():
         return []
-    textured = np.median(sharps, axis=1) >= SNAP_MIN_STD
     alone = int(textured.sum()) == 1
     cand = {}  # (band, step) -> (kind, drop)
     hitches = {}
