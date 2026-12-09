@@ -22,7 +22,7 @@ Every location needs a **`floor-plan.json`** before any location view, Blender s
 - [ ] `reverse-angle.png` (the film's shape): from camera C2 on the plan; left and right swap
 - [ ] `scale-view.png` (the film's shape): establishing angle with the character standing in it
 - [ ] `location-sheet.png`: plan + establishing + reverse + scale view, assembled by the script
-- [ ] `color-keys.png` (16:9): same view in each lighting state the story needs
+- [ ] `color-keys.png` (16:9): same view in each light state, left to right in the order of the states below
 
 ## Locked description
 > <type of place, size in metres, architecture, every surface's material and colour, light fixtures>
@@ -43,10 +43,10 @@ One row per view, and one per start frame of a `frames` shot set here.
 | S0_ | start frame of S0_ | |
 
 ## Lighting states used
-One heading per light state the story needs, and one per light change inside a shot, each with one quoted paragraph: the LIGHTING words for every shot in this set. Anchor directions to parts of the set, never to one view's left or right. Write a change to read after a time ("From 3.0 s, ..."); the camera adds the time.
+One heading per light state the story needs, and one per light change inside a shot, each with one quoted paragraph: the LIGHTING words for every shot in this set. Each state gives the light and the weather and atmosphere: rain, snow, fog, wet ground, dust, smoke, time of day. For example: "rain streaks the round window; the floorboards by the door are wet". Anchor directions to parts of the set, never to one view's left or right. Write a change to read after a time ("From 3.0 s, ..."); the camera adds the time.
 
 ### <State>
-> <where the light comes from, its colour and strength, where its patches and shadows fall, what stays dark>
+> <where the light comes from, its colour and strength, where its patches and shadows fall, what stays dark; the weather and atmosphere>
 
 ## Clay materials
 Before stage 10, once layout has given this set its colours and greys: one phrase per element, named by its shade or colour and place in the clay, then what it really is. One paragraph per set; leave out the characters and the props they carry. The camera pastes it unchanged into LOCATION for every `blender` shot here.

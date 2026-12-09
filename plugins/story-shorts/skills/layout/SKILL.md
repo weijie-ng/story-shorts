@@ -115,6 +115,8 @@ One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/
 
 The clay's light is fixed: a studio key from the upper left, in front, tied to the camera. The shot's own lamps never render in clay. Block a light change as shapes: a light pool, window patch or shadow mass with its own role, animated in scale or position, and make it bigger and stronger than it needs to look, because light changes come through weaker in the restyle. A dimming of the whole set came back much weaker than it was blocked. A shape with keyed render visibility still needs its rule: the clay checks every frame. Report every light change with its frames.
 
+Weather: read the location's weather in `location.md` when you block the set. Block weather only where it changes shapes the restyle must keep (snow cover, puddles). Rain in the air, fog, dust and smoke come from the LIGHTING words, not from the clay. Report each such change with its frames in `handoff.md`.
+
 ### Camera
 
 Build the camera move the plan names and key its changes on the beats: turn the move's start and end times into frames the way beats are (1 + round(seconds × 24)); on twos that frame can be an even, undrawn one, so put each key on the drawn frame at or just before it, and hold a clean frame before the start and after the end. Check the camera never passes through or grazes a set piece anywhere along the move, and that the subject stays large in frame throughout. Omni is asked to keep a camera move, and in practice it does so only when the restyle prompt names it: without that, a swing round a character came back static. The camera writes the prompt, so your hand-off names the move, its frames and the beats inside it.

@@ -4,7 +4,7 @@ A guide for the camera; no command reads this file. `story-shorts prompts` build
 
 ```
 SHOT & CAMERA:  {RESTYLE} <shot size>. <the move, where it starts and ends, with its times>. <each beat with its time>.
-STYLE:          {STYLE} {MOTION}
+STYLE:          {STYLE} {MOOD_<KEY>} {MOTION}
 LIGHTING:       {<LOC>_<STATE>} From <time> s, {<LOC>_<CHANGE>}
 LOCATION:       {<LOC>_CLAY}
 ACTION:         The <colour, or grey on grey clay> <figure> is <Name>, and <she> looks exactly like the reference images of <Name>: {<NAME>} <expression beat with its time>. <each prop and how it is attached>.
@@ -13,7 +13,7 @@ SOUND:          <ambience>. <one sound effect, timed to the action>. <music, or 
 ON-SCREEN TEXT: none
 ```
 
-This is the `blender` form. A `frames` shot's camera field has no `{RESTYLE}`; it reads `<the start frame's shot size, height and angle>. <one camera move, with its times>. One continuous shot, no jump cuts.`
+This is the `blender` form. The shot's `mood` names its colour-script key, and its `style` pastes the key after the locked style; a film with no colour script keeps `{STYLE} {MOTION}`. A `frames` shot's camera field has no `{RESTYLE}`; it reads `<the start frame's shot size, height and angle>. <one camera move, with its times>. One continuous shot, no jump cuts.`
 
 ## VOICE
 

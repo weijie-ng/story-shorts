@@ -15,9 +15,9 @@ Copy this file to `02_references/style/style.md`. Pick the style family in `visu
 ## Locked style
 `story-shorts refs` appends this quoted paragraph to every image prompt when the jobs file says `"style_suffix": "@02_references/style/style.md#Locked style"`. `shots.json` pastes the same words into the STYLE line of every prompt as `{STYLE}`. Never paraphrase it.
 
-Describe how things are **rendered**: medium, line, shape, colour, surface. Keep lighting and mood out. They belong to locations and shots, and character sheets need flat, even light.
+Describe how things are **rendered**: medium, line, shape, colour, surface. Keep lighting, weather and mood out. They belong to locations and shots, and character sheets need flat, even light. Give the base grade (the one grade the film keeps): contrast, black level, saturation, grain and any filter. A grade that changes during the film goes in `colour-script.md`, in this folder (copy `_template/colour-script.md`). Each key there only changes this base grade.
 
-> Rendering style: <medium or technique>, <line quality>, <shape language>, <palette>, <surface texture>, <level of detail>. <style negatives, e.g. not photorealistic, no 3D shading>. No text, no watermark, no logos.
+> Rendering style: <medium or technique>, <line quality>, <shape language>, <palette>, <surface texture>, <level of detail>, <base grade: contrast, black level, saturation, grain, filter>. <style negatives, e.g. not photorealistic, no 3D shading>. No text, no watermark, no logos.
 
 ## Motion feel
 For video prompts only. Still images have no motion, so the generator doesn't read this unless you add it as a variable. `shots.json` pastes it after the locked style as `{MOTION}`.

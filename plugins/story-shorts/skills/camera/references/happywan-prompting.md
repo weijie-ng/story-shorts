@@ -109,7 +109,7 @@ The film's first HappyWan take is a 480p test. Check each of these, then note ea
 
 ## What stays the same as Omni
 
-- The locked style, and the character and prop variables pasted unchanged (HappyWan has no tag syntax either).
+- The locked style, the shot's mood key, the light state, and the character and prop variables pasted unchanged (HappyWan has no tag syntax either). The model's own limits (such as length) still apply.
 - The SOUND line is always filled.
 - Narration is recorded and laid over the cut.
 - A door that opens in the shot: its swing, hinge side and threshold from `floor-plan.json`, as in the camera skill's Every prompt.
