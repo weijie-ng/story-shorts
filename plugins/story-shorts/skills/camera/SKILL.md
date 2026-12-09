@@ -222,7 +222,7 @@ Write them from the layout's report, kept in `03_blender/shots/<shot>/handoff.md
 5. **An expression line** for each face that carries a beat, tied to the expressions sheet you attached: "her face goes from calm to wide-eyed wonder at 2.6 s, as on her expressions sheet".
 6. **Each prop and how it is attached**, in the same words in every shot, followed by the prop's locked description variable when it has one: "the compass hangs from her right hand by a thick cord all through the shot". A prop whose attachment was unclear moved between a character's mouth and hands across restyles.
 7. **Light**, in `lighting`: the art designer's light-state variable for the beat, then each light change's variable after its time from layout's report: `{ATTIC_DUSK} From 3.0 s, {ATTIC_TO_GLOW}`. The wording is the art designer's, written plainly and strongly because light changes come through weaker than they were blocked; you add only the times. A change layout reports that has no paragraph goes to the art designer, through the director. A night scene's darkness comes from this line and the references; the clay stays readable.
-8. **In-shot transitions**, named in `camera`: "the focus pulls from the lantern to her face between 2.0 s and 2.6 s"; a foreground wipe "fills the whole frame, with no gaps".
+8. **In-shot transitions**, named in `camera`: "the focus pulls from the lantern to her face between 2.0 s and 2.6 s"; a foreground wipe "fills the whole frame, edge to edge".
 
 A built restyle prompt, for the S04 example in a colour film (Mira's rule is red, the compass's yellow). Each `<{VARIABLE}>` stands for that variable's paragraph, pasted word for word:
 

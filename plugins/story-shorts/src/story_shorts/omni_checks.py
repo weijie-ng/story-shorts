@@ -1,6 +1,7 @@
 """Advisory checks that `story-shorts prompts` prints before it builds: where a shot's prompt goes against Google's
 guidance for Omni (the camera skill's references/omni-prompting.md), or against the colours of its clay. Advice
-only: they never change the exit code."""
+only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
+that runs long."""
 import contextlib
 import io
 import json
@@ -47,6 +48,21 @@ _PROP_REF = re.compile(r"props/([^/]+)/[^/]+")  # an "attach" entry that is one 
 # sentence ({RESTYLE}) at the start of the camera field.
 SAYS_GREY = re.compile(r"\bgrey clay video\b", re.I)
 SAYS_COLOUR = re.compile(r"\bcolou?r-coded clay\b", re.I)
+# Check 9: a word that names what must not show, which Omni then draws. A contraction counts; "No. 7" (an
+# abbreviation), "not only" (it adds) and a hyphenated compound ("no-nonsense") do not.
+NEGATIVE = re.compile(r"(?<![\w'\u2019-])(?:(?!No\.\s*\d)(?:no|not(?!\s+(?:only|just)\b)|never|nothing|without|cannot)"
+                      r"(?![\w'\u2019-])|\w+n['\u2019]t(?!\w))", re.I)
+ONE_SHOT_SENTENCE = re.compile(r"One continuous shot, no jump cuts\.", re.I)
+QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')  # on-screen words and speech are exact text, not a description
+# Variables the check skips: the locked style and the restyle sentence by name (the camera skill declares both), and
+# the art designer's locked sections by heading. A character's Moving and Cannot are limits, negative by design.
+EXEMPT_NAMES = {"STYLE", "RESTYLE"}
+EXEMPT_HEADINGS = {"locked style", "restyle sentence", "locked description", "moving", "cannot"}
+UNSCANNED = {"voice", "sound", "text"}  # SOUND may say "No music."; VOICE is speech; ON-SCREEN TEXT is exact words
+SHOW = 4  # phrases a message lists before "and N more"
+# What each kind of prompt is checked for; a family that omits a key skips that check. Today every shot is an Omni shot.
+PROMPT_RULES = {"omni": {"negatives": True}}
+_VARIABLE = re.compile(r"\{(\w+)\}")
 REWRITE = "ask the art designer to rewrite the sentence (stage 2)"
 
 
@@ -82,7 +98,66 @@ def warnings(root: Path, spec: dict) -> list[str]:
         if route == "blender":
             messages += _clay_problems(root, raw["id"], shot, texts, values, ties) + film_wide
             film_wide = []
+        messages += _wording_problems(shot, variables, spec.get("variable_refs", {}), prompt_family(root, shot))
         out += [f"warn  {raw['id']}: {message}" for message in messages]
+    return out
+
+
+def prompt_family(root: Path, shot: dict) -> str:
+    """Which PROMPT_RULES entry applies to the shot. Today every shot is an Omni shot."""
+    return "omni"
+
+
+def _clean(text: str) -> str:
+    """`text` without what the wording checks leave alone: the restyle sentence, the one-shot sentence, quoted words."""
+    for pattern in (RESTYLE_SENTENCE, ONE_SHOT_SENTENCE, QUOTED):
+        text = pattern.sub(" ", text)
+    return text
+
+
+def _phrases(text: str) -> list[str]:
+    """Each negative in `text` with up to four words after it, cut at the end of its clause."""
+    text, found = _clean(text), []
+    for m in NEGATIVE.finditer(text):
+        clause = re.split(r"[.,;:!?]", text[m.start():], maxsplit=1)[0]
+        found.append(" ".join(clause.split()[:5]))
+    return found
+
+
+def _wording_problems(shot: dict, variables: dict, refs: dict, family: str) -> list[str]:
+    """Check 9 on one shot: a negative in a field other than VOICE, SOUND and ON-SCREEN TEXT, one message per field
+    and origin (the shot's own text, or one variable) listing up to four phrases."""
+    from story_shorts.prompts import FIELDS  # lazily: prompts imports this module
+
+    out = []
+    if not PROMPT_RULES.get(family, {}).get("negatives"):
+        return out
+    for key, _label in FIELDS:
+        raw = shot.get(key)
+        if key in UNSCANNED or not isinstance(raw, str):
+            continue
+        known = [n for n in dict.fromkeys(_VARIABLE.findall(raw)) if isinstance(variables.get(n), str)]
+        origins = [("the shot's own text", raw, None)]
+        for name in known:
+            ref = refs.get(name)
+            heading = ref.partition("#")[2].strip().lower() if ref else ""
+            if name not in EXEMPT_NAMES and heading not in EXEMPT_HEADINGS:
+                origins.append((f"{{{name}}}", variables[name], ref))
+        for origin, text, ref in origins:
+            found = _phrases(text)
+            if not found:
+                continue
+            shown = ", ".join(f'"{p}"' for p in found[:SHOW])
+            shown += f", and {len(found) - SHOW} more" if len(found) > SHOW else ""
+            if ref is None and origin.startswith("{"):
+                where, fix = f"{origin} (refs.json)", f"reword it in {folders.REFERENCES}/refs.json"
+            elif ref is None:
+                where, fix = origin, "reword it in shots.json"
+            else:
+                where, fix = f"{origin} ({ref[1:]})", "ask the art designer to reword it there"
+            example = "her mouth is a closed line" if origin.startswith("the") else "the bulb is off"
+            out.append(f'{key} has a negative in {where}: {shown}; say the state you want ("{example}") and '
+                       f"{fix} (Omni draws what a negative names)")
     return out
 
 

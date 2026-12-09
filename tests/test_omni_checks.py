@@ -481,3 +481,182 @@ def test_a_malformed_values_file_is_quiet(project, monkeypatch, capsys):
         assert main(["prompts"]) == 0
         out = _out(capsys)
         assert _lines_with(out, MARK[7]) == [] and _lines_with(out, MARK[8]) == [], rules
+
+
+# ---------------------------------------------------------------- check 9: a negative outside VOICE and SOUND
+
+MARK[9] = "has a negative"
+NEG_TAIL = "(Omni draws what a negative names)"
+OWN_FANGS = ("warn  S01: action has a negative in the shot's own text: \"no fangs\"; say the state you want "
+             f"(\"her mouth is a closed line\") and reword it in shots.json {NEG_TAIL}")
+
+
+def _write_ref(project, rel, heading, text):
+    path = project / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# Title\n\n## {heading}\n> {text}\n", encoding="utf-8")
+
+
+def _warnings_for(project, shots, variables=None, refs_vars=None, **extra):
+    """The warn lines of a shots.json built from `shots`; `refs_vars` go in refs.json, `variables` in shots.json."""
+    (project / "02_references").mkdir(exist_ok=True)
+    (project / "02_references" / "refs.json").write_text(
+        json.dumps({"variables": {"PLACE": "mossy glade", **(refs_vars or {})}}), encoding="utf-8")
+    _shots(project, shots, **({"variables": variables} if variables else {}), **extra)
+    spec = prompts._load(project, Path(prompts.SHOTS_FILE))
+    return omni_checks.warnings(project, spec)
+
+
+def _neg(lines):
+    return [line for line in lines if MARK[9] in line]
+
+
+def test_check_9_own_text_fires_with_the_exact_message(project, capsys):
+    _refs(project)
+    _shots(project, [_clay_shot("S01", camera="Static, holds still.", action="Hero walks, no fangs.")])
+    assert len(build_prompts(project)) == 1  # advice, never an error
+    assert OWN_FANGS in _out(capsys).splitlines()
+
+
+@pytest.mark.parametrize("field", ["voice", "sound", "text"])
+def test_check_9_skips_voice_sound_and_on_screen_text(project, field):
+    shot = _clay_shot("S01", camera="Static, holds still.", **{field: "No music. Do not touch. NO ENTRY."})
+    assert _neg(_warnings_for(project, [shot])) == []
+
+
+@pytest.mark.parametrize("field", ["camera", "style", "lighting", "location", "action"])
+def test_check_9_scans_every_other_field_on_both_routes(project, field):
+    for make in (_clay_shot, _shot):
+        shot = make("S01", **{"camera": "One continuous shot, no jump cuts. Static.", field: "She never smiles."})
+        (line,) = _neg(_warnings_for(project, [shot]))
+        assert line.startswith(f"warn  S01: {field} has a negative in the shot's own text: \"never smiles\"")
+
+
+def test_negative_from_a_variable_names_the_variable_and_its_ref(project):
+    ref = "02_references/locations/attic/location.md"
+    _write_ref(project, ref, "Dusk", "The bulb is not lit and the room is dim.")
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{ATTIC_DUSK} Then it fades.")],
+                          refs_vars={"ATTIC_DUSK": f"@{ref}#Dusk"})
+    assert _neg(lines) == [
+        f"warn  S01: lighting has a negative in {{ATTIC_DUSK}} ({ref}#Dusk): \"not lit and the room\"; say the state "
+        'you want ("the bulb is off") and ask the art designer to reword it there '
+        f"{NEG_TAIL}"]
+
+
+def test_a_negative_in_an_inline_variable_names_refs_json(project):
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
+                          refs_vars={"DIM": "Never bright."})
+    assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (refs.json): "Never bright"; say the state '
+                           'you want ("the bulb is off") and reword it in 02_references/refs.json '
+                           f"{NEG_TAIL}"]
+
+
+def test_locked_style_restyle_sentence_and_locked_words_are_skipped(project):
+    grey, _colour = _restyle_sentences()
+    sentence = _with_style(grey[0])
+    assert "no materials yet" in sentence
+    base = "02_references"
+    _write_ref(project, "style/style.md", "Locked style", "Clay, not photorealistic. No text, no watermark, no logos.")
+    _write_ref(project, f"{base}/characters/mira/character.md", "Locked description", "A girl with no hands.")
+    _write_ref(project, f"{base}/characters/mira/moving.md", "Moving", "No pose lengthens the legs.")
+    _write_ref(project, f"{base}/characters/mira/cannot.md", "Cannot", "Mira has no hands: holds nothing in them.")
+    refs = {"STYLE": "@style/style.md#Locked style", "RESTYLE": sentence,
+            "MIRA": f"@{base}/characters/mira/character.md#Locked description",
+            "MIRA_MOVING": f"@{base}/characters/mira/moving.md#Moving",
+            "MIRA_CANNOT": f"@{base}/characters/mira/cannot.md#Cannot"}
+    shot = _clay_shot("S01", camera="{RESTYLE} Static.", style="{STYLE}", action="{MIRA} {MIRA_MOVING} {MIRA_CANNOT}")
+    assert _neg(_warnings_for(project, [shot], refs_vars=refs)) == []
+
+
+def test_exempt_variable_names_work_without_any_ref(project):
+    grey, _colour = _restyle_sentences()
+    shot = _clay_shot("S01", camera="{RESTYLE} Static.", style="{STYLE}")
+    variables = {"RESTYLE": _with_style(grey[0]), "STYLE": "Clay, not photorealistic. No text, no logos."}
+    assert _neg(_warnings_for(project, [shot], variables=variables)) == []
+
+
+def test_a_non_exempt_heading_is_still_checked(project):
+    _write_ref(project, "02_references/characters/mira/character.md", "Clay materials", "No shine on her coat.")
+    shot = _clay_shot("S01", camera="Static.", action="{MIRA_CLAY}")
+    refs = {"MIRA_CLAY": "@02_references/characters/mira/character.md#Clay materials"}
+    (line,) = _neg(_warnings_for(project, [shot], refs_vars=refs))
+    assert "in {MIRA_CLAY} (02_references/characters/mira/character.md#Clay materials)" in line
+
+
+def test_a_frames_camera_ending_one_continuous_shot_is_not_a_negative(project):
+    grey, _colour = _restyle_sentences()
+    camera = f"Slow push in. One continuous shot, no jump cuts. {_with_style(grey[0])}"
+    assert _neg(_warnings_for(project, [_shot("S01", camera=camera)])) == []
+    camera = "Slow push in. ONE CONTINUOUS SHOT, NO JUMP CUTS."
+    assert _neg(_warnings_for(project, [_shot("S01", camera=camera)])) == []
+
+
+@pytest.mark.parametrize("text", [
+    'Mira reads the sign "no entry" aloud.', "A knot of rope. A note on the door.", "Nothingness fills the room.",
+    "Nobody waits. Nowhere to hide.", "None of it moves.", "The No. 7 bus passes.", "Not only wet but cold.",
+    "A no-nonsense nurse.", "Mira's coat. A non-reflective wall.", "She knows the way.", "Neither nor.",
+    "Mira says \u201cdon't go\u201d to him.", "Not just wet but cold."])
+def test_false_positives_stay_quiet(project, text):
+    shot = _clay_shot("S01", camera="Static.", action=text)
+    assert _neg(_warnings_for(project, [shot])) == []
+
+
+@pytest.mark.parametrize("text, phrase", [
+    ("She isn't holding the compass.", "isn't holding the compass"), ("Don't look.", "Don't look"),
+    ("It can't move.", "can't move"), ("She won't stop.", "won't stop"),
+    ("She won\u2019t stop.", "won\u2019t stop"), ("She cannot hold a cup.", "cannot hold a cup"),
+    ("A figure without a hat.", "without a hat"), ("Never a band.", "Never a band"),
+    ("NOT lit.", "NOT lit"), ("No.", "No")])
+def test_contractions_and_without_are_flagged(project, text, phrase):
+    (line,) = _neg(_warnings_for(project, [_clay_shot("S01", camera="Static.", action=text)]))
+    assert f'"{phrase}"' in line
+
+
+def test_one_line_per_field_and_origin_lists_every_phrase(project):
+    shot = _clay_shot("S01", camera="Static, never zooms.", action="No fangs, never striding. Not lit; no hat.")
+    lines = _neg(_warnings_for(project, [shot]))
+    assert len(lines) == 2
+    assert 'camera has a negative' in lines[0] and '"never zooms"' in lines[0]
+    assert '"No fangs", "never striding", "Not lit", "no hat"' in lines[1]
+
+
+def test_the_phrase_list_caps_at_four_and_counts_the_rest(project):
+    shot = _clay_shot("S01", camera="Static.", action="No a. No b. No c. No d. No e. No f.")
+    (line,) = _neg(_warnings_for(project, [shot]))
+    assert '"No a", "No b", "No c", "No d", and 2 more;' in line
+
+
+def test_a_phrase_runs_to_five_words_and_stops_at_punctuation(project):
+    shot = _clay_shot("S01", camera="Static.", action="There is no road leading on to the far hill, ok.")
+    (line,) = _neg(_warnings_for(project, [shot]))
+    assert '"no road leading on to"' in line
+
+
+def test_a_negative_is_reported_under_its_variable_once_per_shot(project):
+    refs = {"DIM": "Never bright."}
+    shots = [_clay_shot("S01", camera="Static.", lighting="{DIM}"), _clay_shot("S02", camera="Static.", lighting="{DIM}")]
+    lines = _neg(_warnings_for(project, shots, refs_vars=refs))
+    assert [line.split(":")[0] for line in lines] == ["warn  S01", "warn  S02"]
+
+
+def test_the_camera_skills_built_s04_example_passes_check_9(project):
+    text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+    block = re.search(r"^```\n(SHOT & CAMERA: <\{RESTYLE\}>.*?)\n```", text, re.S | re.M).group(1)
+    for line in block.splitlines():
+        if line.startswith(("VOICE:", "SOUND:", "ON-SCREEN TEXT:")):
+            continue
+        assert not omni_checks.NEGATIVE.search(line.replace("<{RESTYLE}>", "")), line
+
+
+def test_the_camera_skill_item_8_has_no_negative():
+    text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+    item = re.search(r"^8\. .*?(?=^\d+\. |^#)", text, re.S | re.M).group(0)
+    assert "no gaps" not in item
+
+
+def test_checks_9_to_11_skip_a_family_that_opts_out(project, monkeypatch):
+    shot = _clay_shot("S01", camera="Static.", action="No fangs, never striding.")
+    assert len(_neg(_warnings_for(project, [shot]))) == 1
+    monkeypatch.setitem(omni_checks.PROMPT_RULES, "other", {})
+    monkeypatch.setattr(omni_checks, "prompt_family", lambda root, shot: "other")
+    assert _neg(_warnings_for(project, [shot])) == []
