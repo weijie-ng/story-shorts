@@ -87,3 +87,20 @@ def test_sdk_has_the_fields_we_send():
     from google.genai import types
     assert {"aspect_ratio", "image_size"} <= set(types.ImageConfig.model_fields)
     assert "timeout" in types.HttpOptions.model_fields
+
+
+def test_client_is_built_lazily_and_once(monkeypatch):
+    built = []
+
+    class Rec:
+        def __init__(self, **kw):
+            built.append(kw)
+            self.models = FakeModels([part(b"B")])
+
+    monkeypatch.setattr("google.genai.Client", Rec)
+    b = GeminiImages("k")
+    assert built == []
+    b.generate("m", [], "p", "9:16", "2K")
+    b.generate("m", [], "p", "9:16", "2K")
+    assert len(built) == 1
+    assert built[0]["http_options"].timeout == 300_000
