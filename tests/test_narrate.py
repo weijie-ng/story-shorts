@@ -639,6 +639,6 @@ def test_editor_and_director_skills_say_a_re_recorded_take_goes_to_old_and_how_t
     from conftest import PLUGIN
     editor = (PLUGIN / "skills" / "editor" / "SKILL.md").read_text(encoding="utf-8")
     bullet = next(l for l in editor.splitlines() if "keeps its old take" in l)
-    assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`cut` does not check the words" in bullet
+    assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`story-shorts timing` refuses the line until the words match" in bullet
     director = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
     assert "07_edit/vo/_old/" in director and "narrate --restore" in director
