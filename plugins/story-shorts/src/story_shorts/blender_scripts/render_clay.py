@@ -12,8 +12,9 @@ file has problems, or a collection instance draws objects with different clay va
 With --measure-spec ({"characters": [...], "exclude": [...]}) it also writes DIR/measure.json: what the camera sees
 of each character on every drawing (blender_lib/clay_measure.py). A measurement error is recorded in that file
 ({"schema": 1, "error": ...}) and never fails the render. After the last drawing it renders each drawing once more
-in flat object-id colours and counts what each set mass shows (`vis_px`, `vis_size`); the clay drawings are
-finished by then, so that pass cannot change them.
+in flat object-id colours, and again with the moving set objects hidden when the shot has any, and counts what each
+still set piece shows and what a moving object covers of it (`cover`, `vis_size`); the clay drawings are finished by
+then, so that pass cannot change them.
 With --stills SHOT it renders two drawings only, the scene's frame_start and frame_end, in the same clay look, to
 DIR/SHOT_first.png and DIR/SHOT_last.png, and writes DIR/stills.json ({"shot", "renderer", "lighting", "clay_kind",
 "frames": [start, end], "camera", "camera_moves", "camera_at": [[x, y, z], [x, y, z]]}); "camera_moves" is true when

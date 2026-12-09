@@ -4,6 +4,11 @@ The pass renders every drawing once more with each object in its own flat colour
 colour. An object's id is an integer 1..MAX_ID written as the colour (red = id % 256, green = id // 256, blue 0);
 the background is id 0. `blender_lib/clay_measure.py` does the Blender side; this module is kept apart so its
 numbers are tested without Blender.
+
+The pass renders a drawing twice: once as it is (the full drawing) and once with every moving set object hidden (the
+open drawing). `id_counts` counts what each object shows in the full drawing; `cover_counts` finds, for each pair of
+objects, the pixels where the open drawing shows one and the full drawing shows another: what the second covers of
+the first.
 """
 import numpy as np
 
@@ -24,12 +29,28 @@ def id_rgb(n: int) -> tuple:
     return n % 256, n // 256
 
 
+def id_map(rgb):
+    """The (h, w) int64 array of object ids in an (h, w, 3) uint8 image."""
+    a = np.asarray(rgb)
+    return a[..., 0].astype(np.int64) + 256 * a[..., 1].astype(np.int64)
+
+
 def id_counts(rgb, max_id: int) -> list:
     """Pixels per id from an (h, w, 3) uint8 image: a list indexed by id, length `max_id + 1`. Id 0 (the
     background) counts as 0, and a pixel with an id above `max_id` is dropped."""
-    a = np.asarray(rgb)
-    ids = a[..., 0].astype(np.int64) + 256 * a[..., 1].astype(np.int64)
-    counts = np.bincount(ids.ravel(), minlength=max_id + 1)[: max_id + 1]
+    counts = np.bincount(id_map(rgb).ravel(), minlength=max_id + 1)[: max_id + 1]
     out = [int(v) for v in counts]
     out[0] = 0
     return out
+
+
+def cover_counts(open_rgb, full_rgb, max_id: int) -> dict:
+    """`{(under, over): pixels}` for two images of one frame: the pixels where `open_rgb` shows object `under` and
+    `full_rgb` shows a different object `over`, that is, how much `over` covers of `under`. Pixels of the background
+    (id 0) on either side, and ids above `max_id`, are dropped."""
+    a, b = id_map(open_rgb), id_map(full_rgb)
+    if a.shape != b.shape:
+        raise ValueError(f"the open drawing is {a.shape} and the full drawing {b.shape}")
+    keep = (a != b) & (a > 0) & (b > 0) & (a <= max_id) & (b <= max_id)
+    keys, counts = np.unique(a[keep] * (max_id + 1) + b[keep], return_counts=True)
+    return {(int(k) // (max_id + 1), int(k) % (max_id + 1)): int(n) for k, n in zip(keys, counts)}
