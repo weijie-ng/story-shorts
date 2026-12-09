@@ -1,4 +1,5 @@
 """`story-shorts shot`: generate takes of one shot (05_prompts/<id>.md) on the configured video backend.
+A group of shots (G01) is one call, made by group_take.py and split back into takes of its shots.
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
 approved clay to an Omni edit with its character and prop references; each result is trimmed back to the clay's
@@ -14,7 +15,7 @@ from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
-from story_shorts.shotfile import SHOT_ID, append_take, kept_take, next_take_id, parse_shot
+from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, next_take_id, parse_shot
 
 RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
@@ -354,9 +355,42 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
 
 # ---------------------------------------------------------------- shot
 
+def retake_options(root, cfg, caps, shot, res) -> str:
+    """The text for a shot of a group asked for on its own: both ways to retake it, with their costs."""
+    from story_shorts import group_take
+
+    return group_take.retake_options(root, cfg, caps, shot, res)
+
+
+def _alone_in_group(root, shot, with_refs: bool) -> str:
+    """Prepare a lone retake of a shot of a group (changes `shot` in place); returns the note for its row.
+
+    By default the shot starts from the chain frame of the piece before it (the first member runs as a normal shot).
+    With `with_refs` it sends the group's references, in a group of one."""
+    from story_shorts import grouping, shotfile
+
+    gid, sid = shot.group, shot.id
+    if with_refs:
+        shot.prompt, shot.attach = grouping.single_in_group(root, gid, sid)
+        shot.mode, shot.frames, shot.chain_from = "r2v", [], None
+        return f", retake of group {gid} with references"
+    ids = [m.id for m in shotfile.parse_group(root, gid).members]
+    i = ids.index(sid)
+    if i and shot.chain_from != ids[i - 1]:
+        raise ProjectError(f'{sid} is in group {gid} but is not chained from {ids[i - 1]}: set "chain": true on it in '
+                           f"{folders.PROMPTS}/shots.json (a group call ignores it; a lone retake starts from the "
+                           "piece before it), run story-shorts prompts, or use --with-refs")
+    return f", retake of group {gid}"
+
+
 def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check=True,
-             video: "VideoBackend | None" = None, refs=True, allow_unapproved=False) -> list:
+             video: "VideoBackend | None" = None, refs=True, allow_unapproved=False, alone=False,
+             with_refs=False) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
+
+    A shot that belongs to a group is refused with both ways to retake it (and its costs) unless `alone` says to
+    retake it as a single call: from the chain frame of the piece before it, or, with `with_refs`, from the
+    group's references.
 
     A Blender shot (the default route) restyles its approved clay with an Omni edit, on the api backend only, and
     sends its character and prop references with it. A Frames shot on the Gemini API also sends its character and
@@ -380,6 +414,19 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     if caps is video_models.OMNI and video_models.on_openrouter(cfg.models["video"]) and res not in caps.resolutions:
         raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
+    retake_note = ""
+    if with_refs and not alone:
+        raise ProjectError("--with-refs goes with --alone: it sends the group's references in a single-shot retake")
+    if alone and not shot.group:
+        raise ProjectError(f"{sid} is not in a group; --alone is for retaking one shot of a group")
+    if shot.group and not alone:
+        text = retake_options(root, cfg, caps, shot, res)
+        if dry_run:
+            print(text)
+            return []
+        raise ProjectError(text)
+    if shot.group:
+        retake_note = _alone_in_group(root, shot, with_refs)
     left = sorted(set(VARIABLE.findall(shot.prompt)))
     if left:
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
@@ -482,7 +529,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
-        notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{shape_note(video)}{id_note(video)}"
+        notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{shape_note(video)}{id_note(video)}{retake_note}"
         append_take(root, sid, tid, res, notes)
         made.append(tid)
         print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
@@ -541,8 +588,8 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
 
 
 def register(sub) -> None:
-    p = sub.add_parser("shot", help="Generate takes of one shot; each take costs money.")
-    p.add_argument("shot", help="shot id, e.g. S01")
+    p = sub.add_parser("shot", help="Generate takes of one shot, or of a group of shots in one call; each take costs money.")
+    p.add_argument("shot", help="shot id, e.g. S01, or group id, e.g. G01")
     p.add_argument("--res", help="a resolution the film's video model makes (default: its cheap test resolution; the "
                                  "error names the choices); --recover needs it given")
     p.add_argument("--count", type=int, default=1, help="takes, one call each")
@@ -556,14 +603,25 @@ def register(sub) -> None:
                         "clay or frame whose recorded inputs changed since its approval; this only warns "
                         "instead (for a film made before these checks, or when you have looked and accept the change)")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
+    p.add_argument("--alone", action="store_true", help="retake one shot of a group as a single call")
+    p.add_argument("--with-refs", action="store_true",
+                   help="with --alone: send the group's references instead of the chain frame")
+    p.add_argument("--skip-test", action="store_true",
+                   help="a group: go to the keeper resolution with no test run")
     p.add_argument("--recover", metavar="INTERACTION_ID",
                    help="save the video of an earlier call that was billed but gave none (an interaction id, or a HappyWan "
                         "job id), as a new take (no new spend)")
 
 
 def run(args) -> int:
+    if re.fullmatch(GROUP_ID, args.shot):
+        from story_shorts import group_take
+
+        return group_take.run(args)
     if not re.fullmatch(SHOT_ID, args.shot):
-        raise ProjectError(f"{args.shot!r} is not a shot id (expected something like S01 or S10a)")
+        raise ProjectError(f"{args.shot!r} is not a shot or group id (expected something like S01, S10a or G01)")
+    if args.skip_test:
+        raise ProjectError(f"--skip-test is for a group; {args.shot} is a shot")
     if args.recover:
         if not args.res:
             raise ProjectError("--recover needs --res: the resolution the lost take was made at")
@@ -573,5 +631,5 @@ def run(args) -> int:
         return 0
     made = run_shot(find_root(), args.shot, res=args.res, count=args.count, backend=args.backend,
                     dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
-                    allow_unapproved=args.allow_unapproved)
+                    allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs)
     return 1 if not args.dry_run and len(made) < args.count else 0

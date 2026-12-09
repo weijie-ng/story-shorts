@@ -160,6 +160,17 @@ def trim(src: Path, out: Path, seconds: float) -> Path:
     return out
 
 
+def cut_segment(src, out: Path, start_s: float, end_s: float) -> Path:
+    """`[start_s, end_s)` of `src`, re-encoded so the cut is frame-accurate; sound is kept when there is any."""
+    if end_s <= start_s:
+        raise ProjectError(f"a segment must end after it starts (got {start_s:.3f} s to {end_s:.3f} s)")
+    require_ffmpeg()
+    out = Path(out)
+    _ffmpeg(["-i", str(src), "-ss", f"{start_s:.4f}", "-t", f"{end_s - start_s:.4f}", *_H264, "-c:a", "aac",
+             "-ar", str(SR), str(out)])
+    return out
+
+
 def frame_size(aspect: str, res: str) -> tuple[int, int]:
     """(width, height) of a frame: 360p or 720p is the short side, 9:16 is vertical and 16:9 widescreen."""
     short = {"360p": 360, "720p": 720}[res]

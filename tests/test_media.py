@@ -157,3 +157,16 @@ def test_colour_survives_the_h264_encode(tmp_path, name):
     px = got.getpixel((32, 32))
     assert all(abs(g - w) <= H264_TOLERANCE for g, w in zip(px, want)), (name, want, px)
     assert abs(got.convert("L").getpixel((32, 32)) - Image.new("RGB", (1, 1), want).convert("L").getpixel((0, 0))) <= H264_TOLERANCE
+
+
+def test_cut_segment_length_in_frames_and_audio_kept(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4", seconds=4.0)
+    out = media.cut_segment(clip, tmp_path / "seg.mp4", 1.0, 3.5)
+    assert media.clip_frames(out) == 60 and media.has_audio(out)
+
+
+def test_cut_segment_refuses_an_empty_or_backwards_range(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4", seconds=2.0)
+    for start, end in ((1.0, 1.0), (1.5, 1.0)):
+        with pytest.raises(ProjectError, match="must end after it starts"):
+            media.cut_segment(clip, tmp_path / "seg.mp4", start, end)
