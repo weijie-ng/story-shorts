@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, migrate
+from story_shorts import __version__, approvals, clay, migrate, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -105,11 +105,12 @@ def table_matches(prod: Production) -> bool:
 
 def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
                   unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = (),
-                  needs_review: Sequence[str] = ()) -> list[str]:
+                  needs_review: Sequence[str] = (), shape_lines: Sequence[str] = ()) -> list[str]:
     """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay).
     `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
     (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
-    something that changed since (clay.review_clay, approvals.frame_review)."""
+    something that changed since (clay.review_clay, approvals.frame_review). `shape_lines`: the wrong-shape rate of
+    the film's Omni edit calls (shape_lines below)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
@@ -125,10 +126,71 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     if changed_frames:
         lines.append(f"Changed frames: {', '.join(changed_frames)} (changed after approval; check each, then "
                      "story-shorts approve <id>)")
+    lines += shape_lines
     if not table_matches(prod):
         lines.append(OLD_TABLE)
     if prod.version != __version__:
         lines.append(f"This film started with story-shorts {prod.version}; installed is {__version__}.")
+    return lines
+
+
+def _edit_call(entry: dict) -> "tuple[bool | None, bool] | None":
+    """(wrong shape or None when unreadable, portrait sentence sent) for a spend line of an Omni edit call that
+    returned a video; None for any other line (checks, narration, images, billed lines with no video, frames
+    takes, doctor probes). Rows written before the `task` key existed are read from their detail text, which
+    `shot.shape_detail` writes: change both together."""
+    if entry.get("task") == "edit":
+        wrong = entry.get("wrong_shape")
+        return (wrong if isinstance(wrong, bool) else None), entry.get("frame_sentence") is True
+    detail = entry.get("detail")
+    if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
+        return None
+    command = entry.get("command")
+    if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
+        return "wrong shape" in detail, False  # they predate the sentence
+    return None
+
+
+def _resolution(entry: dict) -> str:
+    item = entry.get("item")
+    last = item.rsplit("_", 1)[-1] if isinstance(item, str) else ""
+    return last if re.fullmatch(r"\d+p", last) else "unknown resolution"
+
+
+def _calls(n: int) -> str:
+    return f"{n} Omni edit call" + ("" if n == 1 else "s")
+
+
+def shape_lines(root) -> list[str]:
+    """The wrong-shape rate of the film's Omni edit calls (clay restyles and `story-shorts edit`), from its spend
+    log, one line per resolution, lowest first. Resolutions are never pooled: the 360p rate must not be diluted
+    by 720p calls. Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
+    groups: dict[str, list[tuple[bool | None, bool]]] = {}
+    for entry in spend.entries(root):
+        call = _edit_call(entry)
+        if call is not None:
+            groups.setdefault(_resolution(entry), []).append(call)
+    lines: list[str] = []
+    for res in sorted(groups, key=lambda r: (not r[:-1].isdigit(), int(r[:-1]) if r[:-1].isdigit() else 0)):
+        calls = groups[res]
+        read = [(w, sent) for w, sent in calls if w is not None]
+        unread = len(calls) - len(read)
+        wrong = sum(1 for w, _ in read if w)
+        if not read:
+            lines.append(f"Wrong shape at {res}: no readable video in {_calls(len(calls))}.")
+        elif not wrong:
+            lines.append(f"Wrong shape at {res}: none in {_calls(len(read))}.")
+        else:
+            lines.append(f"Wrong shape at {res}: {wrong} of {_calls(len(read))} ({round(100 * wrong / len(read))}%); "
+                         "each one is billed and refused. Budget one retry per blender keeper.")
+        if any(sent for _, sent in read):
+            with_s = [w for w, sent in read if sent]
+            without = [w for w, sent in read if not sent]
+            lines.append(f"  With the portrait sentence: {sum(with_s)} of {len(with_s)}. "
+                         f"Without it: {sum(without)} of {len(without)}.")
+        if unread:
+            lines.append(f"  {unread} video{'' if unread == 1 else 's'} could not be read and "
+                         f"{'is' if unread == 1 else 'are'} left out of the rate.")
     return lines
 
 
@@ -176,7 +238,8 @@ def run(args) -> int:
         return 0
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review):
+    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
+                              shape_lines(root)):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

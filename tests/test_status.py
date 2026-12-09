@@ -248,3 +248,93 @@ def test_status_shows_the_latest_cuts_known_flaws(film, monkeypatch, capsys):
     (film / "07_edit" / "roughcut_v2.edl.json").write_text("{bad", encoding="utf-8")
     assert main(["status"]) == 0
     assert "Latest cut" not in capsys.readouterr().out
+
+
+# --- the wrong-shape rate of a film's Omni edits (#40) -----------------------------------------------
+
+def _log(root, *entries):
+    import json
+
+    path = root / ".story-shorts" / "spend.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({"ts": "t", "usd": 0.1, **e}) + "\n" for e in entries), encoding="utf-8")
+
+
+def _row(item, wrong, sentence=None, **kw):
+    """A new-format edit row (`wrong` is True, False or None for an unreadable video)."""
+    row = {"command": "shot", "item": item, "detail": "d", "task": "edit", "aspect": "9:16", "wrong_shape": wrong,
+           "frame_sentence": bool(sentence)}
+    return {**row, **kw}
+
+
+def test_status_shows_nothing_when_the_log_has_no_edit_calls(film):
+    from story_shorts.status import shape_lines
+
+    assert shape_lines(film) == []
+    _log(film, {"command": "narrate", "item": "L01", "detail": "tts"})
+    assert shape_lines(film) == []
+
+
+def test_status_counts_old_log_rows(film):
+    from story_shorts.status import shape_lines
+
+    wrong = "api, clay restyle 5s, edit task, uploaded clip; video was 640x360, not 9:16: wrong shape, no take logged"
+    _log(film,
+         {"command": "shot", "item": "S04_T01_360p", "detail": "api, clay restyle 5s, edit task, uploaded clip"},
+         {"command": "shot", "item": "S04_T02_360p", "detail": wrong},
+         {"command": "shot", "item": "S04_T03_360p", "detail": "billed, no video; interaction abc, edit task"},
+         {"command": "edit", "item": "S04_T04_360p", "detail": "api, edit of T01, edit task, uploaded clip"},
+         {"command": "doctor", "item": "probe_360p", "detail": "api, probe; video was 640x360, not 9:16: wrong shape"},
+         {"command": "shot", "item": "S05_T01_360p", "detail": "api, frames take; wrong shape"},
+         {"command": "narrate", "item": "L01", "detail": "tts"})
+    lines = shape_lines(film)
+    assert lines[0].startswith("Wrong shape at 360p: 1 of 3 Omni edit calls (33%)")
+    assert "Budget one retry per blender keeper" in lines[0]
+    assert len(lines) == 1  # no portrait sentence was ever sent: one line per resolution
+
+
+def test_status_splits_the_rate_by_the_portrait_sentence(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, _row("S01_T01_360p", True), _row("S01_T02_360p", True), _row("S01_T03_360p", True),
+         _row("S01_T04_360p", False), _row("S01_T05_360p", False),
+         _row("S02_T01_360p", False, True), _row("S02_T02_360p", False, True))
+    assert shape_lines(film) == [
+        "Wrong shape at 360p: 3 of 7 Omni edit calls (43%); each one is billed and refused. "
+        "Budget one retry per blender keeper.",
+        "  With the portrait sentence: 0 of 2. Without it: 3 of 5."]
+
+
+def test_status_reports_each_resolution_apart(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, _row("S01_T01_720p", False), _row("S01_T02_720p", False),
+         _row("S01_T03_360p", True), _row("S01_T04_360p", False))
+    lines = shape_lines(film)
+    assert lines[0].startswith("Wrong shape at 360p: 1 of 2 Omni edit calls (50%)")
+    assert lines[1] == "Wrong shape at 720p: none in 2 Omni edit calls."
+
+
+def test_status_leaves_unreadable_rows_out_of_the_rate(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, _row("S01_T01_360p", None, got="unreadable"), _row("S01_T02_360p", True),
+         _row("S01_T03_360p", False))
+    lines = shape_lines(film)
+    assert lines[0].startswith("Wrong shape at 360p: 1 of 2 Omni edit calls (50%)")
+    assert any("1 video could not be read" in l for l in lines)
+
+
+def test_status_prints_the_shape_lines_through_the_cli(film, monkeypatch, capsys):
+    _log(film, _row("S01_T01_360p", True))
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Wrong shape at 360p: 1 of 1 Omni edit call (100%)" in capsys.readouterr().out
+
+
+def test_format_status_without_shape_lines_is_unchanged(film):
+    from story_shorts.status import format_status
+
+    prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
+    assert format_status("T", prod) == format_status("T", prod, shape_lines=())
+    assert "Wrong shape at 360p: x" in format_status("T", prod, shape_lines=["Wrong shape at 360p: x"])
