@@ -282,6 +282,34 @@ def test_happywan_frames_shot_sends_frames_only(film, capsys):
 
 
 @pytest.mark.ffmpeg
+def test_happywan_chained_shot_note_says_take_chain_out(film, capsys):
+    shots = [_shot("S01", attach=["hero"]),
+             _shot("S02", mode="F2V", chain=True, frames=["-", "S02_end"], attach=["hero"])]
+    build_film(film, shots=shots, extra_frames=("S02_end",))
+    happywan_film(film)
+    keep(film, "S01")
+    run_shot(film, "S02", video=FakeVideo())
+    out = capsys.readouterr().out
+    assert '"chain"' in out and '"ING"' in out
+
+
+@pytest.mark.ffmpeg
+def test_happywan_take_says_how_long_it_can_take(film, capsys):
+    build_film(film, [_shot("S02", mode="F2V", frames=["S02_start", "S02_end"], dur="45s")])
+    happywan_film(film)
+    run_shot(film, "S02", video=FakeVideo(), check=False)
+    out = capsys.readouterr().out
+    assert "up to 45 minutes" in out and "background" in out and "a few minutes" not in out
+
+
+@pytest.mark.ffmpeg
+def test_omni_frames_shot_still_says_a_few_minutes(film, capsys):
+    build_film(film, [_shot("S02", mode="F2V", frames=["S02_start", "S02_end"])])
+    run_shot(film, "S02", video=FakeVideo(), check=False)
+    assert "this can take a few minutes" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
 def test_happywan_frames_shot_with_no_attach_says_nothing(film, capsys):
     build_film(film, [_shot("S02", mode="F2V", frames=["S02_start", "S02_end"])])
     happywan_film(film)

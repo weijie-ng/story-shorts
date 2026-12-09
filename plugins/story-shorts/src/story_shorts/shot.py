@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 
 from story_shorts import approvals, check_clip, clay, folders, frame_sentence, media, spend, video_models
+from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
@@ -446,8 +447,12 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
             if shot.attach:
                 print(f"note: {sid} sends its frames only: {caps.family} takes frames or references, not both, so its "
                       f"{len(shot.attach)} reference image(s) are left out. Frames carry the look and the characters' "
-                      "identity. If a character drifts in the take, send references instead: take \"frames\" out of "
-                      f"{folders.PROMPTS}/shots.json for this shot, then run `story-shorts prompts`.")
+                      "identity. If a character drifts in the take, send references instead: "
+                      + (f"take \"chain\" and \"frames\" out of {folders.PROMPTS}/shots.json for this shot and set its "
+                         f"\"mode\" to \"ING\" (it then no longer starts from the kept {shot.chain_from} take's last "
+                         "frame), then run `story-shorts prompts`." if shot.chain_from else
+                         f"take \"frames\" out of {folders.PROMPTS}/shots.json for this shot, then run "
+                         "`story-shorts prompts`."))
         elif refs:
             ref_paths, dropped = _frame_refs(root, shot, n_frames, caps)
         if cfg.backend != "gflow" and refs and caps.frames_with_refs and not ref_paths and not dropped:
@@ -489,7 +494,10 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     for i in range(count):
         tid = next_free_take(root, sid)
         target = dest / f"{sid}_{tid}_{res}.mp4"
-        print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend (this can take a few minutes)", flush=True)
+        wait = ("this can take a few minutes" if caps.family != "HappyWan" else
+                f"a HappyWan take can take up to {openrouter.poll_timeout_s(shot.duration) // 60} minutes; "
+                "run it in the background")
+        print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
         # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
         with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
             cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
