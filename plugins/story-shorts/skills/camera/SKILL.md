@@ -359,7 +359,7 @@ The director's cost gate for a location covers its 360p tests and its 720p keepe
 - **Frames→Video finishes early and holds its end frame,** and the end frame drives the clip: a different set makes a morph, a mid-air pose a float, a tiny character a size pop.
 - **Without a character reference it exaggerates the words,** and a drift in one frame is copied by the clip made from it.
 - **Sound is always generated, a negative tends to draw what it names (Google's two pages disagree on negatives), and the same prompt gives different results.** Make 2-3 takes of key shots and choose.
-- **720p is the top resolution.** Test at 360p, keep at 720p.
+- **720p is the top resolution.** Test at 360p, keep at 720p; a HappyWan `frames` shot tests at 480p.
 
 ## The gflow backend (optional, unofficial)
 

@@ -186,7 +186,7 @@ Hand to `story-shorts:camera`. For `blender` shots it writes restyle prompts fro
 
 ### 11 Takes
 Hand to `story-shorts:camera`, one location at a time, after the cost gate for that location's 360p tests and 720p keepers.
-- **Test at 360p, keep at 720p:** `story-shorts shot S03 --dry-run`, then `story-shorts shot S03` (360p is the default and costs a third of 720p) until a take shows the prompt works. Then the keeper: `story-shorts shot S03 --res 720p`. 720p is Omni's top resolution. There is no upscale and no second "finals" pass.
+- **Test at 360p, keep at 720p:** `story-shorts shot S03 --dry-run`, then `story-shorts shot S03` (360p is the default and costs a third of 720p) until a take shows the prompt works. Then the keeper: `story-shorts shot S03 --res 720p`. 720p is the top resolution. There is no upscale and no second "finals" pass. On a HappyWan film a `frames` shot is tested at 480p, not 360p (`blender` shots still run on Omni, at 360p and 720p).
 - **Chaining:** a `frames` shot that chains starts from the 720p keeper's trimmed last frame, never from a 360p test, so a trim is final before the next shot is made. A `blender` shot never chains: its clay fixes where it starts.
 - **A `blender` take** uploads the approved clay and sends it as an edit task with the shot's character and prop references (up to 6, never a set) and the restyle prompt. The result should take its shape and length from the clay, and usually does: in testing, 3 of 7 calls on a 9:16 clay came back 640x360, and neither square nor tall references prevented it. The result is cut back to the clay's real length. In a 9:16 film `story-shorts prompts` ends the camera field with a portrait-frame sentence; whether it lowers the rate is not yet measured (`story-shorts status` shows the counts with and without it, per resolution, for clay restyles only; `story-shorts edit` calls have a line of their own). A take that comes back in the wrong shape is paid for but refused: it is kept in `06_generations/_raw/`, no take is logged and the command stops. After a second wrong shape in a row on one shot the camera stops and reports: offer the user two choices, pay for more reruns or move that shot to the `frames` route (the steps under "When to leave the route"), whose request carries the aspect ratio, and log the answer under `## Decisions`. `story-shorts shot` refuses, before any call:
   - a shot whose clay is missing, unapproved, stale or needing review (a rule it was built from changed);
@@ -263,7 +263,7 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 - Narration: about US$0.00025 per second of speech, so a minute costs under two cents. Auditions multiply that by the number of voices.
 - Video: a `frames` take is about US$0.023 per second at 360p and US$0.07 at 720p. A `blender` take is an Omni edit of the clay, priced at the edit price: about US$0.036 per second at 360p and US$0.11 at 720p (720p provisional). An edit of a take costs the same. On a HappyWan film a `frames` take is about US$0.05 a second at 480p and US$0.10 at 720p (Prime US$0.068 and US$0.14).
 - Checks: about US$0.01 per review call. `story-shorts shot` runs `story-shorts check-clip` after every take, and its dry run counts that review unless you pass `--no-check`. `story-shorts check-clip --local-only` runs only the free measurements.
-- Before stage 11, estimate both the 360p tests and the 720p keepers, at the edit price for `blender` shots. For a 60 s film of `blender` shots:
+- Before stage 11, estimate both the 360p tests (480p for HappyWan `frames` shots) and the 720p keepers, at the edit price for `blender` shots. For a 60 s film of `blender` shots:
   - one 720p pass is about US$6.60 (60 × 0.11);
   - each round of 360p tests is about US$2.16 (60 × 0.036);
   - add retakes and edits on top;
@@ -325,7 +325,7 @@ A crew agent reports back with what it made or checked, the paths, the money spe
 - Nothing paid runs without a dry-run estimate the user said yes to.
 - A stage ends only on the user's yes, recorded in `production.md`.
 - Each role changes only its own files.
-- Test at 360p, make the keeper at 720p and chain from the 720p keeper. Never plan an upscale or a re-render pass.
+- Test at 360p (480p for a HappyWan `frames` shot), make the keeper at 720p and chain from the 720p keeper. Never plan an upscale or a re-render pass.
 - The API key stays in `.env`.
 - Shot order comes from `05_prompts/shots.json`.
 
