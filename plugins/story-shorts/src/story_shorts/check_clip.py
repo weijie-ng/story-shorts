@@ -245,7 +245,7 @@ SNAP_MIN_STD = 2.0  # a band flatter than this (grey levels, after the high-pass
 SNAP_SEGMENTS = 6
 SNAP_CLUSTER_TOL = 1  # px: segments this close to the modal shift agree with it
 SNAP_CLUSTER_MIN = 0.6  # the median correlation the agreeing segments need
-SNAP_MOVE_MIN = 0.5  # px of 360: the camera counts as moving where the mean shift is this large
+SNAP_MOVE_MIN = 0.5  # px of 360: the camera moves where most bands agree on a shift and its mean over 11 steps is this large
 SNAP_REF_MIN = 0.90  # the frames around a step must match at least this well
 SNAP_MATCH_MAX = 0.90
 SNAP_DROP = 0.10  # a step's match must be this far under its neighbours'
@@ -478,9 +478,15 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     steps = frames - 1
     shifts, matches, sharps = (np.array(v) for v in zip(*(_band_shifts(prof[:, b]) for b in range(nb))))
     k = SNAP_NEIGHBOURS
-    valid = ~np.isnan(shifts)
-    total = np.pad(np.where(valid, shifts, 0.0).sum(axis=0), (1, 0)).cumsum()
-    count = np.pad(valid.sum(axis=0), (1, 0)).cumsum()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        across = np.nanmedian(shifts, axis=0)  # what the bands did: a character in a few of them does not move it
+    agree = (np.abs(shifts - across) <= 1.0).sum(axis=0)
+    across[(~np.isnan(shifts)).sum(axis=0) < 2] = np.nan
+    across[agree * 2 < (~np.isnan(shifts)).sum(axis=0)] = np.nan  # the bands disagree (a dolly, a thing moving): no move
+    valid = ~np.isnan(across)
+    total = np.pad(np.where(valid, across, 0.0), (1, 0)).cumsum()
+    count = np.pad(valid.astype(int), (1, 0)).cumsum()
     lo, hi = np.clip(np.arange(steps) - k, 0, steps), np.clip(np.arange(steps) + k + 1, 0, steps)
     n_valid = count[hi] - count[lo]
     mean = (total[hi] - total[lo]) / np.maximum(n_valid, 1)

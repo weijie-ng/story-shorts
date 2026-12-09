@@ -2166,7 +2166,7 @@ def test_ends_labels_are_readable_on_a_landscape_clip(tmp_path):
 # ---- set snap during a camera move (#47) ----
 
 SNAP_FPS = 24
-PERM = (3, 4, 5, 0, 1, 2)  # six chunks of the row, each moved 180 px: well outside the 36 px the move is searched over
+SNAP_PERM = (3, 4, 5, 0, 1, 2)  # six chunks of the row, each moved 180 px: well outside the 36 px the move is searched over
 
 
 def _row_world(rs, width):
@@ -2181,7 +2181,7 @@ def _row_world(rs, width):
     return (row + 128.0).astype(np.float32)
 
 
-def _shuffled(row, chunk=60, perm=PERM):
+def _shuffled(row, chunk=60, perm=SNAP_PERM):
     import numpy as np
 
     return np.concatenate([row[p * chunk:(p + 1) * chunk] for p in perm])[:len(row)]
@@ -2267,6 +2267,20 @@ def test_a_still_camera_gets_no_snap_even_with_a_rearranged_band():
     for i in range(80, 168):  # a character enters across one segment
         cols[i, 2, 100:140] += 90.0
     assert _snaps(cols)[0] == []
+
+
+def test_a_thing_moving_in_two_bands_of_a_still_camera_is_not_a_camera_move():
+    """The bands must agree: a figure crossing the top two bands of a still frame shifts them and leaves the rest."""
+    import numpy as np
+
+    cols, _, _ = _truck_profiles(speed=0)
+    base, _, _ = _truck_profiles(speed=0, seed=21)
+    for b in (0, 1):  # these two bands slide 6 px a frame, the other six hold still
+        for i in range(168):
+            cols[i, b] = np.roll(base[0, b], 6 * i)[:360]
+    cols[68, 3] = _shuffled(cols[68, 3])
+    found, info = _snaps(cols)
+    assert found == [] and info["moving_steps"]["x"] == 0
 
 
 def test_a_cut_is_left_to_the_jump_measure():
