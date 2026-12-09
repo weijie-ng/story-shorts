@@ -79,8 +79,19 @@ def test_template_toml_carries_every_default_price():
     toml = Path(spend.__file__).parent / "templates" / "project" / "story-shorts.toml"
     text = toml.read_text(encoding="utf-8").replace("{{title}}", '"T"').replace("{{slug}}", "t")
     prices = tomllib.loads(text)["prices"]
-    for key in ("edit_360p_per_s", "edit_720p_per_s"):
+    for key in ("edit_360p_per_s", "edit_720p_per_s", *HAPPYWAN_PRICES):
         assert prices[key] == DEFAULT_PRICES[key]
+
+
+HAPPYWAN_PRICES = {"video_happywan_480p_per_s": 0.05, "video_happywan_720p_per_s": 0.10,
+                   "video_happywan_prime_480p_per_s": 0.068, "video_happywan_prime_720p_per_s": 0.14}
+
+
+def test_old_film_gets_the_happywan_prices_from_the_defaults(project):
+    (project / "story-shorts.toml").write_text(
+        'title = "T"\n[prices]\nvideo_360p_per_s = 0.023\nvideo_720p_per_s = 0.07\n', encoding="utf-8")
+    prices = load_config(project).prices
+    assert {k: prices[k] for k in HAPPYWAN_PRICES} == HAPPYWAN_PRICES
 
 
 def test_estimate_rejects_1080p(project):

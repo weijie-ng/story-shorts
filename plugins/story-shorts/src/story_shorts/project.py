@@ -37,6 +37,11 @@ DEFAULT_PRICES = {
     # observed about US$0.030-0.036 at 360p. 720p is provisional, at the same ratio as the generation prices.
     "edit_360p_per_s": 0.036,
     "edit_720p_per_s": 0.11,
+    # HappyWan on OpenRouter (the catalog's duration_seconds_* prices); a take's real cost is the poll's usage.cost.
+    "video_happywan_480p_per_s": 0.05,
+    "video_happywan_720p_per_s": 0.10,
+    "video_happywan_prime_480p_per_s": 0.068,
+    "video_happywan_prime_720p_per_s": 0.14,
     "image": 0.13,
     "review_call": 0.01,
     "omni_in_per_token": 1.5e-6,
