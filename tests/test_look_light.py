@@ -409,6 +409,15 @@ def test_a_change_of_place_inside_a_scene(project):
     assert not [m for m in _warn(project, shots) if "starts inside scene" in m]
 
 
+def test_the_common_rules_still_run_for_a_member_of_a_group(project):
+    _mood_project(project)
+    shots = _moods()
+    del shots[1]["mood"]
+    for shot in shots[:2]:
+        shot["group"] = "G01"
+    assert 'warn  S02: no "mood" key; name one from the colour script (warm-attic, cold-night)' in _warn(project, shots)
+
+
 def test_a_key_with_no_paragraph(project):
     _mood_project(project, keys={"warm-attic": WARM, "cold-night": ""})
     refs(project, {"STYLE": "Soft clay.", "MOOD_WARM_ATTIC": "@02_references/style/colour-script.md#warm-attic"})
