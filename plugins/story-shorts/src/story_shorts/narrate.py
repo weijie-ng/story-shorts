@@ -6,7 +6,8 @@ The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_refer
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
 text changed. A line recorded again (--force, or its words changed) first moves its WAV to vo/_old/<id>-<stamp>.wav
 and notes it under `old` in its takes.json entry. Auditions go to vo/audition/<voice>_<id>.wav and never touch
-takes.json."""
+takes.json.
+`--restore <id>` puts one of those earlier takes back, free."""
 import hashlib
 import json
 import os
@@ -103,11 +104,19 @@ def _load_narration(root: Path) -> dict:
     return data
 
 
-def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, voices=None, tts=None) -> list[str]:
+def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, voices=None, tts=None,
+               restore=None, take=None) -> list[str]:
     """Record (or dry-run, or audition) the narration; returns the ids recorded (or that would be)."""
     root = Path(root)
     cfg = load_config(root)
     data = _load_narration(root)
+    if take and not restore:
+        raise ProjectError("--take needs --restore")
+    if restore:
+        if force or only or audition or dry_run:
+            raise ProjectError("--restore cannot go with --force, --only, --audition or --dry-run")
+        restore_take(root, restore, take)
+        return [restore]
     lines = data["lines"]
     voice = data.get("voice") or DEFAULT_VOICE
     ids = {x["id"] for x in lines}
@@ -124,10 +133,7 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
 
     vo = root / VO_DIR
     takes_path = vo / "takes.json"
-    try:
-        takes = json.loads(takes_path.read_text(encoding="utf-8")) if takes_path.exists() else {}
-    except ValueError:
-        raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
+    takes = _read_takes(vo)
     price = cfg.prices["tts_per_s"]
 
     def have(x):
@@ -228,6 +234,67 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
     return recorded
 
 
+def _read_takes(vo: Path) -> dict:
+    path = vo / "takes.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
+
+
+def _stamp_of(i: str, entry: dict) -> str:
+    """The stamp in an earlier take's file name: _old/N02-<stamp>[-n].wav."""
+    return Path(entry["file"]).stem[len(i) + 1:]
+
+
+def restore_take(root, i: str, which: "str | None" = None) -> Path:
+    """Put an earlier take of line `i` back (the newest, or the one whose _old file name has stamp `which`). Free:
+    no API call. The take it replaces goes to _old/, so restoring twice swaps back and nothing is lost."""
+    root = Path(root)
+    data = _load_narration(root)
+    line = next((x for x in data["lines"] if x["id"] == i), None)
+    if line is None:
+        raise ProjectError(f"unknown line id {i} (not in {NARRATION_FILE})")
+    vo = root / VO_DIR
+    wav = vo / f"{i}.wav"
+    takes = _read_takes(vo)
+    current = takes.get(i, {})
+    history = current.get("old", [])
+    if not history:
+        raise ProjectError(f"{i}: no earlier take to put back (takes.json lists none for it)")
+    if which is None:
+        chosen = history[-1]
+    else:
+        chosen = next((h for h in history if _stamp_of(i, h) == which), None)
+        if chosen is None:
+            raise ProjectError(f"{i}: no earlier take named {which}. Earlier takes: "
+                               + ", ".join(_stamp_of(i, h) for h in history))
+    src = vo / chosen["file"]
+    if not src.is_file():
+        raise ProjectError(f"{i}: the earlier take's file {VO_DIR}/{chosen['file']} is missing")
+    aside = _swap_in(i, src, wav)
+    entry = {k: v for k, v in chosen.items() if k != "file"}
+    rest = [h for h in history if h is not chosen]
+    if aside:
+        rest.append({"file": f"_old/{aside.name}", **{k: v for k, v in current.items() if k != "old"}})
+    if rest:
+        entry["old"] = rest
+    takes[i] = entry
+    try:
+        _save_takes(vo / "takes.json", takes, i)
+    except OSError as e:
+        raise ProjectError(f"{i}: the earlier take is back at {VO_DIR}/{i}.wav but {VO_DIR}/takes.json was not "
+                           f"updated ({e}). Replace the entry for the line with: {json.dumps({i: entry})}") from None
+    note = f"; the take it replaced is at {VO_DIR}/_old/{aside.name}" if aside else ""
+    print(f"{i}: put back the take from {_stamp_of(i, chosen)} ({entry.get('voice', '?')}, "
+          f"{entry.get('dur_s', 0):.2f}s){note}")
+    if entry.get("text_sha1") != line_hash(line):
+        print(f"{i}: these words differ from the line in narration.json. Run story-shorts narrate --dry-run first: "
+              "a plain run records the line again and costs money. Fix the line or record it again before "
+              "story-shorts cut.")
+    return wav
+
+
 def _swap_in(i: str, part: Path, wav: Path) -> "Path | None":
     """Put the new recording at `wav`. A take already there moves to _old/ first and comes back if the swap fails.
     Returns where the old take went, or None when there was none."""
@@ -295,10 +362,14 @@ def register(sub) -> None:
     p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV (the old take moves to vo/_old/)")
     p.add_argument("--dry-run", action="store_true", help="list lines, words and the estimated cost; no API call")
     p.add_argument("--audition", help='line ids to try in several voices, e.g. "N01,N05"')
+    p.add_argument("--restore", metavar="ID", help="put an earlier take of this line back, free; the take it "
+                   "replaces goes to vo/_old/")
+    p.add_argument("--take", help="with --restore: which earlier take, by the stamp in its _old file name "
+                   "(default: the newest)")
     p.add_argument("--voices", help='voices for --audition, e.g. "Sulafat,Achird,Kore"')
 
 
 def run(args) -> int:
     run_narrate(find_root(), only=split_ids(args.only), force=args.force, dry_run=args.dry_run,
-                audition=split_ids(args.audition), voices=split_ids(args.voices))
+                audition=split_ids(args.audition), voices=split_ids(args.voices), restore=args.restore, take=args.take)
     return 0
