@@ -1,6 +1,7 @@
-"""Advisory checks that `story-shorts prompts` prints for a Frames shot on a film whose video model is HappyWan
-(OpenRouter's alibaba/happywan). Advice only: they never change the exit code. Omni's checks (omni_checks) do not
-apply to these shots; Blender shots, which run on Omni, keep them."""
+"""Advisory checks that `story-shorts prompts` prints for a Frames shot on a film whose video model has its own
+checks (`own_checks` on its record; today HappyWan on OpenRouter). Advice only: they never change the exit code.
+Omni's checks (omni_checks) do not apply to these shots; Blender shots, which run on Omni, keep them. The limits
+and the family name come from the film's record."""
 import re
 from pathlib import Path
 
@@ -34,12 +35,12 @@ def _reference_lines(n: int, text: str):
                "an image the prompt does not name is used loosely")
 
 
-def warnings(root: Path, spec: dict) -> list[str]:
+def warnings(root: Path, spec: dict, caps=None) -> list[str]:
     """The `warn  <SID>: <message>` lines for every Frames-route shot in file order, its checks in number order.
-    `spec` is as prompts._load returns it. A field that is not text is skipped, never an error."""
+    `spec` is as prompts._load returns it; `caps` is the film's video record (HappyWan's when not given). A field that is not text is skipped, never an error."""
     from story_shorts.prompts import DEFAULT_ROUTE, FIELDS  # lazily: prompts imports this module
 
-    caps = video_models.HAPPYWAN
+    caps = caps or video_models.HAPPYWAN
     defaults, variables = spec.get("defaults", {}), spec["variables"]
     out = []
     for raw in spec["shots"]:
@@ -51,11 +52,11 @@ def warnings(root: Path, spec: dict) -> list[str]:
         prompt = "\n".join(lines)
         messages = []
         if caps.max_prompt_chars and len(prompt) > caps.max_prompt_chars:  # H1
-            messages.append(f"prompt is {len(prompt)} characters; other HappyWan providers document "
+            messages.append(f"prompt is {len(prompt)} characters; other {caps.family} providers document "
                             f"{caps.max_prompt_chars} and OpenRouter none, so this is advice only")
         m = re.fullmatch(r"(\d+)s", shot.get("dur", "")) if isinstance(shot.get("dur"), str) else None
         if m and not caps.min_s <= int(m.group(1)) <= caps.max_s:  # H2
-            messages.append(f"dur {shot['dur']} is outside HappyWan's {caps.min_s}-{caps.max_s} s")
+            messages.append(f"dur {shot['dur']} is outside {caps.family}'s {caps.min_s}-{caps.max_s} s")
         attach = shot.get("attach")
         if not shot.get("frames") and not shot.get("chain") and isinstance(attach, list):  # a reference shot
             messages += _reference_lines(len(attach), prompt)

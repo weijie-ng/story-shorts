@@ -106,10 +106,7 @@ PROBE_RES = "360p"  # the cheapest edit
 PROBE_LINE = "Ready."
 PROBE_TTS_SECONDS = 12  # a guess at how long the short line runs, for the estimate only
 _PROBE_SIZE = {"9:16": (360, 640), "16:9": (640, 360)}  # 360p in the film's shape, even sides for h264
-HW_PROBE_SECONDS = 2  # the shortest clip HappyWan takes
-HW_PROBE_RES = "480p"  # the cheapest
-HW_PROBE_PROMPT = "A small orange square slides slowly to the right on a plain dark ground. No speech."
-_HW_FRAME_SIZE = {"9:16": (480, 854), "16:9": (854, 480)}  # 480p in the film's shape
+GEN_PROBE_PROMPT = "A small orange square slides slowly to the right on a plain dark ground. No speech."
 _CHANGED = "the request the API accepts may have changed; check for a story-shorts update"
 
 
@@ -177,31 +174,39 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
     return Check(name, True, "")
 
 
-def _happywan_probe(root: Path, cfg, video, tmp: Path) -> Check:
-    """One short HappyWan clip from a first frame, as a Frames shot sends it (so the frame_images form is proved
+def _probe_size(aspect: str, res: str) -> tuple:
+    """(width, height) of `res` in the film's shape, even sides: 480p in 9:16 is 480x854."""
+    short = int(res.rstrip("p"))
+    long = round(short * 16 / 9 / 2) * 2
+    return (short, long) if aspect == "9:16" else (long, short)
+
+
+def _generation_probe(root: Path, cfg, video, tmp: Path) -> Check:
+    """One shortest, cheapest clip from the film's video model (not Omni) from a first frame, as a Frames shot sends it (so the frame_images form is proved
     too). Its spend line is written first, before anything that can fail, since the call is paid either way."""
     from story_shorts import shot, spend
     from story_shorts.backends import ROLES_ONE, video_backend_for
 
-    name = f"happywan ({cfg.models['video']}, {HW_PROBE_SECONDS} s at {HW_PROBE_RES})"
-    item = f"happywan-probe_{HW_PROBE_RES}"
     try:
-        video_models.video_model_for(cfg, "frames")
+        caps = video_models.video_model_for(cfg, "frames")
     except ProjectError as e:  # backend = "gflow" runs Omni only: no call, no spend
-        return Check("happywan probe", False, str(e))
+        return Check("video probe", False, str(e))
+    seconds, res, family = caps.min_s, caps.test_res, caps.family.lower()
+    name = f"{family} ({cfg.models['video']}, {seconds} s at {res})"
+    item = f"{family}-probe_{res}"
     try:
         video = video or video_backend_for(cfg, root)
         from PIL import Image
 
         frame = tmp / "probe_frame.png"
-        Image.new("RGB", _HW_FRAME_SIZE[cfg.aspect], (48, 58, 68)).save(frame)
+        Image.new("RGB", _probe_size(cfg.aspect, res), (48, 58, 68)).save(frame)
     except Exception as e:
         return Check(name, False, f"{e}; {_CHANGED}")
-    out = tmp / "probe_happywan.mp4"
+    out = tmp / "probe_generation.mp4"
     try:
-        with spend.reserve(root, cfg, spend.estimate_video(cfg, HW_PROBE_SECONDS, HW_PROBE_RES), item):
+        with spend.reserve(root, cfg, spend.estimate_video(cfg, seconds, res), item):
             try:
-                cost = video.generate(HW_PROBE_PROMPT, [frame], ROLES_ONE, HW_PROBE_RES, HW_PROBE_SECONDS, out)
+                cost = video.generate(GEN_PROBE_PROMPT, [frame], ROLES_ONE, res, seconds, out)
             except Exception as e:  # a call can raise after it was billed
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
                 return Check(name, False, f"{e}{_billed_note(video)}; {_CHANGED}")
@@ -246,7 +251,7 @@ def _tts_probe(root: Path, cfg, tts, tmp: Path) -> Check:
 
 
 def live_probes(root: Path, *, video=None, tts=None, happywan=None) -> list[Check]:
-    """The paid probes: an Omni edit and a TTS line, each a Check; a film on HappyWan adds a short HappyWan clip
+    """The paid probes: an Omni edit and a TTS line, each a Check; a film whose video model is not Omni adds its shortest clip
     first (`video` is the Omni backend, `happywan` the HappyWan one). Backends are injectable so tests reach no API.
     Files go in a temporary folder that is removed afterwards."""
     import tempfile
@@ -254,7 +259,7 @@ def live_probes(root: Path, *, video=None, tts=None, happywan=None) -> list[Chec
     cfg = load_config(root)
     with tempfile.TemporaryDirectory(prefix="story-shorts-doctor-") as d:
         tmp = Path(d)
-        probes = [_happywan_probe(root, cfg, happywan, tmp)] if video_models.on_openrouter(cfg.models["video"]) else []
+        probes = [_generation_probe(root, cfg, happywan, tmp)] if video_models.on_openrouter(cfg.models["video"]) else []
         if cfg.backend == "api":
             probes.append(_omni_probe(root, cfg, video, tmp))
         else:
@@ -270,8 +275,9 @@ def live_estimate(root: Path) -> str:
     lines = []
     if cfg.backend == "api":
         if video_models.on_openrouter(cfg.models["video"]):
-            lines.append((f"happywan probe, {HW_PROBE_SECONDS} s at {HW_PROBE_RES} ({cfg.models['video']})",
-                          spend.estimate_video(cfg, HW_PROBE_SECONDS, HW_PROBE_RES)))
+            caps = video_models.video_model(cfg.models["video"])
+            lines.append((f"{caps.family.lower()} probe, {caps.min_s} s at {caps.test_res} ({cfg.models['video']})",
+                          spend.estimate_video(cfg, caps.min_s, caps.test_res)))
         lines.append((f"omni edit probe, {PROBE_SECONDS} s at {PROBE_RES} ({video_models.edit_model(cfg)})",
                       spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES)))
     lines.append((f"tts probe, one short line ({cfg.models['tts']})", PROBE_TTS_SECONDS * cfg.prices["tts_per_s"]))
@@ -281,8 +287,8 @@ def live_estimate(root: Path) -> str:
 def register(sub) -> None:
     p = sub.add_parser("doctor", help="Check uv, ffmpeg, Blender, Python packages, API key and project files.")
     p.add_argument("--live", action="store_true",
-                   help="also make small paid calls (an Omni edit, one TTS line, and a 2 s HappyWan clip when the film uses "
-                        "HappyWan) to check the requests still work")
+                   help="also make small paid calls (an Omni edit, one TTS line, and the shortest clip of the film's video "
+                        "model when it is not Omni) to check the requests still work")
     p.add_argument("--dry-run", action="store_true", help="with --live: print the planned calls and the estimate; send nothing")
 
 

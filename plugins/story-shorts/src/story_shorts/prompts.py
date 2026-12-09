@@ -296,13 +296,12 @@ def _film_aspect(root: Path) -> str:
         return ""
 
 
-def _video_family(root: Path) -> str:
-    """"HappyWan" when the film's video model is on OpenRouter (a "/" in [models] video; see video_models.on_openrouter), else "Omni" (also when
-    story-shorts.toml is missing or unreadable)."""
+def _video_caps(root: Path):
+    """The film's video record (Omni's when story-shorts.toml is missing or unreadable)."""
     try:
-        return video_models.video_model(load_config(root).models["video"]).family
+        return video_models.video_model(load_config(root).models["video"])
     except ProjectError:
-        return "Omni"
+        return video_models.OMNI
 
 
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
@@ -310,13 +309,13 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
-    family = _video_family(root)  # a HappyWan film's Frames shots get HappyWan's checks, its Blender shots Omni's
-    omni_spec = spec if family == "Omni" else {
+    caps = _video_caps(root)  # a model with its own checks gets them on its Frames shots; its Blender shots keep Omni's
+    omni_spec = spec if not caps.own_checks else {
         **spec, "shots": [s for s in spec["shots"] if {**defaults, **s}.get("route", DEFAULT_ROUTE) == "blender"]}
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
                  + _feasibility_warnings(root, spec) + omni_checks.warnings(root, omni_spec)
-                 + (happywan_checks.warnings(root, spec) if family != "Omni" else [])):
+                 + (happywan_checks.warnings(root, spec, caps) if caps.own_checks else [])):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

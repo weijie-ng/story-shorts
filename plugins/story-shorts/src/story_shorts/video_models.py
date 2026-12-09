@@ -24,13 +24,17 @@ class VideoModel:
     max_prompt_chars: "int | None"  # advice only; nothing refuses on it
     price_slug: str           # "" for Omni; the [prices] key is video_<slug><res>_per_s
     res_message: str          # the text after "Unsupported resolution 'x'. "
+    own_checks: bool = False  # `prompts` runs this family's own checks on its Frames shots, not Omni's
 
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
                   "Omni's top resolution is 720p; use 360p or 720p.")
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.")
-HAPPYWAN_MODELS = {"alibaba/happywan": "happywan_", "alibaba/happywan-prime": "happywan_prime_"}
+HAPPYWAN = dataclasses.replace(HAPPYWAN, own_checks=True)
+# Every model on OpenRouter that story-shorts knows: one record each. A model on the Gemini API is Omni.
+OPENROUTER_MODELS = {"alibaba/happywan": dataclasses.replace(HAPPYWAN, price_slug="happywan_"),
+                     "alibaba/happywan-prime": dataclasses.replace(HAPPYWAN, price_slug="happywan_prime_")}
 
 
 def on_openrouter(name: str) -> bool:
@@ -39,13 +43,13 @@ def on_openrouter(name: str) -> bool:
 
 
 def video_model(name: str) -> VideoModel:
-    """The record for a [models] video value: no "/" is Omni, else a HappyWan id."""
+    """The record for a [models] video value: no "/" is Omni, else the OpenRouter model's own record."""
     if not on_openrouter(name):
         return OMNI
-    if name not in HAPPYWAN_MODELS:
+    if name not in OPENROUTER_MODELS:
         raise ProjectError(f"[models] video = {name!r} is not a model story-shorts can run on OpenRouter; "
-                           'use "alibaba/happywan" or "alibaba/happywan-prime"')
-    return dataclasses.replace(HAPPYWAN, price_slug=HAPPYWAN_MODELS[name])
+                           f"use one of {', '.join(repr(m) for m in OPENROUTER_MODELS)}")
+    return OPENROUTER_MODELS[name]
 
 
 def video_model_for(cfg, route: str) -> VideoModel:

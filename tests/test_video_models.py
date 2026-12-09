@@ -43,7 +43,7 @@ def test_video_model_by_name():
     assert vm.video_model("alibaba/happywan").price_slug == "happywan_"
     assert vm.video_model("alibaba/happywan-prime").price_slug == "happywan_prime_"
     assert vm.video_model("alibaba/happywan").family == "HappyWan"
-    with pytest.raises(ProjectError, match='use "alibaba/happywan"'):
+    with pytest.raises(ProjectError, match="use one of 'alibaba/happywan'"):
         vm.video_model("alibaba/other")
 
 
@@ -73,3 +73,22 @@ def test_omni_cfg_is_the_same_object_on_an_omni_film(film):
     hw = _cfg(film, "alibaba/happywan")
     assert vm.omni_cfg(hw).models["video"] == DEFAULT_MODELS["video"]
     assert hw.models["video"] == "alibaba/happywan"
+
+
+def test_unknown_openrouter_model_error_lists_the_known_ones():
+    with pytest.raises(ProjectError) as e:
+        vm.video_model("acme/other")
+    assert all(repr(name) in str(e.value) for name in vm.OPENROUTER_MODELS)
+
+
+def test_every_openrouter_model_has_a_price_key_in_the_defaults():
+    from story_shorts.project import DEFAULT_PRICES
+    for record in vm.OPENROUTER_MODELS.values():
+        for res in record.resolutions:
+            assert f"video_{record.price_slug}{res}_per_s" in DEFAULT_PRICES
+
+
+def test_probe_size_follows_the_resolution():
+    from story_shorts.doctor import _probe_size
+    assert _probe_size("9:16", "480p") == (480, 854)
+    assert _probe_size("16:9", "720p") == (1280, 720)

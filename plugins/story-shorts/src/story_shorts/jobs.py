@@ -15,7 +15,7 @@ from pathlib import Path
 from story_shorts import spend
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
-from story_shorts.backends.gemini_images import MAX_REFS
+from story_shorts.backends.gemini_images import IMAGE_MODELS
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
 from story_shorts.versions import old_name
@@ -251,7 +251,8 @@ def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model
     if "prompt" not in job:
         return "no prompt"
     prompt = expand(job["prompt"], variables)
-    limit = MAX_REFS.get(job.get("model", model))
+    known = IMAGE_MODELS.get(job.get("model", model))
+    limit = known.max_refs if known else None
     if limit and len(job.get("refs", [])) > limit:
         return f"{len(job['refs'])} references, but {job.get('model', model)} takes at most {limit}; send fewer"
     if character_refs and not is_edit_job(job, prompt) and not job.get("no_character_refs"):

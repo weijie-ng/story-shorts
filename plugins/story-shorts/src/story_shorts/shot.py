@@ -573,8 +573,8 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
 def register(sub) -> None:
     p = sub.add_parser("shot", help="Generate takes of one shot; each take costs money.")
     p.add_argument("shot", help="shot id, e.g. S01")
-    p.add_argument("--res", help="360p or 720p on Omni, 480p or 720p on HappyWan (default: the film's test "
-                                 "resolution, 360p on Omni and 480p on HappyWan); --recover needs it given")
+    p.add_argument("--res", help="a resolution the film's video model makes (default: its cheap test resolution; the "
+                                 "error names the choices); --recover needs it given")
     p.add_argument("--count", type=int, default=1, help="takes, one call each")
     p.add_argument("--backend", choices=["api", "gflow"], help="override the backend in story-shorts.toml")
     p.add_argument("--dry-run", action="store_true", help="print the estimate and send nothing")
