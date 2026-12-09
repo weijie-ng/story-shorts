@@ -558,7 +558,7 @@ def test_restore_of_other_words_warns_and_a_plain_run_would_record_it(narr, monk
     run_narrate(narr, restore="N01")
     out = capsys.readouterr().out
     assert "N01: these words differ from the line in narration.json." in out
-    assert "story-shorts narrate --dry-run" in out and "Fix the line or record it again before story-shorts cut." in out
+    assert "story-shorts narrate --dry-run" in out and "story-shorts timing refuses the line until the words match" in out and "put the old words back in narration.json" in out
     assert run_narrate(narr, dry_run=True, only=["N01"]) == ["N01"]
 
 
@@ -639,6 +639,6 @@ def test_editor_and_director_skills_say_a_re_recorded_take_goes_to_old_and_how_t
     from conftest import PLUGIN
     editor = (PLUGIN / "skills" / "editor" / "SKILL.md").read_text(encoding="utf-8")
     bullet = next(l for l in editor.splitlines() if "keeps its old take" in l)
-    assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`cut` does not check the words" in bullet
+    assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`story-shorts timing` refuses the line until the words match" in bullet
     director = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
     assert "07_edit/vo/_old/" in director and "narrate --restore" in director

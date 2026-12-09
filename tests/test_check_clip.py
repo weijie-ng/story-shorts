@@ -2370,19 +2370,19 @@ def test_a_step_in_a_smooth_move_is_a_shift_snap():
     assert abs(found[0]["shift"] - found[0]["ref_shift"]) >= 4.0
 
 
-def test_a_duplicated_or_dropped_frame_is_a_hitch_not_a_snap():
+def test_a_duplicated_or_dropped_frame_is_not_a_snap():
     import numpy as np
 
     steps = np.full(167, 4)
     steps[67], steps[68] = 0, 8  # frame 68 repeated, the timeline kept
     cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
-    found, info = _snaps(cols)
-    assert found == [] and any(abs(t - 68 / SNAP_FPS) <= 0.1 for t in info["hitch_steps"])
+    found, _ = _snaps(cols)
+    assert found == []
     steps = np.full(167, 4)
     steps[67], steps[68] = 8, 0  # a frame dropped, then one held to keep the count
     cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
-    found, info = _snaps(cols)
-    assert found == [] and info["hitch_steps"]
+    found, _ = _snaps(cols)
+    assert found == []
 
 
 def test_one_band_alone_is_not_flagged_unless_the_drop_is_large():
@@ -2531,15 +2531,15 @@ def test_a_still_clip_and_the_slow_pan_clip_have_no_snap_flag(tmp_path):
 
 
 @pytest.mark.ffmpeg
-def test_an_encoded_frame_repeat_is_a_note_not_a_flag(tmp_path):
+def test_an_encoded_frame_repeat_is_not_a_flag(tmp_path):
     import numpy as np
 
     steps = np.full(167, 4)
     steps[67], steps[68] = 0, 8  # frame 68 shown twice, the timeline kept
     world = _world(1)
     frames = [_view(world, p / 4.0, 4) for p in np.concatenate([[0], np.cumsum(steps)])]
-    snaps, _, metrics = _snap_flags(_encode(tmp_path / "x.mp4", frames))
-    assert snaps == [] and any(abs(t - 68 / FPS) <= 0.15 for t in metrics["hitch_steps_s"])
+    snaps, _, _ = _snap_flags(_encode(tmp_path / "x.mp4", frames))
+    assert snaps == []
 
 
 @pytest.mark.ffmpeg

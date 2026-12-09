@@ -298,8 +298,8 @@ def restore_take(root, i: str, which: "str | None" = None) -> Path:
               "first: a plain run records the line again and costs money.")
     elif entry["text_sha1"] != line_hash(line):
         print(f"{i}: these words differ from the line in narration.json. Run story-shorts narrate --dry-run first: "
-              "a plain run records the line again and costs money. Fix the line or record it again before "
-              "story-shorts cut.")
+              "a plain run records the line again and costs money. story-shorts timing refuses the line "
+              "until the words match: put the old words back in narration.json (free) or record it again.")
     return wav
 
 

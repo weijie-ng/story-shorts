@@ -870,9 +870,9 @@ def test_a_props_design_reaches_the_prompt_and_the_take_check():
 def test_logged_flaws_are_in_the_crew_skills():
     director, reviewer, editor = skill_md("director"), skill_md("reviewer"), skill_md("editor")
     assert 'story-shorts flaw <shot> <take> "<what, with its time>"' in director
-    assert '`--edit`' in director and "story-shorts flaw --answer N" in director
+    assert '`--hand-fix`' in director and "story-shorts flaw --answer N" in director
     assert "story-shorts flaw <shot> <take>" in section(reviewer, "Rough cut (stage 12)")
-    assert "--edit" in editor and "story-shorts flaw <shot> <take>" in editor
+    assert "--hand-fix" in editor and "story-shorts flaw <shot> <take>" in editor
     assert "story-shorts flaw" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
 
 
@@ -1725,7 +1725,9 @@ def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
     assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
     assert "portrait-frame sentence" in camera
     assert "or `story-shorts edit` the failure" not in rule
-    assert "an edit is not retried" in rule
+    assert "`story-shorts edit`) is not retried" in rule
+    assert "request can set the shape" in rule
+    assert "recorded and left to `story-shorts check-clip`" in rule
 
 
 def test_omni_docs_say_the_output_shape_of_an_edit_cannot_be_set():
