@@ -923,7 +923,13 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
     area = size[0] * size[1]
     pieces = _still_pieces(m)
     flags = [f for f in (_reveal_flag(m, n, area, step_s, sid) for n in sorted(pieces)) if f is not None]
-    return flags + _step_flags(m, pieces, step_s, sid), [], []
+    # an object a collection instance draws is keyed `<instancer>/<object>`; the pass cannot hide it, so what it
+    # covers is not measured
+    inside = sorted(n for n, v in (m.get("set_objects") or {}).items()
+                    if isinstance(v, dict) and v.get("kind") == "moving" and "/" in n)
+    notes = [f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance, so what it "
+             "covers or uncovers is not measured. Check it by eye, or make it a plain object in the shot."] if inside else []
+    return flags + _step_flags(m, pieces, step_s, sid), notes, []
 
 
 # ---------------------------------------------------------------- the feet check (#42)

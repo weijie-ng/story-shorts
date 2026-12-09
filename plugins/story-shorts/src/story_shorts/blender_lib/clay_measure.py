@@ -468,8 +468,8 @@ def _cover(row) -> float:
 def classify(ctx) -> dict:
     """Give every candidate its kind, once, in this order: `excluded` (the rule's `"measure": false` or an exclude
     glob); `ground` (the role is `ground`, or it is flat and wide: thinner than FLAT_RATIO of its larger
-    horizontal extent, and that extent at least WIDE_BODIES tallest characters); `moving` (its centre moves more
-    than STATIC_EPS_M over the shot); `backdrop` (its box covers BACKDROP_COVER of the frame on at least
+    horizontal extent, and that extent at least WIDE_BODIES tallest characters); `moving` (its centre or any
+    bound_box corner moves more than STATIC_EPS_M over the shot, so an object that only turns in place moves); `backdrop` (its box covers BACKDROP_COVER of the frame on at least
     BACKDROP_SHARE of the drawings); `mass` (the rest). Keeps the MAX_MASSES most-often-seen masses in the
     per-drawing `set` samples and drops every other object from them. Returns `set_objects`."""
     tallest = max((c["ext_m"][2] for d in ctx.drawings for c in d["chars"].values() if c.get("ext_m")), default=0.0)
@@ -492,7 +492,7 @@ def classify(ctx) -> dict:
         if rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
                                                and ext[2] < FLAT_RATIO * wide):
             entry["kind"] = "ground"
-        elif entry["moved_m"] > STATIC_EPS_M:
+        elif max(entry["moved_m"], entry["corners_moved_m"]) > STATIC_EPS_M:
             entry["kind"] = "moving"
         elif n and sum(1 for i in range(n) if _cover(rec["rows"].get(i)) >= BACKDROP_COVER) >= BACKDROP_SHARE * n:
             entry["kind"] = "backdrop"

@@ -1154,6 +1154,13 @@ def test_reveal_old_report_without_cover_data_is_silent_and_a_vis_error_is_one_n
     assert reveal(m) == ([], ["reveal: not checked; the visible-area pass failed (RuntimeError: boom)"])
 
 
+def test_reveal_says_when_a_mover_sits_inside_a_collection_instance():
+    m = reveal_measure([share(0.02)] * 4 + [0] * 6, mover="doors/leaf")
+    flags, notes = reveal(m)
+    assert len(notes) == 1 and "doors/leaf moves inside a collection instance" in notes[0]
+    assert reveal(reveal_measure([share(0.02)] * 4 + [0] * 6))[1] == []
+
+
 def test_build_report_keeps_cover_vis_size_and_vis_error():
     m = reveal_measure([share(0.02)] * 4 + [0] * 6)
     r = cc.build_report("S04", m, clay_sha256="a" * 64)

@@ -939,15 +939,15 @@ def test_ground_is_counted_and_covered_too(reveal_measure):
     _, _, m = reveal_measure
     assert m["set_objects"]["set_floor"]["kind"] == "ground"
     assert "set_floor" not in m["drawings"][0]["set"]
-    assert _cover(m, 0, "set_floor")["by"] == {} and _cover(m, 3, "set_floor")["by"]["set_leaf"] > 500
+    assert set(_cover(m, 0, "set_floor")["by"]) <= {"set_spin"} and _cover(m, 3, "set_floor")["by"]["set_leaf"] > 500
     assert _cover(m, 3, "set_floor")["vis_px"] < _cover(m, 0, "set_floor")["vis_px"]
-    assert all(set(d["cover"]) == {"set_floor", "set_sill", "set_spin"} for d in m["drawings"][:1])
+    assert all(set(d["cover"]) == {"set_floor", "set_sill"} for d in m["drawings"][:1])
 
 
 def test_a_character_in_front_is_not_hidden_in_the_open_pass(reveal_measure):
     _, _, m = reveal_measure
     # mira's body (x = 1.6) is not a mover: nothing of it appears under "by"
-    assert all(set(v["by"]) <= {"set_leaf"} for d in m["drawings"] for v in d["cover"].values())
+    assert all(set(v["by"]) <= {"set_leaf", "set_spin"} for d in m["drawings"] for v in d["cover"].values())
 
 
 def test_world_box_is_the_swept_space_of_a_mover_and_the_box_of_a_still_object(reveal_measure):
@@ -958,11 +958,11 @@ def test_world_box_is_the_swept_space_of_a_mover_and_the_box_of_a_still_object(r
     assert leaf[2] == pytest.approx(0.0, abs=0.001) and leaf[5] == pytest.approx(1.2, abs=0.001)
 
 
-def test_corners_moved_m_catches_a_spin_about_the_centre(reveal_measure):
+def test_an_object_that_only_turns_in_place_is_a_mover(reveal_measure):
     _, _, m = reveal_measure
     objs = m["set_objects"]
     assert objs["set_spin"]["moved_m"] == pytest.approx(0.0, abs=0.01)
-    assert objs["set_spin"]["corners_moved_m"] > 0.2 and objs["set_spin"]["kind"] == "mass"
+    assert objs["set_spin"]["corners_moved_m"] > 0.2 and objs["set_spin"]["kind"] == "moving"
     assert objs["set_sill"]["corners_moved_m"] == pytest.approx(0.0, abs=0.001)
     assert objs["set_leaf"]["corners_moved_m"] > 2.0
 
