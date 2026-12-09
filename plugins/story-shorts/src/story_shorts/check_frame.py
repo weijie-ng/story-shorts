@@ -206,13 +206,10 @@ def compare_scale(measured: list[dict], heights: dict, widths: dict | None = Non
 
 # ---------------------------------------------------------------- the grid
 
-def draw_grid(src: Path, out: Path) -> None:
-    """A copy of the image with a line every 10 % of its width and height, each labelled with its percentage, and
-    a short tick on the edges every 2 %."""
-    from PIL import Image, ImageDraw, ImageFont
+def _draw_grid_on(img) -> None:
+    """Draw the grid (see draw_grid) on an RGB image, in place."""
+    from PIL import ImageDraw, ImageFont
 
-    with Image.open(src) as im:
-        img = im.convert("RGB")
     w, h = img.size
     size = max(12, round(min(w, h) / 45))
     try:
@@ -234,8 +231,47 @@ def draw_grid(src: Path, out: Path) -> None:
         x, y = min(round(w * pct / 100), w - 1), min(round(h * pct / 100), h - 1)
         for xy in (((x, h - tick), (x, h)), ((x, 0), (x, tick)), ((0, y), (tick, y)), ((w - tick, y), (w, y))):
             draw.line(xy, fill=(255, 255, 0), width=1)
+
+
+def draw_grid(src: Path, out: Path) -> None:
+    """A copy of the image with a line every 10 % of its width and height, each labelled with its percentage, and
+    a short tick on the edges every 2 %."""
+    from PIL import Image
+
+    with Image.open(src) as im:
+        img = im.convert("RGB")
+    _draw_grid_on(img)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out)
+
+
+PANEL_LONG = 800  # the long side of each overlay panel, in pixels
+LABEL_H = 16  # the label strip above each panel
+
+
+def draw_overlay(frame: Path, other: Path, out: Path) -> bool:
+    """Write `out`: the frame, the other image (scaled to the frame's size) and their 50/50 blend side by side,
+    each with a label strip above; the blend has the grid of draw_grid, so a shift is counted in percent of the
+    width. Returns whether the two images have the same shape within SHAPE_TOLERANCE."""
+    from PIL import Image, ImageDraw
+
+    with Image.open(frame) as a, Image.open(other) as b:
+        one, two = a.convert("RGB"), b.convert("RGB")
+    same = abs(two.size[0] * one.size[1] / (two.size[1] * one.size[0]) - 1) <= SHAPE_TOLERANCE
+    two = two.resize(one.size, Image.LANCZOS)
+    blend = Image.blend(one, two, 0.5)
+    k = PANEL_LONG / max(one.size)
+    panel = (max(1, round(one.size[0] * k)), max(1, round(one.size[1] * k)))
+    panels = [im.resize(panel, Image.LANCZOS) for im in (one, two, blend)]
+    _draw_grid_on(panels[2])
+    sheet = Image.new("RGB", (panel[0] * 3, panel[1] + LABEL_H), (0, 0, 0))
+    draw = ImageDraw.Draw(sheet)
+    for i, (im, label) in enumerate(zip(panels, ("frame", "render", "blend"))):
+        sheet.paste(im, (i * panel[0], LABEL_H))
+        draw.text((i * panel[0] + 4, 2), label, fill=(255, 255, 255))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return same
 
 
 # ---------------------------------------------------------------- the check
@@ -245,8 +281,9 @@ def _table(head: list[str], rows: list[list]) -> list[str]:
     return lines + ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
 
 
-def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
-    """Measure a frame, write qc/frames/<name>.json and .md (and `<name>_grid.png` with `grid`); returns the .md."""
+def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | None" = None) -> Path:
+    """Measure a frame, write qc/frames/<name>.json and .md (and `<name>_grid.png` with `grid`, `<name>_over.png`
+    with `over`, a job id or an image in the film to lay the frame over); returns the .md."""
     from PIL import Image
 
     root = Path(root)
@@ -282,6 +319,18 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=()) -> Path:
         draw_grid(path, out)
         result["grid"] = out.relative_to(root).as_posix()
         notes.append(f"grid: {result['grid']} (a labelled line every 10% of the width and height, short ticks on the edges every 2%)")
+    if over:
+        _, other = resolve_frame(root, over)
+        out = root / OUT / f"{name}_over.png"
+        try:
+            same = draw_overlay(path, other, out)
+        except OSError:
+            raise ProjectError(f"{over} is not an image") from None
+        result["overlay"] = out.relative_to(root).as_posix()
+        notes.append(f"overlay: {result['overlay']} (the frame, the render it was made from, and a 50/50 blend; "
+                     "a set piece in a different place or drawn differently shows double)")
+        if not same:
+            notes.append("the render and the frame differ in shape: the overlay stretches the render to the frame")
     measured = [measure(b, size) for b in parsed]
     summary = []
     if measured:
@@ -340,11 +389,14 @@ def register(sub) -> None:
                    help="a box in percentages of the frame (repeatable); names that match the scale line-up are "
                         "compared with its height_cm (box height) or, for a thing sized only by width_cm, its "
                         "width_cm (box width)")
+    p.add_argument("--over", metavar="IMAGE",
+                   help="also write qc/frames/<name>_over.png: this frame, IMAGE and a 50/50 blend side by side; "
+                        "IMAGE is a job id or an image in the film, for example the stills render the frame was made from")
 
 
 def run(args) -> int:
     root = find_root()
-    md = check_frame(root, args.frame, grid=args.grid, boxes=args.box)
+    md = check_frame(root, args.frame, grid=args.grid, boxes=args.box, over=args.over)
     data = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
     print(f"{args.frame}: {data['size'][0]} x {data['size'][1]}, "
           f"{'has' if data['shape_ok'] else 'does NOT have'} the film's shape ({data['aspect']})")
@@ -364,5 +416,7 @@ def run(args) -> int:
         print(f"  {f['severity'].upper()} [{f['category']}] {f['text']}")
     if data.get("grid"):
         print(f"Grid: {data['grid']}")
+    if data.get("overlay"):
+        print(f"Overlay: {data['overlay']}")
     print(f"Report: {md.relative_to(root).as_posix()}")
     return 0

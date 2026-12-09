@@ -264,3 +264,81 @@ def test_the_grid_note_and_help_mention_the_ticks(film, capsys):
         pass
     out = " ".join(capsys.readouterr().out.split())
     assert "every 2%" in out and "width_cm" in out
+
+
+# ---------------------------------------------------------------- --over
+
+def _render(root, size=(720, 1280), grey=200, mode="RGBA", name="S01_last"):
+    out = root / "03_blender" / "shots" / "S01" / "stills" / f"{name}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    Image.new(mode, size, (grey,) * len(mode)).save(out)
+    return out
+
+
+def test_over_writes_three_panels(film):
+    _frame(film, (1080, 1920))
+    render = _render(film)
+    cf.check_frame(film, "S01_start", over=str(render))
+    over = film / "qc" / "frames" / "S01_start_over.png"
+    with Image.open(over) as im:
+        assert im.size == (3 * 450, 800 + 16)
+        px = im.convert("RGB").getpixel
+        assert abs(px((100, 316))[0] - 120) <= 2  # frame
+        assert abs(px((450 + 100, 316))[0] - 200) <= 2  # render
+        assert abs(px((900 + 100, 316))[0] - 160) <= 2  # blend
+        assert px((900 + 45, 316)) == (0, 220, 255)  # the 10 % line, right panel only
+        assert px((45, 316)) != (0, 220, 255) and px((450 + 45, 316)) != (0, 220, 255)
+        yellow = (255, 255, 0)  # a 2 % tick on the blend's top edge, none on the others
+        assert px((900 + 9, 16 + 1)) == yellow and px((9, 16 + 1)) != yellow and px((450 + 9, 16 + 1)) != yellow
+    data = _report(film, "S01_start")
+    assert data["overlay"] == "qc/frames/S01_start_over.png"
+    assert any("50/50 blend" in n for n in data["notes"])
+    assert not any("differ in shape" in n for n in data["notes"])
+
+
+def test_no_overlay_key_without_over(film):
+    _frame(film)
+    cf.check_frame(film, "S01_start")
+    assert "overlay" not in _report(film, "S01_start")
+    assert not (film / "qc" / "frames" / "S01_start_over.png").exists()
+
+
+def test_over_accepts_a_job_id_or_an_in_film_path_and_refuses_outside(film, tmp_path):
+    _frame(film, job="S01_start")
+    _frame_two = film / "04_frames" / "S01_end.png"
+    Image.new("RGB", (1080, 1920), (50, 50, 50)).save(_frame_two)
+    data = json.loads((film / "04_frames" / "frames.json").read_text(encoding="utf-8"))
+    data["jobs"].append({"id": "S01_end", "out": "04_frames/S01_end.png", "prompt": "x"})
+    (film / "04_frames" / "frames.json").write_text(json.dumps(data), encoding="utf-8")
+    cf.check_frame(film, "S01_start", over="S01_end")
+    assert (film / "qc" / "frames" / "S01_start_over.png").is_file()
+    render = _render(film)
+    cf.check_frame(film, "S01_start", over=str(render.relative_to(film)))
+    outside = tmp_path / "elsewhere.png"
+    Image.new("RGB", (10, 10)).save(outside)
+    with pytest.raises(ProjectError, match="outside the film"):
+        cf.check_frame(film, "S01_start", over=str(outside))
+    with pytest.raises(ProjectError, match="neither a job id"):
+        cf.check_frame(film, "S01_start", over="nope")
+
+
+def test_over_notes_a_shape_mismatch(film):
+    _frame(film, (1080, 1920))
+    render = _render(film, (1280, 720))
+    cf.check_frame(film, "S01_start", over=str(render))
+    notes = _report(film, "S01_start")["notes"]
+    assert any("the render and the frame differ in shape: the overlay stretches the render to the frame" in n
+               for n in notes)
+
+
+def test_cli_over_prints_the_overlay_path(film, monkeypatch, capsys):
+    _frame(film)
+    render = _render(film)
+    monkeypatch.chdir(film)
+    assert main(["check-frame", "S01_start", "--over", str(render)]) == 0
+    assert "Overlay: qc/frames/S01_start_over.png" in capsys.readouterr().out
+    try:
+        main(["check-frame", "--help"])
+    except SystemExit:
+        pass
+    assert "--over" in capsys.readouterr().out
