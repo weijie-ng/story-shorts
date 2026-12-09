@@ -75,6 +75,29 @@ def test_a_20_s_happywan_frames_shot_is_not_warned_about(film, capsys):
     assert "split the shot" not in capsys.readouterr().out
 
 
+def test_a_long_shot_not_yet_routed_on_a_happywan_film_names_the_frames_route(film, capsys):
+    _long_shot(film)  # stage 4: shots.json is still the template, with no S04
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "alibaba/happywan"\n', encoding="utf-8")
+    run_timing(film)
+    out = capsys.readouterr().out
+    assert "warn  S04: needs 20 s, more than 15 s: split the shot" in out
+    assert "frames route" in out and "45 s" in out
+
+
+def test_a_shot_over_45_s_on_a_happywan_film_gets_the_plain_split(film, capsys):
+    _long_shot(film, dur=46.0)
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "alibaba/happywan"\n', encoding="utf-8")
+    run_timing(film)
+    out = capsys.readouterr().out
+    assert "split the shot" in out and "frames route" not in out
+
+
+def test_the_unrouted_warning_on_an_omni_film_is_unchanged(film, capsys):
+    _long_shot(film)
+    run_timing(film)
+    assert "warn  S04: needs 20 s, more than 15 s: split the shot\n" in capsys.readouterr().out
+
+
 def test_the_same_shot_on_an_omni_film_is_warned_about(film, capsys):
     _long_shot(film)
     _route(film, "frames")
