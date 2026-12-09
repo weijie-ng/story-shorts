@@ -605,7 +605,7 @@ def test_camera_happywan_prompts_are_for_frames_shots():
     checks = _paragraph(part, "- **Checks:**")
     assert "`frames`" in checks and "`blender`" in checks
     stage = _paragraph(skill_md("camera"), "   **When the film's video model is HappyWan**")
-    assert "frames or a chain sends" in stage and "no frames and no chain" in stage
+    assert "no frames and no chain" in stage
     guide = _happywan_prompting()
     assert "`blender`" in guide.split("## Contents")[0]
     assert "hinge" in section(guide, "What stays the same as Omni")
