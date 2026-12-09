@@ -146,5 +146,7 @@ def run(args) -> int:
     if note:
         print(note)
     if fix:
-        print(next_step(fix, e["shot"], e["take"]))
+        from story_shorts import grouping
+
+        print(next_step(fix, e["shot"], e["take"], group=grouping.group_of(root, e["shot"])))
     return 0

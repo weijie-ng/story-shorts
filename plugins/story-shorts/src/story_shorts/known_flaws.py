@@ -22,9 +22,12 @@ def normalize_fix(value) -> str | None:
     return v if v in FIX_TYPES else None
 
 
-def next_step(fix: str, shot: str, take: str) -> str:
+def next_step(fix: str, shot: str, take: str, group: "str | None" = None) -> str:
     """The line that says what follows a flaw of this fix type: the next command, or that none is needed.
-    Nothing is computed or sent."""
+    Nothing is computed or sent. A retake of a shot in a group (`group`) names both ways to do it."""
+    if fix == "retake" and group:
+        return (f"next: {shot} is in group {group}: retake it alone (story-shorts shot {shot} --alone --dry-run) or rerun "
+                f"the group (story-shorts shot {group} --dry-run); the dry run shows both costs and the director chooses")
     return {
         "edit": f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run',
         "retake": (f"next: fix the shot in {folders.PROMPTS}/shots.json (or its clay, for a blender shot), run story-shorts prompts, "

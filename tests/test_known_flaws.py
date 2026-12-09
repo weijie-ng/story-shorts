@@ -291,3 +291,30 @@ def test_flaw_usage_line_names_the_fix_flag(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["flaw", "S04"]) == 2
     assert "--fix" in capsys.readouterr().err
+
+
+def test_a_retake_of_a_grouped_shot_names_both_ways_and_the_director_chooses():
+    from story_shorts.known_flaws import next_step
+
+    text = next_step("retake", "S03", "T01", group="G01")
+    assert text == ("next: S03 is in group G01: retake it alone (story-shorts shot S03 --alone --dry-run) or rerun the "
+                    "group (story-shorts shot G01 --dry-run); the dry run shows both costs and the director chooses")
+    assert next_step("retake", "S03", "T01") == next_step("retake", "S03", "T01", group=None)
+    assert "--alone" not in next_step("retake", "S03", "T01")
+    for fix in ("trim", "edit", "hand fix", "accept"):  # a piece is a normal take: these do not change
+        assert next_step(fix, "S03", "T01", group="G01") == next_step(fix, "S03", "T01")
+
+
+def test_flaw_prints_the_group_choice_only_for_a_grouped_shot(film, monkeypatch, capsys):
+    import json as _json
+
+    from story_shorts.cli import main
+
+    spec = {"shots": [{"id": "S03", "group": "G01"}, {"id": "S04"}]}
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(_json.dumps(spec), encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S03", "T01", "x", "--fix", "retake"]) == 0
+    assert "S03 is in group G01: retake it alone" in capsys.readouterr().out
+    assert main(["flaw", "S04", "T01", "x", "--fix", "retake"]) == 0
+    assert "in group" not in capsys.readouterr().out

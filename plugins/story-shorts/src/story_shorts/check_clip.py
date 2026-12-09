@@ -21,7 +21,7 @@ from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, video_seconds, write_report)
-from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
+from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "look", "light",
@@ -1062,12 +1062,14 @@ def look_light_text(look: "look_light.ShotLook | None") -> str:
 
 def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
                  prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None,
-                 look: "look_light.ShotLook | None" = None) -> str:
+                 look: "look_light.ShotLook | None" = None, group_note: str = "") -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
     rules = "\n".join(f"- {r}" for r in spec.get("continuity_rules", []))
     context = previous_context(prev_id, have_prev, prev_kind, prev_take, same_scene)
+    if group_note:
+        context += "\n\n" + group_note
     sheets = ("\n\nThe images labelled CHARACTER MODEL SHEETS show each character's true design: head-to-body "
               "proportions, limb length, shapes, colours and wardrobe. A character in the clip who differs from "
               "its model sheet is identity drift even when the clip matches the start frame, because the start "
@@ -1438,6 +1440,15 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
     return written
 
 
+def group_note_text(piece, gid: str) -> str:
+    """The review prompt's paragraph for a clip that is one piece of a grouped take: `piece` is a shotfile.GroupPiece
+    (index is the clip's place in the group, of is how many shots the group holds)."""
+    return (f"This clip is shot {piece.index} of {piece.of} cut from one take of {piece.of} shots (group {gid}). A video "
+            "model drifts most late in a long take and after a cut, so check every character against its model sheet "
+            "as strictly as for the first shot, and report a changed face, costume or proportions even when the "
+            "previous shot shows the same change.")
+
+
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     shot = parse_shot(root, sid)
     prev_id = _previous_id(sid, spec, shot)
@@ -1456,6 +1467,10 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                                   hold_tail=hold_tail)
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
+    piece = row.group if row else None  # a piece of a grouped take is checked as a take of its shot, with a paragraph more
+    if piece:
+        extra["group"] = {"group": piece.group, "run": piece.run, "piece": piece.index, "of": piece.of}
+        notes.append(f"piece {piece.index} of {piece.of} of group {piece.group} {piece.run}")
     if prev_id and not previous:
         extra["notes"].append(f"previous-shot check skipped: {prev_id} has no readable take or end frame")
     elif previous and previous.kind != PREV_KEPT:
@@ -1564,7 +1579,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
-                              prop_texts, look)
+                              prop_texts, look, group_note_text(piece, piece.group) if piece else "")
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:
@@ -1628,11 +1643,15 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     return md
 
 
-def _check_all(root, items, local_only, reviewer, dry_run=False) -> list:
+def _check_all(root, items, local_only, reviewer, dry_run=False, runs=()) -> list:
+    """Check the takes `items` ((clip, shot, take)), then the group runs `runs` ((group, run))."""
+    from story_shorts import check_group
+
     cfg = load_config(root)
     if dry_run:
-        print_dry_run("check-clip", [f"{sid}_{take}  ({Path(clip).name})" for clip, sid, take in items],
-                      0 if local_only else len(items), cfg.prices["review_call"],
+        print_dry_run("check-clip", [f"{sid}_{take}  ({Path(clip).name})" for clip, sid, take in items]
+                      + [f"{gid}_{run}  (group take)" for gid, run in runs],
+                      0 if local_only else len(items) + len(runs), cfg.prices["review_call"],
                       ["a take whose review reports a high issue on object permanence, set continuity or logic and "
                        "physics costs one more review call (the same price) to confirm it on close-up stills"],
                       root=root, cfg=cfg)
@@ -1642,7 +1661,10 @@ def _check_all(root, items, local_only, reviewer, dry_run=False) -> list:
     if not local_only and reviewer is None:
         reviewer = GeminiReviewer(load_key(root), cfg.models["review"])  # a missing key stops before any work
     reports = [_check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) for clip, sid, take in items]
-    print_rankings(reports)
+    if reports:
+        print_rankings(reports)
+    for gid, run in runs:
+        check_group.check_group(root, gid, run, local_only=local_only, reviewer=reviewer)
     return reports
 
 
@@ -1662,6 +1684,8 @@ def _pending(root: Path, item: str, local_only: bool) -> bool:
 
 def check_all_pending(root, *, local_only=False, reviewer=None, dry_run=False) -> list:
     """Every take that has no report yet, shots in shots.json order."""
+    from story_shorts import check_group
+
     root = Path(root)
     found = {}
     for p in (root / folders.GENERATIONS).glob("S*_T*_*.mp4"):
@@ -1669,17 +1693,18 @@ def check_all_pending(root, *, local_only=False, reviewer=None, dry_run=False) -
         if (len(parts) >= 3 and re.fullmatch(SHOT_ID, parts[0])
                 and _pending(root, f"{parts[0]}_{parts[1]}", local_only)):
             found.setdefault(parts[0], []).append((p, parts[0], parts[1]))
-    if not found:
+    runs = check_group.pending_runs(root, local_only)
+    if not found and not runs:
         raise ProjectError("no clips to check: every take already has a report")
     order = [s.get("id") for s in _spec(root)["shots"] if isinstance(s, dict)]
     ids = [i for i in order if i in found] + [i for i in found if i not in order]
-    return _check_all(root, [it for i in ids for it in sorted(found[i])], local_only, reviewer, dry_run)
+    return _check_all(root, [it for i in ids for it in sorted(found[i])], local_only, reviewer, dry_run, runs)
 
 
 def register(sub) -> None:
     p = sub.add_parser("check-clip", help="Continuity check of generated takes (a review call costs about US$0.01).")
-    p.add_argument("shot", nargs="?", help="shot id, e.g. S03")
-    p.add_argument("--take", help="one take, e.g. T02")
+    p.add_argument("shot", nargs="?", help="shot id, e.g. S03, or a group id, e.g. G01")
+    p.add_argument("--take", help="one take, e.g. T02 (for a group, one run, e.g. R01)")
     p.add_argument("--all", action="store_true", help="every take that has no report yet")
     p.add_argument("--local-only", action="store_true", help="free measurements only, no review call")
     p.add_argument("--dry-run", action="store_true", help="list the takes it would check and the estimate; send nothing")
@@ -1692,8 +1717,15 @@ def run(args) -> int:
         return 0
     if not args.shot:
         raise ProjectError("give a shot id (check-clip S03) or --all")
+    if re.fullmatch(GROUP_ID, args.shot):
+        from story_shorts import check_group
+
+        if args.take and not re.fullmatch(r"R\d+", args.take):
+            raise ProjectError(f"{args.take!r} is not a run id for a group (expected something like R01)")
+        check_group.check_group(root, args.shot, args.take, local_only=args.local_only, dry_run=args.dry_run)
+        return 0
     if not re.fullmatch(SHOT_ID, args.shot):
-        raise ProjectError(f"{args.shot!r} is not a shot id (expected something like S01 or S10a)")
+        raise ProjectError(f"{args.shot!r} is not a shot or group id (expected something like S01, S10a or G01)")
     if args.take and not re.fullmatch(r"T\d+", args.take):
         raise ProjectError(f"{args.take!r} is not a take id (expected something like T04)")
     check_clip(root, args.shot, take=args.take, local_only=args.local_only, dry_run=args.dry_run)
