@@ -1078,10 +1078,15 @@ def test_reveal_judges_every_drawing_and_says_nothing_about_the_camera():
     assert reveal(reveal_measure([0] * 10)) == ([], [])  # a held pass equal to the full one: nothing changed
 
 
-def test_reveal_sums_what_a_mover_covers_and_uncovers():
-    # 0.15% covered and 0.15% uncovered: neither is enough alone (0.2% of the frame), together they are
-    assert reveal(reveal_measure([0] * 4 + [(share(0.0015), 0)] * 6, held=share(0.01))) == ([], [])
-    assert reveal(reveal_measure([0] * 4 + [(share(0.0015), share(0.0015))] * 6, held=share(0.01)))[0]
+def test_reveal_judges_the_net_change_not_the_sum_of_cover_and_uncover():
+    # a fan that turns, a cart that crosses a wall: as much covered as uncovered, the piece shows the same
+    assert reveal(reveal_measure([0] * 4 + [(share(0.02), share(0.02))] * 6, held=share(0.1))) == ([], [])
+    # the difference reaches the need (20% of 3% = 0.6% of the frame)
+    (f,), _ = reveal(reveal_measure([0] * 4 + [(share(0.03), share(0.02))] * 6))
+    assert "3.0% of the frame covered and 2.0% uncovered, so it shows 1.0% of the frame less" in f.message
+    (f,), _ = reveal(reveal_measure([0] * 4 + [(share(0.02), share(0.03))] * 6))
+    assert "so it shows 1.0% of the frame more" in f.message
+    assert reveal(reveal_measure([0] * 4 + [(share(0.025), share(0.02))] * 6)) == ([], [])
 
 
 @pytest.mark.parametrize("changed,flagged", [(0.0038, False), (0.0042, True)])

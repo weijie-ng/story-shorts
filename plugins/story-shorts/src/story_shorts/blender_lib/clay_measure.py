@@ -764,7 +764,8 @@ def _visible_areas(ctx) -> None:
 
 
 def visible_areas(ctx) -> None:
-    """Count the pixels each still set piece shows, and what each moving set object covers of it, on every
+    """Count the pixels each still set piece shows, and what each moving set object covers of it, and the
+    pixels a mover uncovers (shown in the full pass but hidden at the first pose), on every
     drawing, into `cover`, and the pixels each foot shows; see the module docstring. Never raises: a failure is
     kept as `ctx.vis_error` and nothing is written."""
     try:

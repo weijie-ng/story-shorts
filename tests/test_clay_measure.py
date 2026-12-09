@@ -1001,7 +1001,7 @@ door = box("set_door", 2.0, x=0.0, y=-1.0, w=1.0)  # 5 m from the camera, hides 
 shut_until = 9 if kind == "shut" else 1             # a shut door opens only on the last drawing
 door.keyframe_insert("location", frame=1)
 door.keyframe_insert("location", frame=shut_until)
-door.location.x = 3.0
+door.location.z = 3.0   # rises out of the way: it uncovers floor and hides only the background
 door.keyframe_insert("location", frame=shut_until + (2 if kind == "shut" else 11))
 def camera(name, y0, y1, f0, f1):
     c = bpy.data.objects.new(name, bpy.data.cameras.new(name))

@@ -41,7 +41,7 @@ TRAVEL_BODY_LENGTHS = 1.0  # the subject travels when it moves this many body le
 SUBJECT_MOVE_MIN = 0.25  # frame widths the subject must cross on screen
 SUBJECT_SCALE_MIN = 1.4  # approaching or leaving the lens reads as travel
 OBJECT_MOVE_MIN = 0.10  # frame widths a set object must cross for the travel to read
-REVEAL_CHANGE = 0.20  # what moving objects cover or uncover of a still set piece is more than this share of the piece (#41) ...
+REVEAL_CHANGE = 0.20  # what moving objects hide of a still set piece grows or shrinks by more than this share of the piece (#41) ...
 REVEAL_FRAME_SHARE = 0.02  # ... or this share of the frame, whichever is less: a big floor is judged by the frame
 REVEAL_MIN_SHARE = 0.002  # of the frame, at least: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
 # A low step is a still piece standing on the ground that is taller than a painted line and lower than anything built
@@ -831,7 +831,7 @@ def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str):
         held, _vis, by, unc = got
         changes[i] = (sum(by.values()), sum(unc.values()))
         need = max(REVEAL_MIN_SHARE * area, min(REVEAL_CHANGE * held, REVEAL_FRAME_SHARE * area))
-        marks[i] = sum(changes[i]) >= need - _EPS
+        marks[i] = abs(changes[i][0] - changes[i][1]) >= need - _EPS
     stats = run_stats(marks, m, step_s)
     level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
     if level is None:
@@ -845,12 +845,13 @@ def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str):
                 total[mover] = total.get(mover, 0) + px
     movers = sorted(total, key=lambda k: (-total[k], k))
     marked = [i for i, f in enumerate(marks) if f]
-    wi = max(marked, key=lambda i: (sum(changes[i]), -i))
+    wi = max(marked, key=lambda i: (abs(changes[i][0] - changes[i][1]), -i))
     cov, unc = changes[wi]
     t = _t(drawings[wi], step_s, wi, fs)
     text = (f"{sid}: {name} stands still, but at {t:.1f} s what {', '.join(movers[:3])} hides of it differs from the "
             f"same view with every moving object at its first pose: {cov / area:.1%} of the frame covered and "
-            f"{unc / area:.1%} uncovered. A restyle draws what a moving object uncovers as new geometry, so it can "
+            f"{unc / area:.1%} uncovered, so it shows {abs(cov - unc) / area:.1%} of the frame "
+            f"{'less' if cov > unc else 'more'}. A restyle draws what a moving object uncovers as new geometry, so it can "
             "come back as a step, a ledge or a thicker edge.")
     fix = (f"Place or time {movers[0]} so that it hides none of {name} on the first drawn frames and uncovers none "
            f"later, or build {name} so it shows the same with or without {movers[0]} in front (an opening's floor "
@@ -919,8 +920,8 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
     moving object uncovers as new geometry, so it can come back as a step. It is judged on every drawing, whatever
     the camera does: the pass renders each drawing from its own view twice, as it is and with the scene at the base
     frame of its camera segment (every moving set object at its base pose, characters hidden), so a camera move
-    changes both alike and only a mover's own motion shows. A drawing is flagged when what the movers cover plus
-    what they uncover is REVEAL_CHANGE of the piece (or REVEAL_FRAME_SHARE of the frame, if less; at least
+    changes both alike and only a mover's own motion shows. A drawing is flagged when what the movers hide of the piece (covered
+    less uncovered) grows or shrinks by REVEAL_CHANGE of the piece (or REVEAL_FRAME_SHARE of the frame, if less; at least
     REVEAL_MIN_SHARE of the frame); the severity is the one every per-drawing check uses. A low step (see
     LOW_STEP_MIN_M) is a should-fix."""
     sid, step_s = ctx["sid"], ctx["step_s"]
