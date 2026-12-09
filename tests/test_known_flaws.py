@@ -279,3 +279,9 @@ def test_fix_survives_in_the_cut_block(tmp_path):
     cut.parent.mkdir()
     cut.with_suffix(".edl.json").write_text(json.dumps({"shots": _rows()}), encoding="utf-8")
     assert any("(fix: edit) [open]" in ln for ln in cut_flaw_lines(tmp_path, cut))
+
+
+def test_flaw_usage_line_names_the_fix_flag(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04"]) == 2
+    assert "--fix" in capsys.readouterr().err

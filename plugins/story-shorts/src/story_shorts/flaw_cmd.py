@@ -54,6 +54,7 @@ def edit_hint(shot: str, take: str) -> str:
     """The next command for a flaw whose cheapest fix is an Omni edit. Nothing is computed or sent."""
     return f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run'
 
+
 def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, fix: str | None = None) -> dict:
     if not re.fullmatch(SHOT_ID, shot):
         raise ProjectError(f"{shot!r} is not a shot id like S04")
@@ -139,7 +140,7 @@ def run(args) -> int:
         print("\n".join(format_entry(e) for e in entries) if entries else "no flaws logged")
         return 0
     if not (args.shot and args.take and args.text):
-        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit]')
+        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit] [--fix TYPE]')
     e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX, fix)
     print(f"logged #{e['n']}: {e['shot']} {e['take']} {display_kind(e['kind'])}")
     note = not_in_latest_cut(root, e["shot"], e["take"])
