@@ -1,6 +1,16 @@
 """Image generation on the Gemini API (Nano Banana)."""
 from pathlib import Path
 
+TIMEOUT_MS = 300_000  # 4K and 8K stills at high thinking can take several minutes
+# Google's output price per size minus the 2K price, US$ per image.
+SIZE_EXTRA = {"1K": -0.0168, "2K": 0.0, "4K": 0.0626, "8K": 0.2898}
+
+
+def _first_image(parts):
+    """The first image part that is not a thought: Nano Banana 3 thinks by default and may send interim images."""
+    return next((p.inline_data.data for p in parts
+                 if p.inline_data and p.inline_data.data and not getattr(p, "thought", False)), None)
+
 
 class GeminiImages:
     def __init__(self, key: str, price: float = 0.13):
@@ -8,13 +18,18 @@ class GeminiImages:
         self.price = price  # US$ per image, from [prices] image
         self._client = None
 
-    def generate(self, model: str, refs: list[Path], prompt: str, aspect: str, size: str) -> tuple[bytes, float]:
+    def _make_client(self):
         from google import genai
+        from google.genai import types
+
+        return genai.Client(api_key=self.key, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+
+    def generate(self, model: str, refs: list[Path], prompt: str, aspect: str, size: str) -> tuple[bytes, float]:
         from google.genai import types
         from PIL import Image
 
         if self._client is None:
-            self._client = genai.Client(api_key=self.key)
+            self._client = self._make_client()
         cfg = types.GenerateContentConfig(
             response_modalities=["TEXT", "IMAGE"],
             image_config=types.ImageConfig(aspect_ratio=aspect, image_size=size),
@@ -26,8 +41,9 @@ class GeminiImages:
             for im in images:
                 im.close()
         parts = [p for c in (resp.candidates or []) if c.content for p in (c.content.parts or [])]
-        data = next((p.inline_data.data for p in parts if p.inline_data), None)
+        data = _first_image(parts)
         if not data:
             reason = resp.candidates[0].finish_reason if resp.candidates else "no candidates"
-            raise RuntimeError(f"no image ({reason}) {' '.join(p.text for p in parts if p.text)[:200]}")
-        return data, self.price
+            text = " ".join(p.text for p in parts if p.text and not getattr(p, "thought", False))[:200]
+            raise RuntimeError(f"no image ({reason}) {text}")
+        return data, round(max(0.0, self.price + SIZE_EXTRA.get(size, 0.0)), 4)

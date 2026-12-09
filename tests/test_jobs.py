@@ -827,3 +827,17 @@ def test_resolve_spec_records_variable_refs(project):
                                       "HERO": None}  # None: the file's own "variables"
     assert spec["variables"]["HERO"] == "a girl with a yellow raincoat"  # the value is still resolved
     assert spec["variables"]["INLINE"] == "plain words"
+
+
+def test_a_jpeg_reply_is_saved_as_a_png(project):
+    import io
+
+    class JpegImages(FakeImages):
+        def generate(self, model, refs, prompt, aspect, size):
+            buf = io.BytesIO()
+            Image.new("RGB", (8, 8), "red").save(buf, "JPEG")
+            return buf.getvalue(), 0.07
+
+    r = run_jobs(project, write_jobs(project, [img_job("a")]), backend=JpegImages())
+    assert [x.status for x in r] == ["saved"]
+    assert (project / "out/a.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
