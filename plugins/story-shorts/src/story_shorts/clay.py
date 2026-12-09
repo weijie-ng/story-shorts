@@ -53,6 +53,20 @@ def clay_paths(root, sid: str) -> ClayPaths:
                      clay / f"{sid}_clay_sheet.png")
 
 
+@dataclass(frozen=True)
+class StillsPaths:
+    dir: Path
+    first: Path
+    last: Path
+    json: Path
+
+
+def stills_paths(root, sid: str) -> StillsPaths:
+    """The camera-only blocking's two drawings, beside the shot's clay folder and never inside it."""
+    stills = clay_paths(root, sid).blend.parent / "stills"
+    return StillsPaths(stills, stills / f"{sid}_first.png", stills / f"{sid}_last.png", stills / "stills.json")
+
+
 def _rel(root, path: Path) -> str:
     try:
         return Path(path).relative_to(root).as_posix()
@@ -214,6 +228,9 @@ def approve_clay(root, sid: str, override: str | None = None) -> str:
     data = _load(root, p)
     digest = _sha256(p.mp4)
     if data is None or digest is None:
+        if stills_paths(root, sid).json.is_file():
+            raise ProjectError(f"{sid} has only stills, which are not a clay and are never approved; a clay comes "
+                               f"from story-shorts clay {sid} (without --stills)")
         raise ProjectError(f"{sid} has no clay yet; run story-shorts clay {sid}")
     if data.get("sha256") and digest != data["sha256"]:
         raise ProjectError(f"{_rel(root, p.mp4)} changed after the clay render, so clay.json no longer describes it; "
@@ -309,16 +326,52 @@ def clay_kind(data: dict | None) -> str:
     return "colour" if isinstance(data, dict) and data.get("clay_kind") == "colour" else "grey"
 
 
+def _values_file(root) -> Path:
+    """The clay values file, checked; a ProjectError names what is wrong with it."""
+    values = Path(root) / clay_values.VALUES
+    problems = clay_values.check_spec(clay_values.load(values))
+    if problems:
+        raise ProjectError(f"{clay_values.VALUES}: " + "; ".join(problems))
+    return values
+
+
+def _clear_stills(p: StillsPaths) -> None:
+    """Remove an earlier pair, so a failed render never leaves it looking current."""
+    for f in (p.first, p.last, p.json):
+        f.unlink(missing_ok=True)
+
+
+def run_stills(root, sid: str, *, runner=None) -> StillsPaths:
+    """Render the first and last frame of shot `sid`'s camera in the clay look: a camera-only blocking for a
+    `frames` shot whose camera moves. No encode, no measurement, no clay.json: these are never a clay."""
+    root = Path(root)
+    blend = clay_paths(root, sid).blend
+    s = stills_paths(root, sid)
+    if not blend.is_file():
+        raise ProjectError(f"{_rel(root, blend)} not found; build the shot's camera-only blocking first "
+                           "(layout skill, stage 9)")
+    values = _values_file(root)
+    cfg = load_config(root)
+    _clear_stills(s)
+    args = ["--out", s.dir.resolve(), "--aspect", cfg.aspect, "--res", CLAY_RES, "--values", values.resolve(),
+            "--stills", sid]
+    kw = {} if runner is None else {"runner": runner}
+    code = blender.run_blender(root, SCRIPT, blend.resolve(), args, **kw)
+    if code != 0:
+        raise ProjectError(f"the stills render of {sid} failed (Blender exit code {code}); "
+                           "see Blender's message above")
+    if not (s.first.is_file() and s.last.is_file() and isinstance(_read_json(s.json), dict)):
+        raise ProjectError(f"the stills render of {sid} wrote no stills to {_rel(root, s.dir)}")
+    return s
+
+
 def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
     """Render, encode, pad and record the clay of shot `sid`; returns the padded mp4."""
     root = Path(root)
     p = clay_paths(root, sid)
     if not p.blend.is_file():
         raise ProjectError(f"{_rel(root, p.blend)} not found; block the shot in Blender first")
-    values = root / clay_values.VALUES
-    problems = clay_values.check_spec(clay_values.load(values))
-    if problems:
-        raise ProjectError(f"{clay_values.VALUES}: " + "; ".join(problems))
+    values = _values_file(root)
     cfg = load_config(root)
     require_ffmpeg()  # before a render that can take minutes
     _clear_frames(p.frames)
@@ -383,12 +436,17 @@ def register(sub) -> None:
     p = sub.add_parser("clay", help="Render a shot's value-coded clay pass from its Blender blocking (free, headless).")
     p.add_argument("shot", help=f"the shot id, e.g. S04 (renders {folders.BLENDER_SHOTS}/S04/S04.blend)")
     p.add_argument("--ones", action="store_true", help="render every frame, for fast action (default: on twos)")
+    p.add_argument("--stills", action="store_true",
+                   help="render only the shot camera's first and last frame (a camera-only blocking for a frames "
+                        "shot: no clay, no measurement, nothing to approve)")
 
 
 def run(args) -> int:
     from story_shorts import clay_check
 
     root = find_root()
+    if args.stills:
+        return _run_stills(root, args)
     mp4 = run_clay(root, args.shot, ones=args.ones)
     p = clay_paths(root, args.shot)
     data = _read_json(p.json) or {}
@@ -426,6 +484,48 @@ def run(args) -> int:
         if state == "stale":
             print("This replaces approved clay; it needs approving again.")
         print(approve)
+    return 0
+
+
+def _shot_seconds(root, sid: str) -> "int | None":
+    """The `dur` in seconds of shot `sid`'s row in shots.json, or None when there is no row or no whole-second dur."""
+    from story_shorts.check_clip import _spec
+
+    for row in _spec(root)["shots"]:
+        if isinstance(row, dict) and row.get("id") == sid:
+            m = re.fullmatch(r"\s*(\d+)\s*s?\s*", str(row.get("dur", "")))
+            return int(m.group(1)) if m else None
+    return None
+
+
+def _run_stills(root, args) -> int:
+    if args.ones:
+        raise ProjectError("--stills renders the first and last frame only; leave out --ones")
+    sid = args.shot
+    s = run_stills(root, sid)
+    info = _read_json(s.json) or {}
+    first, last = info.get("frames", [1, 1])
+    with Image.open(s.first) as im:
+        width, height = im.size
+    print(f"Stills {sid}: frame {first} and frame {last} of the shot camera, {width} x {height} "
+          f"({info.get('renderer')}, {info.get('lighting')} lighting)")
+    print(f"  {_rel(root, s.first)}")
+    print(f"  {_rel(root, s.last)}")
+    at = info.get("camera_at") or [None, None]
+    if info.get("camera_moves"):
+        print(f"The camera moves between the two frames: {tuple(at[0])} at frame {first}, "
+              f"{tuple(at[1])} at frame {last}.")
+    else:
+        print(f"warn  {sid}: the camera is the same at frame {first} and frame {last}, so the two stills match; "
+              "key the move in the .blend and render again.")
+    seconds = _shot_seconds(root, sid)
+    count = last - first + 1
+    if seconds is not None and count != seconds * FPS:
+        print(f"warn  {sid}: the blocking runs frames {first} to {last} ({count} frames); the shot is {seconds} s, "
+              f"{seconds * FPS} frames; the last still is not the frame Omni will hold. "
+              f"Set frame_end to {seconds * FPS} and render again.")
+    print("These are not a clay: nothing is measured or approved, and `story-shorts shot` never reads them. "
+          "Attach them to the frame jobs (camera skill, \"Frames for a moving camera\").")
     return 0
 
 
