@@ -503,7 +503,6 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
         return not np.isnan(across[j]) and len(near) >= 3 and abs(across[j] - float(np.median(near))) <= 2.0
 
     cand = {}  # (band, step) -> (kind, drop)
-    hitches = {}
     for b in range(nb):
         if not textured[b]:
             continue
@@ -539,16 +538,11 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
             prv = s[i - 1] - mid if i > 0 else np.nan
             if abs(nxt) <= 2.0 and abs(prv) <= 2.0:
                 cand[(b, i)] = ("shift", 0.0)
-            elif abs(nxt) >= 2.0 and nxt * dev < 0:  # the next step makes it up: a repeated or dropped frame
-                hitches.setdefault(i, set()).add(b)
     out = []
     for (b, i), (kind, drop) in cand.items():
         partner = any(((b + d, j) in cand) for d in (-1, 1) for j in (i - 1, i, i + 1))
         if alone or partner or (kind == "match" and drop >= SNAP_DROP_ALONE):
             out.append((b, i, kind, drop))
-    for i, bands in hitches.items():
-        if alone or any(b + 1 in bands for b in bands):
-            info["hitch_steps"].append(round((i + 1) / fps, 2))
     regions = []
     for i in sorted({i for _, i, _, _ in out}):
         here = [(b, kind, drop) for b, j, kind, drop in out if j == i]
@@ -591,18 +585,16 @@ def find_set_snaps(cols, rows, fps: float, jumps=(), pop_times=(), info: "dict |
     band stops matching the frame before once the move is taken out; kind `shift`: the move steps once.
     A snap within 2 steps of a `jumps` time (a cut) or 0.1 s of a `pop_times` time is left to those measures. At most
     MAX_SNAP_FLAGS are returned: the biggest drops, `match` before `shift`. `info`, when a dict, is filled with
-    {"moving_steps": {"x": n, "y": n}, "hitch_steps": [t, ...]}: how many steps were judged as camera moving, and where a
-    repeated or dropped frame broke the move. See SNAP_BAND and the comment above it for the rule."""
+    {"moving_steps": {"x": n, "y": n}}: how many steps were judged as camera moving. See SNAP_BAND and the comment above it for the rule."""
     import numpy as np
 
     info = {} if info is None else info
-    info["moving_steps"], info["hitch_steps"] = {"x": 0, "y": 0}, []
+    info["moving_steps"] = {"x": 0, "y": 0}
     found = []
     for axis, prof in (("x", cols), ("y", rows)):
         prof = np.asarray(prof, dtype=np.float32)
         if len(prof) > 2 * SNAP_NEIGHBOURS + 1:
             found += _axis_snaps(prof, axis, fps, info)
-    info["hitch_steps"] = sorted(set(info["hitch_steps"]))
     cuts = [round(t * fps) - 1 for t in jumps]
     found = [r for r in found if not any(abs(r["step"] - c) <= 2 for c in cuts)
              and not any(abs(r["t"] - t) <= 0.1 + 1e-9 for t in pop_times)]
@@ -865,7 +857,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     dissolves = find_dissolves(small, fps)
     pop_regions = find_pop_regions(block_steps, fps) if block_steps else []
     pops = [r["t"] for r in pop_regions]
-    snap_info = {"moving_steps": {"x": 0, "y": 0}, "hitch_steps": []}
+    snap_info = {"moving_steps": {"x": 0, "y": 0}}
     snap_regions = []
     if len(profiles) > 2 * SNAP_NEIGHBOURS + 1:
         snap_regions = find_set_snaps(np.stack([c for c, _ in profiles]), np.stack([r for _, r in profiles]), fps,
@@ -915,7 +907,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         "held_head_s": held[0], "held_tail_s": held[1],
         "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "pop_regions": [{**r, "box": list(r["box"])} for r in pop_regions],
         "snaps_s": [r["t"] for r in snap_regions], "snap_regions": snap_regions,
-        "set_moving_steps": snap_info["moving_steps"], "hitch_steps_s": snap_info["hitch_steps"],
+        "set_moving_steps": snap_info["moving_steps"],
         "planned_holds": [n for n, h in (("head", hold_head), ("tail", hold_tail)) if h],
         "first_frame_match_prev": match,
     }
@@ -1387,8 +1379,6 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     except Exception as e:  # a help for the reviewer; the checks go ahead without it
         extra["notes"].append(f"ends image not written: {_one_line(e)}")
     snap_images = _write_snap_crops(root, clip, sid, take, metrics, extra["notes"])
-    for t in metrics.get("hitch_steps_s", []):
-        extra["notes"].append(f"the camera move hitches around {t}s (a repeated or dropped frame)")
     if metrics["first_frame_match_prev"] is not None:
         extra["notes"].append(f"first frame vs previous last frame: {metrics['first_frame_match_prev']}")
 
