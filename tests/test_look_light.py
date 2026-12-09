@@ -123,6 +123,8 @@ def test_colour_change(project):
     assert ll.colour_change(project, spec, "S01", "S04").from_shot == "S03"  # not neighbours
     assert ll.colour_change(project, spec, "S03", "S04") is None  # the change starts at a itself; S04 only holds
     assert ll.colour_change(project, spec, "S01", "S02") is None
+    assert ll.colour_change(project, spec, "S03", "S01").from_shot == "S03"  # a pair given in reverse order
+    assert ll.colour_change(project, spec, "S04", "S03") is None
     assert ll.colour_change(project, spec, "S01", "S99") is None
 
 
@@ -349,6 +351,19 @@ def test_a_colour_script_with_no_rows(project):
     colour_script(project, [], {})
     out = _look_lines(_warn(project, [_shot("S01"), _shot("S02")]))
     assert out == ["warn  S01: colour script has no plan rows: fill in its ## Plan table"]
+
+
+def test_a_plan_row_whose_from_is_not_a_shot_id_is_named(project):
+    _mood_project(project, rows=ROWS + [("Shot 2", "warm-attic", "change", "turn")])
+    assert "warn  S01: colour script row Shot 2: From is not a shot id such as S06" in _warn(project, _moods())
+    cs = ll.load(project)
+    assert cs.unread == ("Shot 2",) and len(cs.rows) == len(ROWS)
+
+
+def test_a_plan_with_only_unreadable_rows_is_not_called_empty(project):
+    colour_script(project, [("s01", "a", "start", "")], {"a": "Warm."})
+    out = _look_lines(_warn(project, [_shot("S01")]))
+    assert out == ["warn  S01: colour script row s01: From is not a shot id such as S06"]
 
 
 def test_a_row_naming_no_shot(project):

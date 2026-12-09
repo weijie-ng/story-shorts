@@ -51,6 +51,7 @@ class ColourScript:
     path: str  # COLOUR_SCRIPT
     rows: tuple  # of Row, in file order
     keys: tuple  # key names under "## Keys" (the "### name" headings), in file order
+    unread: tuple = ()  # the From cells of Plan table rows that were skipped because they are not a shot id
 
 
 def _cells(line: str) -> list:
@@ -65,7 +66,7 @@ def _heading(line: str) -> tuple:
 
 def load(root) -> "ColourScript | None":
     """None when 02_references/style/colour-script.md does not exist. Never raises for a bad table: a row
-    with too few cells is skipped. Raises ProjectError only when the file exists but cannot be read."""
+    with too few cells, or a From that is not a shot id, is skipped (its From cell goes to `unread`). Raises ProjectError only when the file exists but cannot be read."""
     path = Path(root) / COLOUR_SCRIPT
     if not path.is_file():
         return None
@@ -73,7 +74,7 @@ def load(root) -> "ColourScript | None":
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as e:
         raise ProjectError(f"{COLOUR_SCRIPT} cannot be read: {e}") from None
-    rows, keys, section, head = [], [], "", None
+    rows, keys, unread, section, head = [], [], [], "", None
     for line in lines:
         level, text = _heading(line)
         if level:
@@ -90,11 +91,13 @@ def load(root) -> "ColourScript | None":
             head = [c.lower() for c in cells]
             continue
         if len(cells) < 2 or not re.fullmatch(SHOT_ID, cells[0]):
+            if cells[0] and not re.fullmatch(r"[-:\s]*", cells[0]):  # not a blank or a |---| divider row
+                unread.append(cells[0])
             continue
         cols = dict(zip(head or ["from", "key", "move", "reason"], cells))
         rows.append(Row(cols.get("from", cells[0]), cols.get("key", ""), cols.get("move", "").lower(),
                         cols.get("reason", "").lower()))
-    return ColourScript(COLOUR_SCRIPT, tuple(rows), tuple(keys))
+    return ColourScript(COLOUR_SCRIPT, tuple(rows), tuple(keys), tuple(unread))
 
 
 def key_text(root, key: str) -> str:
@@ -161,8 +164,9 @@ def planned_row(cs: ColourScript, spec: dict, sid: str) -> "Row | None":
 
 
 def colour_change(root, spec: dict, a_id: str, b_id: str) -> "Row | None":
-    """The colour-script row marked change that starts at a shot after `a_id` up to and including `b_id` (film
-    order), else None. a_id and b_id need not be neighbours. No colour script, or a or b not in shots.json: None.
+    """The colour-script row marked change that starts at a shot after the earlier of `a_id` and `b_id` up to and
+    including the later (film order is shots.json order; the two may be given in either order), else None. They
+    need not be neighbours. No colour script, or a or b not in shots.json: None.
     #79 calls this: a group may span a change of place when colour_change(...) returns a Row whose reason is "place"."""
     try:
         cs = load(root)
@@ -171,8 +175,9 @@ def colour_change(root, spec: dict, a_id: str, b_id: str) -> "Row | None":
     index = {s: i for i, s in enumerate(order(spec))}
     if cs is None or a_id not in index or b_id not in index:
         return None
+    lo, hi = sorted((index[a_id], index[b_id]))
     for row in cs.rows:
-        if row.move == "change" and row.from_shot in index and index[a_id] < index[row.from_shot] <= index[b_id]:
+        if row.move == "change" and row.from_shot in index and lo < index[row.from_shot] <= hi:
             return row
     return None
 
@@ -452,8 +457,9 @@ class Rules:
                            "director plans it at stage 5 and the art designer words it "
                            f"(copy {folders.STYLE}/_template/colour-script.md)")
             return out
+        out += [f"colour script row {cell}: From is not a shot id such as S06" for cell in self.cs.unread]
         if not self.cs.rows:
-            return ["colour script has no plan rows: fill in its ## Plan table"]
+            return out or ["colour script has no plan rows: fill in its ## Plan table"]
         index = {s: i for i, s in enumerate(self.order)}
         before, furthest = None, None
         for row in self.cs.rows:

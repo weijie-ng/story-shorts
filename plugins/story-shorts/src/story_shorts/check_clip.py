@@ -1531,11 +1531,12 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             layout.append(f"CHARACTER MODEL SHEETS (each character's true design): {r.parent.name}/{r.name}")
         if look is not None:
             shown_look = []
+            keys_image = look.colour_key if look.states and look.state_order else None  # as look_light_text explains it
             for path, size, text in (
                     (look.style_image, 512, "STYLE FRAME (the film's base look, no characters): style-frame.png"),
                     (look.mood_image, 512, f"MOOD KEY image ({look.mood}): {look.mood_image.name if look.mood_image else ''}"),
-                    (look.colour_key, 768, "LOCATION COLOUR KEYS (the same view in each light state, left to right: "
-                     f"{', '.join(look.state_order)}): {look.colour_key.parent.name if look.colour_key else ''}/"
+                    (keys_image, 768, "LOCATION COLOUR KEYS (the same view in each light state, left to right: "
+                     f"{', '.join(look.state_order)}): {keys_image.parent.name if keys_image else ''}/"
                      f"{look_light.COLOUR_KEYS_IMAGE}")):
                 if path is not None and Path(path).is_file():
                     images.append(jpeg(path, size))

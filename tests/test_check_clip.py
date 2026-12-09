@@ -2900,9 +2900,9 @@ def test_build_prompt_holds_the_paragraph_and_the_new_sentence_in_every_call():
 
 def _look_project(root, mood="cold-night"):
     ref = root / "02_references"
-    return dict(mood=mood, planned=mood, mood_text="blue shadows", mood_image=_png(ref / "style" / "colour-script" / "cold-night.png"),
-                style_image=_png(ref / "style" / "style-frame.png"), states=["Dusk"], state_order=["Noon", "Dusk"],
-                location=ref / "locations" / "attic", colour_key=_png(ref / "locations" / "attic" / "color-keys.png"))
+    return dict(mood=mood, planned=mood, mood_text="blue shadows", mood_image=_png(ref / "style" / "colour-script" / "cold-night.png", (0, 255, 0)),
+                style_image=_png(ref / "style" / "style-frame.png", (255, 0, 0)), states=["Dusk"], state_order=["Noon", "Dusk"],
+                location=ref / "locations" / "attic", colour_key=_png(ref / "locations" / "attic" / "color-keys.png", (0, 0, 255)))
 
 
 def test_the_review_gets_the_look_images_in_order_with_their_labels(film_with_shots, monkeypatch):
@@ -2925,12 +2925,33 @@ def test_the_review_gets_the_look_images_in_order_with_their_labels(film_with_sh
                     "MOOD KEY image (cold-night): cold-night.png",
                     "LOCATION COLOUR KEYS (the same view in each light state, left to right: Noon, Dusk): "
                     "attic/color-keys.png"]
+    from io import BytesIO
+
+    from PIL import Image
+
+    def main_channel(data):  # 0 red, 1 green, 2 blue: which colour the image is
+        return max(range(3), key=Image.open(BytesIO(data)).convert("RGB").resize((1, 1)).getpixel((0, 0)).__getitem__)
+
+    assert [main_channel(d) for d in images[len(plain_images):]] == [0, 1, 2]  # each image sits under its label
     data = _report(film_with_shots, "S01_T01")
     assert data["look"] == {"mood": "cold-night", "planned": "cold-night", "states": ["Dusk"],
                             "images": ["02_references/style/style-frame.png",
                                        "02_references/style/colour-script/cold-night.png",
                                        "02_references/locations/attic/color-keys.png"]}
     assert "look and light: mood cold-night; light state Dusk; images shown: 3" in data["notes"]
+
+
+def test_the_colour_keys_image_is_left_out_when_the_text_that_explains_it_is(film_with_shots, monkeypatch):
+    from story_shorts import look_light
+
+    _take(film_with_shots, seconds=2.0)
+    for override in ({"state_order": []}, {"states": []}):
+        look = _look(film_with_shots, **{**_look_project(film_with_shots), **override})
+        monkeypatch.setattr(look_light, "shot_look", lambda root, spec, sid, look=look: look)
+        rev = FakeReviewer(REPLY)
+        check_clip(film_with_shots, "S01", reviewer=rev)
+        assert "LOCATION COLOUR KEYS" not in rev.calls[0][1] and "COLOUR KEYS image" not in rev.calls[0][1]
+        assert "02_references/locations/attic/color-keys.png" not in _report(film_with_shots, "S01_T01")["look"]["images"]
 
 
 def test_a_project_with_no_look_files_sends_no_look_images(film_with_shots):
