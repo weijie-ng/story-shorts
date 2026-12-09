@@ -248,10 +248,20 @@ def _swap_in(i: str, part: Path, wav: Path) -> "Path | None":
 
 
 def _save_takes(path: Path, takes: dict, i: str, tries: int = 4, wait: float = 0.3) -> None:
-    """Save takes.json, trying again a few times over about a second: a lock on Windows is usually brief."""
+    """Save takes.json, trying again a few times over about a second: a lock on Windows is usually brief.
+    The entry for line `i` is merged into the file as it is on disk just before the write, so a run on another
+    line that finished meanwhile keeps its entry. This narrows the race; it is not a lock."""
     for n in range(tries):
         try:
-            _save_atomic(path, json.dumps(takes, indent=2))
+            try:
+                cur = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(cur, dict):
+                    raise ValueError
+                cur[i] = takes[i]
+            except (OSError, ValueError):
+                cur = takes
+            _save_atomic(path, json.dumps(cur, indent=2))
+            takes.update(cur)
             return
         except OSError:
             if n == tries - 1:

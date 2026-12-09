@@ -427,3 +427,19 @@ def test_audition_never_touches_the_line_wav_or_old(narr):
     run_narrate(narr, audition=["N01"], voices=["Kore"], tts=LongTts())
     assert (_vo(narr) / "N01.wav").read_bytes() == wav
     assert not (_vo(narr) / "_old").exists()
+
+
+def test_takes_json_keeps_another_runs_entry_written_meanwhile(narr):
+    """Two runs on different lines: the later save must not drop the entry the other run wrote meanwhile."""
+    other = {"voice": "Sulafat", "model": "m", "text_sha1": "a" * 40, "dur_s": 1.0, "cost_usd": 0.001}
+
+    class Parallel(FakeTts):
+        def speak(self, text, voice, style, out):
+            if "snow" in text:
+                _vo(narr).mkdir(parents=True, exist_ok=True)
+                (_vo(narr) / "takes.json").write_text(json.dumps({"N01": other}), encoding="utf-8")
+            return super().speak(text, voice, style, out)
+
+    run_narrate(narr, tts=Parallel(), only=["N02"])
+    t = takes(narr)
+    assert t["N01"] == other and "N02" in t
