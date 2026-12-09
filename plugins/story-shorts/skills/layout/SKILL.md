@@ -84,7 +84,7 @@ Then run `story-shorts check-standin <name>`. It checks the standing pose only: 
 
 ## Stage 9: blocking
 
-One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/shots/<shot>/build_<shot>.py`. `blender`-route shots get a clay; a `frames` shot whose camera moves gets a camera-only blocking (below); the camera makes the frames.
+One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/shots/<shot>/build_<shot>.py`. `blender`-route shots get a clay; a `frames` shot whose location has a blockout (every one whose camera moves) gets a camera-only blocking (below); the camera makes the frames.
 
 ### Set up the shot
 
