@@ -17,6 +17,7 @@ from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
+from story_shorts.versions import old_name
 from story_shorts.variables import expand, read_md_section, resolve_variables
 
 LOCAL_KEYS = ("compose", "lineup", "floorplan", "crop")
@@ -172,24 +173,13 @@ def _edit_difference(source: Path, result):
         return None
 
 
-def _old_name(out: Path) -> Path:
-    """_old/<name>-<YYYYMMDD-HHMMSS><suffix> beside `out`, with -2, -3 ... added until the name is free."""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    old = out.parent / "_old"
-    name, n = f"{out.stem}-{stamp}{out.suffix}", 1
-    while (old / name).exists():
-        n += 1
-        name = f"{out.stem}-{stamp}-{n}{out.suffix}"
-    return old / name
-
-
 def _save_replacing(img, out: Path, save):
     """Save `img` as `out`. An image already there (a `--force` run) is first moved to _old/ in the same folder,
     so a replaced version has one home. Called only once the new image is generated and decoded, so a failed call
     replaces nothing. When the save fails the old image goes back. Returns an error text or None, as `save` does."""
     moved = None
     if out.exists():
-        moved = _old_name(out)
+        moved = old_name(out)
         moved.parent.mkdir(parents=True, exist_ok=True)
         out.replace(moved)
     try:
