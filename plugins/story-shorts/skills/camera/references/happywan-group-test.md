@@ -1,0 +1,56 @@
+# The grouped-take live test
+
+How to measure grouped takes before trusting them. It applies to any video model whose record says it can cut within a take (`cuts_in_take`); HappyWan is the first. It is paid, so it never runs in the normal test suite and never runs by itself. Every number below is a starting point, labelled provisional, until this test has been run on real takes.
+
+The values it sets are in [happywan-facts.md](happywan-facts.md#grouped-takes). The prompt rules it checks are in [happywan-prompting.md](happywan-prompting.md).
+
+## What it compares
+
+The same 3 to 4 shots made two ways, from the same references and frames:
+
+- **Grouped:** one call, `story-shorts shot G01`.
+- **One by one:** each member alone, in order. The first shot as it is, the rest chained from the piece before them. This is today's way.
+
+It compares four things:
+
+- identity early and late (the first shot against the last);
+- how close each cut lands to its plan, in seconds;
+- continuity across the cuts: `position`, `screen_direction`, `light` and `look` flags;
+- cost, counting retakes.
+
+## Setup
+
+- A film folder with one group of 3 to 4 shots in one scene, a reference group (the cast comes from references), and every reference and frame made.
+- The keys: `OPENROUTER_API_KEY` and `GEMINI_API_KEY` in the environment.
+- The budget cap set for the film, and `STORY_SHORTS_LIVE_MAX_USD` set (default 8). The test fails before sending when the dry-run estimate is over it.
+- `STORY_SHORTS_LIVE=1` and `STORY_SHORTS_LIVE_FILM` set to the film folder. Without all of these the test is skipped.
+
+## Run order
+
+1. `story-shorts shot G01 --dry-run`. Read the estimate and the retake line.
+2. `story-shorts shot G01`, at 480p. This is the group's test run, R01.
+3. Each member alone, in order: `story-shorts shot S02 --alone`, then `S03`, then the rest. A group member must be chained from the piece before it, so each lone take starts from the one made before.
+4. `story-shorts check-clip --all`. This checks every piece and the group.
+5. `tests/live/group_compare.py` writes `qc/groups/G01_comparison.md`. The live test calls it. The test asserts only that the run happened and the table exists, never a quality number.
+
+Run it at the 480p test resolution. Repeat for at least 3 groups before changing any cap.
+
+## Who reads what
+
+- The reviewer reads `qc/groups/G01_R01.md` and each piece's report, fills the `Group:` line of the verdict, and reads the comparison table. A flag is confirmed on stills before it counts.
+- The director reads the reviewer's line and decides, then logs the result under `## Decisions` in `production.md`.
+
+## Decision rules
+
+Each is a starting point (provisional), to be replaced as the data comes in.
+
+- **Raise `group_max_shots` by one** only when, over at least 3 groups at the current cap, the late-piece identity flags are no more than for the same shots made alone, every cut is within 0.5 s of its plan, and the group check raised no high `position` or `screen_direction` flag.
+- **Lower it** when two of three groups show a late identity flag that the alone takes did not.
+- **Set the length cap** (a group's total seconds, in practice) from the longest group that held.
+- **Set `cut_tol_s` and `PROVISIONAL_CUT_MIN_STEP`** from the measured cut errors and from the false finds: cuts found where none was planned.
+- **Check the light and colour limits** (`look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`, which are #78's) against the group check's `light` and `look` flags and what the reviewer judged real. Report the result to #78's calibration in `tests/live/README.md`, which owns those numbers. This test sets none of them.
+- **Cost.** Count the retakes. A group is cheaper only when its retakes are fewer than the one-by-one retakes by about the cost of its longer redo. Quote both costs from `story-shorts shot S03 --dry-run`.
+
+## Where the results go
+
+Under `## Decisions` in the film's `production.md`, then into `video_models.py` (the record) and the facts file. Delete "provisional" from a value only after this test has been run for it, and write the films and the date next to it.
