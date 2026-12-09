@@ -312,6 +312,9 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
     p, real_s, padded_s = _approved_clay(root, shot, cfg)
+    if "/" in cfg.models["video"]:  # the film's video model is on OpenRouter; a restyle is an Omni edit
+        print(f"note: {sid} is a Blender shot: its clay restyle runs on Omni ({video_models.edit_model(cfg)}), "
+              f"not on {cfg.models['video']}")
     est = spend.estimate_edit(cfg, padded_s * count, res)  # Omni gets the padded clay; also rejects an unsupported res
     ref_paths, dropped = _frame_refs(root, shot, 0, video_models.OMNI) if refs else ([], [])
     if refs and not ref_paths:
@@ -343,7 +346,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     if media.whole_seconds(p.mp4) != padded_s:  # Omni takes whole seconds only; this also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
-    video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
+    video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
     dest = root / folders.GENERATIONS
     (dest / RAW).mkdir(parents=True, exist_ok=True)
     ref_note = ", ".join(_ref_name(root, r) for r in ref_paths) or "none"
@@ -371,7 +374,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
         _trim_to_clay(root, sid, tid, raw, target, real_s)
-        notes = (f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {padded_s}s, clay restyle, refs {ref_note}, "
+        notes = (f"{cfg.backend} US${cost:.3f}, {video_models.edit_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
                  f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
         made.append(tid)
@@ -407,6 +410,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     shot = parse_shot(root, sid)
     caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is an Omni restyle; also refuses gflow + HappyWan
     res = res or caps.test_res
+    if caps is video_models.OMNI and "/" in cfg.models["video"] and res not in caps.resolutions:
+        raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
+                           f"{' or '.join(caps.resolutions)}, not {res}")
     left = sorted(set(VARIABLE.findall(shot.prompt)))
     if left:
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
@@ -511,15 +517,16 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
 
 
 def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, video=None) -> "str | None":
-    """Save the video of an earlier call that was billed but gave none (`interaction_id`, from the Gemini API)
-    as the next take of shot `sid`; returns its take id (None for a dry run). A Blender shot's restyle is saved
+    """Save the video of an earlier call that was billed but gave none (`interaction_id`: from the Gemini API, or an
+    OpenRouter job id for a Frames shot on HappyWan) as the next take of shot `sid`; returns its take id (None for a dry run). A Blender shot's restyle is saved
     in _raw/ and trimmed to the clay's real length, as `shot` does.
 
     No spend line is written for it: the call's billed line is already in the spend log."""
     root = Path(root)
     cfg = load_config(root)
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
-    spend._check_res(res, video_models.video_model_for(cfg, shot.route))  # rejects an unsupported res
+    caps = video_models.video_model_for(cfg, shot.route)
+    spend._check_res(res, caps)  # rejects an unsupported res
     real_s = _clay_lengths(root, sid)[0] if shot.route == "blender" else None
     tid = next_free_take(root, sid)
     target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
@@ -533,11 +540,13 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         return None
     if real_s:
         media.require_ffmpeg()  # for the trim
-    if video is None:  # interaction ids come from the Gemini API, whatever backend story-shorts.toml names
+    if video is None and caps is video_models.OMNI:  # an Omni id comes from the Gemini API, whatever backend the toml names
         from story_shorts.backends.omni_api import OmniAPI
         from story_shorts.project import load_key
 
-        video = OmniAPI(load_key(root), cfg.models["video"], cfg.prices, cfg.aspect)
+        video = OmniAPI(load_key(root), video_models.edit_model(cfg), cfg.prices, cfg.aspect)
+    elif video is None:  # a Frames shot on HappyWan: an OpenRouter job id
+        video = video_backend_for(cfg, root)
     out.parent.mkdir(parents=True, exist_ok=True)
     if not video.recover(interaction_id, out):
         raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
@@ -573,7 +582,8 @@ def register(sub) -> None:
                         "instead (for a film made before these checks, or when you have looked and accept the change)")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
     p.add_argument("--recover", metavar="INTERACTION_ID",
-                   help="save the video of an earlier call that was billed but gave none, as a new take (no new spend)")
+                   help="save the video of an earlier call that was billed but gave none (an interaction id, or a HappyWan "
+                        "job id), as a new take (no new spend)")
 
 
 def run(args) -> int:
@@ -583,7 +593,7 @@ def run(args) -> int:
         if not args.res:
             raise ProjectError("--recover needs --res: the resolution the lost take was made at")
         if args.count != 1 or args.backend == "gflow":
-            raise ProjectError("--recover saves one take from the Gemini API; leave out --count and --backend gflow")
+            raise ProjectError("--recover saves one take from the API that made the call; leave out --count and --backend gflow")
         recover_take(find_root(), args.shot, args.recover, res=args.res, check=not args.no_check, dry_run=args.dry_run)
         return 0
     made = run_shot(find_root(), args.shot, res=args.res, count=args.count, backend=args.backend,

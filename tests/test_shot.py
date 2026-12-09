@@ -1213,6 +1213,95 @@ def test_recovered_blender_take_is_trimmed_too(film):
     assert spend_lines(film) == []
 
 
+# --- a Blender shot on a film whose video model is HappyWan stays on Omni ---------------------------
+
+@pytest.mark.ffmpeg
+def test_blender_shot_on_a_happywan_film_runs_on_omni(film, monkeypatch, capsys):
+    _blender_film(film)
+    _fake_clay(film)
+    happywan_film(film)
+    seen = []
+
+    def backend(cfg, root):
+        seen.append(cfg.models["video"])
+        return FakeVideo(seconds=5.0)
+
+    monkeypatch.setattr(shot_mod, "video_backend_for", backend)
+    assert run_shot(film, "S04", check=False) == ["T01"]
+    assert seen == ["gemini-omni-1.2-flash"]
+    (t,) = takes(film, "S04")
+    assert t.res == "360p" and "gemini-omni-1.2-flash" in t.notes and "alibaba" not in t.notes
+    assert ("note: S04 is a Blender shot: its clay restyle runs on Omni (gemini-omni-1.2-flash), "
+            "not on alibaba/happywan") in capsys.readouterr().out
+    (line,) = spend_lines(film)
+    assert line["usd"] == pytest.approx(0.138)
+
+
+def test_blender_shot_on_a_happywan_film_refuses_480p(film):
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    happywan_film(film)
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="S04 is a Blender shot, which runs on Omni, so its resolution is "
+                                           "360p or 720p, not 480p"):
+        run_shot(film, "S04", res="480p", video=fake, dry_run=True)
+    assert fake.calls == []
+
+
+def test_blender_dry_run_on_an_omni_film_prints_no_happywan_note(film, capsys):
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    run_shot(film, "S04", dry_run=True, video=FakeVideo())
+    assert "runs on Omni" not in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_recover_of_a_blender_shot_on_a_happywan_film_at_360p(film):
+    from story_shorts.shot import recover_take
+
+    _blender_film(film)
+    _fake_clay(film, real_s=4.5, padded_s=5)
+    happywan_film(film)
+    assert recover_take(film, "S04", "int-7", res="360p", video=FakeVideo(seconds=10.0), check=False) == "T01"
+    with pytest.raises(ProjectError, match="Omni's top resolution"):
+        recover_take(film, "S04", "int-7", res="480p", video=FakeVideo(), check=False)
+
+
+@pytest.mark.ffmpeg
+def test_recover_of_a_frames_shot_on_a_happywan_film_uses_the_openrouter_backend(film_with_shots, monkeypatch):
+    from story_shorts.shot import recover_take
+
+    happywan_film(film_with_shots)
+    fake = FakeVideo()
+    monkeypatch.setattr(shot_mod, "video_backend_for", lambda cfg, root: fake)
+    assert recover_take(film_with_shots, "S01", "job-9", res="480p", check=False) == "T01"
+    assert fake.calls[0]["recover"] == "job-9"
+    with pytest.raises(ProjectError, match="HappyWan runs at 480p or 720p"):
+        recover_take(film_with_shots, "S01", "job-9", res="360p", check=False)
+
+
+@pytest.mark.ffmpeg
+def test_recover_of_a_blender_shot_uses_omni(film, monkeypatch):
+    import story_shorts.backends.omni_api as omni_api
+    from story_shorts.shot import recover_take
+
+    _blender_film(film)
+    _fake_clay(film, real_s=4.5, padded_s=5)
+    happywan_film(film)
+    made = []
+
+    class Omni(FakeVideo):
+        def __init__(self, key, model, prices, aspect):
+            super().__init__(seconds=10.0)
+            made.append((key, model))
+
+    monkeypatch.setattr(omni_api, "OmniAPI", Omni)
+    monkeypatch.setattr(shot_mod, "video_backend_for",
+                        lambda cfg, root: pytest.fail("a Blender recovery is an Omni call"))
+    assert recover_take(film, "S04", "int-7", res="360p", check=False) == "T01"
+    assert made == [("test-key", "gemini-omni-1.2-flash")]
+
+
 # --- refusals before any estimate or call -----------------------------------------------------------
 
 def test_ingredients_shot_refuses_a_set_reference(film):
