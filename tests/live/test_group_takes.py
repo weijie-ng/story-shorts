@@ -56,6 +56,27 @@ def _total(out: str) -> float:
     return float(m.group(1))
 
 
+def _alone_prices(out: str, ids: list) -> dict:
+    """Each member's lone price, from the 'If a shot needs a retake: S01 alone US$0.20 (7 s); ...' line."""
+    prices = {}
+    for sid in ids:
+        m = re.search(rf"{sid} alone US\$([\d.]+)", out)
+        assert m, f"no lone price for {sid} in the dry run:\n{out}"
+        prices[sid] = float(m.group(1))
+    return prices
+
+
+def _keep_newest_take(film: Path, sid: str) -> None:
+    """Tick the Kept column of the shot's newest take (the one just made alone), as the camera does when the
+    director picks it. The group's piece of the same shot stays unticked, so the chain follows the one-by-one arm."""
+    f = film / "05_prompts" / f"{sid}.md"
+    lines = f.read_text(encoding="utf-8").splitlines()
+    rows = [i for i, ln in enumerate(lines) if re.match(r"^\|\s*T\d+\s*\|", ln)]
+    assert rows, f"{sid}.md has no take row"
+    lines[rows[-1]] = re.sub(r"^(\|\s*T\d+\s*\|\s*\S+\s*\|)\s*\|", r"\1 ✓ |", lines[rows[-1]])
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _group(film: Path) -> tuple:
     """(group id, member ids): the film must hold exactly one group of 3 or 4 shots."""
     spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
@@ -75,12 +96,11 @@ def test_grouped_take_against_the_same_shots_one_by_one():
     assert config.get("budget", {}).get("cap_usd"), "set [budget] cap_usd in the film's story-shorts.toml first"
     gid, ids = _group(film)
 
-    # every estimate first: nothing is sent until the whole test fits the limit
-    estimates = {}
-    for target, extra in [(gid, []), *[(sid, ["--alone"]) for sid in ids]]:
-        dry = _story_shorts(film, "shot", target, "--dry-run", *extra)
-        assert dry.returncode == 0, dry.stdout + dry.stderr
-        estimates[target] = _total(dry.stdout)
+    # every estimate first: nothing is sent until the whole test fits the limit. A chained shot cannot be estimated
+    # alone before the piece ahead of it is kept, so each lone price comes from the group's own retake line.
+    dry = _story_shorts(film, "shot", gid, "--dry-run")
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    estimates = {gid: _total(dry.stdout), **_alone_prices(dry.stdout, ids)}
     assert sum(estimates.values()) <= MAX_USD, (
         f"estimated US${sum(estimates.values()):.2f} is over STORY_SHORTS_LIVE_MAX_USD ({MAX_USD:g}): {estimates}")
 
@@ -93,6 +113,7 @@ def test_grouped_take_against_the_same_shots_one_by_one():
     for sid in ids:  # the first as it is, the rest chained from the piece before it: today's way
         alone = _story_shorts(film, "shot", sid, "--alone")
         assert alone.returncode == 0, alone.stdout + alone.stderr
+        _keep_newest_take(film, sid)  # the next shot chains from this one, so its take must be kept
 
     checked = _story_shorts(film, "check-clip", "--all")
     assert checked.returncode in (0, 1), checked.stdout + checked.stderr  # a flagged take is not a failed test

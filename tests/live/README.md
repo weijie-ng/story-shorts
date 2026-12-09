@@ -6,7 +6,7 @@ There is one paid live test: `test_group_takes.py`, the comparison of a grouped 
 
 ## Grouped takes against shots made one by one
 
-`test_group_takes.py` runs a group once (`story-shorts shot G01`, at the test resolution), then each of its shots alone (`story-shorts shot S02 --alone`, and the rest, chained from the piece before them), then `story-shorts check-clip --all`. Then `group_compare.compare` writes `qc/groups/G01_comparison.md`. It compares identity early and late, how close each cut lands to its plan, the continuity flags across the cuts (`position`, `screen_direction`, `light`, `look`) and the cost, counting retakes.
+`test_group_takes.py` runs a group once (`story-shorts shot G01`, at the test resolution), then each of its shots alone (`story-shorts shot S02 --alone`, and the rest, chained from the piece before them), then `story-shorts check-clip --all`. A chained shot needs the piece before it kept, so the test ticks each lone take before the next, and it takes the lone prices from the group's retake line. Then `group_compare.compare` writes `qc/groups/G01_comparison.md`. It compares identity early and late, how close each cut lands to its plan, the continuity flags across the cuts (`position`, `screen_direction`, `light`, `look`) and the cost, counting retakes.
 
 It spends money, so it runs only when all of these are set:
 

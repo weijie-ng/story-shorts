@@ -29,7 +29,7 @@ It compares four things:
 
 1. `story-shorts shot G01 --dry-run`. Read the estimate and the retake line.
 2. `story-shorts shot G01`, at 480p. This is the group's test run, R01.
-3. Each member alone, in order: `story-shorts shot S02 --alone`, then `S03`, then the rest. A group member must be chained from the piece before it, so each lone take starts from the one made before.
+3. Each member alone, in order: `story-shorts shot S02 --alone`, then `S03`, then the rest. A group member must be chained from the piece before it, so each lone take starts from the one made before. A chained shot needs the piece before it kept, so tick the Kept column of each lone take (not the group's piece) before the next. The lone prices come from the group's retake line in step 1, because a lone dry run of a chained shot is refused until then.
 4. `story-shorts check-clip --all`. This checks every piece and the group.
 5. `tests/live/group_compare.py` writes `qc/groups/G01_comparison.md`. The live test calls it. The test asserts only that the run happened and the table exists, never a quality number.
 
@@ -48,7 +48,7 @@ Each is a starting point (provisional), to be replaced as the data comes in.
 - **Lower it** when two of three groups show a late identity flag that the alone takes did not.
 - **Set the length cap** (a group's total seconds, in practice) from the longest group that held.
 - **Set `cut_tol_s` and `PROVISIONAL_CUT_MIN_STEP`** from the measured cut errors and from the false finds: cuts found where none was planned.
-- **Check the light and colour limits** (`look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`, which are #78's) against the group check's `light` and `look` flags and what the reviewer judged real. Report the result to #78's calibration in `tests/live/README.md`, which owns those numbers. This test sets none of them.
+- **Check the light and colour limits** (`look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`, which belong to the look and light checks) against the group check's `light` and `look` flags and what the reviewer judged real. Report the result to the look and light calibration in `tests/live/README.md`, which owns those numbers. This test sets none of them.
 - **Cost.** Count the retakes. A group is cheaper only when its retakes are fewer than the one-by-one retakes by about the cost of its longer redo. Quote both costs from `story-shorts shot S03 --dry-run`.
 
 ## Where the results go
