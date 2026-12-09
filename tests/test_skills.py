@@ -1635,3 +1635,12 @@ def test_camera_has_the_edit_or_retake_rule_and_the_resolution_rule():
         assert word in edits, word
     omni = (PLUGIN / "skills" / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
     assert "not yet measured" in " ".join(section(omni, "Edits: a fix on a kept take").split())
+
+
+def test_reviewer_names_a_fix_type():
+    reviewer = " ".join(skill_md("reviewer").split())
+    for word in ("edit", "retake", "trim", "hand fix", "accept"):
+        assert f"`{word}`" in reviewer, word
+    assert "--fix <type>" in reviewer and "Each Fix item starts with its type word" in reviewer
+    assert "A kept reject line shows no type" in reviewer
+    assert "each can carry a fix type (`--fix`)" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
