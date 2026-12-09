@@ -134,20 +134,24 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _edit_call(entry: dict) -> "tuple[bool | None, bool] | None":
-    """(wrong shape or None when unreadable, portrait sentence sent) for a spend line of an Omni edit call that
+def _edit_call(entry: dict) -> "tuple[bool | None, bool, str] | None":
+    """(wrong shape or None when unreadable, portrait sentence sent, "restyle" or "edit") for a spend line of an Omni edit call that
     returned a video; None for any other line (checks, narration, images, billed lines with no video, frames
     takes, doctor probes). Rows written before the `task` key existed are read from their detail text, which
     `shot.shape_detail` writes: change both together."""
     if entry.get("task") == "edit":
         wrong = entry.get("wrong_shape")
-        return (wrong if isinstance(wrong, bool) else None), entry.get("frame_sentence") is True
+        kind = "restyle" if entry.get("command") == "shot" else "edit"
+        return (wrong if isinstance(wrong, bool) else None), entry.get("frame_sentence") is True, kind
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
     command = entry.get("command")
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
-        return "wrong shape" in detail, False  # they predate the sentence
+        kind = "restyle" if command == "shot" else "edit"
+        if "video was unreadable" in detail:  # shape_detail wrote "wrong shape" for an unreadable video too
+            return None, False, kind
+        return "wrong shape" in detail, False, kind  # they predate the sentence
     return None
 
 
@@ -165,7 +169,7 @@ def shape_lines(root) -> list[str]:
     """The wrong-shape rate of the film's Omni edit calls (clay restyles and `story-shorts edit`), from its spend
     log, one line per resolution, lowest first. Resolutions are never pooled: the 360p rate must not be diluted
     by 720p calls. Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
-    groups: dict[str, list[tuple[bool | None, bool]]] = {}
+    groups: dict[str, list[tuple[bool | None, bool, str]]] = {}
     for entry in spend.entries(root):
         call = _edit_call(entry)
         if call is not None:
@@ -173,9 +177,9 @@ def shape_lines(root) -> list[str]:
     lines: list[str] = []
     for res in sorted(groups, key=lambda r: (not r[:-1].isdigit(), int(r[:-1]) if r[:-1].isdigit() else 0)):
         calls = groups[res]
-        read = [(w, sent) for w, sent in calls if w is not None]
+        read = [c for c in calls if c[0] is not None]
         unread = len(calls) - len(read)
-        wrong = sum(1 for w, _ in read if w)
+        wrong = sum(1 for w, _, _ in read if w)
         if not read:
             lines.append(f"Wrong shape at {res}: no readable video in {_calls(len(calls))}.")
         elif not wrong:
@@ -183,12 +187,18 @@ def shape_lines(root) -> list[str]:
         else:
             lines.append(f"Wrong shape at {res}: {wrong} of {_calls(len(read))} ({round(100 * wrong / len(read))}%); "
                          "each one is billed and refused. Budget one retry per blender keeper.")
-        if any(sent for _, sent in read):
-            with_s = [w for w, sent in read if sent]
-            without = [w for w, sent in read if not sent]
+        # the sentence is judged on clay restyles only: a `story-shorts edit` never carries it
+        restyles = [(w, sent) for w, sent, kind in read if kind == "restyle"]
+        edits = [w for w, _, kind in read if kind == "edit"]
+        if any(sent for _, sent in restyles):
+            with_s = [w for w, sent in restyles if sent]
+            without = [w for w, sent in restyles if not sent]
             lines.append(f"  With the portrait sentence: {sum(with_s)} of {len(with_s)}. "
-                         f"Without it: {sum(without)} of {len(without)}.")
-        if unread:
+                         + (f"Without it: {sum(without)} of {len(without)}." if without
+                            else "Without it: none sent."))
+            if edits:
+                lines.append(f"  story-shorts edit: {sum(edits)} of {len(edits)}.")
+        if unread and read:  # with nothing read, the first line already says so
             lines.append(f"  {unread} video{'' if unread == 1 else 's'} could not be read and "
                          f"{'is' if unread == 1 else 'are'} left out of the rate.")
     return lines

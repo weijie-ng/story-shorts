@@ -338,3 +338,42 @@ def test_format_status_without_shape_lines_is_unchanged(film):
     prod = parse_production((film / "production.md").read_text(encoding="utf-8"))
     assert format_status("T", prod) == format_status("T", prod, shape_lines=())
     assert "Wrong shape at 360p: x" in format_status("T", prod, shape_lines=["Wrong shape at 360p: x"])
+
+
+def test_status_splits_only_clay_restyles_by_the_portrait_sentence(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, *[_row(f"S0{i}_T01_360p", False, True) for i in range(1, 7)],
+         *[_row(f"S0{i}_T02_360p", w, command="edit") for i, w in enumerate([True, True, False, False], 1)])
+    lines = shape_lines(film)
+    assert lines[0].startswith("Wrong shape at 360p: 2 of 10 Omni edit calls (20%)")
+    assert lines[1] == "  With the portrait sentence: 0 of 6. Without it: none sent."
+    assert "  story-shorts edit: 2 of 4." in lines
+
+
+def test_status_split_without_the_sentence_counts_restyles_not_edits(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, _row("S01_T01_360p", True, True), _row("S01_T02_360p", True), _row("S01_T03_360p", False),
+         _row("S01_T04_360p", True, command="edit"))
+    lines = shape_lines(film)
+    assert "  With the portrait sentence: 1 of 1. Without it: 1 of 2." in lines
+    assert "  story-shorts edit: 1 of 1." in lines
+
+
+def test_status_reads_an_old_unreadable_row_as_unreadable(film):
+    from story_shorts.status import shape_lines
+
+    unreadable = ("api, clay restyle 5s, edit task, uploaded clip; video was unreadable, not 9:16: wrong shape, "
+                  "no take logged")
+    _log(film, {"command": "shot", "item": "S04_T01_360p", "detail": unreadable},
+         {"command": "shot", "item": "S04_T02_360p", "detail": "api, clay restyle 5s, edit task, uploaded clip"})
+    assert shape_lines(film) == ["Wrong shape at 360p: none in 1 Omni edit call.",
+                                 "  1 video could not be read and is left out of the rate."]
+
+
+def test_status_says_the_unreadable_count_once_when_nothing_was_read(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, _row("S01_T01_720p", None, got="unreadable"))
+    assert shape_lines(film) == ["Wrong shape at 720p: no readable video in 1 Omni edit call."]
