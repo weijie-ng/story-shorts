@@ -20,6 +20,7 @@ While the camera moves, everything shifts, so a shift is not the test. Static se
 - A nearer piece moves farther across the frame than a farther one, in the same direction, and may pass in front of it: that is parallax and correct, not a flaw.
 - A piece that slides against its neighbours at the same depth, moves the opposite way across the frame from the rest of the set, or changes size without the camera nearing it is a set change.
 - A snap: the whole row of set pieces changes layout in one frame. Two stills 0.5 s apart read it as the move. Every `snap` time in the report is stepped through at full frame rate.
+- A tone jump: the exposure or colour of the whole frame changes in one frame. A still 0.5 s apart reads it as a light change. Every `tone` time in the report is stepped through at full frame rate.
 
 Make a strip of the set through the whole move, a still every 0.5 s, cropped to the set band (make `qc/clips/crops/` first). Here the move runs from 0.4 s to 2.6 s; every 12th frame of a 24 fps take, so the stills fall at about 0.4, 0.9, 1.4, 1.9 and 2.4 s. For another move, set `-ss` to its start, `-t` to its length and the tile count to about two per second of the move, plus one:
 
