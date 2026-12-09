@@ -1266,7 +1266,7 @@ def test_build_report_keeps_world_box():
 
 def feet_measure(feet, step=2, cameras=None):
     """One character `mira`. `feet` is {part: one entry per drawing}; an entry is a sole height in metres (a foot in
-    frame, 50 px visible), a (sole, seen, vis_px) tuple, or None (the part is not on this drawing)."""
+    frame, 50 px visible, no support height), a (sole, seen, vis_px[, support]) tuple, or None (the part is not on this drawing)."""
     feet = feet if isinstance(feet, dict) else {"mira_foot_L": feet}
     rows = []
     for i in range(max(len(v) for v in feet.values())):
@@ -1289,9 +1289,10 @@ PLANTED = [0.0] * 10
 def test_feet_first_seen_in_the_air_flags_with_the_lift_and_time():
     (f,), _ = feet_flags(feet_measure([HIDDEN] * 4 + [0.06] + PLANTED))
     assert f.id == "S04:feet:entry:mira" and f.check == "feet" and f.severity == cc.MEDIUM  # 6 cm: under the 8 cm that is must-fix
-    assert "mira's foot_L first shows 6 cm above the floor at 0.3 s, as it comes into the frame." in f.message
-    assert "reads as a jump or a drop" in f.message and "entries in all" not in f.message
-    assert "standing on the floor, or sliding in" in f.fix and "2 cm" in f.fix
+    assert "mira's foot_L first shows 6 cm above the surface under it at 0.3 s, as it comes into the frame." in f.message
+    assert "contact part in the air" in f.message and "reads as a jump or a drop" in f.message
+    assert "entries in all" not in f.message and "foot" not in f.message.split("foot_L", 1)[1]
+    assert "contact parts" in f.fix and "sliding in" in f.fix and "2 cm" in f.fix
     assert f.worst == {"i": 4, "t": pytest.approx(4 / 12), "foot": "mira_foot_L", "lift_cm": 6.0}
     assert f.ranges_s == [[pytest.approx(4 / 12), pytest.approx(5 / 12)]] and f.share == 1.0
 
@@ -1363,8 +1364,8 @@ def test_feet_step_rate_five_landings_in_one_second_flags_and_four_do_not():
     five = feet_measure([0.0] * 3 + cycle * 5 + [0.0] * 4)
     (f,), _ = feet_flags(five, "rate")
     assert f.id == "S04:feet:rate:mira" and f.worst["steps"] == 5
-    assert "land 5 times in one second" in f.message and "more than 4 reads as a scurry" in f.message
-    assert "3 a second or fewer" in f.fix
+    assert "land 5 times in one second" in f.message and "more than 4 a second reads as a scurry" in f.message
+    assert "child" not in f.message and "3 a second or fewer" in f.fix
     four = feet_measure([0.0] * 3 + cycle * 4 + [0.0] * 8)
     assert feet_flags(four, "rate") == ([], [])
 
@@ -1426,12 +1427,12 @@ def test_feet_step_rate_a_four_legged_walk_is_not_a_scurry():
     assert feet_flags(feet_measure(paws), "rate") == ([], [])
 
 
-def test_feet_step_rate_a_four_legged_scurry_flags_without_the_child_wording():
+def test_feet_step_rate_a_four_legged_scurry_scales_the_limit():
     paws = {f"mira_paw_{k}": [[0, 0, 0.02, 0][(i + o) % 4] for i in range(36)]
             for k, o in zip(["FL", "FR", "BL", "BR"], [0, 2, 1, 3])}
     (f,), _ = feet_flags(feet_measure(paws), "rate")
     assert f.severity == cc.HIGH and f.worst["steps"] > 8
-    assert "a child" not in f.message and "4 feet" in f.message and "for each foot" in f.fix
+    assert "4 contact parts" in f.message and "more than 8 a second" in f.message and "6 a second or fewer" in f.fix
 
 
 def test_feet_a_whole_foot_entry_stays_must_fix_beside_a_higher_edge_entry():
@@ -1447,3 +1448,39 @@ def test_feet_entries_that_are_all_partly_in_frame_stay_should_fix():
                       "mira_foot_L": [HIDDEN] * 4 + [(0.12, 0.4, 50)] + PLANTED[:8]})
     (f,), _ = feet_flags(m)
     assert f.severity == cc.MEDIUM and f.worst["foot"] == "mira_foot_L"
+
+
+def test_feet_a_step_onto_a_raised_floor_is_not_a_lift():
+    # the sole rises 10 cm as the part steps up onto a platform: the support under it rises with it
+    sole = [(0.0, 1.0, 50, 0.0)] * 4 + [(0.10, 1.0, 50, 0.10)] * 8
+    assert feet_flags(feet_measure(sole)) == ([], [])
+    assert cc.foot_landings(feet_measure(sole), "mira") == []
+
+
+def test_feet_entering_onto_a_raised_floor_is_not_an_air_entry():
+    series = [HIDDEN] * 3 + [(0.10, 1.0, 50, 0.10)] * 4 + [(0.10, 1.0, 50, 0.10)] * 4
+    assert feet_flags(feet_measure(series)) == ([], [])
+
+
+def test_feet_entering_in_the_air_over_a_raised_floor_is_still_a_lift():
+    series = [HIDDEN] * 3 + [(0.16, 1.0, 50, 0.10)] + [(0.10, 1.0, 50, 0.10)] * 7
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["i"] == 3 and f.worst["lift_cm"] == 6.0  # 6 cm over the platform, not 16 over the floor
+
+
+def test_feet_steps_on_a_raised_floor_count_from_the_local_lift():
+    cycle = [(0.115, 1.0, 50, 0.10), (0.10, 1.0, 50, 0.10)]  # 1.5 cm lifts on a 10 cm platform
+    m = feet_measure([(0.0, 1.0, 50, 0.0)] * 3 + cycle * 6)
+    assert [i for i, _t in cc.foot_landings(m, "mira")] == [4, 6, 8, 10, 12, 14]
+
+
+def test_feet_with_no_support_under_a_part_fall_back_to_the_floor():
+    # over a void the ray hits nothing (None): the character's own low sole is the floor, as for older files
+    series = [(0.0, 0.0, 0, None)] * 4 + [(0.06, 1.0, 50, None)] + [(0.0, 1.0, 50, None)] * 8
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["i"] == 4 and f.worst["lift_cm"] == 6.0
+
+
+def test_feet_one_part_with_support_and_one_without_are_each_judged_their_own_way():
+    m = feet_measure({"mira_foot_L": [(0.10, 1.0, 50, 0.10)] * 12, "mira_foot_R": [(0.0, 1.0, 50, None)] * 12})
+    assert feet_flags(m) == ([], [])

@@ -12,10 +12,12 @@ Per drawing and per character: `visible`, `behind`, `box` [left, top, right, bot
 `depth_m` (camera-space depth of the box centre, along the view axis), `depth_near_m` (the nearest vertex),
 `world` (box centre) and `ext_m` (world extent), `box_source` ("verts" or "bbox"). Lengths are Blender units times
 the scene's unit scale, so metres. A character is `behind` when every vertex is behind the camera; its box is null.
-A character with parts named like feet (`clay_geometry.is_foot`: `<name>_foot_L`, `_paw`, `_hoof`, `_shoe`, `_boot`)
-also has `feet`: `{part: [sole_z_m, seen, vis_px]}` per part that renders on the drawing and is not excluded: the
-lowest evaluated vertex in world z, the share of the part's own box inside the frame, and (from `visible_areas`) its
-visible pixels. `characters[name]["feet"]` lists the part names.
+A character with ground-contact parts (`clay_geometry.is_contact`: `<name>_foot_L`, `_paw`, `_hoof`, `_shoe`, `_boot`,
+`_contact`) also has `feet`: `{part: [sole_z_m, seen, vis_px, support_z_m]}` per part that renders on the drawing and
+is not excluded: the lowest evaluated vertex in world z, the share of the part's own box inside the frame, (from
+`visible_areas`) its visible pixels, and the height of the surface under its lowest point (a ray straight down from
+just above it, passing the character's own parts; null where nothing is under it).
+`characters[name]["feet"]` lists the part names.
 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
 the end `classify` gives each a kind (`excluded`, `ground`, `moving`, `backdrop` or `mass`) and only the masses
@@ -32,7 +34,7 @@ colour (an id), at most 640 px on the long side (clay_ids.py). When the shot has
 drawing a second time with every moving set object hidden (characters stay), so it knows what each still object
 shows with nothing moving in front of it. Every drawing then holds `cover`: `{name: {"vis_px": pixels of the object
 that show with everything drawn, "by": {mover: pixels of the object that the mover covers}}}` for each still set
-piece (a mass or a piece of ground) that has a pixel in the open drawing. The third number of each foot is its
+piece (a mass or a piece of ground) that has a pixel in the open drawing. The third number of each contact part is its
 visible pixels, and `vis_size` [w, h] is put in measure.json. A failure is recorded as `vis_error` and the rest of
 the measurement is kept. An object an instancer draws has no id of its own and is not counted.
 """
@@ -53,6 +55,9 @@ from story_shorts.blender_lib import scene as clay_scene
 from story_shorts.media import FPS
 
 SCHEMA = 1
+RAY_RISE_M = 0.02  # a contact part is cast down from this far above its lowest point
+RAY_HOP_M = 0.001  # a ray that hit a part of its own character goes on from this far below the hit
+MAX_RAY_HOPS = 8
 MAX_VERTS = 50_000  # an object with more evaluated vertices is measured by its 8 bound_box corners
 _EPS = 1e-6
 # the set classification (the checks' own numbers live in clay_check.py; these are Blender-side and not imported)
@@ -308,13 +313,31 @@ def _add_facing(ctx, name, found, entry) -> None:
     entry["facing_label"] = geo.facing_label(deg)
 
 
+def _support_z(ctx, point, own):
+    """The height (metres) of the first surface under `point` (a world point, a part's lowest vertex): a ray straight
+    down from RAY_RISE_M above it against the evaluated scene. A hit on one of `own` (name_fulls) or on an object
+    that does not render is passed: the ray goes on from below the hit. None when nothing is under the point."""
+    sc = ctx.unit_scale
+    origin = Vector((point[0], point[1], point[2] + RAY_RISE_M / sc))
+    for _ in range(MAX_RAY_HOPS):
+        hit, loc, _n, _i, obj, _m = ctx.scene.ray_cast(ctx.dg, origin, Vector((0, 0, -1)))
+        if not hit:
+            return None
+        if obj.name_full not in own and obj.name_full in ctx.rendered:
+            return _r(loc.z * sc)
+        origin = Vector((loc.x, loc.y, loc.z - RAY_HOP_M / sc))
+    return None
+
+
 def _add_feet(ctx, name, found, entry) -> None:
-    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None]}` for each foot part that
-    renders and matches no exclude glob (the key is left out when there is none). The visible pixels are filled in
-    by `visible_areas`."""
+    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None, support_z_m]}` for each
+    contact part (`clay_geometry.is_contact`) that renders and matches no exclude glob (the key is left out when there
+    is none). The support is the height of the surface under the part's lowest point (`_support_z`, None where there
+    is none). The visible pixels are filled in by `visible_areas`."""
     feet: dict = {}
+    own = {o.name_full for o in found["parts_fn"]()}
     for o in _parts(ctx, found):
-        if not geo.is_foot(o.name, name):
+        if not geo.is_contact(o.name, name):
             continue
         pts, _src = _object_points(o, ctx.dg)
         if not len(pts):
@@ -322,7 +345,8 @@ def _add_feet(ctx, name, found, entry) -> None:
         x, y, d = _screen(ctx, pts)
         front = d > _EPS
         seen = _box_seen(x[front], y[front])[1] if front.any() else 0.0
-        feet[o.name] = [_r(pts[:, 2].min() * ctx.unit_scale), seen, None]
+        low = pts[pts[:, 2].argmin()]
+        feet[o.name] = [_r(low[2] * ctx.unit_scale), seen, None, _support_z(ctx, low, own)]
     if feet:
         entry["feet"] = feet
 
@@ -532,7 +556,7 @@ def _character_summary(ctx) -> dict:
         source = facing_source(ctx, name, found)
         entry = {"instances": names, "found_by": found["found_by"], "unmeasured": False,
                  "facing_source": source.name if source is not None else None}
-        feet = sorted(o.name for o in found["parts_fn"]() if geo.is_foot(o.name, name) and not _excluded(ctx, o))
+        feet = sorted(o.name for o in found["parts_fn"]() if geo.is_contact(o.name, name) and not _excluded(ctx, o))
         if feet:
             entry["feet"] = feet
         if len(names) > 1:

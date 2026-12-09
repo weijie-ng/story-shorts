@@ -54,15 +54,15 @@ LOW_STEP_REST_M = 0.02  # it stands on the ground when its bottom is within this
 LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to the space a mover sweeps
 LOW_STEP_MIN_PX = 12  # it shows on a drawing when this many of its pixels show or are covered (see FOOT_MIN_PX)
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
-ENTRY_LIFT_M = 0.03  # a foot first seen more than this above the floor (the issue's "more than a few cm") is flagged
-ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole foot (ENTRY_FULL_SEEN)
-ENTRY_FULL_SEEN = 0.9  # share of the foot's own box inside the frame at entry that counts as a whole foot
-FOOT_MIN_PX = 12  # a foot is in frame when this many of its pixels show in the id pass (about 3 x 4 px at 640 x 360)
-STEP_UP_M = 0.008  # a foot is airborne above this height over the floor ...
+ENTRY_LIFT_M = 0.03  # a contact part first seen more than this above its support (the issue's "a few cm") is flagged
+ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole part (ENTRY_FULL_SEEN)
+ENTRY_FULL_SEEN = 0.9  # share of the part's own box inside the frame at entry that counts as a whole part
+FOOT_MIN_PX = 12  # a contact part is in frame when this many of its pixels show in the id pass (3 x 4 px at 640 x 360)
+STEP_UP_M = 0.008  # a contact part is airborne above this height over its support ...
 STEP_DOWN_M = 0.004  # ... and has landed below this (the gap stops a chatter around one line)
 STEP_WINDOW_S = 1.0  # steps are counted in a window of this length
-MAX_STEPS_PER_S = 4  # a child walks at about 2 to 3 a second; more than this reads as a scurry
-FLOOR_SHARE = 0.1  # the floor is the median of this share (at least 3) of the lowest sole heights
+MAX_STEPS_PER_S = 4  # for two contact parts, about 2 to 3 a second is a walk and more than this reads as a scurry
+FLOOR_SHARE = 0.1  # the fallback floor (a part with nothing under it) is the median of this share of the lowest soles
 TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true ratio (stage-5 warning)
 # touching or overlapping elements should differ by this much (the skills' rule); MIN_ROLE_GAP is only the floor
 # check_spec enforces
@@ -929,8 +929,9 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
 # ---------------------------------------------------------------- the feet check (#42)
 
 def _foot_rows(m: dict, name: str) -> dict:
-    """{part: [row per drawing]} of one character's feet, a row being `[sole_z_m, seen, vis_px]` or None where the
-    part is not on that drawing."""
+    """{part: [row per drawing]} of one character's contact parts, a row being `[sole_z_m, seen, vis_px, support_z_m]`
+    (the last two may be None or missing: older files have three numbers) or None where the part is not on that
+    drawing."""
     drawings = m.get("drawings", [])
     parts: dict = {}
     for i, d in enumerate(drawings):
@@ -951,10 +952,20 @@ def _foot_in_frame(row) -> bool:
     return isinstance(row[1], (int, float)) and row[1] > 0
 
 
+def _lift(row, floor):
+    """How far the part's sole is above what it stands on: its sole height less the support height under it (the
+    surface a ray down from the part hit) or, where there is none (off the set, over a void), less the character's
+    robust floor. None when neither is known."""
+    support = row[3] if len(row) > 3 else None
+    if isinstance(support, (int, float)) and not isinstance(support, bool):
+        return row[0] - support
+    return None if floor is None else row[0] - floor
+
+
 def foot_floor(parts: dict):
-    """The floor height of a character: the median of the lowest FLOOR_SHARE (at least 3) of its sole heights over
-    the shot, so one drawing where a keyed foot sinks into the floor does not move it. None with fewer than 3
-    samples."""
+    """The fallback floor of a character, for a part with no support height: the median of the lowest FLOOR_SHARE (at
+    least 3) of its sole heights over the shot, so one drawing where a keyed part sinks into the floor does not move
+    it. None with fewer than 3 samples."""
     soles = sorted(r[0] for rows in parts.values() for r in rows if r is not None)
     if len(soles) < 3:
         return None
@@ -966,17 +977,15 @@ def foot_landings(m: dict, name: str) -> list:
     above STEP_UP_M over the floor and lands below STEP_DOWN_M; only drawings where it shows are looked at."""
     parts = _foot_rows(m, name)
     floor = foot_floor(parts)
-    if floor is None:
-        return []
     drawings = m.get("drawings", [])
     step_s, fs = step_seconds(m), int(m.get("frame_start", 1))
     found: list = []
     for rows in parts.values():
         up = False
         for i, row in enumerate(rows):
-            if not _foot_in_frame(row):
+            lift = _lift(row, floor) if _foot_in_frame(row) else None
+            if lift is None:
                 continue
-            lift = row[0] - floor
             if not up and lift > STEP_UP_M + _EPS:
                 up = True
             elif up and lift < STEP_DOWN_M - _EPS:
@@ -989,7 +998,7 @@ def _foot_name(name: str, part: str) -> str:
     return part[len(name) + 1:] if part.lower().startswith(name.lower() + "_") and len(part) > len(name) + 1 else part
 
 
-def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
+def _entry_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
     sid, step_s = ctx["sid"], ctx["step_s"]
     drawings = m.get("drawings", [])
     fs = int(m.get("frame_start", 1))
@@ -999,8 +1008,9 @@ def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
             shown = False
             for i in seg:
                 now = _foot_in_frame(rows[i])
-                if now and not shown:
-                    entries.append((i, part, rows[i][0] - floor, rows[i][1]))
+                lift = _lift(rows[i], floor) if now else None
+                if now and not shown and lift is not None:
+                    entries.append((i, part, lift, rows[i][1]))
                 shown = now
     events = [e for e in entries if e[2] > ENTRY_LIFT_M + _EPS]
     if not events:
@@ -1010,12 +1020,12 @@ def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
     must = bool(whole)
     wi, wpart, wlift, _seen = max(whole or events, key=lambda e: (e[2], -e[0]))
     t = _t(drawings[wi], step_s, wi, fs)
-    text = (f"{sid}: {name}'s {_foot_name(name, wpart)} first shows {wlift * 100:.0f} cm above the floor at {t:.1f} s, "
-            "as it comes into the frame. A foot in the air at the frame edge reads as a jump or a drop.")
+    text = (f"{sid}: {name}'s {_foot_name(name, wpart)} first shows {wlift * 100:.0f} cm above the surface under it "
+            f"at {t:.1f} s, as it comes into the frame. A contact part in the air at the frame edge reads as a jump or a drop.")
     if len(entries) > 1:
         text += f" {len(entries)} entries in all."
-    fix = (f"Show {name}'s feet standing on the floor, or sliding in along it, on the drawn frame where they first "
-           "appear; keep lifts under 2 cm near the edge.")
+    fix = (f"Show {name}'s contact parts (feet, paws, pads) on the surface, or sliding in along it, on the drawn "
+           "frame where they first appear; keep lifts under 2 cm near the edge.")
     ranges = [[_t(drawings[i], step_s, i, fs), _t(drawings[i], step_s, i, fs) + step_s] for i, *_r in events]
     worst = {"i": wi, "t": t, "foot": wpart, "lift_cm": round(wlift * 100, 1)}
     return Flag(f"{sid}:feet:entry:{name}", "feet", HIGH if must else MEDIUM, len(events) / len(entries), step_s,
@@ -1029,7 +1039,7 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
     window = max(1, round(STEP_WINDOW_S / step_s))  # drawings in a second: counted, so rounding in "t" cannot matter
     landed = [i for i, _t_ in foot_landings(m, name)]
     nfeet = max(2, len(parts))
-    limit = MAX_STEPS_PER_S * nfeet / 2  # the limit is for two feet: more feet land more often
+    limit = MAX_STEPS_PER_S * nfeet / 2  # the limit is for two parts: more parts land more often
     marks: list = []
     counts: list = []
     for i in range(len(drawings)):
@@ -1046,28 +1056,20 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
         return None
     wi = max((i for i, f in enumerate(marks) if f), key=lambda i: (counts[i], -i))
     t = _t(drawings[wi], step_s, wi, fs)
-    if nfeet > 2:
-        text = (f"{sid}: {name}'s {nfeet} feet land {counts[wi]} times in one second at {t:.1f} s "
-                f"({_fmt_range(stats['longest_range'])}); more than {limit:g} ({MAX_STEPS_PER_S // 2} a second for "
-                "each foot) reads as a scurry.")
-        fix = (f"Space {name}'s steps at {MAX_STEPS_PER_S // 2} a second or fewer for each foot: fewer, longer "
-               "strides or a slower cadence.")
-    else:
-        text = (f"{sid}: {name}'s feet land {counts[wi]} times in one second at {t:.1f} s "
-                f"({_fmt_range(stats['longest_range'])}); a child walks at about 2 to 3 steps a second, and more "
-                f"than {MAX_STEPS_PER_S} reads as a scurry.")
-        fix = f"Space {name}'s steps at 3 a second or fewer: fewer, longer strides or a slower cadence."
+    text = (f"{sid}: {name}'s {nfeet} contact parts land {counts[wi]} times in one second at {t:.1f} s "
+            f"({_fmt_range(stats['longest_range'])}); more than {limit:g} a second reads as a scurry.")
+    fix = (f"Space {name}'s steps at {limit * 3 / 4:g} a second or fewer: fewer, longer strides or a slower cadence.")
     return Flag(f"{sid}:feet:rate:{name}", "feet", level, stats["flagged"] / stats["judged"], stats["longest_s"],
                 stats["ranges"], {"i": wi, "t": t, "steps": counts[wi]}, text, fix)
 
 
 def check_feet(m: dict, intents: dict, ctx: dict):
-    """Feet recorded on a character's parts named like feet (layout Stage 8): a foot first seen more than ENTRY_LIFT_M
-    above the floor, which reads as a jump or a drop (must-fix only for a whole foot above ENTRY_LIFT_MUST_M), and
-    more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (scaled up for a character with more than two
-    feet: MAX_STEPS_PER_S for each pair), which reads as a scurry. An entry is must-fix when any whole foot is at or
-    above ENTRY_LIFT_MUST_M. The floor is the
-    character's own robust low sole (`foot_floor`); a character with no foot data is not judged and gives no note."""
+    """Contact parts recorded on a character (layout Stage 8): a part first seen more than ENTRY_LIFT_M above the
+    surface under it, which reads as a jump or a drop (must-fix only for a whole part, at or above ENTRY_LIFT_MUST_M),
+    and more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (MAX_STEPS_PER_S for each pair of parts),
+    which reads as a scurry. A part is lifted by its sole height less the support height measured under it, or, where
+    the file has none, less the character's robust low sole (`foot_floor`). A character with no contact data is not
+    judged and gives no note."""
     names: list = []
     for d in m.get("drawings", []):
         for n, c in _lower(d.get("chars")).items():
@@ -1077,8 +1079,6 @@ def check_feet(m: dict, intents: dict, ctx: dict):
     for name in names:
         parts = _foot_rows(m, name)
         floor = foot_floor(parts)
-        if floor is None:
-            continue
         for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx)):
             if flag is not None:
                 flags.append(flag)

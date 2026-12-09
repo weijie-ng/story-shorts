@@ -932,21 +932,23 @@ def test_the_reveal_numbers_in_the_layout_doc_are_the_checks():
 def test_layout_names_the_feet_and_the_entry_rule():
     layout = skill_md("layout")
     stage8 = " ".join(section(layout, "Stage 8: stand-ins").split())
-    assert "**Name the feet:**" in stage8 and "`<name>_foot_L`" in stage8 and "`<name>_foot_R`" in stage8
-    assert "`check-clay` finds a character's contact points by these names" in stage8
+    assert "**Name the contact parts:**" in stage8 and "`<name>_foot_L`" in stage8 and "`<name>_foot_R`" in stage8
+    assert "`check-clay` finds a character's contact points by these names" in stage8 and "`_contact`" in stage8
+    assert "a step onto a stair, a platform or a bed is not a lift" in stage8
     rules = " ".join(section(layout, "Staging rules the restyle taught").split())
-    assert "**Feet enter standing or sliding.**" in rules and "mid-air" in rules and "3 cm" in rules
-    assert "more than 4 steps in one second" in rules and "2 cm" in rules
+    assert "**Contact parts enter standing or sliding.**" in rules and "mid-air" in rules and "3 cm" in rules
+    assert "more than 4 steps in one second" in rules and "2 cm" in rules and "from any camera" in rules
+    assert "a ray straight down" in rules and "exclude that foot" not in rules and "reads as a lift" not in rules
     flat = " ".join(layout.split())
-    assert "parallax, set pieces a moving object covers or uncovers, low steps beside a mover, feet)" in flat
-    assert "no foot first seen in the air" in flat
-    assert "what a moving object covers of each still set piece, feet)" in flat
-    assert "low steps beside a mover, feet, measured" in " ".join(skill_md("reviewer").split())
+    assert "parallax, set pieces a moving object covers or uncovers, low steps beside a mover, contact parts)" in flat
+    assert "no contact part first seen in the air" in flat
+    assert "what a moving object covers of each still set piece, contact parts)" in flat
+    assert "low steps beside a mover, contact parts, measured" in " ".join(skill_md("reviewer").split())
 
 
 def test_layout_feet_opt_out_goes_through_the_camera_and_a_re_render():
     text = skill_md("layout")
-    line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "foot" in l)
+    line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "contact" in l)
     assert "camera" in line and "story-shorts clay" in line and "check-clay" in line and "`sizes`" in line
 
 
@@ -954,7 +956,7 @@ def test_layout_rendering_bullet_names_the_must_fix_feet_flags():
     from story_shorts import clay_check as cc
 
     flat = " ".join(skill_md("layout").split())
-    assert f"a whole foot first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the floor" in flat
+    assert f"a whole contact part first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the surface under it" in flat
     assert f"more than {cc.MAX_STEPS_PER_S} steps a second held for half a second" in flat
     assert cc.MUST_RUN_S == 0.5
 

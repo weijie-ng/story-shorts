@@ -1011,11 +1011,13 @@ def test_feet_record_sole_height_and_seen(reveal_measure):
     assert all(sorted(r["feet"]) == ["mira_foot_L", "mira_foot_R"] for r in rows)  # not mira_footstool, nor the body
     for i, r in enumerate(rows):
         frame = m["drawings"][i]["frame"]
-        sole, seen, vis = r["feet"]["mira_foot_L"]
+        sole, seen, vis, support = r["feet"]["mira_foot_L"]
+        assert support == pytest.approx(0.0, abs=0.001)  # the floor is under it
         assert sole == pytest.approx(0.05 * (frame - 1) / 11, abs=0.003)  # keyed 0 to 5 cm over frames 1 to 12
         assert seen == pytest.approx(1.0) and vis > 30
-        sole_r, seen_r, vis_r = r["feet"]["mira_foot_R"]
+        sole_r, seen_r, vis_r, support_r = r["feet"]["mira_foot_R"]
         assert sole_r == pytest.approx(0.0, abs=0.001) and seen_r == 0.0 and vis_r == 0  # out of the frame
+        assert support_r == pytest.approx(0.0, abs=0.001)
     assert m["characters"]["mira"]["feet"] == ["mira_foot_L", "mira_foot_R"]
 
 
@@ -1029,3 +1031,77 @@ def test_an_excluded_foot_is_not_recorded(reveal_measure):
     m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
     assert all(sorted(d["chars"]["mira"]["feet"]) == ["mira_foot_L"] for d in m["drawings"])
     assert m["characters"]["mira"]["feet"] == ["mira_foot_L"]
+
+
+# ---------------------------------------------------------------- the support under a contact part (#42)
+
+SUPPORT_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0)], [], [(0, 1, 2, 3)])  # ends at x = 3
+sc.collection.objects.link(bpy.data.objects.new("set_floor", fl))
+pm = bpy.data.meshes.new("set_platform")
+pm.from_pydata([(0.5, -1, 0.10), (1.5, -1, 0.10), (1.5, 1, 0.10), (0.5, 1, 0.10)], [], [(0, 1, 2, 3)])  # a 10 cm top
+sc.collection.objects.link(bpy.data.objects.new("set_platform", pm))
+character("kit", 0.60)
+kit = bpy.data.collections["kit"]
+bpy.data.objects["kit_body"].location = (-2.0, 1.0, 0.0)
+step = box("kit_foot_L", 0.05, x=0.0, y=-0.2, w=0.08, coll=kit)  # walks onto the platform
+for fr, x, z in ((1, 0.0, 0.0), (3, 0.0, 0.0), (5, 1.0, 0.10), (6, 1.0, 0.10)):
+    step.location = (x, -0.2, z)
+    step.keyframe_insert("location", frame=fr)
+box("kit_foot_R", 0.05, x=1.0, y=-0.2, w=0.08, coll=kit).location.z = 0.16  # 6 cm over the platform
+box("kit_contact", 0.05, x=5.0, y=-0.2, w=0.08, coll=kit)  # past the floor's end: nothing under it
+box("kit_paw", 0.05, x=-2.0, y=1.0, w=0.08, coll=kit).location.z = 0.60  # on its own body's top
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 6
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/support.blend")
+"""
+
+
+@pytest.fixture(scope="module")
+def support_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_support")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, SUPPORT_SHOT, "support.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_floor", "role": "ground", "grey": 0.6},
+        {"match": "set*", "role": "set", "grey": 0.5}]}), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "support.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def test_the_support_is_the_surface_under_each_contact_part(support_measure):
+    m = support_measure
+    assert m.get("error") is None
+    for d in m["drawings"]:
+        feet = d["chars"]["kit"]["feet"]
+        assert sorted(feet) == ["kit_contact", "kit_foot_L", "kit_foot_R", "kit_paw"]  # not the body
+        assert feet["kit_foot_R"][3] == pytest.approx(0.10, abs=0.002)  # on the platform: its top, not the floor
+        assert feet["kit_foot_R"][0] == pytest.approx(0.16, abs=0.002)
+    first, last = m["drawings"][0]["chars"]["kit"]["feet"], m["drawings"][-1]["chars"]["kit"]["feet"]
+    assert first["kit_foot_L"][3] == pytest.approx(0.0, abs=0.002)  # still on the floor
+    assert last["kit_foot_L"][0] == pytest.approx(0.10, abs=0.002)
+    assert last["kit_foot_L"][3] == pytest.approx(0.10, abs=0.002)  # stepped up: the sole and the support rise together
+
+
+def test_no_support_is_null_and_a_hit_on_its_own_body_is_passed(support_measure):
+    for d in support_measure["drawings"]:
+        feet = d["chars"]["kit"]["feet"]
+        assert feet["kit_contact"][3] is None  # off the set: the check falls back to the character's floor
+        assert feet["kit_paw"][0] == pytest.approx(0.60, abs=0.002)
+        assert feet["kit_paw"][3] == pytest.approx(0.0, abs=0.002)  # the body under it is its own: the floor counts
