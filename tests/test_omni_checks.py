@@ -488,7 +488,7 @@ def test_a_malformed_values_file_is_quiet(project, monkeypatch, capsys):
 MARK[9] = "has a negative"
 NEG_TAIL = "(Omni draws what a negative names)"
 OWN_FANGS = ("warn  S01: action has a negative in the shot's own text: \"no fangs\"; say the state you want "
-             f"(\"her mouth is a closed line\") and reword it in shots.json {NEG_TAIL}")
+             f"(\"the lid is shut\") and reword it in shots.json {NEG_TAIL}")
 
 
 def _write_ref(project, rel, heading, text):
@@ -539,7 +539,7 @@ def test_negative_from_a_variable_names_the_variable_and_its_ref(project):
                           refs_vars={"ATTIC_DUSK": f"@{ref}#Dusk"})
     assert _neg(lines) == [
         f"warn  S01: lighting has a negative in {{ATTIC_DUSK}} ({ref}#Dusk): \"not lit and the room\"; say the state "
-        'you want ("the bulb is off") and ask the art designer to reword it there '
+        'you want ("the lid is shut") and ask the art designer to reword it there '
         f"{NEG_TAIL}"]
 
 
@@ -547,7 +547,7 @@ def test_a_negative_in_an_inline_variable_names_refs_json(project):
     lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
                           refs_vars={"DIM": "Never bright."})
     assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (refs.json): "Never bright"; say the state '
-                           'you want ("the bulb is off") and reword it in 02_references/refs.json '
+                           'you want ("the lid is shut") and reword it in 02_references/refs.json '
                            f"{NEG_TAIL}"]
 
 
@@ -555,7 +555,7 @@ def test_a_negative_in_a_shots_json_variable_names_shots_json(project):
     lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
                           variables={"DIM": "Never bright."})
     assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (shots.json): "Never bright"; say the state '
-                           f'you want ("the bulb is off") and reword it in shots.json {NEG_TAIL}']
+                           f'you want ("the lid is shut") and reword it in shots.json {NEG_TAIL}']
 
 
 def test_locked_style_restyle_sentence_and_locked_words_are_skipped(project):
@@ -600,8 +600,8 @@ def test_a_frames_camera_ending_one_continuous_shot_is_not_a_negative(project):
 
 @pytest.mark.parametrize("text", [
     'Mira reads the sign "no entry" aloud.', "A knot of rope. A note on the door.", "Nothingness fills the room.",
-    "Nobody waits. Nowhere to hide.", "None of it moves.", "The No. 7 bus passes.", "Not only wet but cold.",
-    "A no-nonsense nurse.", "Mira's coat. A non-reflective wall.", "She knows the way.", "Neither nor.",
+    "Nobody's coat. Nonetheless wet.", "The No. 7 bus passes.", "Not only wet but cold.",
+    "A no-nonsense nurse.", "Mira's coat. A non-reflective wall.", "She knows the way.",
     "Mira says \u201cdon't go\u201d to him.", "Not just wet but cold."])
 def test_false_positives_stay_quiet(project, text):
     shot = _clay_shot("S01", camera="Static.", action=text)
@@ -662,14 +662,12 @@ def test_the_camera_skill_item_8_has_no_negative():
     assert "no gaps" not in item
 
 
-def test_checks_9_to_11_skip_a_family_that_opts_out(project, monkeypatch):
-    shot = _clay_shot("S01", camera=LID_CAMERA, action=f"No fangs, never striding. {LID_ACTION} {_long(2000)}")
-    on = _warnings_for(project, [shot])
-    assert all(any(MARK[n] in x for x in on) for n in (9, 10, 11))
-    monkeypatch.setitem(omni_checks.PROMPT_RULES, "other", {})
-    monkeypatch.setattr(omni_checks, "prompt_family", lambda root, shot: "other")
-    off = _warnings_for(project, [shot])
-    assert [x for x in off if any(MARK[n] in x for n in (9, 10, 11))] == []
+def test_check_9_reads_none_nobody_nowhere_neither_and_nor(project):
+    action = "None of the faces show. Nobody speaks, nowhere to hide, neither hand, nor foot."
+    lines = _neg(_warnings_for(project, [_clay_shot("S01", camera="Static.", action=action)]))
+    assert len(lines) == 1
+    for word in ("None of the faces", "Nobody speaks", "nowhere to hide", "neither hand", "nor foot"):
+        assert word.split()[0] in lines[0] or "more" in lines[0]
 
 
 # ---------------------------------------------------------------- check 10: a beat said in two fields

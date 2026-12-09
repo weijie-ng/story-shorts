@@ -50,7 +50,7 @@ SAYS_GREY = re.compile(r"\bgrey clay video\b", re.I)
 SAYS_COLOUR = re.compile(r"\bcolou?r-coded clay\b", re.I)
 # Check 9: a word that names what must not show, which Omni then draws. A contraction counts; "No. 7" (an
 # abbreviation), "not only" (it adds) and a hyphenated compound ("no-nonsense") do not.
-NEGATIVE = re.compile(r"(?<![\w'\u2019-])(?:(?!No\.\s*\d)(?:no|not(?!\s+(?:only|just)\b)|never|nothing|without|cannot)"
+NEGATIVE = re.compile(r"(?<![\w'\u2019-])(?:(?!No\.\s*\d)(?:no|not(?!\s+(?:only|just)\b)|never|nothing|none|nobody|nowhere|neither|nor|without|cannot)"
                       r"(?![\w'\u2019-])|\w+n['\u2019]t(?!\w))", re.I)
 ONE_SHOT_SENTENCE = re.compile(r"One continuous shot, no jump cuts\.", re.I)
 QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')  # on-screen words and speech are exact text, not a description
@@ -69,8 +69,7 @@ STOP = set("the and but for with from into onto over under out off than that thi
            "not all any can will would could should one two also just only very more most some each every "
            "second seconds starts start stays stay".split())
 SHOW = 4  # phrases a message lists before "and N more"
-# What each kind of prompt is checked for; a family that omits a key skips that check. Today every shot is an Omni shot.
-PROMPT_RULES = {"omni": {"negatives": True, "restated": True, "max_words": 1000}}
+MAX_WORDS = 1000  # check 11: the longest prompt Omni should be given
 _VARIABLE = re.compile(r"\{(\w+)\}")
 REWRITE = "ask the art designer to rewrite the sentence (stage 2)"
 
@@ -111,15 +110,9 @@ def warnings(root: Path, spec: dict) -> list[str]:
         # the built prompt ends a blender shot's camera field with the portrait sentence (#40): its words count (#44)
         built = {**texts, "camera": frame_sentence.add_to_camera(texts["camera"], aspect)} \
             if route == "blender" and "camera" in texts else texts
-        messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), prompt_family(root, shot),
-                                      built, spec.get("variable_files", {}))
+        messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), built, spec.get("variable_files", {}))
         out += [f"warn  {raw['id']}: {message}" for message in messages]
     return out
-
-
-def prompt_family(root: Path, shot: dict) -> str:
-    """Which PROMPT_RULES entry applies to the shot. Today every shot is an Omni shot."""
-    return "omni"
 
 
 def _clean(text: str) -> str:
@@ -138,15 +131,13 @@ def _phrases(text: str) -> list[str]:
     return found
 
 
-def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict, family: str,
+def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict,
                       built: dict | None = None, files: dict | None = None) -> list[str]:
-    """Checks 9 to 11 on one shot, each only for a family whose PROMPT_RULES switch it on. 9: a negative in a field
+    """Checks 9 to 11 on one shot, 9: a negative in a field
     other than VOICE, SOUND and ON-SCREEN TEXT, one message per field and origin (the shot's own text, or one
     variable) listing up to four phrases. 10: a beat said in two fields. 11: a prompt over the word limit."""
-    rules = PROMPT_RULES.get(family, {})
-    return ((_negatives(shot, variables, refs, files or {}) if rules.get("negatives") else [])
-            + (_restated_beats(shot, variables) if rules.get("restated") else [])
-            + (_length_problem(built or texts, shot, variables, rules["max_words"]) if rules.get("max_words") else []))
+    return (_negatives(shot, variables, refs, files or {}) + _restated_beats(shot, variables)
+            + _length_problem(built or texts, shot, variables, MAX_WORDS))
 
 
 def _negatives(shot: dict, variables: dict, refs: dict, files: dict) -> list[str]:
@@ -178,8 +169,7 @@ def _negatives(shot: dict, variables: dict, refs: dict, files: dict) -> list[str
                 where, fix = origin, "reword it in shots.json"
             else:
                 where, fix = f"{origin} ({ref[1:]})", "ask the art designer to reword it there"
-            example = "her mouth is a closed line" if origin.startswith("the") else "the bulb is off"
-            out.append(f'{key} has a negative in {where}: {shown}; say the state you want ("{example}") and '
+            out.append(f'{key} has a negative in {where}: {shown}; say the state you want ("the lid is shut") and '
                        f"{fix} (Omni draws what a negative names)")
     return out
 
