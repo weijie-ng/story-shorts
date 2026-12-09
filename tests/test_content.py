@@ -415,8 +415,11 @@ def test_camera_stage_11_has_a_happywan_paragraph():
     for word in ("480p", "--res 720p", "`frames`", "`attach`", "Image 1", "2 to 45 s", "Omni"):
         assert word in para, word
     assert "1080p" not in text
-    row = [l for l in text.splitlines() if l.startswith("| a `frames` shot with frames and references on HappyWan")]
-    assert len(row) == 1 and "HappyWan takes one or the other" in row[0]
+    assert "sends its frames only" in para and "left out" not in para.split("sends its frames only")[0]
+    refusals = text.split("### `story-shorts shot` refusals", 1)[1].split("\n### ", 1)[0]
+    assert "HappyWan" not in refusals  # frames plus references on HappyWan is a run-time note, not a refusal
+    for word in ("background", "Monitor", "--recover", "\"chain\"", "3 to 15 s"):
+        assert word in para, word
 
 
 def test_director_names_the_happywan_price_and_probe():
