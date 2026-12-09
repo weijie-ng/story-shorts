@@ -1482,3 +1482,23 @@ def test_unreadable_restyle_is_logged_apart_from_a_wrong_shape(film, monkeypatch
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     (line,) = spend_lines(film)
     assert line["got"] == "unreadable" and line["wrong_shape"] is None
+
+
+@pytest.mark.ffmpeg
+def test_frame_sentence_flag_follows_the_prompt(film, capsys):
+    from story_shorts.frame_sentence import PORTRAIT
+
+    _blender_film(film)
+    _fake_clay(film)
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    assert spend_lines(film)[-1]["frame_sentence"] is True
+    assert "no portrait-frame sentence" not in capsys.readouterr().out
+    f = film / "05_prompts" / "S04.md"
+    f.write_text(f.read_text(encoding="utf-8").replace(" " + PORTRAIT, ""), encoding="utf-8")
+    note = ("note: S04's prompt has no portrait-frame sentence; run story-shorts prompts --only S04 to add it "
+            "(a 9:16 restyle has come back 640x360)")
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0), dry_run=True)
+    assert note in capsys.readouterr().out
+    run_shot(film, "S04", video=FakeVideo(seconds=5.0))
+    assert note in capsys.readouterr().out
+    assert spend_lines(film)[-1]["frame_sentence"] is False

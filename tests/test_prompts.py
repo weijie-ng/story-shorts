@@ -2,6 +2,7 @@ import json
 
 from helpers import _clay_shot, _prop, _refs, _shot, _shots
 from story_shorts.cli import main
+from story_shorts.frame_sentence import PORTRAIT
 from story_shorts.prompts import build_prompts
 
 TAKES = "## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
@@ -159,7 +160,7 @@ def test_blender_route_header(project, capsys):
     text = (project / "05_prompts" / "S04.md").read_text(encoding="utf-8")
     assert text.startswith("# S04 · 5s · Clay→Video\n\n**Clay:** `03_blender/shots/S04/clay/S04_clay.mp4`\n"
                            "**Attach:** `02_references/a.png`\n**Continuity:** Night.\n\n## Prompt (")
-    assert "```\nSHOT & CAMERA: Slow push in.\nSTYLE: STY\n" in text and text.endswith(TAKES)
+    assert f"```\nSHOT & CAMERA: Slow push in. {PORTRAIT}\nSTYLE: STY\n" in text and text.endswith(TAKES)
     assert "warn  S04: missing 03_blender/shots/S04/clay/S04_clay.mp4" in capsys.readouterr().out
 
 
@@ -583,3 +584,67 @@ def test_a_frames_route_shot_gets_the_ignored_warning_and_no_size_advice(project
     build_prompts(project)
     out = capsys.readouterr().out
     assert "clay_checks ignored: frames route" in out and "the plan asks" not in out and "not checked" not in out
+
+
+# --- the portrait-frame sentence of a 9:16 restyle prompt (#40) -------------------------------------------
+
+def _camera_line(project, sid="S04"):
+    text = (project / "05_prompts" / f"{sid}.md").read_text(encoding="utf-8")
+    return next(ln for ln in text.splitlines() if ln.startswith("SHOT & CAMERA:")), text
+
+
+def test_blender_shot_in_a_9x16_film_ends_its_camera_field_with_the_portrait_sentence(project):
+    _refs(project)
+    _shots(project, [_clay_shot("S04")])
+    build_prompts(project)
+    camera, text = _camera_line(project)
+    assert camera == f"SHOT & CAMERA: Slow push in. {PORTRAIT}"
+    body = text.split("```\n")[1]
+    assert f"## Prompt ({len(body.split())} words)" in text  # the count holds the sentence
+
+
+def test_blender_shot_in_a_16x9_film_gets_no_sentence(project):
+    (project / "story-shorts.toml").write_text('title = "T"\naspect = "16:9"\n', encoding="utf-8")
+    _refs(project)
+    _shots(project, [_clay_shot("S04")])
+    build_prompts(project)
+    camera, _ = _camera_line(project)
+    assert camera == "SHOT & CAMERA: Slow push in."
+
+
+def test_frames_shot_gets_no_sentence(project):
+    _refs(project)
+    _shots(project, [_shot("S01")])
+    build_prompts(project)
+    camera, _ = _camera_line(project, "S01")
+    assert PORTRAIT not in camera
+
+
+def test_built_prompt_without_the_sentence_still_passes_camera_move_gap(project):
+    from story_shorts import omni_checks
+
+    _refs(project)
+    _shots(project, [_clay_shot("S04")])
+    build_prompts(project)
+    camera, _ = _camera_line(project)
+    built = camera.removeprefix("SHOT & CAMERA: ")
+    assert PORTRAIT in built
+    assert omni_checks.camera_move_gap(built.replace(PORTRAIT, "").strip()) == omni_checks.camera_move_gap("Slow push in.")
+
+
+def test_rebuilding_does_not_double_the_sentence(project):
+    _refs(project)
+    _shots(project, [_clay_shot("S04", camera=f"Slow push in. {PORTRAIT}")])
+    build_prompts(project)
+    build_prompts(project)
+    camera, _ = _camera_line(project)
+    assert camera.count(PORTRAIT) == 1
+
+
+def test_build_prompts_works_without_a_config(project):
+    (project / "story-shorts.toml").unlink()
+    _refs(project)
+    _shots(project, [_clay_shot("S04")])
+    build_prompts(project)
+    camera, _ = _camera_line(project)
+    assert camera == "SHOT & CAMERA: Slow push in."

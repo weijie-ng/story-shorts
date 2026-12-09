@@ -326,6 +326,9 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     names = [p.mp4.name] + [f"ref {_ref_name(root, r)}" for r in ref_paths]
     print(f"{sid}: clay restyle, {real_s:g}s (sent as {padded_s}s), {res}, {count} take(s), "
           f"{len(shot.prompt.split())}-word prompt, inputs: {', '.join(names)}, backend: {cfg.backend}")
+    if cfg.aspect == "9:16" and frame_sentence.PORTRAIT not in shot.prompt:  # sent as it is: it may be left out on purpose
+        print(f"note: {sid}'s prompt has no portrait-frame sentence; run story-shorts prompts --only {sid} to add it "
+              "(a 9:16 restyle has come back 640x360)")
     if dry_run:
         lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
         if check:  # check-clip reviews every new take
