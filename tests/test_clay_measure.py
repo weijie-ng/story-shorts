@@ -190,7 +190,7 @@ def test_measure_json_sits_beside_render_json(built):
     assert m["drawings"][3]["t"] == pytest.approx(6 / 24, abs=1e-3)
     assert m["set_objects"] == {}
     assert "vis_size" not in m and "vis_error" not in m  # no mass survives: no visible-area pass
-    assert all("cam_pv" not in d and "movers" not in d and "cover" not in d for d in m["drawings"])
+    assert all(len(d["cam_pv"]) == 16 and "movers" not in d and "cover" not in d for d in m["drawings"])
 
 
 def test_no_measure_spec_writes_no_measure_json(built):

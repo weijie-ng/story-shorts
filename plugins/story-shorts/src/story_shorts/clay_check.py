@@ -53,6 +53,7 @@ LOW_STEP_MAX_M = 0.08
 LOW_STEP_REST_M = 0.02  # it stands on the ground when its bottom is within this of the ground's top
 LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to the space a mover sweeps
 LOW_STEP_MIN_PX = 12  # it shows on a drawing when this many of its pixels show or are covered (see FOOT_MIN_PX)
+CAM_STILL_EPS = 1e-3  # the camera is still while its world-to-clip matrix stays this close to the span's first drawing
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
 ENTRY_LIFT_M = 0.03  # a contact part first seen more than this above its support (the issue's "a few cm") is flagged
 ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole part (ENTRY_FULL_SEEN)
@@ -793,6 +794,25 @@ def _still_pieces(m: dict) -> dict:
     return out
 
 
+def _still_spans(drawings: list) -> list:
+    """Runs of drawing indexes whose camera matrix (`cam_pv`) stays within CAM_STILL_EPS of the run's first drawing.
+    A camera cut, or a drawing that moves further, starts the next run, so a slow drift cannot hide inside one long span. A drawing
+    with no matrix is in no span."""
+    spans: list = []
+    for i, d in enumerate(drawings):
+        pv = d.get("cam_pv")
+        if not (isinstance(pv, list) and len(pv) == 16 and all(isinstance(v, (int, float)) for v in pv)):
+            spans.append([])  # no matrix: the next drawing starts a new span
+            continue
+        if spans and spans[-1] and spans[-1][-1] == i - 1 and d.get("camera") == drawings[i - 1].get("camera"):
+            base = drawings[spans[-1][0]]["cam_pv"]
+            if max(abs(a - b) for a, b in zip(pv, base)) <= CAM_STILL_EPS:
+                spans[-1].append(i)
+                continue
+        spans.append([i])
+    return [s for s in spans if len(s) >= MIN_DRAWINGS]
+
+
 def _count(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
@@ -807,13 +827,13 @@ def _covered(d: dict, name: str):
     return row["vis_px"], by
 
 
-def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str):
+def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str, spans: list):
     drawings = m.get("drawings", [])
     fs = int(m.get("frame_start", 1))
     marks: list = [None] * len(drawings)
     base_of: dict = {}
     covers: dict = {}  # drawing -> (pixels covered, pixels of the piece open to the camera)
-    for seg in _segments(drawings):
+    for seg in spans:
         base = next((i for i in seg if _covered(drawings[i], name) is not None), None)
         if base is None:
             continue
@@ -908,13 +928,28 @@ def _step_flags(m: dict, pieces: dict, step_s: float, sid: str) -> list:
     return flags
 
 
+def _moving_camera_notes(m: dict, pieces: dict, spans: list, step_s: float, sid: str) -> list:
+    """A note when a mover covers a still piece on drawings where the camera moves: a mover's size on screen
+    changes with the camera, so the cover is not judged there."""
+    drawings = m.get("drawings", [])
+    still = {i for span in spans for i in span}
+    moving = [i for i, d in enumerate(drawings) if i not in still
+              and any((_covered(d, n) or (0, {}))[1] for n in pieces)]
+    if not moving:
+        return []
+    fs = int(m.get("frame_start", 1))
+    t0, t1 = _t(drawings[moving[0]], step_s, moving[0], fs), _t(drawings[moving[-1]], step_s, moving[-1], fs)
+    return [f"reveal: not judged while the camera moves ({sid} {t0:.1f} s to {t1:.1f} s); check it by eye"]
+
+
 def check_reveal(m: dict, intents: dict, ctx: dict):
     """A still set piece that a moving set object covers or uncovers (a floor under a door that swings, a lid, a
     curtain or a cart; a box a door hides at first), or a low step beside a moving object. The restyle draws what a
-    moving object uncovers as new geometry, so it can come back as a step. It is judged on every drawing, with a
-    still or a moving camera: the pass renders each drawing with and without the moving set objects, so what a mover
-    covers does not depend on the camera. A drawing is flagged when what the movers cover differs from the
-    first drawing of the camera's take by REVEAL_CHANGE of the piece (or REVEAL_FRAME_SHARE of the frame, if
+    moving object uncovers as new geometry, so it can come back as a step. It is judged where the camera
+    is still (`cam_pv` holds within CAM_STILL_EPS): the pass renders each drawing with and without the moving set
+    objects, but a mover's size on screen changes with the camera, so a stretch where the camera moves is not judged
+    and gets a note. A drawing is flagged when what the movers cover differs from the first drawing of its still
+    stretch by REVEAL_CHANGE of the piece (or REVEAL_FRAME_SHARE of the frame, if
     less; at least REVEAL_MIN_SHARE of the frame); the severity is the one every per-drawing check uses. A low step
     (see LOW_STEP_MIN_M) is a should-fix."""
     sid, step_s = ctx["sid"], ctx["step_s"]
@@ -925,12 +960,14 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
         return [], [], []
     area = size[0] * size[1]
     pieces = _still_pieces(m)
-    flags = [f for f in (_reveal_flag(m, n, area, step_s, sid) for n in sorted(pieces)) if f is not None]
+    spans = _still_spans(m.get("drawings", []))
+    flags = [f for f in (_reveal_flag(m, n, area, step_s, sid, spans) for n in sorted(pieces)) if f is not None]
     # an object a collection instance draws is keyed `<instancer>/<object>`; the pass cannot hide it, so what it
     # covers is not measured
     inside = sorted(n for n, v in (m.get("set_objects") or {}).items()
                     if isinstance(v, dict) and v.get("kind") == "moving" and "/" in n)
-    notes = [f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance, so what it "
+    notes = _moving_camera_notes(m, pieces, spans, step_s, sid)
+    notes += [f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance, so what it "
              "covers or uncovers is not measured. Check it by eye, or make it a plain object in the shot."] if inside else []
     return flags + _step_flags(m, pieces, step_s, sid), notes, []
 

@@ -30,6 +30,9 @@ metres: the box of its bound_box corners over every drawing, so for a still obje
 space it sweeps) and `sampled` (False for a mass past the MAX_MASSES most-seen). An object a collection instance puts in the shot is
 measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there.
 
+Every drawing also holds `cam_pv` (16 floats: the camera's world-to-clip matrix, row by row, so a move, a lens change
+and a marker cut all show).
+
 `visible_areas(ctx)` runs after the clay is drawn and renders each drawing once more, every object in its own flat
 colour (an id), at most 640 px on the long side (clay_ids.py). When the shot has a moving set object it renders the
 drawing a second time with every moving set object hidden (characters stay), so it knows what each still object
@@ -551,7 +554,7 @@ def sample(ctx, local) -> dict:
     ctx.rendered_list = clay_scene.rendered_objects(scene, direct=True)  # instanced ones are measured as instances
     _camera_state(ctx)
     row = {"i": len(ctx.drawings), "frame": scene.frame_current, "t": round((local - 1) / FPS, 4),
-           "camera": ctx.cam["name"],
+           "camera": ctx.cam["name"], "cam_pv": [round(float(v), 6) for v in ctx.cam["proj_view"].ravel()],
            "chars": sample_characters(ctx, local), "set": sample_set_objects(ctx)}
     ctx.drawings.append(row)
     return row

@@ -1029,11 +1029,14 @@ def share(s):
 
 
 def reveal_measure(covered, vis=None, mover="door_leaf", step=2, corners=0.0, name="plank", kind="mass",
-                   cameras=None, **meta_extra):
+                   cameras=None, pv=None, **meta_extra):
     """One still piece (`name`, a mass unless `kind` says otherwise) and one moving set object. `covered` is the
     pixels the mover covers of the piece on each drawing (None: the pass counted no pixel of the piece there; a
-    dict is the whole `by`), `vis` the pixels that show (default 3% of the frame)."""
+    dict is the whole `by`), `vis` the pixels that show (default 3% of the frame). `pv(i)` is the camera matrix of
+    drawing i (default: a still camera)."""
     m = measure([{} for _ in covered], step=step, cameras=cameras)
+    for i, d in enumerate(m["drawings"]):
+        d["cam_pv"] = pv(i) if pv else [1.0] * 16
     for d, c in zip(m["drawings"], covered):
         if c is not None:
             by = c if isinstance(c, dict) else ({mover: c} if c else {})
@@ -1065,10 +1068,21 @@ def test_reveal_a_mover_that_arrives_covers_the_piece():
     assert "from 0.0% of the frame at 0.0 s to 2.0% at 0.3 s, so it is covered by something that moves" in f.message
 
 
-def test_reveal_judges_every_drawing_whatever_the_camera_does():
-    # the cover is measured against the open pass, so a camera move does not change the verdict
-    flags, _ = reveal(reveal_measure([share(0.02)] * 4 + [0] * 6, vis=share(0.03)))
-    assert flags and reveal(reveal_measure([share(0.02)] * 4 + [0] * 6, vis=share(0.01)))[0]
+def test_reveal_is_not_judged_while_the_camera_moves_and_says_so():
+    # a push-in grows what a shut door covers though nothing moves: no flag, a note with the stretch
+    pv = lambda i: [1.0 + 0.1 * i] * 16
+    flags, notes = reveal(reveal_measure([share(0.02)] * 4 + [share(0.05)] * 6, pv=pv))
+    assert flags == []
+    assert notes == ["reveal: not judged while the camera moves (S04 0.0 s to 0.8 s); check it by eye"]
+    # the same cover on a still camera is judged, and a still camera gives no note
+    flags, notes = reveal(reveal_measure([share(0.02)] * 4 + [0] * 6))
+    assert flags and notes == []
+
+
+def test_reveal_judges_the_still_stretch_of_a_shot_whose_camera_moves_later():
+    pv = lambda i: [1.0] * 16 if i < 6 else [1.0 + 0.1 * i] * 16
+    flags, notes = reveal(reveal_measure([share(0.02)] * 3 + [0] * 3 + [share(0.02)] * 4, pv=pv))
+    assert [f.id for f in flags] == ["S04:reveal:plank"] and len(notes) == 1
 
 
 @pytest.mark.parametrize("covered,flagged", [(0.0038, False), (0.0042, True)])
