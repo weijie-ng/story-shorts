@@ -1561,6 +1561,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                              "images": shown_look}
             extra["notes"].append(f"look and light: mood {look.mood or 'none'}; light state "
                                   f"{look.states[0] if look.states else 'none'}; images shown: {len(shown_look)}")
+            extra["notes"].extend(look.notes)
             if look.mood and not look.mood_text:
                 extra["notes"].append(f'mood "{look.mood}" is not in the colour script: only the STYLE and LIGHTING '
                                       "lines were compared")

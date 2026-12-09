@@ -63,6 +63,7 @@ import tempfile
 from pathlib import Path
 
 from story_shorts import folders, look_light, media, spend
+from story_shorts.look_light import lab_mean
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import Flag, GeminiReviewer, ReviewFailed, imread, imwrite, print_dry_run, write_report
@@ -209,14 +210,6 @@ def camera_move(a, b):
     return {"scale": s, "scale_pct": round((s - 1) * 100, 1), "rot_deg": round(float(np.degrees(np.arctan2(m[1, 0], m[0, 0]))), 2),
             "dx_px": round(float(nx - cx), 1), "dy_px": round(float(ny - cy), 1),
             "inliers": int(inl.sum()), "matches": len(matches)}
-
-
-def lab_mean(img):
-    import cv2
-    import numpy as np
-
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
-    return lab[..., 0].mean() * 100 / 255, lab[..., 1].mean() - 128, lab[..., 2].mean() - 128
 
 
 def rms_db(x):

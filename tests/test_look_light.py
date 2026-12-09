@@ -456,8 +456,8 @@ def test_same_scene_change_unplanned_and_planned(project):
     assert not [m for m in _warn(project, shots) if "in the same scene" in m]
     _mood_project(project)  # now the change is planned at S03 only
     out = _warn(project, [{**s, "scene": "attic"} for s in _moods(S02="cold-night")])
-    assert ('warn  S02: mood "cold-night" differs from S01\'s "warm-attic" in the same scene (attic) and the colour '
-            "script plans no change there") in out
+    assert ('warn  S02: mood "cold-night" but the colour script plans "warm-attic" here (row from S01)') in out
+    assert not [m for m in out if "in the same scene" in m]  # one message for one cause
 
 
 def _lighting_project(root, with_variables=True):
@@ -520,3 +520,43 @@ def test_an_old_project_gets_what_it_got_before(project, monkeypatch):
     after = prompt_checks.warnings(project, spec)
     monkeypatch.setattr(prompt_checks, "COMMON", lambda root, spec: type("S", (), {"shot": lambda *a: []})())
     assert after == prompt_checks.warnings(project, spec) and any("has a negative" in line for line in after)
+
+
+# --- plan coverage, key-name moods, one message per cause ---
+
+def test_plan_starting_after_the_first_shot_is_named(project):
+    _mood_project(project, rows=[("S02", "warm-attic", "start", ""), ("S03", "cold-night", "change", "turn")])
+    out = _warn(project, _moods())
+    assert ("warn  S01: colour script plan starts at S02; the shots before it (S01 on) have no planned key") in out
+
+
+def test_first_row_that_is_not_start_and_a_later_start_are_named(project):
+    _mood_project(project, rows=[("S01", "warm-attic", "hold", ""), ("S03", "cold-night", "start", "")])
+    out = _warn(project, _moods())
+    assert 'warn  S01: colour script first row S01 is marked "hold"; the first row is start' in out
+    assert any("row S03: marked start but it is not the first row" in line for line in out)
+
+
+def test_a_covering_plan_is_quiet_about_coverage(project):
+    _mood_project(project)
+    assert not any("plan starts at" in line or "first row" in line or "marked start" in line
+                   for line in _warn(project, _moods()))
+
+
+def test_a_mood_that_is_not_a_key_name_is_no_mood(project):
+    style_md(project)
+    colour_script(project, ROWS, KEYS)
+    outside = project / "02_references/style/x.png"
+    outside.write_bytes(b"x")
+    spec = _spec(project, [_shot("S01", mood="../../x")])
+    look = ll.shot_look(project, spec, "S01")
+    assert look.mood is None and look.mood_image is None and look.mood_text == ""
+    assert any("not a key name" in n for n in look.notes)
+
+
+def test_a_mood_off_the_plan_in_one_scene_gives_one_line(project):
+    _mood_project(project)
+    shots = [_shot("S01", mood="warm-attic", style="{STYLE} {MOOD_WARM_ATTIC}", scene="a"),
+             _shot("S02", mood="cold-night", style="{STYLE} {MOOD_COLD_NIGHT}", scene="a")]
+    out = [line for line in _warn(project, shots) if line.startswith("warn  S02") and "cold-night" in line]
+    assert len(out) == 1 and "plans" in out[0]
