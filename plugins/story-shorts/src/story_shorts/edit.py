@@ -7,8 +7,8 @@ from story_shorts import folders, media, spend
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import (edit_task_fields, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_detail,
-                               shape_note, wrong_shape)
+from story_shorts.shot import (edit_task_fields, id_note, keep_wrong_shape, next_free_take, record_billed_failure,
+                               shape_detail, shape_note, wrong_shape)
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes
 
 KEEP = "Keep everything else the same."
