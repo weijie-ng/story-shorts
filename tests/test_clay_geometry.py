@@ -31,6 +31,15 @@ def test_box_touch_margin():
     assert not geo.box_touch(a, [0.5, 0.5, 0.9, 0.9], 0.05)
 
 
+def test_is_foot_matches_the_names_case_insensitively():
+    for name in ("mira_foot_L", "Mira_Foot_L", "fox_paw.001", "deer_hoof_R", "mira_feet", "mira_shoe_R", "mira_boot-L",
+                 "mira leg foot", "mira_L_foot"):
+        assert geo.is_foot(name), name
+    for name in ("mira_body", "mira_eye_L", "footstool", "mira_footstool", "mira_footprint", "mira_bootlace",
+                 "foot", "paw_mira", "mira", ""):
+        assert not geo.is_foot(name), name
+
+
 def test_median():
     assert geo.median([3, 1, 2]) == 2
     assert geo.median([4, 1, 2, 3]) == 2.5

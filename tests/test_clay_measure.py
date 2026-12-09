@@ -825,6 +825,13 @@ sc = bpy.context.scene
 bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
 character("mira", 0.60)
 bpy.data.objects["mira_body"].location.x = 1.6  # off to the side: nothing hides the sill
+mira = bpy.data.collections["mira"]
+foot_l = box("mira_foot_L", 0.05, x=1.5, y=-0.2, w=0.08, coll=mira)   # in front of the body, lifting 5 cm
+for fr in range(1, 13):  # a key on every frame: the sole height is the same whatever the interpolation
+    foot_l.location.z = 0.05 * (fr - 1) / 11
+    foot_l.keyframe_insert("location", frame=fr)
+box("mira_foot_R", 0.05, x=5.0, y=-0.2, w=0.08, coll=mira)             # out of frame
+box("mira_footstool", 0.2, x=1.9, y=-0.2, w=0.2, coll=mira)            # not a foot by its name
 box("set_sill", 0.5, x=0.0, y=0.0, w=1.0)       # 6 m from the camera: static, thin, a clean analytic area
 leaf = box("set_leaf", 1.2, x=-3.0, y=-2.0, w=1.0)  # 4 m from the camera, keyed across the sill
 leaf.keyframe_insert("location", frame=1)
@@ -977,3 +984,30 @@ def test_no_id_files_are_left_after_a_run_or_a_failed_pass(reveal_measure):
         assert _wrapped(tmp, out, mode) == 0
         assert sorted(p.name for p in out.iterdir() if not p.name.startswith("clay_")) == ["measure.json", "render.json"]
         assert list((tmp / "idtmp").iterdir()) == [], mode
+
+
+def test_feet_record_sole_height_and_seen(reveal_measure):
+    _, _, m = reveal_measure
+    rows = [d["chars"]["mira"] for d in m["drawings"]]
+    assert all(sorted(r["feet"]) == ["mira_foot_L", "mira_foot_R"] for r in rows)  # not mira_footstool, nor the body
+    for i, r in enumerate(rows):
+        frame = m["drawings"][i]["frame"]
+        sole, seen, vis = r["feet"]["mira_foot_L"]
+        assert sole == pytest.approx(0.05 * (frame - 1) / 11, abs=0.003)  # keyed 0 to 5 cm over frames 1 to 12
+        assert seen == pytest.approx(1.0) and vis > 30
+        sole_r, seen_r, vis_r = r["feet"]["mira_foot_R"]
+        assert sole_r == pytest.approx(0.0, abs=0.001) and seen_r == 0.0 and vis_r == 0  # out of the frame
+    assert m["characters"]["mira"]["feet"] == ["mira_foot_L", "mira_foot_R"]
+
+
+def test_an_excluded_foot_is_not_recorded(reveal_measure):
+    tmp, _, _ = reveal_measure
+    (tmp / "rspec_ex.json").write_text(json.dumps({"characters": ["mira"], "exclude": ["mira_foot_R"]}),
+                                       encoding="utf-8")
+    out = tmp / "excluded"
+    args = [a if a != tmp / "rspec.json" else tmp / "rspec_ex.json" for a in _reveal_args(tmp, out)]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "reveal.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    assert all(sorted(d["chars"]["mira"]["feet"]) == ["mira_foot_L"] for d in m["drawings"])
+    assert m["characters"]["mira"]["feet"] == ["mira_foot_L"]
+

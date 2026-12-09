@@ -6,6 +6,17 @@ frame, with the top at 0, so 0..1 is the frame. A box is not clipped to the fram
 a box that runs past 1, and `seen_fraction` says how much of it shows.
 """
 import math
+import re
+
+# the words that name a character's contact point (layout skill, Stage 8: `<name>_foot_L`, `<name>_paw`, ...)
+FOOT_WORDS = ("foot", "feet", "paw", "hoof", "shoe", "boot")
+
+
+def is_foot(name: str) -> bool:
+    """True when `name` is a foot part by the naming rule: split lower-case on `_`, `.`, `-` and spaces, and any word
+    after the first is a foot word (`mira_foot_L`, `fox_paw.001`, `deer_hoof_R`; not `mira_footstool` or
+    `mira_bootlace`). The first word is the character's own name."""
+    return any(w in FOOT_WORDS for w in re.split(r"[_.\- ]+", name.lower())[1:])
 
 
 def box_of(points) -> list:

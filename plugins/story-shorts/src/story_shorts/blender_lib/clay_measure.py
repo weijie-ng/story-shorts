@@ -12,6 +12,10 @@ Per drawing and per character: `visible`, `behind`, `box` [left, top, right, bot
 `depth_m` (camera-space depth of the box centre, along the view axis), `depth_near_m` (the nearest vertex),
 `world` (box centre) and `ext_m` (world extent), `box_source` ("verts" or "bbox"). Lengths are Blender units times
 the scene's unit scale, so metres. A character is `behind` when every vertex is behind the camera; its box is null.
+A character with parts named like feet (`clay_geometry.is_foot`: `<name>_foot_L`, `_paw`, `_hoof`, `_shoe`, `_boot`)
+also has `feet`: `{part: [sole_z_m, seen, vis_px]}` per part that renders on the drawing and is not excluded: the
+lowest evaluated vertex in world z, the share of the part's own box inside the frame, and (from `visible_areas`) its
+visible pixels. `characters[name]["feet"]` lists the part names.
 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
 the end `classify` gives each a kind (`excluded`, `ground`, `moving`, `backdrop` or `mass`) and only the masses
@@ -305,6 +309,25 @@ def _add_facing(ctx, name, found, entry) -> None:
     entry["facing_label"] = geo.facing_label(deg)
 
 
+def _add_feet(ctx, name, found, entry) -> None:
+    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None]}` for each foot part that
+    renders and matches no exclude glob (the key is left out when there is none). `vis_px` is filled in by
+    `visible_areas`."""
+    feet: dict = {}
+    for o in _parts(ctx, found):
+        if not geo.is_foot(o.name):
+            continue
+        pts, _src = _object_points(o, ctx.dg)
+        if not len(pts):
+            continue
+        x, y, d = _screen(ctx, pts)
+        front = d > _EPS
+        seen = _box_seen(x[front], y[front])[1] if front.any() else 0.0
+        feet[o.name] = [_r(pts[:, 2].min() * ctx.unit_scale), seen, None]
+    if feet:
+        entry["feet"] = feet
+
+
 def _cast_objects(ctx) -> set:
     """name_full of every object of every character instance: none of them is a set object."""
     if ctx.cast_objects is None:
@@ -479,6 +502,7 @@ def sample_characters(ctx, local) -> dict:
             continue
         entry = _character_sample(ctx, found)
         _add_facing(ctx, name, found, entry)
+        _add_feet(ctx, name, found, entry)
         out[name] = entry
     return out
 
@@ -508,6 +532,9 @@ def _character_summary(ctx) -> dict:
         source = facing_source(ctx, name, found)
         entry = {"instances": names, "found_by": found["found_by"], "unmeasured": False,
                  "facing_source": source.name if source is not None else None}
+        feet = sorted(o.name for o in found["parts_fn"]() if geo.is_foot(o.name) and not _excluded(ctx, o))
+        if feet:
+            entry["feet"] = feet
         if len(names) > 1:
             entry["note"] = f"{len(names)} instances; the first ({names[0]}) is measured"
         out[name] = entry
