@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from datetime import date
 
-from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, normalize_fix
+from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -48,11 +48,6 @@ def format_entry(e: dict) -> str:
     fix = f" (fix: {fix})" if fix else ""
     return f"  #{e.get('n', '?')} {e.get('shot', '?')} {e.get('take', '?')} " \
            f"{display_kind(e.get('kind', KIND_MUST_FIX))}: {' '.join(str(e.get('text', '')).split())}{fix} [{state}]"
-
-
-def edit_hint(shot: str, take: str) -> str:
-    """The next command for a flaw whose cheapest fix is an Omni edit. Nothing is computed or sent."""
-    return f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run'
 
 
 def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, fix: str | None = None) -> dict:
@@ -146,6 +141,6 @@ def run(args) -> int:
     note = not_in_latest_cut(root, e["shot"], e["take"])
     if note:
         print(note)
-    if fix == "edit":
-        print(edit_hint(e["shot"], e["take"]))
+    if fix:
+        print(next_step(fix, e["shot"], e["take"]))
     return 0

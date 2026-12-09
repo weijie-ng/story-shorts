@@ -22,6 +22,18 @@ def normalize_fix(value) -> str | None:
     return v if v in FIX_TYPES else None
 
 
+def next_step(fix: str, shot: str, take: str) -> str:
+    """The line that says what follows a flaw of this fix type: the next command, or that none is needed.
+    Nothing is computed or sent."""
+    return {
+        "edit": f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run',
+        "retake": f"next: fix the prompt in 05_prompts/{shot}.md, then story-shorts shot {shot} --res 720p --dry-run",
+        "trim": f"next: write the new trim in {shot} {take}'s row in 05_prompts/{shot}.md, then story-shorts cut",
+        "hand fix": "next: the editor makes it in the cut and logs what it hides with --hand-fix; no paid call",
+        "accept": "next: none; log the user's answer with story-shorts flaw --answer N",
+    }[fix]
+
+
 def display_kind(kind) -> str:
     """The kind as printed. The stored kind 'hidden by an edit' reads 'hidden by a hand fix'."""
     return "hidden by a hand fix" if kind == "hidden by an edit" else kind
@@ -112,8 +124,9 @@ def format_known_flaws(items) -> list:
              "reject has no number: write its answer under ## Decisions in production.md (the line is shown again "
              "on every cut and export):"]
     if any(x.get("fix") for x in items):
-        lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the reviewer's cheapest fix: for edit, show the "
-                                    "story-shorts edit ... --dry-run estimate beside it:")
+        lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the cheapest route: show its cost beside it "
+                                    "(an edit or a retake: the --dry-run estimate). story-shorts flaw printed "
+                                    "its next step when it was logged:")
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"

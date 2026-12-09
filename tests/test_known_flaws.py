@@ -221,7 +221,7 @@ def test_a_reject_line_has_no_fix(tmp_path):
 def test_header_names_the_fix_type_only_when_one_is_typed(tmp_path):
     _logged(tmp_path, _entry(fix="edit"))
     typed = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
-    assert "(fix: ...)" in typed and "--dry-run" in typed and "export). A line's (fix: ...)" in typed
+    assert "(fix: ...)" in typed and "--dry-run" in typed and "export). A line's (fix: ...)" in typed and "next step" in typed
     _logged(tmp_path, _entry())
     plain = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
     assert "(fix:" not in plain and plain.startswith("Known flaws")
@@ -261,12 +261,18 @@ def test_flaw_command_rejects_a_bad_fix(film, monkeypatch, capsys):
     assert (film / "qc" / "flaws.json").read_text(encoding="utf-8") == before
 
 
-def test_flaw_fix_edit_prints_the_next_command(film, monkeypatch, capsys):
+def test_every_fix_type_prints_its_next_step(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
-    assert main(["flaw", "S04", "T02", "x", "--fix", "edit"]) == 0
-    out = capsys.readouterr().out
-    assert 'next: story-shorts edit S04 T02 "<one positive change>" --ref <character sheet> --dry-run' in out
-    assert main(["flaw", "S04", "T02", "x", "--fix", "retake"]) == 0
+    want = {"edit": 'next: story-shorts edit S04 T02 "<one positive change>" --ref <character sheet> --dry-run',
+            "retake": "story-shorts shot S04 --res 720p --dry-run",
+            "trim": "story-shorts cut",
+            "hand-fix": "--hand-fix; no paid call",
+            "accept": "next: none"}
+    for fix, text in want.items():
+        assert main(["flaw", "S04", "T02", "x", "--fix", fix]) == 0
+        out = capsys.readouterr().out
+        assert "next: " in out and text in out
+    assert main(["flaw", "S04", "T02", "y"]) == 0
     assert "next:" not in capsys.readouterr().out
 
 
