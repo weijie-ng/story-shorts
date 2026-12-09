@@ -196,8 +196,8 @@ def shape_lines(root) -> list[str]:
             lines.append(f"  With the portrait sentence: {sum(with_s)} of {len(with_s)}. "
                          + (f"Without it: {sum(without)} of {len(without)}." if without
                             else "Without it: none sent."))
-            if edits:
-                lines.append(f"  story-shorts edit: {sum(edits)} of {len(edits)}.")
+        if edits and restyles:  # the two kinds fail at different rates, so they are never left pooled
+            lines.append(f"  story-shorts edit: {sum(edits)} of {len(edits)}.")
         if unread and read:  # with nothing read, the first line already says so
             lines.append(f"  {unread} video{'' if unread == 1 else 's'} could not be read and "
                          f"{'is' if unread == 1 else 'are'} left out of the rate.")

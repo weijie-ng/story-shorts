@@ -290,7 +290,7 @@ def test_status_counts_old_log_rows(film):
     lines = shape_lines(film)
     assert lines[0].startswith("Wrong shape at 360p: 1 of 3 Omni edit calls (33%)")
     assert "Budget one retry per blender keeper" in lines[0]
-    assert len(lines) == 1  # no portrait sentence was ever sent: one line per resolution
+    assert not any("portrait sentence" in ln for ln in lines)  # none was ever sent: no split
 
 
 def test_status_splits_the_rate_by_the_portrait_sentence(film):
@@ -377,3 +377,13 @@ def test_status_says_the_unreadable_count_once_when_nothing_was_read(film):
 
     _log(film, _row("S01_T01_720p", None, got="unreadable"))
     assert shape_lines(film) == ["Wrong shape at 720p: no readable video in 1 Omni edit call."]
+
+
+def test_status_gives_edit_calls_their_own_line_when_no_sentence_was_sent(film):
+    from story_shorts.status import shape_lines
+
+    _log(film, _row("S01_T01_360p", True), _row("S01_T02_360p", False),
+         _row("S01_T03_360p", True, command="edit"), _row("S01_T04_360p", False, command="edit"))
+    lines = shape_lines(film)
+    assert "  story-shorts edit: 1 of 2." in lines
+    assert not any("portrait sentence" in ln for ln in lines)
