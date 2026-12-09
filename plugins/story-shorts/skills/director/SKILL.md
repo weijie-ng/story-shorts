@@ -187,7 +187,7 @@ Hand to `story-shorts:camera`. For `blender` shots it writes restyle prompts fro
 Hand to `story-shorts:camera`, one location at a time, after the cost gate for that location's 360p tests and 720p keepers.
 - **Test at 360p, keep at 720p:** `story-shorts shot S03 --dry-run`, then `story-shorts shot S03` (360p is the default and costs a third of 720p) until a take shows the prompt works. Then the keeper: `story-shorts shot S03 --res 720p`. 720p is Omni's top resolution. There is no upscale and no second "finals" pass.
 - **Chaining:** a `frames` shot that chains starts from the 720p keeper's trimmed last frame, never from a 360p test, so a trim is final before the next shot is made. A `blender` shot never chains: its clay fixes where it starts.
-- **A `blender` take** uploads the approved clay and sends it as an edit task with the shot's character and prop references (up to 6, never a set) and the restyle prompt. The result takes its shape and length from the clay, and is cut back to the clay's real length. A take that comes back in the wrong shape is paid for but refused: it is kept in `06_generations/_raw/`, no take is logged and the command stops. `story-shorts shot` refuses, before any call:
+- **A `blender` take** uploads the approved clay and sends it as an edit task with the shot's character and prop references (up to 6, never a set) and the restyle prompt. The result should take its shape and length from the clay, and usually does: in testing, 3 of 7 calls on a 9:16 clay came back 640x360, and neither square nor tall references prevented it. The result is cut back to the clay's real length. In a 9:16 film `story-shorts prompts` ends the camera field with a portrait-frame sentence; whether it lowers the rate is not yet measured (`story-shorts status` shows the counts with and without it, per resolution). A take that comes back in the wrong shape is paid for but refused: it is kept in `06_generations/_raw/`, no take is logged and the command stops. `story-shorts shot` refuses, before any call:
   - a shot whose clay is missing, unapproved, stale or needing review (a rule it was built from changed);
   - clay outside 3–15 s (layout changes the length in Blender);
   - the gflow backend. The ways out are `"route": "frames"` for that shot, or `backend = "api"`.
@@ -265,7 +265,8 @@ What costs money (estimates; the prices are in `story-shorts.toml` under `[price
 - Before stage 11, estimate both the 360p tests and the 720p keepers, at the edit price for `blender` shots. For a 60 s film of `blender` shots:
   - one 720p pass is about US$6.60 (60 × 0.11);
   - each round of 360p tests is about US$2.16 (60 × 0.036);
-  - add retakes and edits on top.
+  - add retakes and edits on top;
+  - add one retry for each `blender` keeper: a call that comes back in the wrong shape is billed and refused, so a keeper may cost two calls. For the 60 s film that is up to US$13.20 for the 720p pass (6.60 × 2) and up to US$4.32 for each 360p round (2.16 × 2). At the 3 in 7 seen so far the expected extra is about 40% of a pass. Quote both figures; the cap covers the larger. All the misses seen were at 360p; 720p is not yet measured, and `story-shorts status` reports each resolution on its own.
 
 ## The crew
 

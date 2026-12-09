@@ -1651,3 +1651,18 @@ def test_editor_calls_ffmpeg_work_a_hand_fix():
     assert "a hand fix of yours" in editor and "hand fix in the cut" in editor
     assert "`edit` in this plugin means `story-shorts edit`" in editor
     assert "your own edit hides" not in editor
+
+
+def test_stage_11_budgets_one_wrong_shape_retry_per_blender_keeper():
+    director = skill_md("director")
+    assert "one retry for each `blender` keeper" in director and "US$13.20" in director and "US$4.32" in director
+    assert "usually does" in director and "3 of 7" in director
+
+
+def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
+    camera = skill_md("camera")
+    rules = section(camera, "Rules for the take log")
+    rule = next(ln for ln in rules.splitlines() if ln.startswith("- A wrong-shape refusal"))
+    assert "`frames` take" in rule and "do not retry" in rule
+    assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
+    assert "portrait-frame sentence" in camera
