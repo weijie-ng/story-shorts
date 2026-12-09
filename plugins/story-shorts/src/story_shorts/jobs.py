@@ -18,7 +18,7 @@ from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
 from story_shorts.versions import old_name
-from story_shorts.variables import expand, read_md_section, resolve_variables
+from story_shorts.variables import expand, read_md_section, refs_of, resolve_variables
 
 LOCAL_KEYS = ("compose", "lineup", "floorplan", "crop")
 ATTEMPTS = 3
@@ -93,6 +93,7 @@ def resolve_spec(root: Path, spec: dict, read_style: bool = True) -> dict:
     style = spec.get("style_suffix", style)
     if style.startswith("@"):
         style = read_md_section(root, style) if read_style else ""
+    spec["variable_refs"] = refs_of(variables)  # where each resolved text came from (prompts' wording checks name it)
     spec["variables"] = resolve_variables(root, variables)
     spec["style_suffix"] = style
     return spec

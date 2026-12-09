@@ -41,5 +41,10 @@ def resolve_variables(root: Path, variables: dict) -> dict:
     }
 
 
+def refs_of(variables: dict) -> dict:
+    """{name: "@file.md#Heading"} for every variable whose value is a reference, before it is resolved."""
+    return {k: v for k, v in variables.items() if isinstance(v, str) and v.startswith("@")}
+
+
 def expand(text: str, variables: dict) -> str:
     return re.sub(r"\{(\w+)\}", lambda m: variables.get(m.group(1), m.group(0)), text)

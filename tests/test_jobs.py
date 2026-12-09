@@ -811,3 +811,17 @@ def test_unchanged_edit_aside_does_not_touch_the_existing_output(project):
     before = (project / "04_frames/a.png").read_bytes()
     run_frames(project, [frame_job("a", EDIT, refs=[base])], backend=FakeImages(echo_first=True), force=True)
     assert (project / "04_frames/a.png").read_bytes() == before
+
+
+def test_resolve_spec_records_variable_refs(project):
+    (project / "02_references/characters").mkdir(parents=True)
+    (project / "02_references/characters/c.md").write_text(
+        "## Locked description\n> a girl with a yellow raincoat\n", encoding="utf-8")
+    ref = "@02_references/characters/c.md#Locked description"
+    write_jobs(project, [], variables={"INLINE": "plain words", "NUM": 3})
+    panels = write_jobs(project, [], rel="p.json", variables_from="02_references/refs.json",
+                        variables={"HERO": ref})
+    spec = load_spec(project, panels)
+    assert spec["variable_refs"] == {"HERO": ref}  # only "@" strings are recorded
+    assert spec["variables"]["HERO"] == "a girl with a yellow raincoat"  # the value is still resolved
+    assert spec["variables"]["INLINE"] == "plain words"
