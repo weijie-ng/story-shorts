@@ -13,7 +13,7 @@ What HappyWan can do through OpenRouter, what story-shorts offers of it, and wha
 
 | Item | Value | Source |
 |---|---|---|
-| Model | `alibaba/happywan`, and `alibaba/happywan-prime` (the fast one, same abilities), set as `[models] video` in `story-shorts.toml`. One provider, Alibaba Cloud Int. Not eligible for zero data retention; not in EU in-region routing. The blender route keeps running on Omni | catalog, model page |
+| Model | `"alibaba/happywan"`, and `"alibaba/happywan-prime"` (the fast one, same abilities), set as `[models] video` in `story-shorts.toml`. One provider, Alibaba Cloud Int. Not eligible for zero data retention; not in EU in-region routing. The blender route keeps running on Omni | catalog, model page |
 | Clip length | 2 to 45 whole seconds, 24 fps | catalog, model page |
 | Resolution | 480p tests and 720p keepers are offered. 1080p exists on OpenRouter and is not offered, because the cut is made at 720p. There is no 360p | catalog |
 | Aspect ratios | 16:9, 4:3, 1:1, 3:4, 9:16, 21:9. Send `aspect_ratio`, never `size`. OpenRouter does not promise the returned shape, so check it | catalog, API reference |

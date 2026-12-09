@@ -263,6 +263,14 @@ Follow [omni-prompting.md](references/omni-prompting.md): it holds Google's advi
 
 Show the director the prompts for the key shots and any shot with dialogue, for the user's yes.
 
+### Prompts when the film's video model is HappyWan
+
+When `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibaba/happywan-prime"`, write the prompt by [happywan-prompting.md](references/happywan-prompting.md), not by the Omni rules above: references named by number, quoted dialogue, timed ranges for cuts, and at most one final exclusion line for a failure already seen. Its limits and API are in [happywan-facts.md](references/happywan-facts.md). "Every prompt" above and omni-prompting.md apply to Omni only; the Positive wording bullet is an Omni rule.
+
+- **Where it goes in the eight lines** (no ninth line is added): the reference map ("Image 1 is Mira ...") and its fence go in the first sentence of ACTION, the line that already says the figure looks exactly like the reference images. Time ranges go in the camera line, and in ACTION for a multi-shot clip. The quoted dialogue goes in VOICE. The exclusion line is the last sentence of ACTION. The shipped prompt file, the `{VARIABLE}` pasting and the locked style stay.
+- **Checks:** `story-shorts prompts` runs HappyWan's own checks on these shots, not Omni's.
+- **Untested:** the film's first HappyWan take is a 480p test, and its result goes back into the guide. The camera plans no HappyWan restyle of a clay clip: a blender-route shot keeps running on Omni, because a video reference must be a public https URL (see the facts file).
+
 ## Stage 11: takes (paid, one location at a time)
 
 The director's cost gate for a location covers its 360p tests and its 720p keepers. Then, for each shot in `shots.json` order:
