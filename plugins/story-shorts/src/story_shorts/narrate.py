@@ -4,7 +4,9 @@ Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S0
 Output 07_edit/vo/<id>.wav and 07_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
 The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
-text changed. Auditions go to vo/audition/<voice>_<id>.wav and never touch takes.json."""
+text changed. A line recorded again (--force, or its words changed) first moves its WAV to vo/_old/<id>-<stamp>.wav
+and notes it under `old` in its takes.json entry. Auditions go to vo/audition/<voice>_<id>.wav and never touch
+takes.json."""
 import hashlib
 import json
 import os
@@ -14,7 +16,7 @@ import time
 import wave
 from pathlib import Path
 
-from story_shorts import folders, spend
+from story_shorts import folders, spend, versions
 from story_shorts.project import ProjectError, find_root, load_config
 
 VOICES = ("Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba "
@@ -190,31 +192,59 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
             except Exception as e:  # the backend's ProjectError too: name the line
                 raise ProjectError(f"{i}: {e}") from None
             spend.record(root, "narrate", i, usd, voice)  # money first: the call is billed whatever happens next
-            moved = False  # once the recording is at `wav`, the .part.wav is gone
+            placed = False  # once the recording is at `wav`, the .part.wav is gone
             try:
                 dur = wav_seconds(part)
                 if dur <= 0:
                     part.unlink(missing_ok=True)
                     raise ProjectError(f"{i}: the audio is empty")
-                os.replace(part, wav)
-                moved = True
+                aside = _swap_in(i, part, wav)
+                placed = True
                 warn = duration_warning(dur, x["text"], x.get("delivery"))
                 if warn:
                     print(f"WARNING {i}: {warn}", file=sys.stderr)
-                takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
-                            "dur_s": round(dur, 2), "cost_usd": usd}
+                new = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
+                       "dur_s": round(dur, 2), "cost_usd": usd}
+                history = (old or {}).get("old", [])
+                if aside:
+                    kept = {k: v for k, v in (old or {}).items() if k != "old"}
+                    new["old"] = history + [{"file": f"_old/{aside.name}", **kept}]
+                elif history:
+                    new["old"] = history
+                takes[i] = new
                 _save_takes(takes_path, takes, i)
             except ProjectError:
                 raise
             except OSError as e:
-                if moved:
+                if placed:
                     raise ProjectError(_takes_unsaved(i, e, takes[i])) from None
                 raise ProjectError(f"{i}: could not save the take ({e}); the recording is left at {part}") from None
         total += usd
         recorded.append(i)
         print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
+        if aside:
+            print(f"{i}: previous take kept at {VO_DIR}/_old/{aside.name}")
     print(f"total ~US${total:.4f}")
     return recorded
+
+
+def _swap_in(i: str, part: Path, wav: Path) -> "Path | None":
+    """Put the new recording at `wav`. A take already there moves to _old/ first and comes back if the swap fails.
+    Returns where the old take went, or None when there was none."""
+    if not wav.exists():
+        os.replace(part, wav)
+        return None
+    aside = versions.move_aside(wav)
+    try:
+        os.replace(part, wav)
+    except OSError as e:
+        try:
+            os.replace(aside, wav)
+        except OSError:
+            raise ProjectError(f"{i}: could not save the new take ({e}). The previous take is at "
+                               f"{VO_DIR}/_old/{aside.name}; the new recording is at {part}") from None
+        raise
+    return aside
 
 
 def _save_takes(path: Path, takes: dict, i: str, tries: int = 4, wait: float = 0.3) -> None:
@@ -252,7 +282,7 @@ def split_ids(s: "str | None") -> "list[str] | None":
 def register(sub) -> None:
     p = sub.add_parser("narrate", help=f"Record the narration lines with Gemini TTS into {folders.EDIT}/vo/.")
     p.add_argument("--only", help="comma-separated line ids")
-    p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV")
+    p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV (the old take moves to vo/_old/)")
     p.add_argument("--dry-run", action="store_true", help="list lines, words and the estimated cost; no API call")
     p.add_argument("--audition", help='line ids to try in several voices, e.g. "N01,N05"')
     p.add_argument("--voices", help='voices for --audition, e.g. "Sulafat,Achird,Kore"')
