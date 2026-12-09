@@ -2,7 +2,7 @@
 
 This script spends no money and calls no API. It reads files only.
 
-  python tests/live/calibrate_cut_tone.py <qc/cuts folder> labels.json
+  story-shorts-python tests/live/calibrate_cut_tone.py <qc/cuts folder> labels.json
 
 The qc/cuts folder holds one folder per checked cut, each with a report.json. labels.json says, for each cut
 inside one scene, whether a viewer sees a look or light jump that the story did not plan:
