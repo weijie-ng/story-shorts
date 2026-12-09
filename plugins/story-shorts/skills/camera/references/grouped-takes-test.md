@@ -2,14 +2,14 @@
 
 How to measure grouped takes before trusting them. It applies to any video model whose record says it can cut within a take (`cuts_in_take`); HappyWan is the first. It is paid, so it never runs in the normal test suite and never runs by itself. Every number below is a starting point, labelled provisional, until this test has been run on real takes.
 
-The values it sets are in [happywan-facts.md](happywan-facts.md#grouped-takes). The prompt rules it checks are in [happywan-prompting.md](happywan-prompting.md).
+The group prompt it runs is described in [grouped-takes.md](grouped-takes.md). The values it sets, for HappyWan, are in [happywan-facts.md](happywan-facts.md#grouped-takes), and that model's sourced prompt rules are in [happywan-prompting.md](happywan-prompting.md).
 
 ## What it compares
 
 The same 3 to 4 shots made two ways, from the same references and frames:
 
 - **Grouped:** one call, `story-shorts shot G01`.
-- **One by one:** each member alone, in order. The first shot as it is, the rest chained from the piece before them. This is today's way.
+- **One by one:** each member alone, in order. The first shot as the group sends it (a reference group's references and map, or a frame group's start frame), the rest chained from the piece before them. This is today's way.
 
 It compares four things:
 
@@ -29,7 +29,7 @@ It compares four things:
 
 1. `story-shorts shot G01 --dry-run`. Read the estimate and the retake line.
 2. `story-shorts shot G01`, at 480p. This is the group's test run, R01.
-3. Each member alone, in order: `story-shorts shot S02 --alone`, then `S03`, then the rest. A group member must be chained from the piece before it, so each lone take starts from the one made before. A chained shot needs the piece before it kept, so tick the Kept column of each lone take (not the group's piece) before the next. The lone prices come from the group's retake line in step 1, because a lone dry run of a chained shot is refused until then.
+3. Each member alone, in order: `story-shorts shot S01 --alone`, then `story-shorts shot S02 --alone`, then the rest. In a reference group the first member sends the group's references and its reference map, as the group does, so the two arms start from the same images and words. A later member that is chained starts from the piece before it, so tick the Kept column of each lone take (not the group's piece) before the next; a later member with no chain frame sends the group's references and map. The lone prices come from the group's retake line in step 1, because a lone dry run of a chained shot is refused until then.
 4. `story-shorts check-clip --all`. This checks every piece and the group.
 5. `tests/live/group_compare.py` writes `qc/groups/G01_comparison.md`. The live test calls it. The test asserts only that the run happened and the table exists, never a quality number.
 

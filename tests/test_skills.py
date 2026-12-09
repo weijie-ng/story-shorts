@@ -2089,7 +2089,7 @@ def test_local_only_recheck_does_not_read_look_and_light():
 
 # Grouped takes (#79): several shots as one call, on a model whose record says it can cut within a take.
 
-GROUP_TEST = SKILLS / "camera" / "references" / "happywan-group-test.md"
+GROUP_TEST = SKILLS / "camera" / "references" / "grouped-takes-test.md"
 SRC = PLUGIN / "src" / "story_shorts"
 
 
@@ -2107,7 +2107,7 @@ def test_camera_says_when_to_group_and_when_to_keep_a_shot_alone():
     for need in ("hero beat", "hard effect", "retakes", '"solo": true', "US$4.50", "US$6.30"):
         assert need in alone, need
     assert "cannot cut" in part and "One take per shot stays the default" in part
-    assert "references/happywan-group-test.md" in part
+    assert "references/grouped-takes-test.md" in part
 
 
 def test_camera_group_rows_and_the_groups_object_are_in_the_shots_json_table():
@@ -2170,9 +2170,11 @@ def test_camera_refusals_and_the_take_log_cover_groups():
 
 
 def test_camera_links_the_group_test_and_the_files_exist():
-    assert "references/happywan-group-test.md" in skill_md("camera")
+    assert "references/grouped-takes-test.md" in skill_md("camera")
+    assert "references/grouped-takes.md" in _grouped()
+    assert (SKILLS / "camera" / "references" / "grouped-takes.md").is_file()
     assert GROUP_TEST.is_file()
-    assert "happywan-group-test.md" in skill_md("director")
+    assert "grouped-takes-test.md" in skill_md("director")
 
 
 def test_director_names_the_group_column_the_group_estimate_and_the_retake_choice():
@@ -2217,9 +2219,37 @@ def test_the_happywan_guide_has_the_grouped_take_rows_with_marks():
         assert _item_row(rows, item)["Mark"] == mark, item
     text = _happywan_prompting()
     first = section(text, "What to test first")
-    assert "happywan-group-test.md" in first and "one by one" in first
+    assert "grouped-takes-test.md" in first and "one by one" in first
     disagree = section(text, "Where the sources disagree")
     assert "we now send a run of shots as one grouped take" in disagree and "live test decides the caps" in disagree
+
+
+def test_the_group_prompt_form_lives_in_a_neutral_page_and_the_model_files_point_to_it():
+    refs = SKILLS / "camera" / "references"
+    page = (refs / "grouped-takes.md").read_text(encoding="utf-8")
+    form = section(page, "The group's prompt")
+    for need in ("ONE TAKE:", "REFERENCES:", "SETUP:", "time range", "whole seconds", "Name each character in each shot",
+                 "one continuous shot", "never both"):
+        assert need in form, need
+    assert "HappyWan" not in form and "HappyWan" not in section(page, "Retaking one shot of a group")
+    assert "grouped-takes-test.md" in page
+    prompting = _happywan_prompting()
+    assert "ONE TAKE:" not in prompting and "grouped-takes.md" in section(prompting, "A group's prompt")
+    assert "grouped-takes.md" in _happywan_facts() and "grouped-takes-test.md" in _happywan_facts()
+    template = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md").read_text(encoding="utf-8")
+    assert "references/grouped-takes.md" in template and "happywan" not in template
+    assert not (refs / "happywan-group-test.md").exists()
+
+
+def test_camera_retake_and_recovery_say_what_a_lone_group_call_sends_and_how_to_split_again():
+    stage = skill_md("camera")
+    stage = stage[stage.index("**A group**"):]
+    retakes = " ".join(_bullet_block(stage, "- **Retakes.**").split())
+    for need in ("first shot of a reference group", "reference map", "no start frame and no chain frame"):
+        assert need in retakes, need
+    wait = " ".join(_bullet_block(stage, "- Start it in the background").split())
+    for need in ("the split failed", "--recover R01 --res 480p", "no new call and no new spend"):
+        assert need in wait, need
 
 
 def test_the_facts_list_every_provisional_value_and_name_light_and_colour_as_78s():

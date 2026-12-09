@@ -37,7 +37,7 @@ Read 2026-12-09. A `frames` shot gives HappyWan its frames or its references. Wh
 
 ## Grouped takes
 
-Several shots can be one call when a model's record says it can cut within a take. The record lives in `video_models.py`; behaviour comes from it, never from a model's name. The live test in [happywan-group-test.md](happywan-group-test.md) sets every value marked provisional.
+Several shots can be one call when a model's record says it can cut within a take. The record lives in `video_models.py`; behaviour comes from it, never from a model's name. The group prompt's form and the live test's steps are not model facts: they are in [grouped-takes.md](grouped-takes.md) and [grouped-takes-test.md](grouped-takes-test.md). The test sets every value below marked provisional.
 
 | Field | Value | Where |
 |---|---|---|

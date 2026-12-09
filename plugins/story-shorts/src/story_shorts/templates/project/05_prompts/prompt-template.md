@@ -1,6 +1,6 @@
 # Prompt Template (Omni)
 
-A guide for the camera; no command reads this file. `story-shorts prompts` builds every prompt from `05_prompts/shots.json`. The rules are in the plugin and update with it: the camera skill's stage 10 (`story-shorts:camera`) and its `references/omni-prompting.md`. A group of shots that share one call gets one prompt, in `05_prompts/G01.md`: its form is in `references/happywan-prompting.md`, under "A group's prompt".
+A guide for the camera; no command reads this file. `story-shorts prompts` builds every prompt from `05_prompts/shots.json`. The rules are in the plugin and update with it: the camera skill's stage 10 (`story-shorts:camera`) and its `references/omni-prompting.md`. A group of shots that share one call gets one prompt, in `05_prompts/G01.md`: its form is in `references/grouped-takes.md` in the camera skill.
 
 ```
 SHOT & CAMERA:  {RESTYLE} <shot size>. <the move, where it starts and ends, with its times>. <each beat with its time>.
