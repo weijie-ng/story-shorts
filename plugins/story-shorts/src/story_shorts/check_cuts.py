@@ -14,7 +14,13 @@ Picture, per cut (the last frame shown of shot A against the first frame of shot
   shift   for cuts inside a scene: the camera move between the two frames, from matched
           features (scale %, rotation, x/y shift in pixels of the frame).
   colour  the change in brightness (L*) and colour (a* green-red, b* blue-yellow) of the
-          whole frame, CIELAB, 0-100 scale for L*.
+          whole frame, CIELAB, 0-100 scale for L*. Inside one scene it is flagged (medium, advice only) as
+          `light` (brightness change of PROVISIONAL_LIGHT_DL L* or more) or `look` (colour change of
+          PROVISIONAL_LOOK_CHROMA or more), unless the cut is a planned change: a colour-script change row
+          that starts at the second shot, or a light state that differs between the two shots. A cut between
+          two scenes is never flagged: a change of place is expected. The two limits are provisional: they
+          were set from reasoning, not from real cuts. report.json says so under "look_limits". To
+          calibrate them on real cuts, follow tests/live/README.md.
 Sound, per cut (the half second either side):
   level   loudness before and after (dBFS RMS) and the jump between them
   tone    spectral centroid before and after (Hz): a jump means the sound changes character
@@ -56,7 +62,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from story_shorts import folders, media, spend
+from story_shorts import folders, look_light, media, spend
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import Flag, GeminiReviewer, ReviewFailed, imread, imwrite, print_dry_run, write_report
@@ -291,22 +297,11 @@ def _norm(text) -> str:
 
 def establishing_image(root, scene) -> "Path | None":
     """The establishing image of the location a shot's "scene" names: 02_references/locations/<scene>/establishing.png.
-    The folder is found by its name, then by its name read without case, spaces and punctuation, then as the one
-    folder whose name holds the scene (or is held by it); None when there is no such folder or image, or two fit."""
-    if not isinstance(scene, str) or not _norm(scene):
-        return None
-    base = Path(root) / folders.LOCATIONS
-    if not base.is_dir():
-        return None
-    names = sorted(d.name for d in base.iterdir() if d.is_dir() and (d / "establishing.png").is_file())
-    want = _norm(scene)
-    for hits in ([n for n in names if n == scene], [n for n in names if _norm(n) == want],
-                 [n for n in names if want in _norm(n) or _norm(n) in want]):
-        if len(hits) == 1:
-            return base / hits[0] / "establishing.png"
-        if hits:
-            return None
-    return None
+    The folder is found by look_light.location_dir (its name, then its name read without case, spaces and
+    punctuation, then the one folder whose name holds the scene or is held by it); None when there is no such
+    folder or image, or two fit."""
+    d = look_light.location_dir(root, scene, need="establishing.png")
+    return d / "establishing.png" if d else None
 
 
 def _pick_evenly(items: list, cap: int) -> list:
@@ -687,6 +682,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
         report["shots"].append({**r, "level_db": round(rms_db(seg), 1), "centroid_hz": round(centroid(seg[: SR * 4]), 0)})
 
     pairs, notes = [], []
+    spec = look_light.read_spec(root)
+    look_flags = []
     for a, b in zip(rows, rows[1:]):
         n = b["start_frame"]  # first frame of b
         around = [diffs[k] for k in range(max(n - 13, 0), min(n + 12, len(diffs))) if abs(k - (n - 1)) > 1]
@@ -710,6 +707,17 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                       "level_jump_db": round(rms_db(after) - rms_db(before), 1),
                       "tone_before_hz": int(round(centroid(before))), "tone_after_hz": int(round(centroid(after))),
                       "click": round(click, 1)})
+        if same:  # a hard cut is a change of place: expected, and the colour script plans it
+            planned = look_light.change_planned(root, spec, a["id"], b["id"])
+            shift = {"dL": entry["dL"], "da": entry["da"], "db": entry["db"]}
+            entry["planned_change"] = planned
+            look_flags += look_light.look_light_flags(shift, planned=planned, where=f"at the cut {entry['cut']}",
+                                                      at=entry["time"])
+            chroma = math.hypot(entry["da"], entry["db"])
+            if planned and (abs(entry["dL"]) >= look_light.PROVISIONAL_LIGHT_DL
+                            or chroma >= look_light.PROVISIONAL_LOOK_CHROMA):
+                notes.append(f"{entry['cut']}: dL {entry['dL']:+.1f} da {entry['da']:+.1f} db {entry['db']:+.1f} "
+                             f"is planned: {planned}")
         report["cuts"].append(entry)
         pairs.append((entry, fa, fb))
         mv = entry["move"]
@@ -775,7 +783,9 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
         print("  " + line)
     report["sound_onsets"] = onsets
 
-    flags, billed = [], False
+    report["look_limits"] = {"light_dl": look_light.PROVISIONAL_LIGHT_DL,
+                             "look_chroma": look_light.PROVISIONAL_LOOK_CHROMA, "provisional": True}
+    flags, billed = list(look_flags), False
     if listen:
         with spend.reserve(root, cfg, cfg.prices["review_call"], edit.stem):
             try:
@@ -785,7 +795,7 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                     raise ValueError("shots is not a list")
                 heard["model"] = cfg.models["review"]
                 report["listen"] = heard
-                flags = _listen_flags(heard)
+                flags = flags + _listen_flags(heard)
             except Exception as e:  # network, quota, or a reply that is not what was asked for
                 billed = billed or (isinstance(e, ReviewFailed) and e.billed)
                 reason = str(e)[:200] or type(e).__name__
