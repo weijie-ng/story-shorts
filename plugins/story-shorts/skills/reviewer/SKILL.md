@@ -267,7 +267,7 @@ Confirmed: [medium] timing: the lid opens at 2.9 s, 0.3 s after the clay (qc/cli
 Dismissed: [high] text_marks at 1.0s: the lid engraving is a pattern, not letters (qc/clips/crops/S04_T02_1.00s.png)
 Unconfirmed: none
 Set: ends image read (qc/clips/S04_T02_ends.png); swing 0.42-2.58 s, strip and clay pairs every 0.5 s: trunk, window and rafters keep their order and gaps; still hold to 5.0 s, floor and walls hold
-Look and light: stills every 0.5 s read against STYLE, key cold-night (qc/references/cold-night.png) and LIGHTING; grade holds to 5.0 s; light from the round window, orange, as stated; rain on the glass as stated; the change at 3.0 s lands at 3.1 s
+Look and light: stills every 0.5 s read against STYLE, key warm-attic (02_references/style/colour-script/warm-attic.png) and LIGHTING; grade holds to 5.0 s; light from the round window, orange, as stated; rain on the glass as stated; the change at 3.0 s lands at 3.1 s
 Fix: hair clip -> edit (named edit with the character sheet attached; camera, paid); lid -> retake (name the beat at 2.6 s in the prompt; camera, next 360p test)
 ```
 

@@ -2018,11 +2018,11 @@ def test_art_designer_owns_the_base_grade_the_keys_and_the_weather():
 def test_camera_has_the_mood_field_and_pastes_it_after_the_style():
     text = skill_md("camera")
     row = next(line for line in text.splitlines() if line.startswith("| `mood` |"))
-    assert '"{STYLE} {MOOD_COLD_NIGHT} {MOTION}"' in row
+    assert '"{STYLE} {MOOD_WARM_ATTIC} {MOTION}"' in row
     for warning in ("names no key", "names an unknown key", "names one the colour script does not plan there",
                     "leaves the key's paragraph out of STYLE", "changes key inside a scene with no change planned"):
         assert warning in row, warning
-    assert '"mood": "cold-night"' in text and '"MOOD_COLD_NIGHT": "@02_references/style/colour-script.md#cold-night"' in text
+    assert '"mood": "warm-attic"' in text and '"MOOD_WARM_ATTIC": "@02_references/style/colour-script.md#warm-attic"' in text
     flat = _flat(text)
     assert "STYLE is the base look, then the shot's mood key, then the motion feel, each pasted unchanged" in flat
     assert "STYLE: <{STYLE}> <{MOOD_WARM_ATTIC}> <{MOTION}>" in text
@@ -2049,7 +2049,7 @@ def test_reviewer_fills_the_look_and_light_lines():
     assert "**Look and light (REQUIRED for every take, flags or none):**" in text
     assert "the STYLE line, the mood key's paragraph and image, the LIGHTING line and the location's colour key" in flat
     take = _paragraph(text, "VERDICT S04 T02: fix")
-    assert "\nLook and light: stills every 0.5 s read against STYLE, key cold-night" in take
+    assert "\nLook and light: stills every 0.5 s read against STYLE, key warm-attic (02_references/style/colour-script/warm-attic.png)" in take
     assert "**Look and light across shots (REQUIRED for every scene sheet):**" in text
     assert "`Look and light <scene> (<shots>):`" in flat and "Look and light attic (S03,S05,S09):" in text
     assert "`look` or `light` flag, `medium`" in flat and "limits of these flags are provisional" in flat
