@@ -190,8 +190,8 @@ The job format: `id`, `out` and `aspect` (`1:1`, `9:16` or `16:9`); `refs`, earl
 ### The image model
 
 - New films use `gemini-nano-banana-3` at `size` 2K. It thinks before it draws, so a job can take longer than with the older model; the backend waits up to 300 s.
-- The sizes are `1K`, `2K`, `4K` and `8K`, with a capital K. 4K logs about US$0.13 an image and 8K about US$0.36 (8K is about 67 MP). The cap reserves only `[prices] image` (US$0.07), so raise it before a 4K or 8K run. Use 4K or 8K for one job at a time with `--only`. 8K stills are untested through compose, lineup and review.
-- One job takes up to 14 reference images: at most 4 characters and 10 objects. Fewer, consistent references stay the rule (Stage 6, step 4).
+- The sizes are `1K`, `2K`, `4K` and `8K`, with a capital K. 4K logs about US$0.13 an image and 8K about US$0.36 (8K is about 67 MP). Keep `[prices] image` at the 2K price (US$0.07): the backend adds the size's extra to it, so raising it counts the extra twice. The dry run and the `[budget] cap_usd` hold count only the 2K price, so before a 4K or 8K run leave about US$0.06 (4K) or US$0.29 (8K) more room under the cap for each such image. Use 4K or 8K for one job at a time with `--only`. 8K stills are untested through compose, lineup and review.
+- One job takes up to 14 reference images: at most 4 characters and 10 objects. Fewer, consistent references stay the rule (the sheet rules, rule 4).
 - After the first image the model makes in a film, read its `saved` line. At 2K, `9:16` should read about 1530x2720. If the shape is different, tell the director. The film can go back with `image = "gemini-nano-banana-2.1"` in `[models]`.
 - A film keeps the image model its `story-shorts.toml` names. Never change it in the middle of a film: the look is locked.
 - Do not use yet (the plugin sends none of these, so do not ask for them in a prompt): transparent backgrounds, layer decomposition and layered SVG, mask editing, upscaling to 8K, and Google Search or Image Search grounding. They need a newer `google-genai` and a design of their own.
