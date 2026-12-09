@@ -62,6 +62,9 @@ STEP_UP_M = 0.008  # a contact part is airborne above this height over its suppo
 STEP_DOWN_M = 0.004  # ... and has landed below this (the gap stops a chatter around one line)
 STEP_WINDOW_S = 1.0  # steps are counted in a window of this length
 MAX_STEPS_PER_S = 4  # for two contact parts, about 2 to 3 a second is a walk and more than this reads as a scurry
+SINK_M = 0.015  # a contact part whose sole is lower than this under the surface it stands on has sunk into it
+SKATE_M = 0.04  # a planted part (landed, in frame) that moves this far over its support in one stance is skating ...
+SKATE_MIN_DRAWINGS = 3  # ... judged over a stance of at least this many drawings (a shorter one is a step, not a stance)
 FLOOR_SHARE = 0.1  # the fallback floor (a part with nothing under it) is the median of this share of the lowest soles
 TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true ratio (stage-5 warning)
 # touching or overlapping elements should differ by this much (the skills' rule); MIN_ROLE_GAP is only the floor
@@ -968,6 +971,19 @@ def _lift(row, floor):
     return None if floor is None else row[0] - floor
 
 
+def _support_z(row):
+    """The measured support height under the part, or None (older files and off-set parts have none)."""
+    z = row[3] if len(row) > 3 else None
+    return z if isinstance(z, (int, float)) and not isinstance(z, bool) else None
+
+
+def _place(row):
+    """The part's [x, y] on the surface under it (in that surface's own space), or None."""
+    p = row[4] if len(row) > 4 else None
+    ok = isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p)
+    return (p[0], p[1]) if ok else None
+
+
 def foot_floor(parts: dict):
     """The fallback floor of a character, for a part with no support height: the median of the lowest FLOOR_SHARE (at
     least 3) of its sole heights over the shot, so one drawing where a keyed part sinks into the floor does not move
@@ -1069,6 +1085,69 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
                 stats["ranges"], {"i": wi, "t": t, "steps": counts[wi]}, text, fix)
 
 
+def _contact_flag(m: dict, name: str, parts: dict, floor, ctx: dict, kind: str, mark, text: str, fix: str):
+    """A per-drawing flag on a character's contact parts: `marks[i]` is `mark(i)` (True, False) where any part shows
+    on drawing i, else None. Always should-fix: a glide or a deep tread can be what the shot means (skates, a sled,
+    a deep carpet), and the owner of the shot decides."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    drawings = m.get("drawings", [])
+    fs = int(m.get("frame_start", 1))
+    marks = [mark(i) if any(_foot_in_frame(rows[i]) for rows in parts.values()) else None
+             for i in range(len(drawings))]
+    stats = run_stats(marks, m, step_s)
+    if severity(stats["flagged"], stats["judged"], stats["longest_s"]) is None:
+        return None
+    first = next(i for i, f in enumerate(marks) if f)
+    t = _t(drawings[first], step_s, first, fs)
+    return Flag(f"{sid}:feet:{kind}:{name}", "feet", MEDIUM, stats["flagged"] / stats["judged"], stats["longest_s"],
+                stats["ranges"], {"i": first, "t": t}, text.format(sid=sid, name=name, t=t, r=_fmt_range(stats["longest_range"])),
+                fix.format(name=name))
+
+
+def _sink_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
+    def sunk(i):
+        return any(_foot_in_frame(rows[i]) and _support_z(rows[i]) is not None
+                   and rows[i][0] - _support_z(rows[i]) < -SINK_M - _EPS for rows in parts.values())
+
+    return _contact_flag(m, name, parts, floor, ctx, "sink", sunk,
+                         "{sid}: {name}'s contact parts sink into the surface under them at {t:.1f} s "
+                         f"(more than {SINK_M * 100:g} cm; " "{r}).",
+                         "Raise {name}'s planted contact parts so each sole rests on the surface, or lower the surface.")
+
+
+def _skating(rows: list) -> list:
+    """The drawings in which a part is skating: planted in a run of consecutive drawings (in frame, a support under
+    it, landed) that is at least SKATE_MIN_DRAWINGS long and in which it ends up SKATE_M or more from where the run
+    began, measured in the space of the surface under it."""
+    out: list = []
+    run: list = []
+
+    def close():
+        if len(run) >= SKATE_MIN_DRAWINGS:
+            x0, y0 = _place(rows[run[0]])
+            if any(math.hypot(_place(rows[j])[0] - x0, _place(rows[j])[1] - y0) >= SKATE_M - _EPS for j in run):
+                out.extend(run)
+        run.clear()
+
+    for i, row in enumerate(rows):
+        lift = _lift(row, None) if row is not None and _support_z(row) is not None else None
+        if _foot_in_frame(row) and _place(row) is not None and lift is not None and lift < STEP_DOWN_M - _EPS:
+            run.append(i)
+        else:
+            close()
+    close()
+    return out
+
+
+def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
+    skating = {i for rows in parts.values() for i in _skating(rows)}
+    return _contact_flag(m, name, parts, floor, ctx, "skate", lambda i: i in skating,
+                         "{sid}: {name}'s planted contact parts slide along the surface under them at {t:.1f} s "
+                         f"(more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
+                         "Hold each of {name}'s planted contact parts still on the surface until it lifts; "
+                         "move the body over it, or mark the part for exclusion if the slide is meant.")
+
+
 def check_feet(m: dict, intents: dict, ctx: dict):
     """Contact parts recorded on a character (layout Stage 8): a part first seen more than ENTRY_LIFT_M above the
     surface under it, which reads as a jump or a drop (must-fix only for a whole part, at or above ENTRY_LIFT_MUST_M),
@@ -1085,7 +1164,8 @@ def check_feet(m: dict, intents: dict, ctx: dict):
     for name in names:
         parts = _foot_rows(m, name)
         floor = foot_floor(parts)
-        for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx)):
+        for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx),
+                     _sink_flag(m, name, parts, floor, ctx), _skate_flag(m, name, parts, floor, ctx)):
             if flag is not None:
                 flags.append(flag)
     return flags, [], []

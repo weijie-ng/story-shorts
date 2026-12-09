@@ -936,12 +936,12 @@ def test_layout_names_the_feet_and_the_entry_rule():
     assert "`check-clay` finds a character's contact points by these names" in stage8 and "`_contact`" in stage8
     assert "a step onto a stair, a platform or a bed is not a lift" in stage8
     rules = " ".join(section(layout, "Staging rules the restyle taught").split())
-    assert "**Contact parts enter standing or sliding.**" in rules and "mid-air" in rules and "3 cm" in rules
+    assert "**Contact parts enter planted, step at a walk and stay planted.**" in rules and "mid-air" in rules and "skating" in rules and "sinks into it" in rules and "3 cm" in rules
     assert "more than 4 steps in one second" in rules and "2 cm" in rules and "from any camera" in rules
     assert "a ray straight down" in rules and "exclude that foot" not in rules and "reads as a lift" not in rules
     flat = " ".join(layout.split())
     assert "parallax, set pieces a moving object covers or uncovers, low steps beside a mover, contact parts)" in flat
-    assert "no contact part first seen in the air" in flat
+    assert "no contact part first seen in the air, sliding or sunk" in flat
     assert "what a moving object covers of each still set piece, contact parts)" in flat
     assert "low steps beside a mover, contact parts, measured" in " ".join(skill_md("reviewer").split())
 
@@ -959,6 +959,8 @@ def test_layout_rendering_bullet_names_the_must_fix_feet_flags():
     assert f"a whole contact part first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the surface under it" in flat
     assert f"more than {cc.MAX_STEPS_PER_S} steps a second held for half a second" in flat
     assert cc.MUST_RUN_S == 0.5
+    assert f"{round(cc.SKATE_M * 100)} cm or more along its surface over a stance of {cc.SKATE_MIN_DRAWINGS} drawings" in flat
+    assert f"more than {cc.SINK_M * 100:g} cm below its surface" in flat
 
 
 def test_art_designer_records_the_door_threshold_in_the_plan():

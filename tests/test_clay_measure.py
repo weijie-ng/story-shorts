@@ -1011,11 +1011,11 @@ def test_feet_record_sole_height_and_seen(reveal_measure):
     assert all(sorted(r["feet"]) == ["mira_foot_L", "mira_foot_R"] for r in rows)  # not mira_footstool, nor the body
     for i, r in enumerate(rows):
         frame = m["drawings"][i]["frame"]
-        sole, seen, vis, support = r["feet"]["mira_foot_L"]
+        sole, seen, vis, support, place = r["feet"]["mira_foot_L"]
         assert support == pytest.approx(0.0, abs=0.001)  # the floor is under it
         assert sole == pytest.approx(0.05 * (frame - 1) / 11, abs=0.003)  # keyed 0 to 5 cm over frames 1 to 12
         assert seen == pytest.approx(1.0) and vis > 30
-        sole_r, seen_r, vis_r, support_r = r["feet"]["mira_foot_R"]
+        sole_r, seen_r, vis_r, support_r, _place = r["feet"]["mira_foot_R"]
         assert sole_r == pytest.approx(0.0, abs=0.001) and seen_r == 0.0 and vis_r == 0  # out of the frame
         assert support_r == pytest.approx(0.0, abs=0.001)
     assert m["characters"]["mira"]["feet"] == ["mira_foot_L", "mira_foot_R"]
@@ -1093,8 +1093,10 @@ def test_the_support_is_the_surface_under_each_contact_part(support_measure):
         assert sorted(feet) == ["kit_contact", "kit_foot_L", "kit_foot_R", "kit_paw"]  # not the body
         assert feet["kit_foot_R"][3] == pytest.approx(0.10, abs=0.002)  # on the platform: its top, not the floor
         assert feet["kit_foot_R"][0] == pytest.approx(0.16, abs=0.002)
+        assert feet["kit_foot_R"][4] == pytest.approx([1.0, -0.2], abs=0.01)  # its place on the platform it stands on
     first, last = m["drawings"][0]["chars"]["kit"]["feet"], m["drawings"][-1]["chars"]["kit"]["feet"]
-    assert first["kit_foot_L"][3] == pytest.approx(0.0, abs=0.002)  # still on the floor
+    assert first["kit_foot_L"][3] == pytest.approx(0.0, abs=0.002)  # still on the floor  # a sole resting exactly on it
+    assert first["kit_foot_L"][4] == pytest.approx([0.0, -0.2], abs=0.01)
     assert last["kit_foot_L"][0] == pytest.approx(0.10, abs=0.002)
     assert last["kit_foot_L"][3] == pytest.approx(0.10, abs=0.002)  # stepped up: the sole and the support rise together
 
@@ -1102,6 +1104,6 @@ def test_the_support_is_the_surface_under_each_contact_part(support_measure):
 def test_no_support_is_null_and_a_hit_on_its_own_body_is_passed(support_measure):
     for d in support_measure["drawings"]:
         feet = d["chars"]["kit"]["feet"]
-        assert feet["kit_contact"][3] is None  # off the set: the check falls back to the character's floor
+        assert feet["kit_contact"][3:] == [None, None]  # off the set: the check falls back to the character's floor
         assert feet["kit_paw"][0] == pytest.approx(0.60, abs=0.002)
         assert feet["kit_paw"][3] == pytest.approx(0.0, abs=0.002)  # the body under it is its own: the floor counts

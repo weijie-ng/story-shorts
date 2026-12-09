@@ -1491,3 +1491,53 @@ def test_feet_with_no_support_under_a_part_fall_back_to_the_floor():
 def test_feet_one_part_with_support_and_one_without_are_each_judged_their_own_way():
     m = feet_measure({"mira_foot_L": [(0.10, 1.0, 50, 0.10)] * 12, "mira_foot_R": [(0.0, 1.0, 50, None)] * 12})
     assert feet_flags(m) == ([], [])
+
+
+# ---------------------------------------------------------------- skating and sinking (#42)
+
+def _on(sole, support=0.0, x=0.0):
+    return (sole, 1.0, 50, support, [x, 0.0])
+
+
+def test_feet_a_planted_part_that_slides_along_its_support_is_skating():
+    slide = [_on(0.0, x=0.02 * i) for i in range(10)]  # 18 cm over 10 drawings, never lifted
+    (f,), _ = feet_flags(feet_measure(slide), "skate")
+    assert f.id == "S04:feet:skate:mira" and f.severity == cc.MEDIUM
+    assert "planted contact parts slide along the surface under them" in f.message and "4 cm" in f.message
+    assert "child" not in f.message and "Hold each of mira's planted" in f.fix
+
+
+def test_feet_a_planted_part_that_holds_still_or_shifts_a_little_is_clean():
+    assert feet_flags(feet_measure([_on(0.0)] * 12), "skate") == ([], [])
+    assert feet_flags(feet_measure([_on(0.0, x=0.01 * (i % 3)) for i in range(12)]), "skate") == ([], [])
+
+
+def test_feet_stance_then_stride_is_a_walk_not_skating():
+    walk = ([_on(0.0, x=0.0)] * 4 + [_on(0.05, x=0.1), _on(0.05, x=0.2)] + [_on(0.0, x=0.3)] * 4
+            + [_on(0.05, x=0.4), _on(0.05, x=0.5)])
+    assert feet_flags(feet_measure(walk), "skate") == ([], [])
+
+
+def test_feet_a_slide_over_two_drawings_is_a_step_not_a_stance():
+    short = [_on(0.0, x=0.0), _on(0.0, x=0.3), _on(0.05, x=0.3)] * 3
+    assert feet_flags(feet_measure(short), "skate") == ([], [])
+
+
+def test_feet_without_a_place_or_a_support_are_not_judged_for_skating():
+    old = [(0.0, 1.0, 50, 0.0)] * 10  # an older file: no place
+    assert feet_flags(feet_measure(old), "skate") == ([], [])
+    nothing = [(0.0, 1.0, 50, None, None)] * 10
+    assert feet_flags(feet_measure(nothing), "skate") == ([], [])
+
+
+def test_feet_a_part_sunk_into_its_support_is_flagged():
+    (f,), _ = feet_flags(feet_measure([_on(-0.03)] * 10), "sink")
+    assert f.id == "S04:feet:sink:mira" and f.severity == cc.MEDIUM
+    assert "sink into the surface under them" in f.message and "1.5 cm" in f.message
+    assert feet_flags(feet_measure([_on(-0.01)] * 10), "sink") == ([], [])
+    assert feet_flags(feet_measure([_on(0.10, support=0.13)] * 10), "sink")[0][0].id.endswith(":sink:mira")
+
+
+def test_feet_a_sink_needs_a_measured_support_and_a_stay():
+    assert feet_flags(feet_measure([(-0.1, 1.0, 50, None, None)] * 10), "sink") == ([], [])  # the fallback floor is not a surface
+    assert feet_flags(feet_measure([_on(0.0)] * 4 + [_on(-0.03)] + [_on(0.0)] * 5), "sink") == ([], [])  # one drawing

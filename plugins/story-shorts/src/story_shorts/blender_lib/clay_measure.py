@@ -13,10 +13,11 @@ Per drawing and per character: `visible`, `behind`, `box` [left, top, right, bot
 `world` (box centre) and `ext_m` (world extent), `box_source` ("verts" or "bbox"). Lengths are Blender units times
 the scene's unit scale, so metres. A character is `behind` when every vertex is behind the camera; its box is null.
 A character with ground-contact parts (`clay_geometry.is_contact`: `<name>_foot_L`, `_paw`, `_hoof`, `_shoe`, `_boot`,
-`_contact`) also has `feet`: `{part: [sole_z_m, seen, vis_px, support_z_m]}` per part that renders on the drawing and
-is not excluded: the lowest evaluated vertex in world z, the share of the part's own box inside the frame, (from
-`visible_areas`) its visible pixels, and the height of the surface under its lowest point (a ray straight down from
-just above it, passing the character's own parts; null where nothing is under it).
+`_contact`) also has `feet`: `{part: [sole_z_m, seen, vis_px, support_z_m, place_m]}` per part that renders on the
+drawing and is not excluded: the lowest evaluated vertex in world z, the share of the part's own box inside the frame,
+(from `visible_areas`) its visible pixels, the height of the surface under its sole (a ray straight down from just
+above it, passing the character's own parts; null where nothing is under it) and `place_m`, the sole's [x, y] in the
+local space of the object that surface belongs to (so it holds still on a floor that moves; null with no support).
 `characters[name]["feet"]` lists the part names.
 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
@@ -55,9 +56,8 @@ from story_shorts.blender_lib import scene as clay_scene
 from story_shorts.media import FPS
 
 SCHEMA = 1
-RAY_RISE_M = 0.02  # a contact part is cast down from this far above its lowest point
-RAY_HOP_M = 0.001  # a ray that hit a part of its own character goes on from this far below the hit
-MAX_RAY_HOPS = 8
+RAY_RISE_M = 0.02  # a contact part is cast down from this far above its lowest point (so a sink is measured to this depth)
+SOLE_BAND_M = 0.01  # a part's sole is the vertices within this of its lowest point; its place is their centre
 MAX_VERTS = 50_000  # an object with more evaluated vertices is measured by its 8 bound_box corners
 _EPS = 1e-6
 # the set classification (the checks' own numbers live in clay_check.py; these are Blender-side and not imported)
@@ -313,27 +313,35 @@ def _add_facing(ctx, name, found, entry) -> None:
     entry["facing_label"] = geo.facing_label(deg)
 
 
-def _support_z(ctx, point, own):
-    """The height (metres) of the first surface under `point` (a world point, a part's lowest vertex): a ray straight
-    down from RAY_RISE_M above it against the evaluated scene. A hit on one of `own` (name_fulls) or on an object
-    that does not render is passed: the ray goes on from below the hit. None when nothing is under the point."""
+def _support(ctx, point, own):
+    """`(height, [x, y])` of the first surface under `point` (a world point, the centre of a part's sole), in metres:
+    a ray straight down from RAY_RISE_M above it, tried against each rendered mesh object except `own` (name_fulls,
+    the character's own parts), so a sole resting exactly on the floor still finds the floor. The height is world z;
+    the pair is the point in the local space of the object hit. An object an instancer draws is not tried.
+    `(None, None)` when nothing is under the point."""
     sc = ctx.unit_scale
     origin = Vector((point[0], point[1], point[2] + RAY_RISE_M / sc))
-    for _ in range(MAX_RAY_HOPS):
-        hit, loc, _n, _i, obj, _m = ctx.scene.ray_cast(ctx.dg, origin, Vector((0, 0, -1)))
+    best = None
+    for o in ctx.rendered_list:
+        if o.type != "MESH" or o.name_full in own:
+            continue
+        ev = o.evaluated_get(ctx.dg)
+        inv = ev.matrix_world.inverted()
+        hit, loc, _n, _i = ev.ray_cast(inv @ origin, (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
         if not hit:
-            return None
-        if obj.name_full not in own and obj.name_full in ctx.rendered:
-            return _r(loc.z * sc)
-        origin = Vector((loc.x, loc.y, loc.z - RAY_HOP_M / sc))
-    return None
+            continue
+        world = ev.matrix_world @ loc
+        if best is None or world.z > best[0].z:
+            best = (world, inv @ Vector(point), o)
+    if best is None:
+        return None, None
+    return _r(best[0].z * sc), [_r(best[1].x * sc), _r(best[1].y * sc)]
 
 
 def _add_feet(ctx, name, found, entry) -> None:
-    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None, support_z_m]}` for each
+    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None, support_z_m, place_m]}` for each
     contact part (`clay_geometry.is_contact`) that renders and matches no exclude glob (the key is left out when there
-    is none). The support is the height of the surface under the part's lowest point (`_support_z`, None where there
-    is none). The visible pixels are filled in by `visible_areas`."""
+    is none). The support and the place on it come from `_support` (None where nothing is under the part). The visible pixels are filled in by `visible_areas`."""
     feet: dict = {}
     own = {o.name_full for o in found["parts_fn"]()}
     for o in _parts(ctx, found):
@@ -345,8 +353,11 @@ def _add_feet(ctx, name, found, entry) -> None:
         x, y, d = _screen(ctx, pts)
         front = d > _EPS
         seen = _box_seen(x[front], y[front])[1] if front.any() else 0.0
-        low = pts[pts[:, 2].argmin()]
-        feet[o.name] = [_r(low[2] * ctx.unit_scale), seen, None, _support_z(ctx, low, own)]
+        zmin = pts[:, 2].min()
+        sole = pts[pts[:, 2] <= zmin + SOLE_BAND_M / ctx.unit_scale]
+        low = (sole[:, 0].mean(), sole[:, 1].mean(), zmin)
+        z, place = _support(ctx, low, own)
+        feet[o.name] = [_r(zmin * ctx.unit_scale), seen, None, z, place]
     if feet:
         entry["feet"] = feet
 
