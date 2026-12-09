@@ -39,7 +39,7 @@ video_happywan_720p_per_s = 0.10
 video_happywan_prime_480p_per_s = 0.068
 # Estimated US$ per second of HappyWan Prime 720p video.
 video_happywan_prime_720p_per_s = 0.14
-# Estimated US$ per generated still at 2K (4K about 0.13, 8K about 0.35).
+# Estimated US$ per generated still at 2K (4K about 0.13, 8K about 0.36).
 image = 0.07
 # Estimated US$ per review call.
 review_call = 0.01

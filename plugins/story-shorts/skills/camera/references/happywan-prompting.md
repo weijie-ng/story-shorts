@@ -1,6 +1,6 @@
 # HappyWan prompting
 
-How to write a HappyWan prompt, item by item, and what story-shorts does about each. It applies when `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibaba/happywan-prime"`. Omni's rules (the eight fields, positive wording, no tags, [omni-prompting.md](omni-prompting.md)) do not carry over wholesale; HappyWan's limits and API are in [happywan-facts.md](happywan-facts.md). None of this has been tried on our clay or frames yet, so treat every row as a starting point.
+How to write a HappyWan prompt, item by item, and what story-shorts does about each. It applies to `frames` shots when `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibaba/happywan-prime"`; a `blender` shot on such a film restyles on Omni and keeps [omni-prompting.md](omni-prompting.md). Omni's rules (the eight fields, positive wording, no tags, [omni-prompting.md](omni-prompting.md)) do not carry over wholesale; HappyWan's limits and API are in [happywan-facts.md](happywan-facts.md). None of this has been tried on our clay or frames yet, so treat every row as a starting point.
 
 ## Contents
 
@@ -44,13 +44,13 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 | Structure: long clip | Overview, reference map (what each supplies, what to ignore), overall setup (place, wardrobe, light, music, bans), then the shots. Martini's own order: tone, cast, timed beats, references line, exclude line. | eachlabs, Martini | **second-hand** | Use Martini's order. |
 | Structure: form | Prose, a labelled brief and compact tags were all delivered line by line and in cut order. Only time ranges steered the seconds. 41 takes. | Martini | **measured** | Keep our eight labelled lines, which are a labelled brief, and put the times in. |
 | Binding references: number | Name each reference by number and say what it supplies, in upload order. Images and videos are numbered separately. | Martini, Morphic, varg, Alibaba page | **measured** | Open with a mapping sentence: "Image 1 is Mira ...". |
-| Binding references: name form | "Image 1" (Alibaba page), "@Image1" (Martini, eachlabs), "@Image 1" (varg), "image 1" (Morphic). Each worked in its own test; none was run head to head. | Alibaba page, Martini, eachlabs, varg, Morphic | **sources disagree** | Use "Image 1", with no @ (our plain-words rule). The first take decides; record the result here. |
+| Binding references: name form | "Image 1" (Alibaba page), "@Image1" (Martini, eachlabs), "@Image 1" (varg), "image 1" (Morphic). Each worked in its own test; none was run head to head. | Alibaba page, Martini, eachlabs, varg, Morphic | **sources disagree** | Use "Image 1", with no @ (our plain-words rule). The first take decides; record the result in the film (see What to test first). |
 | Binding references: fence | Say what each reference supplies and what to ignore: "character appearance only; ignore its grey background and panels". | varg, eachlabs | **described** | Give each reference one fence. It is the positive twin of Omni's "Do not copy their backgrounds" line. |
 | Binding references: what a kind carries | Images carry subjects, scenes, outfits, props and poses. Videos carry motion, paths, camera and rhythm. Audio carries voice, effects and music. | eachlabs | **second-hand** | Never describe in words what the asset already shows. |
 | Binding references: one per | One reference per person and per location. A 3-view sheet per character, matched across cuts (few takes). Make the reference look the way the scene should, since the wall took their shape. 40 object references held in one 45 s take, listed in camera order, odd details left out. | Martini, varg | **measured** | Our character sheet is that sheet. Draw references in the film's style. Use object montages only for prop shots. |
 | Binding references: text against | Text that contradicts a reference (red dress against a blue image): no source covers it. | OpenRouter (no guidance) | **untested on our route** | Say what the image shows, or say what to change. |
 | Single take | "One continuous take, no cuts". Write the camera as a path from start to end, not as cuts. A long take with one beat reads slow; use three beats. | varg, Morphic | **described** | Use path wording for one-shot clips. |
-| Multi-shot: time ranges | "0-7s:" ranges. Cuts landed within about 0.5 s in 2 takes each (6.9, 11.8, 16.5, 23.9, 36.9 for 7, 12, 17, 24, 37). Without times a flashback came 0.7 to 4.2 s early. The Alibaba page writes "Shot 1 [0-3 s]" and its examples leave gaps; eachlabs says no gaps, whole seconds. | Martini, Alibaba page, eachlabs | **sources disagree** | Use Martini's form with no gaps. |
+| Multi-shot: time ranges | "0-7s:" ranges. Cuts landed within about 0.5 s in 2 takes each (6.9, 11.8, 16.5, 23.9, 36.9 for 7, 12, 17, 24, 37). Without times a flashback came 1.2 to 4.2 s early. The Alibaba page writes "Shot 1 [0-3 s]" and its examples leave gaps; eachlabs says no gaps, whole seconds. | Martini, Alibaba page, eachlabs | **sources disagree** | Use Martini's form with no gaps. |
 | Multi-shot: layout | A 45 s take: six beats (0-7, 7-12, 12-17, 17-24, 24-37, 37-45), one quoted line a beat, six shots, two places, five lines held. Each place is described once, where it first appears. | Martini | **measured** | Treat it as the longest layout we trust. |
 | Camera: shot and move | One shot type plus one move per shot; name the start and end of a move. | Morphic, Runware | **described** | Our camera plan already says this. Our [camera word map](omni-prompting.md#the-camera-word-map) stays valid: "camera pushes in" and "static camera" appear in OpenRouter's examples. |
 | Camera: lens | One lens per shot and a locked screen direction across cuts (35 mm to 85 mm, a "180 lock"), in one long example. An orbit limit (under 45 degrees) is in no source. | varg | **described** | Use lens words for multi-shot clips only. A take that needs an orbit gets a 480p test. |
@@ -64,7 +64,7 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 | Negatives: where | Clip-wide bans go in the overall setup and per-moment bans inside the shot, since a top "no cuts" contradicts a later cut. A common ban list (subtitles, watermarks, logos, narration, singing) is eachlabs alone; the Alibaba page confirms only "No dialogue" and "No background music". | eachlabs, Alibaba page | **second-hand** | Keep the locked style's own negatives ("No text, no watermark, no logos.") as the base. |
 | On-screen text | The Alibaba page says text "renders approximately" (an older model). OpenRouter's example "Sign stays readable" and Martini's and varg's slides came out fine. | Alibaba page, OpenRouter, Martini, varg | **sources disagree** | Keep ON-SCREEN TEXT as none; titles go in the edit. A take that must show words quotes them and gets a 480p test. |
 | Draft cheap | Test at 5 s and 480p first, then run the keeper. | Martini, Morphic | **described** | Test at 480p and keep at 720p. This guide names the idea only. |
-| Clay or frame input | Whether a clay video can be sent at all, and what a restyle does on HappyWan: no source covers it. | OpenRouter (no guidance) | **untested on our route** | Plan no HappyWan restyle until the first test take shows one works; see Edit and extend in [happywan-facts.md](happywan-facts.md#edit-and-extend). |
+| Clay or frame input | What a frame input or a clay restyle does on HappyWan: no source covers it. | OpenRouter (no guidance) | **untested on our route** | story-shorts sends no clay to HappyWan: a blender-route shot runs on Omni (see Edit and extend in [happywan-facts.md](happywan-facts.md#edit-and-extend)). The first `frames` test take checks the frame input. |
 
 ## Anti-patterns
 
@@ -98,18 +98,19 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 
 ## What to test first
 
-The film's first HappyWan take is a 480p test. Check each of these, then write the result into the table above as a mark change, as omni-prompting.md does:
+The film's first HappyWan take is a 480p test. Check each of these, then note each result in the take's row of `05_prompts/<shot>.md` and report it to the director, who logs a dated line under `## Decisions` in `production.md` and tells the user (the user can report it upstream so the guide's mark can change). Later shots of the film follow the logged result, not this table:
 
 - [ ] the reference name form ("Image 1")
 - [ ] quoted dialogue shows no subtitle
 - [ ] one final exclusion line empties a seen failure
 - [ ] the clip's shape with a first frame
 - [ ] character drift with one sheet
-- [ ] whether a clay or frame input works at all
+- [ ] whether a frame input works at all
 
 ## What stays the same as Omni
 
 - The locked style, and the character and prop variables pasted unchanged (HappyWan has no tag syntax either).
 - The SOUND line is always filled.
 - Narration is recorded and laid over the cut.
-- The clip check and the reviewer's checks.
+- A door that opens in the shot: its swing, hinge side and threshold from `floor-plan.json`, as in the camera skill's Every prompt.
+- The clip check stays. A planned cut raises a `jump` flag at its time, and the reviewer reads a `frames` prompt against this guide.

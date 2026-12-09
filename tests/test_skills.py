@@ -596,6 +596,52 @@ def test_camera_links_the_happywan_reference():
     assert "ignore that warning" not in part
 
 
+def test_camera_happywan_prompts_are_for_frames_shots():
+    part = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
+    opening = part.strip().split("\n\n")[0]
+    assert "`frames`" in opening and "`blender`" in opening and "Omni rule" in opening
+    where = _paragraph(part, "- **Where it goes")
+    assert "no `frames`" in where and "figure looks exactly like" not in where
+    checks = _paragraph(part, "- **Checks:**")
+    assert "`frames`" in checks and "`blender`" in checks
+    guide = _happywan_prompting()
+    assert "`blender`" in guide.split("## Contents")[0]
+    assert "hinge" in section(guide, "What stays the same as Omni")
+
+
+def test_reviewer_reads_a_happywan_frames_prompt_by_the_happywan_guide():
+    para = _paragraph(skill_md("reviewer"), "**On a HappyWan film**")
+    for need in (HAPPYWAN_SLUG, "happywan-prompting.md", "`frames`", "quoted", "planned", "`jump`"):
+        assert need in para, need
+    assert "`jump`" in section(_happywan_prompting(), "What stays the same as Omni")
+
+
+def test_happywan_first_take_result_stays_in_the_film():
+    guide = _happywan_prompting()
+    first = section(guide, "What to test first")
+    assert "table above" not in first and "omni-prompting.md does" not in first and "## Decisions" in first
+    cam = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
+    assert "back into the guide" not in cam and "## Decisions" in cam
+    row = _item_row(_item_rows(guide), "Binding references: name form")
+    assert "record the result here" not in row["What we do"]
+
+
+def test_planning_lengths_name_happywan_45_s():
+    director = skill_md("director")
+    for heading in ("4 Narration", "5 Shot list, routes and transitions"):
+        part = section(director, heading)
+        assert "HappyWan" in part and "45" in part, heading
+    camera = skill_md("camera")
+    dur = next(l for l in camera.splitlines() if l.startswith("| `dur` |"))
+    assert "45" in dur and "45" in _paragraph(camera, "**Lengths.**")
+
+
+def test_image_size_note_keeps_the_2k_price():
+    text = " ".join(section(skill_md("art-designer"), "The image model").split())
+    assert "so raise it before a 4K or 8K run" not in text
+    assert "Keep `[prices] image` at the 2K price" in text and "cap_usd" in text
+
+
 def test_happywan_docs_use_the_config_key():
     camera = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
     for text in (_happywan_prompting(), _happywan_facts(), camera):

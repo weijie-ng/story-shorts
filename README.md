@@ -62,7 +62,7 @@ Never commit a real key. Then open the `my-film` folder in Claude Code and say "
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
 something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
 US$0.11, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
-call, a 2 s clip at 480p, about US$0.10). Each session starts with
+call, a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime). Each session starts with
 `story-shorts status`, which shows the stage you are at.
 
 ## The stages
