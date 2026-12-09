@@ -307,7 +307,7 @@ class OpenRouterVideo:
         while True:
             status, data = self._call("GET", poll_url)
             reply = self._parse(status, data)
-            if reply is None and (status == 0 or status >= 500):
+            if reply is None and status not in (401, 403, 404):
                 errors += 1
                 if errors > POLL_ERRORS:
                     self._unconfirmed(job_id, res, duration,

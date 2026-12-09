@@ -229,6 +229,19 @@ def test_a_poll_5xx_that_clears_goes_on(tmp_path, png, sleeps):
     assert backend(http).generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") == 0.5
 
 
+def test_a_poll_429_or_a_bad_200_body_is_retried_like_a_5xx(tmp_path, png, sleeps):
+    http = Http(accepted(), _json({"error": "slow down"}, 429), (200, b"<html>"), done(), (200, b"V"))
+    assert backend(http).generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") == 0.5
+
+
+def test_a_poll_401_403_or_404_stops_the_wait_at_once(tmp_path, png, sleeps):
+    for status in (401, 403, 404):
+        http = Http(accepted(), _json({"error": "no"}, status), done())
+        b = backend(http)
+        assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") is None
+        assert len(http.calls) == 2 and b.recoverable is True
+
+
 def test_key_only_sent_to_openrouter_hosts(tmp_path, png, sleeps):
     evil = "https://evil.example.com/steal"
     http = Http(accepted(polling_url=evil), done(unsigned_urls=[evil]), (200, b"V"))
