@@ -167,7 +167,7 @@ def colour_change(root, spec: dict, a_id: str, b_id: str) -> "Row | None":
     """The colour-script row marked change that starts at a shot after the earlier of `a_id` and `b_id` up to and
     including the later (film order is shots.json order; the two may be given in either order), else None. They
     need not be neighbours. No colour script, or a or b not in shots.json: None.
-    #79 calls this: a group may span a change of place when colour_change(...) returns a Row whose reason is "place"."""
+    A caller that groups shots may let a group span a change of place when this returns a row whose reason is "place"."""
     try:
         cs = load(root)
     except ProjectError:
@@ -291,6 +291,7 @@ class ShotLook:
     states: list  # light_states(...)
     state_order: list  # states_of(location.md), in order; [] when no location
     colour_key: "Path | None"  # <location>/color-keys.png when it exists
+    notes: tuple = ()  # what was set aside while reading, such as a mood that is not a key name
 
 
 def shot_look(root, spec: dict, sid: str) -> ShotLook:
@@ -298,6 +299,10 @@ def shot_look(root, spec: dict, sid: str) -> ShotLook:
     root = Path(root)
     shot = merged(spec, sid)
     mood = shot.get("mood") if isinstance(shot.get("mood"), str) and shot.get("mood") else None
+    notes = []
+    if mood is not None and not KEY_NAME.fullmatch(mood):
+        notes.append(f'mood "{mood}" is not a key name (lower case letters, digits and hyphens); read as no mood')
+        mood = None
     planned = mood_text = ""
     try:
         cs = load(root)
@@ -323,7 +328,7 @@ def shot_look(root, spec: dict, sid: str) -> ShotLook:
         colour_key = location / COLOUR_KEYS_IMAGE if (location / COLOUR_KEYS_IMAGE).is_file() else None
     style = root / STYLE_FRAME
     return ShotLook(sid, mood, planned, mood_text, key_image(root, mood) if mood else None,
-                    style if style.is_file() else None, location, states, state_order, colour_key)
+                    style if style.is_file() else None, location, states, state_order, colour_key, tuple(notes))
 
 
 def prompt_line(prompt: str, label: str) -> str:
@@ -352,7 +357,7 @@ def change_planned(root, spec: dict, a_id: str, b_id: str) -> "str | None":
 
 # --- comparing look and light between two frames, takes or pieces ---
 
-def _lab_mean(img):
+def lab_mean(img):
     """Mean CIELAB of a BGR image: L* 0 to 100, a* and b* centred on 0 (the scale check-cuts uses)."""
     import cv2
     import numpy as np
@@ -365,8 +370,8 @@ def tone_shift(frame_a, frame_b) -> dict:
     """Mean CIELAB change from frame a to frame b (BGR uint8 arrays, as review.imread returns):
     {"dL": float, "da": float, "db": float, "chroma": float}, each rounded to 1 decimal. dL, da, db are b minus a,
     on the scale check_cuts.lab_mean uses (L* 0 to 100, a* and b* centred on 0). chroma = sqrt(da^2 + db^2)."""
-    la, aa, ba = _lab_mean(frame_a)
-    lb, ab, bb = _lab_mean(frame_b)
+    la, aa, ba = lab_mean(frame_a)
+    lb, ab, bb = lab_mean(frame_b)
     dl, da, db = float(lb - la), float(ab - aa), float(bb - ba)
     return {"dL": round(dl, 1), "da": round(da, 1), "db": round(db, 1),
             "chroma": round((da * da + db * db) ** 0.5, 1)}
@@ -462,11 +467,19 @@ class Rules:
             return out or ["colour script has no plan rows: fill in its ## Plan table"]
         index = {s: i for i, s in enumerate(self.order)}
         before, furthest = None, None
+        first = self.cs.rows[0]
+        if first.from_shot in index and self.order and first.from_shot != self.order[0]:
+            out.append(f"colour script plan starts at {first.from_shot}; the shots before it ({self.order[0]} on) "
+                       "have no planned key")
+        if first.move != "start":
+            out.append(f'colour script first row {first.from_shot} is marked "{first.move}"; the first row is start')
         for row in self.cs.rows:
             where = f"colour script row {row.from_shot}"
             if row.from_shot not in index:
                 out.append(f"{where}: {row.from_shot} is not a shot in shots.json")
                 continue
+            if row.move == "start" and row is not first:
+                out.append(f"{where}: marked start but it is not the first row; a later row is hold or change")
             if row.move not in MOVES:
                 out.append(f'{where}: Move "{row.move}" is not start, hold or change')
             if row.move == "change" and row.reason not in REASONS:
@@ -514,9 +527,10 @@ class Rules:
             return [f'no "mood" key; name one from the colour script {listed}']
         if mood not in self.keys:
             return [f'mood "{mood}" is not a key of the colour script {listed}']
-        out = []
+        out, mismatch = [], False
         plan = planned_row(self.cs, self.spec, sid)
         if plan is not None and plan.key != mood:
+            mismatch = True
             out.append(f'mood "{mood}" but the colour script plans "{plan.key}" here (row from {plan.from_shot})')
         text = re.sub(r"\s+", " ", key_text(self.root, mood))
         if text and "style" in texts and text not in texts["style"]:
@@ -527,7 +541,7 @@ class Rules:
             prev = self.order[i - 1]
             before = merged(self.spec, prev).get("mood")
             scene = self._scene(sid)
-            if scene and scene == self._scene(prev) and isinstance(before, str) and before and before != mood \
+            if not mismatch and scene and scene == self._scene(prev) and isinstance(before, str) and before and before != mood \
                     and colour_change(self.root, self.spec, prev, sid) is None:
                 out.append(f'mood "{mood}" differs from {prev}\'s "{before}" in the same scene ({scene}) and the '
                            "colour script plans no change there")
