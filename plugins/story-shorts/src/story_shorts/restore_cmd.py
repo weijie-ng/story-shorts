@@ -32,7 +32,7 @@ def restore_file(root: Path, name: str, stamp: "str | None" = None) -> str:
 
 def register(sub) -> None:
     p = sub.add_parser("restore", help="Put back an earlier version of a file a re-run moved to _old/ (free).")
-    p.add_argument("file", help="the file as it is now, e.g. 04_frames/S01_start.png")
+    p.add_argument("file", help="the file as it is now, e.g. S01_start.png in the frames folder")
     p.add_argument("--take", metavar="STAMP",
                    help="which earlier version, by the stamp in its _old file name (default: the newest)")
 
