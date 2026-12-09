@@ -264,7 +264,8 @@ def test_flaw_command_rejects_a_bad_fix(film, monkeypatch, capsys):
 def test_every_fix_type_prints_its_next_step(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     want = {"edit": 'next: story-shorts edit S04 T02 "<one positive change>" --ref <character sheet> --dry-run',
-            "retake": "story-shorts shot S04 --res 720p --dry-run",
+            "retake": "fix the shot in 05_prompts/shots.json (or its clay, for a blender shot), run story-shorts prompts, "
+                      "then story-shorts shot S04 --res 720p --dry-run",
             "trim": "story-shorts cut",
             "hand-fix": "--hand-fix; no paid call",
             "accept": "next: none"}

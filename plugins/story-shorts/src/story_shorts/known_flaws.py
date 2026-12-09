@@ -27,7 +27,8 @@ def next_step(fix: str, shot: str, take: str) -> str:
     Nothing is computed or sent."""
     return {
         "edit": f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run',
-        "retake": f"next: fix the prompt in {folders.PROMPTS}/{shot}.md, then story-shorts shot {shot} --res 720p --dry-run",
+        "retake": (f"next: fix the shot in {folders.PROMPTS}/shots.json (or its clay, for a blender shot), run story-shorts prompts, "
+                   f"then story-shorts shot {shot} --res 720p --dry-run"),
         "trim": f"next: write the new trim in {shot} {take}'s row in {folders.PROMPTS}/{shot}.md, then story-shorts cut",
         "hand fix": "next: the editor makes it in the cut and logs what it hides with --hand-fix; no paid call",
         "accept": "next: none; log the user's answer with story-shorts flaw --answer N",
