@@ -894,6 +894,30 @@ def test_camera_stage_10_names_the_door_swing():
     assert "swings" in stage10 and "hinge" in stage10
 
 
+def test_camera_stage_10_names_the_door_threshold():
+    door = " ".join(next(b for b in section(skill_md("camera"), "Every prompt").split("\n- ")
+                         if b.startswith("**A door that opens in the shot")).split())
+    assert "`threshold`" in door and "from the first frame to the last" in door and "flush" in door and "sill" in door
+    assert "no `threshold` in the plan goes to the director" in door
+
+
+def test_layout_says_how_to_hang_a_door_and_names_the_threshold():
+    stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
+    assert "**Doors:**" in stage7 and "role `threshold`" in stage7 and "flush" in stage7
+    assert "never uncovers floor" in stage7 or "never uncovers" in stage7
+    assert "the plan's `threshold`" in stage7 and "light plane" in stage7 and "`check-clay`" in stage7
+    layout = " ".join(skill_md("layout").split())
+    assert "set pieces uncovered by a moving object" in layout
+    assert "No set piece uncovered by a moving object" in layout
+    assert "each set piece's visible area" in layout
+    assert "set pieces uncovered by a moving object" in " ".join(skill_md("reviewer").split())
+
+
+def test_art_designer_records_the_door_threshold_in_the_plan():
+    text = " ".join(skill_md("art-designer").split())
+    assert 'its threshold' in text and '`"threshold"`' in text and "`story-shorts refs` prints a note for a door with" in text
+
+
 def _h2_section(text: str, heading: str) -> str:
     """The text under one `## heading`, its `###` subsections included, up to the next `## `."""
     m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
