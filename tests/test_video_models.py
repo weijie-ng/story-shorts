@@ -1,0 +1,70 @@
+import dataclasses
+
+import pytest
+
+from story_shorts import video_models as vm
+from story_shorts.project import DEFAULT_MODELS, ProjectError, load_config
+
+
+def _cfg(film, video=None, backend=None):
+    cfg = load_config(film)
+    if video:
+        cfg = dataclasses.replace(cfg, models={**cfg.models, "video": video})
+    if backend:
+        cfg = dataclasses.replace(cfg, backend=backend)
+    return cfg
+
+
+def test_omni_record_keeps_todays_numbers():
+    m = vm.OMNI
+    assert (m.min_s, m.max_s, m.max_two_frames_s, m.max_images) == (3, 15, 10, 6)
+    assert m.resolutions == ("360p", "720p")
+    assert (m.test_res, m.keeper_res) == ("360p", "720p")
+    assert m.frames_with_refs is True and m.edit is True and m.set_refs is False
+    assert m.price_slug == ""
+
+
+def test_happywan_record():
+    m = vm.HAPPYWAN
+    assert (m.min_s, m.max_s, m.max_two_frames_s, m.max_images) == (2, 45, 45, 50)
+    assert m.resolutions == ("480p", "720p")
+    assert (m.test_res, m.keeper_res) == ("480p", "720p")
+    assert m.frames_with_refs is False and m.edit is False and m.set_refs is False
+    assert m.max_prompt_chars == 25000
+
+
+def test_video_model_by_name():
+    assert vm.video_model("gemini-omni-1.2-flash") is vm.OMNI
+    assert vm.video_model("alibaba/happywan").price_slug == "happywan_"
+    assert vm.video_model("alibaba/happywan-prime").price_slug == "happywan_prime_"
+    assert vm.video_model("alibaba/happywan").family == "HappyWan"
+    with pytest.raises(ProjectError, match='use "alibaba/happywan"'):
+        vm.video_model("alibaba/other")
+
+
+def test_blender_route_is_omni_on_a_happywan_film(film):
+    cfg = _cfg(film, "alibaba/happywan")
+    assert vm.video_model_for(cfg, "blender") is vm.OMNI
+    assert vm.video_model_for(cfg, "frames").family == "HappyWan"
+    assert vm.video_model_for(_cfg(film), "frames") is vm.OMNI
+
+
+def test_gflow_with_happywan_raises(film):
+    cfg = _cfg(film, "alibaba/happywan", backend="gflow")
+    with pytest.raises(ProjectError, match='backend = "gflow" runs Omni only'):
+        vm.video_model_for(cfg, "frames")
+    assert vm.video_model_for(cfg, "blender") is vm.OMNI
+
+
+def test_edit_model_falls_back_to_the_omni_default(film):
+    assert vm.edit_model(_cfg(film)) == DEFAULT_MODELS["video"]
+    assert vm.edit_model(_cfg(film, "gemini-omni-9")) == "gemini-omni-9"
+    assert vm.edit_model(_cfg(film, "alibaba/happywan")) == DEFAULT_MODELS["video"]
+
+
+def test_omni_cfg_is_the_same_object_on_an_omni_film(film):
+    cfg = _cfg(film)
+    assert vm.omni_cfg(cfg) is cfg
+    hw = _cfg(film, "alibaba/happywan")
+    assert vm.omni_cfg(hw).models["video"] == DEFAULT_MODELS["video"]
+    assert hw.models["video"] == "alibaba/happywan"
