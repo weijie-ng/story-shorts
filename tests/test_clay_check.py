@@ -1185,3 +1185,161 @@ def test_build_report_keeps_cam_pv_and_movers():
     r = cc.build_report("S04", m, clay_sha256="a" * 64)
     assert r["drawings"][0]["cam_pv"][0] == 0.1235 and len(r["drawings"][0]["cam_pv"]) == 16
     assert r["drawings"][0]["movers"] == {"door_leaf": LEAF_BOX}
+
+
+# ---------------------------------------------------------------- the feet check (#42)
+
+def feet_measure(feet, step=2, cameras=None):
+    """One character `mira`. `feet` is {part: one entry per drawing}; an entry is a sole height in metres (a foot in
+    frame, 50 px visible), a (sole, seen, vis_px) tuple, or None (the part is not on this drawing)."""
+    feet = feet if isinstance(feet, dict) else {"mira_foot_L": feet}
+    rows = []
+    for i in range(max(len(v) for v in feet.values())):
+        c = char(0.3)
+        c["feet"] = {part: ([e, 1.0, 50] if isinstance(e, (int, float)) else list(e))
+                     for part, series in feet.items() for e in [series[i]] if e is not None}
+        rows.append({"mira": c})
+    return measure(rows, step=step, names=("mira",), cameras=cameras)
+
+
+def feet_flags(m, kind=None):
+    flags, notes, _facts = cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx())
+    return [f for f in flags if f.check == "feet" and (kind is None or f.id.split(":")[2] == kind)], notes
+
+
+HIDDEN = (0.0, 0.0, 0)  # a foot behind a door leaf: no pixels
+PLANTED = [0.0] * 10
+
+
+def test_feet_first_seen_in_the_air_flags_with_the_lift_and_time():
+    (f,), _ = feet_flags(feet_measure([HIDDEN] * 4 + [0.06] + PLANTED))
+    assert f.id == "S04:feet:entry:mira" and f.check == "feet" and f.severity == cc.MEDIUM  # 6 cm: under the 8 cm that is must-fix
+    assert "mira's foot_L first shows 6 cm above the floor at 0.3 s, as it comes into the frame." in f.message
+    assert "reads as a jump or a drop" in f.message and "entries in all" not in f.message
+    assert "standing on the floor, or sliding in" in f.fix and "2 cm" in f.fix
+    assert f.worst == {"i": 4, "t": pytest.approx(4 / 12), "foot": "mira_foot_L", "lift_cm": 6.0}
+    assert f.ranges_s == [[pytest.approx(4 / 12), pytest.approx(5 / 12)]] and f.share == 1.0
+
+
+def test_feet_entering_standing_is_clean():
+    # the issue's working fix: planted at the frame edge, then lifts of 1.5 cm at 3 steps a second
+    cycle = [0.0, 0.015, 0.015, 0.0]
+    assert feet_flags(feet_measure([HIDDEN] * 3 + [0.0] * 3 + cycle * 3)) == ([], [])
+
+
+@pytest.mark.parametrize("lift,seen,expect", [(0.030, 1.0, None), (0.035, 1.0, cc.MEDIUM), (0.08, 1.0, cc.HIGH),
+                                               (0.08, 0.4, cc.MEDIUM), (0.079, 1.0, cc.MEDIUM)])
+def test_feet_entry_lift_edges(lift, seen, expect):
+    flags, _ = feet_flags(feet_measure([HIDDEN] * 2 + [(lift, seen, 50)] + PLANTED))
+    assert [f.severity for f in flags] == ([expect] if expect else [])
+
+
+def test_feet_hidden_behind_a_leaf_then_uncovered_in_the_air_is_flagged():
+    sole = [0.0] * 6 + [0.05] * 3 + [0.0] * 4
+    vis = [0] * 6 + [40] * 7  # hidden until drawing 6; lifted the whole time
+    (f,), _ = feet_flags(feet_measure([(z, 1.0, v) for z, v in zip(sole, vis)]))
+    assert f.worst["i"] == 6 and f.worst["lift_cm"] == 5.0
+
+
+def test_feet_hidden_then_uncovered_standing_is_clean():
+    assert feet_flags(feet_measure([(0.0, 1.0, 0)] * 6 + [(0.0, 1.0, 40)] * 6)) == ([], [])
+
+
+def test_feet_without_vis_px_fall_back_to_seen():
+    m = feet_measure([(0.0, 0.0, None)] * 4 + [(0.06, 0.5, None)] + [(0.0, 1.0, None)] * 8)
+    (f,), _ = feet_flags(m)
+    assert f.worst["i"] == 4  # seen above 0 counts as in frame when there are no pixel counts
+    assert feet_flags(feet_measure([(0.0, 0.0, None)] * 6 + [(0.0, 1.0, None)] * 6)) == ([], [])
+
+
+def test_feet_one_sunk_sample_does_not_move_the_floor():
+    sole = [0.0] * 8 + [-0.02] + [0.0] * 8
+    assert feet_flags(feet_measure(sole)) == ([], [])  # the floor stays 0, so no foot reads 2 cm up either
+    flags, _ = feet_flags(feet_measure([HIDDEN] * 2 + [0.05] + sole))
+    assert len(flags) == 1 and flags[0].worst["lift_cm"] == 5.0
+
+
+def test_feet_floor_is_the_robust_low_of_the_shot():
+    series = [(-0.10, 0.0, 0)] * 2 + [-0.05] + [-0.10] * 8  # a floor 10 cm below zero: the 5 cm lift is from it
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["lift_cm"] == 5.0 and f.worst["i"] == 2
+    assert feet_flags(feet_measure([-0.10] * 12)) == ([], [])  # everything planted: nothing is lifted
+
+
+def test_feet_in_frame_at_the_first_drawing_is_judged_there_too():
+    (f,), _ = feet_flags(feet_measure([0.05] + PLANTED))
+    assert f.worst["i"] == 0
+
+
+def test_feet_a_foot_leaving_and_reentering_is_judged_again():
+    series = PLANTED + [HIDDEN] * 3 + [0.06] + PLANTED
+    (f,), _ = feet_flags(feet_measure(series))
+    assert f.worst["i"] == 13 and "2 entries in all." in f.message and f.share == 0.5
+
+
+def test_feet_a_camera_cut_makes_a_new_first_sight():
+    m = feet_measure(PLANTED + [0.06] + PLANTED[:4], cameras={i: "Cam2" for i in range(10, 15)})
+    (f,), _ = feet_flags(m)  # visible on drawing 9 and 10 alike; the cut makes drawing 10 a first sight
+    assert f.worst["i"] == 10 and "2 entries in all." in f.message
+
+
+def test_feet_step_rate_five_landings_in_one_second_flags_and_four_do_not():
+    cycle = [0.015, 0.0]  # a landing every second drawing: every 1/6 s
+    five = feet_measure([0.0] * 3 + cycle * 5 + [0.0] * 4)
+    (f,), _ = feet_flags(five, "rate")
+    assert f.id == "S04:feet:rate:mira" and f.worst["steps"] == 5
+    assert "land 5 times in one second" in f.message and "more than 4 reads as a scurry" in f.message
+    assert "3 a second or fewer" in f.fix
+    four = feet_measure([0.0] * 3 + cycle * 4 + [0.0] * 8)
+    assert feet_flags(four, "rate") == ([], [])
+
+
+def test_feet_a_1_5_cm_six_steps_a_second_scurry_flags_on_twos():
+    (f,), _ = feet_flags(feet_measure([0.0] + [0.015, 0.0] * 12), "rate")  # 6 landings a second for 2 s
+    assert f.severity == cc.HIGH and f.worst["steps"] == 6
+    assert feet_flags(feet_measure([0.0] + [0.015, 0.0, 0.0, 0.0] * 6), "rate") == ([], [])  # 3 a second
+
+
+def test_feet_a_two_cm_apex_three_steps_a_second_on_twos_counts_three():
+    sole = [0.0] + [0.014, 0.014, 0.0, 0.0] * 3 + [0.0] * 2  # sampled apex 1.4 cm of a 2 cm lift, 4 drawings a cycle
+    m = feet_measure(sole)
+    assert [i for i, _t in cc.foot_landings(m, "mira")] == [3, 7, 11]
+    assert feet_flags(m) == ([], [])
+
+
+def test_feet_step_rate_twos_and_ones_agree():
+    twos = feet_measure([0.0] + [0.015, 0.0] * 12, step=2)
+    ones = feet_measure([z for z in [0.0] + [0.015, 0.0] * 12 for _ in (0, 1)], step=1)  # the same walk, every frame
+    (a,), _ = feet_flags(twos, "rate")
+    (b,), _ = feet_flags(ones, "rate")
+    assert (a.severity, a.worst["steps"]) == (b.severity, b.worst["steps"])
+    assert a.ranges_s[0][0] == pytest.approx(b.ranges_s[0][0], abs=0.1)
+
+
+def test_feet_lifts_under_one_centimetre_are_not_steps():
+    m = feet_measure([0.0, 0.007] * 12)
+    assert cc.foot_landings(m, "mira") == [] and feet_flags(m) == ([], [])
+
+
+def test_feet_hysteresis_counts_a_chatter_around_the_line_once():
+    m = feet_measure([0.0] * 3 + [0.009, 0.007, 0.009, 0.006, 0.009, 0.0] + [0.0] * 3)
+    assert [i for i, _t in cc.foot_landings(m, "mira")] == [8]
+
+
+def test_feet_out_of_frame_samples_are_ignored_for_steps():
+    off = (0.015, 0.0, 0)
+    m = feet_measure([0.0] * 3 + [off, (0.0, 0.0, 0)] * 8 + [0.0] * 3)  # lifting and landing out of frame
+    assert cc.foot_landings(m, "mira") == [] and feet_flags(m) == ([], [])
+
+
+def test_feet_without_data_is_silent_no_note():
+    m = measure([{"mira": char(0.3)}] * 12, names=("mira",))
+    assert cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx()) == ([], [], [])
+    assert feet_flags(feet_measure([0.0, 0.0])) == ([], [])  # fewer than 3 foot samples: not judged
+
+
+def test_evaluate_runs_reveal_and_feet_after_travel():
+    assert [n for n, _fn in cc.CHECKS] == ["size", "facing", "same_grey", "travel", "reveal", "feet"]
+    m = feet_measure([HIDDEN] * 2 + [0.05] + PLANTED)
+    flags, _n, _f = cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx())
+    assert [f.id for f in flags] == ["S04:feet:entry:mira"]
