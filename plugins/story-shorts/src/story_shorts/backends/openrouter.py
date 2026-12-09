@@ -1,4 +1,5 @@
 """Image and video generation on OpenRouter (vendor/name model ids)."""
+import http.client
 import io
 import json
 import time
@@ -240,7 +241,7 @@ class OpenRouterVideo:
         """_http, with a network error as (0, message)."""
         try:
             return (self._http(method, url, body) if timeout is None else self._http(method, url, body, timeout))
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             return 0, self._say(e).encode()
 
     @staticmethod
@@ -293,11 +294,13 @@ class OpenRouterVideo:
     def _estimate(self, res, duration) -> float:
         return duration * self.prices[f"video_{self.caps.price_slug}{res}_per_s"]
 
-    def _unconfirmed(self, job_id, res, duration, why) -> None:
-        """Stop waiting for a job that may still finish and bill: log the estimate, so the cap sees it."""
+    def _unconfirmed(self, job_id, res, duration, why,
+                     state="still running when story-shorts stopped waiting") -> None:
+        """Stop waiting for a job that may still finish and bill: log the estimate, so the cap sees it. `state` is
+        what the spend line says was last known of the job."""
         self.last_id = job_id
         self.billed = self._estimate(res, duration)
-        self.billed_note = "unconfirmed: still running when story-shorts stopped waiting"
+        self.billed_note = f"unconfirmed: {state}"
         self.recoverable = True
         print(f"{why} If it finishes it is billed.")
 
@@ -312,12 +315,14 @@ class OpenRouterVideo:
                 if errors > POLL_ERRORS:
                     self._unconfirmed(job_id, res, duration,
                                       f"OpenRouter job {job_id} could not be polled ({status or 'no reply'}); "
-                                      "story-shorts stopped waiting.")
+                                      "story-shorts stopped waiting.",
+                                      state=f"its poll kept failing ({status or 'no reply'})")
                     return None
             elif reply is None:
                 self._unconfirmed(job_id, res, duration,
                                   f"OpenRouter answered {status} when polling job {job_id}: "
-                                  f"{self._say(data.decode(errors='replace'))[:300]}.")
+                                  f"{self._say(data.decode(errors='replace'))[:300]}.",
+                                  state=f"its poll got HTTP {status}")
                 return None
             else:
                 errors = 0

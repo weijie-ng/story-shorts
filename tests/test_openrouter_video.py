@@ -1,3 +1,4 @@
+import http.client
 import json
 from pathlib import Path
 
@@ -170,11 +171,18 @@ def test_failed_poll_with_usage_cost_is_billed(tmp_path, png, sleeps):
 
 
 def test_completed_but_download_fails_is_billed_and_recoverable(tmp_path, png, sleeps, capsys):
-    for bad in ((404, b"nope"), (409, b""), OSError("reset")):
+    for bad in ((404, b"nope"), (409, b""), OSError("reset"),
+                http.client.IncompleteRead(b"partial", 99000)):
         b = backend(Http(accepted(), done(0.5), bad))
         assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") is None
         assert b.billed == pytest.approx(0.5) and b.last_id == JOB and b.recoverable is True
     assert not (tmp_path / "o.mp4").exists()
+
+
+def test_a_poll_cut_short_is_retried(tmp_path, png, sleeps):
+    b = backend(Http(accepted(), http.client.IncompleteRead(b""), done(0.5), (200, b"V")))
+    assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") == pytest.approx(0.5)
+    assert (tmp_path / "o.mp4").exists()
 
 
 def test_submit_errors_are_unbilled(tmp_path, png, sleeps, capsys):
@@ -222,6 +230,7 @@ def test_poll_5xx_retried_four_times_then_stops(tmp_path, png, sleeps):
     assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") is None
     assert len(http.calls) == 1 + 5  # the submit, then the first poll and four retries
     assert b.billed == pytest.approx(0.3) and b.recoverable is True
+    assert b.billed_note.startswith("unconfirmed: its poll kept failing")
 
 
 def test_a_poll_5xx_that_clears_goes_on(tmp_path, png, sleeps):
@@ -240,6 +249,7 @@ def test_a_poll_401_403_or_404_stops_the_wait_at_once(tmp_path, png, sleeps):
         b = backend(http)
         assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") is None
         assert len(http.calls) == 2 and b.recoverable is True
+        assert f"HTTP {status}" in b.billed_note and "still running" not in b.billed_note
 
 
 def test_key_only_sent_to_openrouter_hosts(tmp_path, png, sleeps):
