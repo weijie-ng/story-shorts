@@ -25,7 +25,7 @@ What Omni can do, what a restyle of clay keeps and loses, and what to plan aroun
 | Modes | Text→Video · Frames→Video (a start frame, or start and end) · Ingredients→Video (reference images) · video edit (a source clip, an instruction and up to 6 reference images) · Extend (Flow, paid). There is no motion-reference input: reference videos copy appearance only, and only for new generations |
 | Reference images | up to 6 per call; `story-shorts` counts the frames toward the 6 and sends every image as an RGB JPEG (quality 92), every reference scaled to fit 1536 px (start and end frames go whole) |
 | Resolution | 360p tests · 720p keepers. 720p is Omni's top resolution; Flow's upscale for Omni also stops at 720p |
-| Aspect ratio | landscape (16:9) and portrait (9:16). The film's `aspect` sets every generation; an edit takes the clip's shape, and a result that is not the film's shape is refused |
+| Aspect ratio | landscape (16:9) and portrait (9:16). The film's `aspect` sets every generation; an edit should take the clip's shape and usually does: 3 of 7 clay restyles from a 9:16 clay came back 640x360 and were refused |
 | Audio | always generated, from the prompt |
 | Cost, Gemini API | a generation about US$0.023 per second at 360p and US$0.07 at 720p; an edit (a clay restyle or `story-shorts edit`) about US$0.036 at 360p and US$0.11 at 720p, the 720p figure provisional (the `[prices]` in `story-shorts.toml`). The bill comes from the API's token counts (about US$0.15–0.18 for a 5 s restyle at 360p), so check the spend after the first call |
 | Cost, Flow | about 1 credit per second at 360p; 720p about 3 times as much; 50 free credits a day |
@@ -39,7 +39,7 @@ Sources: [Gemini API Omni docs](https://aistudio.google.com/docs/omni) · [DeepM
 
 ## Restyling clay (the blender route)
 
-`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded with the Files API and sent as an edit task with only the type and the resolution in the response format (its shape and length come from the clay), the shot's `attach` references (characters first, never a `locations/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `06_generations/_raw/`. A result that is not the film's shape is paid for and kept in `_raw/`, and no take is logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
+`story-shorts shot` sends a `blender` shot as a video edit: the approved clay mp4, uploaded with the Files API and sent as an edit task with only the type and the resolution in the response format (its shape and length should come from the clay, and usually do), the shot's `attach` references (characters first, never a `locations/` image, at most 6) and the prompt exactly as `story-shorts prompts` built it, with no other text. It cuts the result to the clay's real length and keeps the untrimmed result in `06_generations/_raw/`. A result that is not the film's shape is paid for and kept in `_raw/`, and no take is logged. Omni has no other way to take motion: prompt wording alone gave long hanging legs or an upright stride, three times over, where a restyle of blocked motion kept every hop and its timing.
 
 **What carried, in testing:** this rests on a few early test clips, sent with the older inline edit call that the API has since stopped accepting. No record was kept of how many shots. Read it as a first impression, not a measurement; see the field results below.
 
@@ -68,6 +68,8 @@ References trade restyle for fidelity: on a finished render they held the old lo
 - One take sent as an edit task, with the clay uploaded, came back the right shape with an edge match of 0.28.
 - How well a correct edit call keeps the clay is therefore not yet measured. That is why the director pilots the route on one shot before building the rest (director skill, after stage 6), and leaves it for the `frames` route when restyles keep getting layout flags.
 
+**Output shape.** The edit request cannot fix the shape: the API refuses `aspect_ratio` and `duration` on an edit task, and square or tall references did not prevent a 640x360 result (2 of 4 calls on one shot, then 1 of 3 earlier; the wrong videos were otherwise correct restyles). All of these were at 360p; 720p is not yet measured. What we do: the portrait sentence (9:16 films, restyle only, never `story-shorts edit`), one budgeted retry per keeper, and the wrong-shape rate per resolution in `story-shorts status` (it counts the calls that returned a video; compare the counts across films, because one film is too few). If Google documents a supported way to set the shape of an edit's output, send it in `OmniAPI.edit` (the `response_format` or `video_config` in `backends/omni_api.py`), keep the 16:9 case working, and note the date here.
+
 ## Frames and continuity between clips (the frames route)
 
 Omni makes every clip on its own: it never sees the clip before it. References keep characters and sets similar, but nothing carries over: camera position, the state of the set, the light, sizes and where things are can all jump at a cut, and clips that start and end on near-still frames play like a slideshow. A shot can even swap the lit, open room of the shots before it for a dark, empty one.
@@ -85,7 +87,7 @@ Omni makes every clip on its own: it never sees the clip before it. References k
 
 ## Edits: a fix on a kept take
 
-`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail. The take is uploaded and sent as an edit task, as a clay restyle is, so the result has the take's shape and length; a result that is not the film's shape is paid for, kept in `06_generations/_raw/` and not logged.
+`story-shorts edit S04 T04 "<instruction>" --ref characters/<name>/character-sheet` sends the take to Omni on the Gemini API with a short instruction ending "Keep everything else the same.", plus up to 6 reference images. It keeps the motion and timing and changes only the one detail. The take is uploaded and sent as an edit task, as a clay restyle is, so the result should have the take's shape and length, and usually does; a result that is not the film's shape is paid for, kept in `06_generations/_raw/` and not logged.
 
 - **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `locations/` reference is refused, because a set image makes Omni drift toward its view.
 - **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `06_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.
