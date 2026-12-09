@@ -1618,6 +1618,26 @@ def test_camera_has_frames_for_a_moving_camera():
     same_set = next(p for p in section(camera, "Stage 9").split("\n") if p.startswith("- **Same set.**"))
     assert "A moving camera is the exception" in same_set and "Frames for a moving camera" in same_set
     assert "- Stills: layout renders the first and last frame (story-shorts clay S05 --stills)" in camera
+    # the fit test of a chained part 2 names a path: the real frame is not a frame job
+    assert "story-shorts check-frame 04_frames/S05_base.png --over 03_blender/shots/S05/stills/S05_first.png" in text
+    assert "check-frame S05_base " not in text and "qc/frames/04_frames_S05_base_over.png" in text
+    # an edit job of a clay still gets the film's look only through use_style
+    block = re.search(r"\*\*The two jobs:\*\*\s+```json\n(.*?)```", text, re.S).group(1)
+    jobs = json.loads("[" + block + "]")
+    assert [j["id"] for j in jobs] == ["S05_start", "S05_end"] and all(j["edit"] and j["use_style"] for j in jobs)
+    # the start frame is made and approved before the end frame, in the first run and after new stills
+    assert "frames --only S05_start --force" in text and "frames --only S05_end --force" in text
+    ten = next(l for l in text.splitlines() if l.startswith("10. **New stills do not remake old frames.**"))
+    assert "--only S05 --force" not in ten
+
+
+def test_blender_need_and_sets_count_moving_frames_shots():
+    setup = " ".join(section(skill_md("director"), "0 Setup").split())
+    assert "A film with no `blender` shot can go on without Blender" not in setup
+    assert "moving-camera `frames` shot" in setup
+    look = " ".join(section(skill_md("art-designer"), "Stage 7").split())
+    assert "A location with only `frames` shots gets no set" not in look
+    assert "a `frames` shot moves its camera gets a blockout" in look
 
 
 def test_layout_has_a_camera_only_blocking():
@@ -1658,6 +1678,9 @@ def test_camera_has_the_edit_or_retake_rule_and_the_resolution_rule():
     camera = skill_md("camera")
     stage = " ".join(section(camera, "Stage 11: takes").split())
     assert "Edit or retake" in stage and "--src" in stage
+    for cmd in re.findall(r"`story-shorts edit [^`]*`", stage):  # a 360p test is never edited at 360p
+        assert "T01" not in cmd or "--res 720p" in cmd, cmd
+    assert "on the 720p keeper" in stage and "once-per-film" in stage
     edits = " ".join(section(camera, "Edits: fix a detail instead of rerolling").split())
     for word in ("Edit the keeper by default", "--res 720p", "unmeasured", "once per film", "Check every edit"):
         assert word in edits, word
@@ -1671,7 +1694,7 @@ def test_reviewer_names_a_fix_type():
         assert f"`{word}`" in reviewer, word
     assert "--fix <type>" in reviewer and "Each Fix item starts with its type word" in reviewer
     assert "A kept reject line shows no type" in reviewer
-    assert "each can carry a fix type (`--fix`)" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "each with an optional fix type (`--fix`)" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
 
 
 def test_editor_calls_ffmpeg_work_a_hand_fix():
