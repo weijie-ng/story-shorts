@@ -273,7 +273,7 @@ When `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibab
 
 ## Stage 11: takes (paid, one location at a time)
 
-The director's cost gate for a location covers its 360p tests and its 720p keepers. Then, for each shot in `shots.json` order:
+The director's cost gate for a location covers its 360p tests and its 720p keepers. The resolution names in this stage are Omni's: on a HappyWan film the test is 480p and the keeper 720p. Then, for each shot in `shots.json` order:
 
 1. **Dry run first:** `story-shorts shot S04 --dry-run`. It runs the refusals below, then prints the inputs and the estimate, and sends nothing. Read the inputs line:
    - a `blender` shot lists its clay (`S04_clay.mp4`, with its real length and the whole seconds it is sent as), then `ref ...` for every reference, by its path under `02_references/` without `.png` (for example `ref characters/hero/fullbody`). Check that every character in the shot has its sheet and pose among them. A note that some references were left out for the 6-image cap, or a warning that none are sent, means fix `attach` and rebuild first. A note that the prompt file's length differs from the clay means the take follows the clay; tell the director, because `dur` and the clay disagree;
