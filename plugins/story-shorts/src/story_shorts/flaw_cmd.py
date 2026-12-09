@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from datetime import date
 
-from story_shorts.known_flaws import CLIP_NAME, FLAWS_FILE, latest_cut
+from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, normalize_fix
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -44,11 +44,17 @@ def _write(path, entries) -> None:
 
 def format_entry(e: dict) -> str:
     state = f"answered: {e['answer']}" if e.get("answer") else "open"
-    return f"  #{e.get('n', '?')} {e.get('shot', '?')} {e.get('take', '?')} {e.get('kind', KIND_MUST_FIX)}: " \
-           f"{' '.join(str(e.get('text', '')).split())} [{state}]"
+    fix = normalize_fix(e.get("fix"))
+    fix = f" (fix: {fix})" if fix else ""
+    return f"  #{e.get('n', '?')} {e.get('shot', '?')} {e.get('take', '?')} " \
+           f"{display_kind(e.get('kind', KIND_MUST_FIX))}: {' '.join(str(e.get('text', '')).split())}{fix} [{state}]"
 
 
-def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX) -> dict:
+def edit_hint(shot: str, take: str) -> str:
+    """The next command for a flaw whose cheapest fix is an Omni edit. Nothing is computed or sent."""
+    return f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run'
+
+def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, fix: str | None = None) -> dict:
     if not re.fullmatch(SHOT_ID, shot):
         raise ProjectError(f"{shot!r} is not a shot id like S04")
     if not re.fullmatch(r"T\d+", take):
@@ -58,7 +64,7 @@ def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX) -
     path = root / FLAWS_FILE
     entries = _read(path)
     n = max([e["n"] for e in entries if isinstance(e, dict) and isinstance(e.get("n"), int)] or [0]) + 1
-    entry = {"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind,
+    entry = {"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind, "fix": fix,
              "logged": date.today().isoformat(), "answer": None, "answered": None}
     _write(path, entries + [entry])
     return entry
@@ -101,13 +107,21 @@ def register(sub) -> None:
     p.add_argument("shot", nargs="?", help="shot id, e.g. S04")
     p.add_argument("take", nargs="?", help="take id, e.g. T02")
     p.add_argument("text", nargs="?", help="what the flaw is, with its time")
-    p.add_argument("--edit", action="store_true", help="the flaw is one an edit hides (a trim, a cut-away)")
+    p.add_argument("--edit", action="store_true", help="the flaw is one your hand fix in the cut hides (a trim, a cut-away)")
+    p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand fix or accept")
     p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
     p.add_argument("--list", action="store_true", help="print every logged flaw")
 
 
 def run(args) -> int:
     root = find_root()
+    fix = None
+    if args.fix is not None:
+        fix = normalize_fix(args.fix)
+        if fix is None:
+            raise ProjectError(f"--fix must be one of {', '.join(FIX_TYPES)}, not {args.fix!r}")
+        if args.answer is not None or args.list:
+            raise ProjectError("--fix goes with a new flaw, not with --answer or --list")
     if args.answer is not None:
         # argparse fills the positionals in order, so the answer's words may land in any of them
         words = [x for x in (args.shot, args.take, args.text) if x]
@@ -126,9 +140,11 @@ def run(args) -> int:
         return 0
     if not (args.shot and args.take and args.text):
         raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit]')
-    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX)
-    print(f"logged #{e['n']}: {e['shot']} {e['take']} {e['kind']}")
+    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX, fix)
+    print(f"logged #{e['n']}: {e['shot']} {e['take']} {display_kind(e['kind'])}")
     note = not_in_latest_cut(root, e["shot"], e["take"])
     if note:
         print(note)
+    if fix == "edit":
+        print(edit_hint(e["shot"], e["take"]))
     return 0
