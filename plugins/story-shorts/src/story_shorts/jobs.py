@@ -94,6 +94,8 @@ def resolve_spec(root: Path, spec: dict, read_style: bool = True) -> dict:
     if style.startswith("@"):
         style = read_md_section(root, style) if read_style else ""
     spec["variable_refs"] = refs_of(variables)  # where each resolved text came from (prompts' wording checks name it)
+    own = spec.get("variables", {})
+    spec["variable_files"] = {k: None if k in own else base_ref for k in variables}  # None: this file's own
     spec["variables"] = resolve_variables(root, variables)
     spec["style_suffix"] = style
     return spec

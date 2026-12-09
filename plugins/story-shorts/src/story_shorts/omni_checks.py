@@ -91,15 +91,13 @@ def warnings(root: Path, spec: dict) -> list[str]:
     """The `warn  <SID>: <message>` lines for every shot in file order, its checks in number order. `spec` is as
     prompts._load returns it. A field that is not text is skipped, never an error. The film's warnings about
     clay-values.json come once, with the first Blender shot's."""
-    from story_shorts.prompts import DEFAULT_ROUTE, FIELDS  # lazily: prompts imports this module
+    from story_shorts.prompts import DEFAULT_ROUTE, FIELDS, _film_aspect  # lazily: prompts imports this module
 
     defaults, variables = spec.get("defaults", {}), spec["variables"]
     values = _values(root)
     ties = _ties(values) if values is not None and clay_values.is_colour_film(values) else None
     film_wide = list(_missing_folders(root, values)) if ties is not None else []
     out = []
-    from story_shorts.prompts import _film_aspect  # lazily: prompts imports this module
-
     aspect = _film_aspect(root)
     for raw in spec["shots"]:
         shot = {**defaults, **raw}
@@ -114,7 +112,7 @@ def warnings(root: Path, spec: dict) -> list[str]:
         built = {**texts, "camera": frame_sentence.add_to_camera(texts["camera"], aspect)} \
             if route == "blender" and "camera" in texts else texts
         messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), prompt_family(root, shot),
-                                      built)
+                                      built, spec.get("variable_files", {}))
         out += [f"warn  {raw['id']}: {message}" for message in messages]
     return out
 
@@ -141,18 +139,19 @@ def _phrases(text: str) -> list[str]:
 
 
 def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict, family: str,
-                      built: dict | None = None) -> list[str]:
+                      built: dict | None = None, files: dict | None = None) -> list[str]:
     """Checks 9 to 11 on one shot, each only for a family whose PROMPT_RULES switch it on. 9: a negative in a field
     other than VOICE, SOUND and ON-SCREEN TEXT, one message per field and origin (the shot's own text, or one
     variable) listing up to four phrases. 10: a beat said in two fields. 11: a prompt over the word limit."""
     rules = PROMPT_RULES.get(family, {})
-    return ((_negatives(shot, variables, refs) if rules.get("negatives") else [])
+    return ((_negatives(shot, variables, refs, files or {}) if rules.get("negatives") else [])
             + (_restated_beats(shot, variables) if rules.get("restated") else [])
             + (_length_problem(built or texts, shot, variables, rules["max_words"]) if rules.get("max_words") else []))
 
 
-def _negatives(shot: dict, variables: dict, refs: dict) -> list[str]:
-    from story_shorts.prompts import FIELDS  # lazily: prompts imports this module
+def _negatives(shot: dict, variables: dict, refs: dict, files: dict) -> list[str]:
+    """`files`: the file each plain variable is defined in (None: shots.json's own "variables")."""
+    from story_shorts.prompts import DEFAULT_VARIABLES_FROM, FIELDS  # lazily: prompts imports this module
 
     out = []
     for key, _label in FIELDS:
@@ -160,20 +159,21 @@ def _negatives(shot: dict, variables: dict, refs: dict) -> list[str]:
         if key in UNSCANNED or not isinstance(raw, str):
             continue
         known = [n for n in dict.fromkeys(_VARIABLE.findall(raw)) if isinstance(variables.get(n), str)]
-        origins = [("the shot's own text", raw, None)]
+        origins = [("the shot's own text", raw, None, None)]
         for name in known:
             ref = refs.get(name)
             heading = ref.partition("#")[2].strip().lower() if ref else ""
             if name not in EXEMPT_NAMES and heading not in EXEMPT_HEADINGS:
-                origins.append((f"{{{name}}}", variables[name], ref))
-        for origin, text, ref in origins:
+                origins.append((f"{{{name}}}", variables[name], ref, files.get(name, DEFAULT_VARIABLES_FROM)))
+        for origin, text, ref, file in origins:
             found = _phrases(text)
             if not found:
                 continue
             shown = ", ".join(f'"{p}"' for p in found[:SHOW])
             shown += f", and {len(found) - SHOW} more" if len(found) > SHOW else ""
             if ref is None and origin.startswith("{"):
-                where, fix = f"{origin} (refs.json)", f"reword it in {folders.REFERENCES}/refs.json"
+                file = file or "shots.json"
+                where, fix = f"{origin} ({Path(file).name})", f"reword it in {file}"
             elif ref is None:
                 where, fix = origin, "reword it in shots.json"
             else:

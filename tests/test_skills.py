@@ -1725,4 +1725,4 @@ def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
         assert "has no materials yet" in text, where
         assert "`story-shorts prompts` warns at each negative outside VOICE and SOUND" in text, where
         assert "1,000 words" in text, where
-    assert "1,000 words" in edits and "467 words" in edits
+    assert "1,000 words" in edits and re.search(r"is \d+ words", edits)

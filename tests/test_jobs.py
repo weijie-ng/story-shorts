@@ -823,5 +823,7 @@ def test_resolve_spec_records_variable_refs(project):
                         variables={"HERO": ref})
     spec = load_spec(project, panels)
     assert spec["variable_refs"] == {"HERO": ref}  # only "@" strings are recorded
+    assert spec["variable_files"] == {"INLINE": "02_references/refs.json", "NUM": "02_references/refs.json",
+                                      "HERO": None}  # None: the file's own "variables"
     assert spec["variables"]["HERO"] == "a girl with a yellow raincoat"  # the value is still resolved
     assert spec["variables"]["INLINE"] == "plain words"

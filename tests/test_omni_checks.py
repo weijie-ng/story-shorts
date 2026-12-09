@@ -551,6 +551,13 @@ def test_a_negative_in_an_inline_variable_names_refs_json(project):
                            f"{NEG_TAIL}"]
 
 
+def test_a_negative_in_a_shots_json_variable_names_shots_json(project):
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
+                          variables={"DIM": "Never bright."})
+    assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (shots.json): "Never bright"; say the state '
+                           f'you want ("the bulb is off") and reword it in shots.json {NEG_TAIL}']
+
+
 def test_locked_style_restyle_sentence_and_locked_words_are_skipped(project):
     grey, _colour = _restyle_sentences()
     sentence = _with_style(grey[0])
@@ -650,7 +657,8 @@ def test_the_camera_skills_built_s04_example_passes_check_9(project):
 
 def test_the_camera_skill_item_8_has_no_negative():
     text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
-    item = re.search(r"^8\. .*?(?=^\d+\. |^#)", text, re.S | re.M).group(0)
+    item = re.search(r"^\d+\. \*\*In-shot transitions\*\*.*$", text, re.M).group(0)
+    assert "edge to edge" in item
     assert "no gaps" not in item
 
 
@@ -770,25 +778,34 @@ def test_the_word_count_is_the_one_the_built_file_reports(project, capsys):
     assert _prompt_words(project) == 1200
 
 
-def test_the_camera_skills_s04_example_is_a_clean_prompt_of_about_470_words(project):
-    from story_shorts.variables import read_md_section
-    root = Path(omni_checks.__file__).parent / "templates" / "example"
-    refs = json.loads((root / "02_references" / "refs.json").read_text(encoding="utf-8"))
-    values = {k: read_md_section(root, v) for k, v in refs["variables"].items()}
-    values["STYLE"] = read_md_section(root, refs["style_suffix"])
-    values["RESTYLE"] = _with_style(_restyle_sentences()[0][0])
-    values["MOTION"] = ""
+def test_the_camera_skills_s04_example_has_the_word_count_omni_prompting_states(project):
+    """Built through the real path (refs.json variables, `story-shorts prompts`, the default 9:16 film), the camera
+    skill's S04 example has the word count omni_prompting.md states, and checks 9 to 11 are quiet on it."""
+    import shutil
+
+    example = Path(omni_checks.__file__).parent / "templates" / "example" / "02_references"
+    shutil.copytree(example, project / "02_references")
+    refs_path = project / "02_references" / "refs.json"
+    refs = json.loads(refs_path.read_text(encoding="utf-8"))
+    style = "@02_references/style/example_style.md"
+    refs["variables"].update({"STYLE": f"{style}#Locked style", "MOTION": f"{style}#Motion feel",
+                              "RESTYLE": f"{style}#Restyle sentence"})
+    refs_path.write_text(json.dumps(refs), encoding="utf-8")
     text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
     block = re.search(r"^```\n(SHOT & CAMERA: <\{RESTYLE\}>.*?)\n```", text, re.S | re.M).group(1)
-    built = re.sub(r"<\{(\w+)\}>", lambda m: values[m.group(1)], block)
-    assert 440 <= len(built.split()) <= 500
-    shots = [{"id": "S04", "dur": "5s", "camera": "", "lighting": "", "location": "", "action": "", "sound": ""}]
     fields = {}
     for line in block.splitlines():
         label, _, rest = line.partition(": ")
         key = {"SHOT & CAMERA": "camera", "STYLE": "style", "LIGHTING": "lighting", "LOCATION": "location",
                "ACTION": "action", "VOICE": "voice", "SOUND": "sound", "ON-SCREEN TEXT": "text"}[label]
         fields[key] = re.sub(r"<\{(\w+)\}>", r"{\1}", rest)
-    shot = {**shots[0], **fields}
-    lines = _warnings_for(project, [shot], refs_vars=values)
-    assert [x for x in lines if any(MARK[n] in x for n in (9, 10, 11))] == []
+    _shots(project, [{"id": "S04", "dur": "5s", **fields}], variables_from="02_references/refs.json")
+    build_prompts(project)
+    built = int(re.search(r"## Prompt \((\d+) words\)", (project / "05_prompts" / "S04.md").read_text(
+        encoding="utf-8")).group(1))
+    row = next(l for l in (SKILLS / "camera" / "references" / "omni-prompting.md").read_text(
+        encoding="utf-8").splitlines() if "Simple edit prompts" in l)
+    stated = int(re.search(r"built S04 example, with the example film's paragraphs[^.]*? is (\d+) words", row).group(1))
+    assert stated == built and built < 1000
+    spec = prompts._load(project, Path(prompts.SHOTS_FILE))
+    assert [x for x in omni_checks.warnings(project, spec) if any(MARK[n] in x for n in (9, 10, 11))] == []
