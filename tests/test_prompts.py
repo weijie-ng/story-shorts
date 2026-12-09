@@ -648,3 +648,14 @@ def test_build_prompts_works_without_a_config(project):
     build_prompts(project)
     camera, _ = _camera_line(project)
     assert camera == "SHOT & CAMERA: Slow push in."
+
+
+def test_the_word_count_is_reported_twice_and_agrees(project, capsys):
+    _refs(project)
+    _shots(project, [_shot("S01")])
+    (built,) = build_prompts(project)
+    text = built.read_text(encoding="utf-8")
+    prompt = text.split("```")[1].strip()
+    words = len(prompt.split())  # the labels count
+    assert f"## Prompt ({words} words)" in text
+    assert f"built  05_prompts/S01.md ({words} words)" in capsys.readouterr().out

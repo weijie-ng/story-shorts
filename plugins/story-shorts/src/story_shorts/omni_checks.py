@@ -59,9 +59,18 @@ QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')  # on-screen words and sp
 EXEMPT_NAMES = {"STYLE", "RESTYLE"}
 EXEMPT_HEADINGS = {"locked style", "restyle sentence", "locked description", "moving", "cannot"}
 UNSCANNED = {"voice", "sound", "text"}  # SOUND may say "No music."; VOICE is speech; ON-SCREEN TEXT is exact words
+# Check 10: a sentence of four or more content words that a later field says again (at least 4 shared, 60% of the
+# shorter sentence). The word reading is crude on purpose ("flies" becomes "fli", "fly" stays "fly"): a missed
+# restatement costs nothing, a false alarm costs the owner's trust. Do not improve it without a noise test.
+BEAT_FIELDS = ("camera", "lighting", "location", "action", "sound")
+BEAT_MIN, SHARED_MIN, SHARED_SHARE, BEAT_LINES = 4, 4, 0.6, 3
+STOP = set("the and but for with from into onto over under out off than that this these those then until between "
+           "her his she him they them their its our your you are was were has have had who what when where while "
+           "not all any can will would could should one two also just only very more most some each every "
+           "second seconds starts start stays stay".split())
 SHOW = 4  # phrases a message lists before "and N more"
 # What each kind of prompt is checked for; a family that omits a key skips that check. Today every shot is an Omni shot.
-PROMPT_RULES = {"omni": {"negatives": True}}
+PROMPT_RULES = {"omni": {"negatives": True, "restated": True, "max_words": 1000}}
 _VARIABLE = re.compile(r"\{(\w+)\}")
 REWRITE = "ask the art designer to rewrite the sentence (stage 2)"
 
@@ -98,7 +107,7 @@ def warnings(root: Path, spec: dict) -> list[str]:
         if route == "blender":
             messages += _clay_problems(root, raw["id"], shot, texts, values, ties) + film_wide
             film_wide = []
-        messages += _wording_problems(shot, variables, spec.get("variable_refs", {}), prompt_family(root, shot))
+        messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), prompt_family(root, shot))
         out += [f"warn  {raw['id']}: {message}" for message in messages]
     return out
 
@@ -124,14 +133,20 @@ def _phrases(text: str) -> list[str]:
     return found
 
 
-def _wording_problems(shot: dict, variables: dict, refs: dict, family: str) -> list[str]:
-    """Check 9 on one shot: a negative in a field other than VOICE, SOUND and ON-SCREEN TEXT, one message per field
-    and origin (the shot's own text, or one variable) listing up to four phrases."""
+def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict, family: str) -> list[str]:
+    """Checks 9 to 11 on one shot, each only for a family whose PROMPT_RULES switch it on. 9: a negative in a field
+    other than VOICE, SOUND and ON-SCREEN TEXT, one message per field and origin (the shot's own text, or one
+    variable) listing up to four phrases. 10: a beat said in two fields. 11: a prompt over the word limit."""
+    rules = PROMPT_RULES.get(family, {})
+    return ((_negatives(shot, variables, refs) if rules.get("negatives") else [])
+            + (_restated_beats(shot, variables) if rules.get("restated") else [])
+            + (_length_problem(texts, shot, variables, rules["max_words"]) if rules.get("max_words") else []))
+
+
+def _negatives(shot: dict, variables: dict, refs: dict) -> list[str]:
     from story_shorts.prompts import FIELDS  # lazily: prompts imports this module
 
     out = []
-    if not PROMPT_RULES.get(family, {}).get("negatives"):
-        return out
     for key, _label in FIELDS:
         raw = shot.get(key)
         if key in UNSCANNED or not isinstance(raw, str):
@@ -159,6 +174,74 @@ def _wording_problems(shot: dict, variables: dict, refs: dict, family: str) -> l
             out.append(f'{key} has a negative in {where}: {shown}; say the state you want ("{example}") and '
                        f"{fix} (Omni draws what a negative names)")
     return out
+
+
+def _words_of(sentence: str) -> set[str]:
+    """The content words of a sentence: lowercase letters, three or more, not in STOP, with an ing, ed, es or s
+    taken off when three or more letters remain."""
+    found = set()
+    for word in re.findall(r"[a-z]+", sentence.lower()):
+        if len(word) < 3 or word in STOP:
+            continue
+        for end in ("ing", "ed", "es", "s"):
+            if word.endswith(end) and len(word) - len(end) >= 3:
+                word = word[:-len(end)]
+                break
+        found.add(word)
+    return found
+
+
+def _beats(raw: str, variables: dict) -> list[tuple[str, set[str]]]:
+    """The shot's own sentences in a field (every known variable cut out, quoted and exempt sentences removed) that
+    have four or more content words: (sentence, its words). Sentences end at . ! or ? before a space or the end,
+    so "2.6 s" stays inside one."""
+    own = _VARIABLE.sub(lambda m: "" if isinstance(variables.get(m.group(1)), str) else m.group(0), raw)
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(_clean(own).split()))
+    return [(s.rstrip(".!? "), w) for s in sentences if len(w := _words_of(s)) >= BEAT_MIN]
+
+
+def _restated_beats(shot: dict, variables: dict) -> list[str]:
+    """Check 10: for each beat of a later field that an earlier field already gave."""
+    seen: list[tuple[str, set[str]]] = []  # (field, words) of the earlier fields' beats
+    out = []
+    for key in BEAT_FIELDS:
+        raw = shot.get(key)
+        if not isinstance(raw, str):
+            continue
+        beats = _beats(raw, variables)
+        for sentence, words in beats:
+            for field, earlier in seen:
+                shared = len(words & earlier)
+                if shared >= SHARED_MIN and shared >= SHARED_SHARE * min(len(words), len(earlier)):
+                    out.append(f'{key} restates a beat given in {field}: "{sentence}"; say each beat once, in the '
+                               "field it belongs to (Google: overly descriptive prompts can lead to unintended "
+                               "changes)")
+                    break
+        seen += [(key, words) for _s, words in beats]
+    return out[:BEAT_LINES]
+
+
+def _length_problem(texts: dict, shot: dict, variables: dict, limit: int) -> list[str]:
+    """Check 11: the prompt as `story-shorts prompts` builds it (labels count) is over `limit` words."""
+    from story_shorts.prompts import FIELDS  # lazily: prompts imports this module
+
+    total = sum(len(f"{label}: {texts[key]}".split()) for key, label in FIELDS if key in texts)
+    if total <= limit:
+        return []
+    pasted: Counter = Counter()
+    for key, _label in FIELDS:
+        raw = shot.get(key)
+        for name in _VARIABLE.findall(raw) if isinstance(raw, str) else []:
+            if isinstance(variables.get(name), str):
+                pasted[name] += len(variables[name].split())
+    pasted_words = sum(pasted.values())
+    own = total - pasted_words
+    head = f"the prompt is {total:,} words (own text {own:,}, pasted {pasted_words:,}"
+    if own >= pasted_words:
+        return [f"{head}). Google warns that overly descriptive prompts can lead to unintended changes. "
+                "Say each beat once and drop what the references already show."]
+    biggest = ", ".join(f"{{{name}}} {n:,}" for name, n in pasted.most_common(3))
+    return [f"{head}: {biggest}). Ask the art designer to shorten those paragraphs; the camera pastes them as written."]
 
 
 def _problems(shot: dict, texts: dict, route: str):

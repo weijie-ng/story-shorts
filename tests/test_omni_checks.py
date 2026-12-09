@@ -655,8 +655,140 @@ def test_the_camera_skill_item_8_has_no_negative():
 
 
 def test_checks_9_to_11_skip_a_family_that_opts_out(project, monkeypatch):
-    shot = _clay_shot("S01", camera="Static.", action="No fangs, never striding.")
-    assert len(_neg(_warnings_for(project, [shot]))) == 1
+    shot = _clay_shot("S01", camera=LID_CAMERA, action=f"No fangs, never striding. {LID_ACTION} {_long(2000)}")
+    on = _warnings_for(project, [shot])
+    assert all(any(MARK[n] in x for x in on) for n in (9, 10, 11))
     monkeypatch.setitem(omni_checks.PROMPT_RULES, "other", {})
     monkeypatch.setattr(omni_checks, "prompt_family", lambda root, shot: "other")
-    assert _neg(_warnings_for(project, [shot])) == []
+    off = _warnings_for(project, [shot])
+    assert [x for x in off if any(MARK[n] in x for n in (9, 10, 11))] == []
+
+
+# ---------------------------------------------------------------- check 10: a beat said in two fields
+
+MARK[10] = "restates a beat"
+LID_CAMERA = "At 2.6 s the lid of the trunk flies open."
+LID_ACTION = "The lid of the trunk flies open as she watches."
+
+
+def _restated(lines):
+    return [line for line in lines if MARK[10] in line]
+
+
+def test_check_10_fires_on_the_later_field_only(project):
+    shot = _clay_shot("S01", camera=LID_CAMERA, action=LID_ACTION)
+    assert _restated(_warnings_for(project, [shot])) == [
+        'warn  S01: action restates a beat given in camera: "The lid of the trunk flies open as she watches"; '
+        "say each beat once, in the field it belongs to "
+        "(Google: overly descriptive prompts can lead to unintended changes)"]
+
+
+def test_check_10_keeps_a_decimal_time_in_one_sentence(project):
+    shot = _clay_shot("S01", camera="Between 0.4 s and 2.6 s the camera swings round to face her, then holds.",
+                      action="Then the camera swings round to face her and holds.")
+    (line,) = _restated(_warnings_for(project, [shot]))
+    assert 'action restates a beat given in camera: "Then the camera swings round to face her and holds"' in line
+
+
+@pytest.mark.parametrize("shot", [
+    _clay_shot("S01", camera=LID_CAMERA, sound="Rain on the roof; old hinges creak at 2.6 s."),
+    _clay_shot("S01", camera=f"{LID_CAMERA} {LID_ACTION}"),
+    _clay_shot("S01", camera=LID_CAMERA, action="{LID}"),
+    _clay_shot("S01", camera="The camera holds still.", action="The camera holds still. Hero walks."),
+    _clay_shot("S01", camera="Slow push in.", action="Slow push in."),
+], ids=["timed-sound", "same-field", "pasted-variable", "short-sentences", "fewer-than-four-words"])
+def test_check_10_stays_quiet(project, shot):
+    lines = _warnings_for(project, [shot], refs_vars={"LID": LID_ACTION})
+    assert _restated(lines) == []
+
+
+def test_check_10_reports_at_most_three_lines_a_shot(project):
+    beats = ["The brass lantern swings above the wooden table.", "A silver kettle whistles beside the cold window.",
+             "Green curtains billow around the open doorway.", "Yellow petals scatter across the dusty floorboards."]
+    shot = _clay_shot("S01", camera=" ".join(beats), action=" ".join(beats))
+    assert len(_restated(_warnings_for(project, [shot]))) == 3
+
+
+# ---------------------------------------------------------------- check 11: a prompt over 1,000 words
+
+MARK[11] = "the prompt is"
+
+
+def _long(words):
+    return " ".join(["word"] * words)
+
+
+def _prompt_words(project, sid="S01"):
+    text = (project / "05_prompts" / f"{sid}.md").read_text(encoding="utf-8")
+    return int(re.search(r"## Prompt \((\d+) words\)", text).group(1))
+
+
+def _sized(project, total):
+    """A shot whose built prompt has exactly `total` words (the labels count)."""
+    shot = _clay_shot("S01", camera="Static.")
+    _refs(project)
+    _shots(project, [shot])
+    build_prompts(project)
+    return {**shot, "action": shot["action"] + " " + _long(total - _prompt_words(project))}
+
+
+def test_check_11_fires_over_1000_words_and_stays_quiet_at_1000(project, capsys):
+    over = _sized(project, 1001)
+    _shots(project, [over])
+    build_prompts(project)
+    assert _prompt_words(project) == 1001
+    (line,) = _lines_with(_out(capsys), MARK[11])
+    assert line.startswith("warn  S01: the prompt is 1,001 words (own text 99")
+    _shots(project, [_sized(project, 1000)])
+    build_prompts(project)
+    assert _prompt_words(project) == 1000
+    assert _lines_with(_out(capsys), MARK[11]) == []
+
+
+def test_check_11_advises_on_own_text_when_that_is_the_bigger_part(project):
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", action=_long(1000))])
+    (line,) = [x for x in lines if MARK[11] in x]
+    assert line.endswith("Google warns that overly descriptive prompts can lead to unintended changes. "
+                         "Say each beat once and drop what the references already show.")
+    assert "(own text 1,0" in line and ", pasted 2)." in line
+
+
+def test_check_11_names_the_biggest_pasted_variables_when_they_are_the_bigger_part(project):
+    refs = {"BIG": _long(600), "MID": _long(300), "SMALL": _long(150), "TINY": _long(10)}
+    shot = _clay_shot("S01", camera="Static.", action="{BIG} {MID} {SMALL} {TINY} {SMALL}")
+    (line,) = [x for x in _warnings_for(project, [shot], refs_vars=refs) if MARK[11] in x]
+    assert "pasted 1,212: {BIG} 600, {MID} 300, {SMALL} 300)." in line
+    assert line.endswith("Ask the art designer to shorten those paragraphs; the camera pastes them as written.")
+
+
+def test_the_word_count_is_the_one_the_built_file_reports(project, capsys):
+    _shots(project, [_sized(project, 1200)])
+    build_prompts(project)
+    out = _out(capsys)
+    assert "is 1,200 words (" in _lines_with(out, MARK[11])[0]
+    assert f"built  05_prompts/S01.md ({_prompt_words(project)} words)" in out
+    assert _prompt_words(project) == 1200
+
+
+def test_the_camera_skills_s04_example_is_a_clean_prompt_of_about_470_words(project):
+    from story_shorts.variables import read_md_section
+    root = Path(omni_checks.__file__).parent / "templates" / "example"
+    refs = json.loads((root / "02_references" / "refs.json").read_text(encoding="utf-8"))
+    values = {k: read_md_section(root, v) for k, v in refs["variables"].items()}
+    values["STYLE"] = read_md_section(root, refs["style_suffix"])
+    values["RESTYLE"] = _with_style(_restyle_sentences()[0][0])
+    values["MOTION"] = ""
+    text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
+    block = re.search(r"^```\n(SHOT & CAMERA: <\{RESTYLE\}>.*?)\n```", text, re.S | re.M).group(1)
+    built = re.sub(r"<\{(\w+)\}>", lambda m: values[m.group(1)], block)
+    assert 440 <= len(built.split()) <= 500
+    shots = [{"id": "S04", "dur": "5s", "camera": "", "lighting": "", "location": "", "action": "", "sound": ""}]
+    fields = {}
+    for line in block.splitlines():
+        label, _, rest = line.partition(": ")
+        key = {"SHOT & CAMERA": "camera", "STYLE": "style", "LIGHTING": "lighting", "LOCATION": "location",
+               "ACTION": "action", "VOICE": "voice", "SOUND": "sound", "ON-SCREEN TEXT": "text"}[label]
+        fields[key] = re.sub(r"<\{(\w+)\}>", r"{\1}", rest)
+    shot = {**shots[0], **fields}
+    lines = _warnings_for(project, [shot], refs_vars=values)
+    assert [x for x in lines if any(MARK[n] in x for n in (9, 10, 11))] == []
