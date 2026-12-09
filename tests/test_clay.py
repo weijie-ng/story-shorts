@@ -942,6 +942,17 @@ def test_stills_cli_warns_when_the_length_is_not_the_shot(film, monkeypatch, cap
     assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=250)
 
 
+def test_stills_cli_reads_a_fractional_dur_and_survives_a_bad_shots_json(film, monkeypatch, capsys):
+    _shots_row(film, "5.5s")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250)
+    assert ("warn  S05: the blocking runs frames 1 to 250 (250 frames); the shot is 5.5 s, 132 frames; the last "
+            "still is not the frame Omni will hold. Set frame_end to 132 and render again.") in out.splitlines()
+    assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=132)
+    (film / "05_prompts" / "shots.json").write_text("{not json", encoding="utf-8")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250)
+    assert out.startswith("Stills S05:") and "the shot is" not in out
+
+
 def test_stills_with_ones_is_refused(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["clay", "S05", "--stills", "--ones"]) == 2

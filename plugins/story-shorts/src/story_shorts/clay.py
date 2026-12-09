@@ -487,14 +487,19 @@ def run(args) -> int:
     return 0
 
 
-def _shot_seconds(root, sid: str) -> "int | None":
-    """The `dur` in seconds of shot `sid`'s row in shots.json, or None when there is no row or no whole-second dur."""
+def _shot_seconds(root, sid: str) -> "float | None":
+    """The `dur` in seconds of shot `sid`'s row in shots.json, or None when there is no row, no plain-seconds dur
+    or no readable shots.json (the length warning is advice; it never fails the render)."""
     from story_shorts.check_clip import _spec
 
-    for row in _spec(root)["shots"]:
+    try:
+        rows = _spec(root)["shots"]
+    except ProjectError:
+        return None
+    for row in rows:
         if isinstance(row, dict) and row.get("id") == sid:
-            m = re.fullmatch(r"\s*(\d+)\s*s?\s*", str(row.get("dur", "")))
-            return int(m.group(1)) if m else None
+            m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*s?\s*", str(row.get("dur", "")))
+            return float(m.group(1)) if m else None
     return None
 
 
@@ -520,10 +525,11 @@ def _run_stills(root, args) -> int:
               "key the move in the .blend and render again.")
     seconds = _shot_seconds(root, sid)
     count = last - first + 1
-    if seconds is not None and count != seconds * FPS:
-        print(f"warn  {sid}: the blocking runs frames {first} to {last} ({count} frames); the shot is {seconds} s, "
-              f"{seconds * FPS} frames; the last still is not the frame Omni will hold. "
-              f"Set frame_end to {seconds * FPS} and render again.")
+    want = round(seconds * FPS) if seconds is not None else None
+    if want and count != want:
+        print(f"warn  {sid}: the blocking runs frames {first} to {last} ({count} frames); the shot is {seconds:g} s, "
+              f"{want} frames; the last still is not the frame Omni will hold. "
+              f"Set frame_end to {want} and render again.")
     print("These are not a clay: nothing is measured or approved, and `story-shorts shot` never reads them. "
           "Attach them to the frame jobs (camera skill, \"Frames for a moving camera\").")
     return 0
