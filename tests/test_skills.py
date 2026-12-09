@@ -1614,14 +1614,14 @@ def test_credits_cover_every_vendored_skill():
     assert len(vendored) == 15 and "fifteen Blender skills" in " ".join(readme.split())
 
 
-def test_camera_has_frames_for_a_moving_camera():
+def test_camera_has_frames_from_the_shot_camera():
     camera = skill_md("camera")
-    text = section(camera, "Frames for a moving camera")
+    text = section(camera, "Frames from the shot camera")
     for needle in ("story-shorts clay S05 --stills", "Edit of the first attached image", "start frame", "--over",
                    '"chain": true', "real last frame"):
         assert needle in text, needle
     same_set = next(p for p in section(camera, "Stage 9").split("\n") if p.startswith("- **Same set.**"))
-    assert "A moving camera is the exception" in same_set and "Frames for a moving camera" in same_set
+    assert "which is the start frame's own render when the camera is still" in same_set and "Frames from the shot camera" in same_set
     assert "- Stills: layout renders the first and last frame (story-shorts clay S05 --stills)" in camera
     # the fit test of a chained part 2 names a path: the real frame is not a frame job
     assert "story-shorts check-frame 04_frames/S05_base.png --over 03_blender/shots/S05/stills/S05_first.png" in text
