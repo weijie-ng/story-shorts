@@ -13,7 +13,7 @@ from story_shorts.backends import image_backend_for
 from story_shorts.backends.openrouter import OpenRouterImages
 from story_shorts.cli import main
 from story_shorts.jobs import load_spec, run_jobs
-from story_shorts.project import ProjectError
+from story_shorts.project import DEFAULT_PRICES, ProjectError
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +122,7 @@ def test_dry_run_spends_nothing(project, capsys, monkeypatch):
     assert not (project / "out").exists() and not (project / "sheet.png").exists()
     assert spend_lines(project) == []
     out = capsys.readouterr().out
-    assert "Estimate" in out and "US$0.26" in out
+    assert "Estimate" in out and f"US${2 * DEFAULT_PRICES['image']:.2f}" in out
 
 
 def test_variables_from(project):
@@ -210,7 +210,7 @@ def test_crop_and_lineup(project):
 
 
 def test_missing_key_stops_before_any_work(project, monkeypatch):
-    from story_shorts.project import ProjectError
+    from story_shorts.project import DEFAULT_PRICES, ProjectError
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     make_png(project, "a.png")

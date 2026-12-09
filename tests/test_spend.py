@@ -79,7 +79,7 @@ def test_template_toml_carries_every_default_price():
     toml = Path(spend.__file__).parent / "templates" / "project" / "story-shorts.toml"
     text = toml.read_text(encoding="utf-8").replace("{{title}}", '"T"').replace("{{slug}}", "t")
     prices = tomllib.loads(text)["prices"]
-    for key in ("edit_360p_per_s", "edit_720p_per_s", *HAPPYWAN_PRICES):
+    for key in ("edit_360p_per_s", "edit_720p_per_s", *HAPPYWAN_PRICES, "image"):
         assert prices[key] == DEFAULT_PRICES[key]
 
 
@@ -92,6 +92,14 @@ def test_old_film_gets_the_happywan_prices_from_the_defaults(project):
         'title = "T"\n[prices]\nvideo_360p_per_s = 0.023\nvideo_720p_per_s = 0.07\n', encoding="utf-8")
     prices = load_config(project).prices
     assert {k: prices[k] for k in HAPPYWAN_PRICES} == HAPPYWAN_PRICES
+
+
+def test_template_toml_names_the_default_image_model():
+    from story_shorts.project import DEFAULT_MODELS, tomllib
+
+    toml = Path(spend.__file__).parent / "templates" / "project" / "story-shorts.toml"
+    text = toml.read_text(encoding="utf-8").replace("{{title}}", '"T"').replace("{{slug}}", "t")
+    assert tomllib.loads(text)["models"]["image"] == DEFAULT_MODELS["image"]
 
 
 def test_estimate_rejects_1080p(project):
@@ -127,7 +135,9 @@ def test_estimate_edit_on_a_happywan_film_uses_omni_edit_prices(project):
 
 
 def test_estimate_images(project):
-    assert estimate_images(load_config(project), 3) == pytest.approx(3 * 0.13)
+    from story_shorts.project import DEFAULT_PRICES
+
+    assert estimate_images(load_config(project), 3) == pytest.approx(3 * DEFAULT_PRICES["image"])
 
 
 def test_format_estimate():

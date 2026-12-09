@@ -122,7 +122,7 @@ def test_story_shorts_toml_picks_the_image_model_and_size(tmp_path, example, rel
     init_project(root, title="Demo", with_example=example)
     (root / "02_references" / "style" / "style.md").write_text(STYLE_MD, encoding="utf-8")
     cfg = root / "story-shorts.toml"
-    cfg.write_text(cfg.read_text(encoding="utf-8").replace('image = "gemini-nano-banana-2.1"', 'image = "my-model"')
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace('image = "gemini-nano-banana-3"', 'image = "my-model"')
                    .replace('image_size = "2K"', 'image_size = "1K"'), encoding="utf-8")
     data = json.loads((root / rel).read_text(encoding="utf-8"))
     data["jobs"] = [{"id": "x", "out": "out/x.png", "aspect": "9:16", "prompt": "a test image"}]

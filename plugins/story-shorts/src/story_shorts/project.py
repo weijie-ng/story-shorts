@@ -25,7 +25,7 @@ except ModuleNotFoundError:  # Python 3.10
 CONFIG_NAME = "story-shorts.toml"
 
 DEFAULT_MODELS = {
-    "image": "gemini-nano-banana-2.1",
+    "image": "gemini-nano-banana-3",
     "video": "gemini-omni-1.2-flash",
     "review": "gemini-4-hydrogen",
     "tts": "gemini-3.8-flash-tts",
@@ -42,7 +42,7 @@ DEFAULT_PRICES = {
     "video_happywan_720p_per_s": 0.10,
     "video_happywan_prime_480p_per_s": 0.068,
     "video_happywan_prime_720p_per_s": 0.14,
-    "image": 0.13,
+    "image": 0.07,
     "review_call": 0.01,
     "omni_in_per_token": 1.5e-6,
     "omni_out_per_token": 12e-6,
