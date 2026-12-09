@@ -1107,3 +1107,49 @@ def test_no_support_is_null_and_a_hit_on_its_own_body_is_passed(support_measure)
         assert feet["kit_contact"][3:] == [None, None]  # off the set: the check falls back to the character's floor
         assert feet["kit_paw"][0] == pytest.approx(0.60, abs=0.002)
         assert feet["kit_paw"][3] == pytest.approx(0.0, abs=0.002)  # the body under it is its own: the floor counts
+
+
+SCALED_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], [], [(0, 1, 2, 3)])
+floor = bpy.data.objects.new("set_floor", fl)
+floor.scale = (4, 4, 1)  # a unit plane scaled to 8 m
+sc.collection.objects.link(floor)
+character("kit", 0.60)
+kit = bpy.data.collections["kit"]
+bpy.data.objects["kit_body"].location = (-2.0, 1.0, 0.0)
+foot = box("kit_foot_L", 0.05, x=0.0, y=-0.2, w=0.08, coll=kit)
+for fr, x in ((1, 0.0), (3, 0.10)):
+    foot.location = (x, -0.2, 0.0)
+    foot.keyframe_insert("location", frame=fr)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 3
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/scaled.blend")
+"""
+
+
+def test_the_place_on_a_scaled_support_is_in_metres(tmp_path):
+    stand = tmp_path / "stand"
+    stand.mkdir()
+    assert _run(tmp_path, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp_path, SCALED_SHOT, "scaled.py", None, [tmp_path.as_posix()]) == 0
+    (tmp_path / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_floor", "role": "ground", "grey": 0.6}]}),
+        encoding="utf-8")
+    (tmp_path / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp_path / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp_path / "values.json",
+            "--measure-spec", tmp_path / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp_path / "scaled.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    first, last = (m["drawings"][i]["chars"]["kit"]["feet"]["kit_foot_L"] for i in (0, -1))
+    assert last[4][0] - first[4][0] == pytest.approx(0.10, abs=0.005)  # not 0.10 / 4

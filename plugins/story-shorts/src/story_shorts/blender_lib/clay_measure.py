@@ -48,7 +48,7 @@ import tempfile
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from story_shorts import clay_geometry as geo
 from story_shorts import clay_ids, clay_values
@@ -317,7 +317,7 @@ def _support(ctx, point, own):
     """`(height, [x, y])` of the first surface under `point` (a world point, the centre of a part's sole), in metres:
     a ray straight down from RAY_RISE_M above it, tried against each rendered mesh object except `own` (name_fulls,
     the character's own parts), so a sole resting exactly on the floor still finds the floor. The height is world z;
-    the pair is the point in the local space of the object hit. An object an instancer draws is not tried.
+    the pair is the point in the space of the object hit with its scale left out, so it is in metres. An object an instancer draws is not tried.
     `(None, None)` when nothing is under the point."""
     sc = ctx.unit_scale
     origin = Vector((point[0], point[1], point[2] + RAY_RISE_M / sc))
@@ -332,7 +332,8 @@ def _support(ctx, point, own):
             continue
         world = ev.matrix_world @ loc
         if best is None or world.z > best[0].z:
-            best = (world, inv @ Vector(point), o)
+            pos, rot, _scale = ev.matrix_world.decompose()
+            best = (world, Matrix.LocRotScale(pos, rot, None).inverted() @ Vector(point), o)
     if best is None:
         return None, None
     return _r(best[0].z * sc), [_r(best[1].x * sc), _r(best[1].y * sc)]
