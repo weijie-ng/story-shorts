@@ -59,10 +59,12 @@ RESERVATIONS = Path(".story-shorts") / "reservations.json"
 RESERVATION_TTL_S = 3600  # the longest paid call times out at 30 minutes; a killed process must not block the film
 
 
-def record(root: Path, command: str, item: str, usd: float, detail: str = "") -> None:
+def record(root: Path, command: str, item: str, usd: float, detail: str = "", extra: dict | None = None) -> None:
+    """Append one spend line. `extra` adds keys to the JSON entry (the core keys win); only "usd" is ever summed."""
     path = Path(root) / LOG
     path.parent.mkdir(parents=True, exist_ok=True)
     entry = {
+        **(extra or {}),
         "ts": datetime.now(timezone.utc).isoformat(),
         "command": command,
         "item": item,
@@ -94,6 +96,25 @@ def total(root: Path) -> float:
                 f".story-shorts/spend.jsonl line {n} is not valid JSON; fix or remove that line"
             ) from None
     return s
+
+
+def entries(root: Path) -> list[dict]:
+    """Every JSON object line of the spend log. Blank and unreadable lines are skipped quietly, so advice built
+    on the log cannot fail a command (`total` still raises for a corrupt line)."""
+    path = Path(root) / LOG
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out
 
 
 def _read_reservations(root: Path) -> list[dict]:
