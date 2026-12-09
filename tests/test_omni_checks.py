@@ -8,7 +8,7 @@ import pytest
 from cast import edit_rule, write_character
 from conftest import PLUGIN
 from helpers import _clay_shot, _prop, _refs, _shot, _shots
-from story_shorts import omni_checks, prompts
+from story_shorts import omni_checks, prompt_checks, prompts
 from story_shorts.cli import main
 from story_shorts.omni_checks import MOVE, camera_move_gap
 from story_shorts.prompts import build_prompts
@@ -225,7 +225,7 @@ def test_non_path_attach_entries_and_non_text_fields_do_not_crash(project, monke
 
     _shots(project, [_clay_shot("S01", camera=None, sound=5), _shot("S02", camera=["x"], voice=None, location=7)])
     spec = prompts._load(project, Path(prompts.SHOTS_FILE))
-    assert omni_checks.warnings(project, spec) == []  # a field that is not text is skipped, never an error
+    assert prompt_checks.warnings(project, spec) == []  # a field that is not text is skipped, never an error
 
 
 # ---------------------------------------------------------------- checks 7 and 8: the clay's colour against the prompt
@@ -504,7 +504,7 @@ def _warnings_for(project, shots, variables=None, refs_vars=None, **extra):
         json.dumps({"variables": {"PLACE": "mossy glade", **(refs_vars or {})}}), encoding="utf-8")
     _shots(project, shots, **({"variables": variables} if variables else {}), **extra)
     spec = prompts._load(project, Path(prompts.SHOTS_FILE))
-    return omni_checks.warnings(project, spec)
+    return prompt_checks.warnings(project, spec)
 
 
 def _neg(lines):
@@ -806,4 +806,4 @@ def test_the_camera_skills_s04_example_has_the_word_count_omni_prompting_states(
     stated = int(re.search(r"built S04 example, with the example film's paragraphs[^.]*? is (\d+) words", row).group(1))
     assert stated == built and built < 1000
     spec = prompts._load(project, Path(prompts.SHOTS_FILE))
-    assert [x for x in omni_checks.warnings(project, spec) if any(MARK[n] in x for n in (9, 10, 11))] == []
+    assert [x for x in prompt_checks.warnings(project, spec) if any(MARK[n] in x for n in (9, 10, 11))] == []

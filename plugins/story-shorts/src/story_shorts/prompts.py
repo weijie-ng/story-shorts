@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, omni_checks
+from story_shorts import clay, clay_check, folders, frame_sentence, prompt_checks
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -303,7 +303,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     defaults = spec.get("defaults", {})
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec) + omni_checks.warnings(root, spec)):
+                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

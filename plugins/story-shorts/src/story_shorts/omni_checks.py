@@ -1,6 +1,7 @@
-"""Advisory checks that `story-shorts prompts` prints before it builds: where a shot's prompt goes against Google's
-guidance for Omni (the camera skill's references/omni-prompting.md), or against the colours of its clay. Advice
-only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
+"""Omni's rule set for the advisory prompt checks (prompt_checks runs it, and prints before `story-shorts prompts`
+builds): where a shot's prompt goes against Google's guidance for Omni (the camera skill's
+references/omni-prompting.md), or against the colours of its clay. These rules fit Omni only: another model's rule
+set lives in its own module. Advice only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
 that runs long."""
 import contextlib
 import io
@@ -86,33 +87,32 @@ def camera_move_gap(camera: str) -> str | None:
     return None
 
 
-def warnings(root: Path, spec: dict) -> list[str]:
-    """The `warn  <SID>: <message>` lines for every shot in file order, its checks in number order. `spec` is as
-    prompts._load returns it. A field that is not text is skipped, never an error. The film's warnings about
-    clay-values.json come once, with the first Blender shot's."""
-    from story_shorts.prompts import DEFAULT_ROUTE, FIELDS, _film_aspect  # lazily: prompts imports this module
+class Rules:
+    """Omni's rule set for one `prompts` run (see prompt_checks): `shot` returns the messages for one shot's text.
+    The film's warnings about clay-values.json come once, with the first Blender shot's."""
 
-    defaults, variables = spec.get("defaults", {}), spec["variables"]
-    values = _values(root)
-    ties = _ties(values) if values is not None and clay_values.is_colour_film(values) else None
-    film_wide = list(_missing_folders(root, values)) if ties is not None else []
-    out = []
-    aspect = _film_aspect(root)
-    for raw in spec["shots"]:
-        shot = {**defaults, **raw}
-        texts = {key: re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
-                 for key, _label in FIELDS if isinstance(shot.get(key), str)}
-        route = shot.get("route", DEFAULT_ROUTE)
+    def __init__(self, root: Path, spec: dict):
+        from story_shorts.prompts import _film_aspect  # lazily: prompts imports this module
+
+        self.root, self.spec = root, spec
+        self.values = _values(root)
+        self.ties = _ties(self.values) if self.values is not None and clay_values.is_colour_film(self.values) else None
+        self.film_wide = list(_missing_folders(root, self.values)) if self.ties is not None else []
+        self.aspect = _film_aspect(root)
+
+    def shot(self, raw: dict, shot: dict, texts: dict, route: str) -> list[str]:
+        """Checks 1 to 11 on one shot; `raw` is the shot as written, `shot` has the defaults, `texts` its expanded
+        text fields."""
+        variables = self.spec["variables"]
         messages = list(_problems(shot, texts, route))
         if route == "blender":
-            messages += _clay_problems(root, raw["id"], shot, texts, values, ties) + film_wide
-            film_wide = []
+            messages += _clay_problems(self.root, raw["id"], shot, texts, self.values, self.ties) + self.film_wide
+            self.film_wide = []
         # the built prompt ends a blender shot's camera field with the portrait sentence (#40): its words count (#44)
-        built = {**texts, "camera": frame_sentence.add_to_camera(texts["camera"], aspect)} \
+        built = {**texts, "camera": frame_sentence.add_to_camera(texts["camera"], self.aspect)} \
             if route == "blender" and "camera" in texts else texts
-        messages += _wording_problems(shot, texts, variables, spec.get("variable_refs", {}), built, spec.get("variable_files", {}))
-        out += [f"warn  {raw['id']}: {message}" for message in messages]
-    return out
+        return messages + _wording_problems(shot, texts, variables, self.spec.get("variable_refs", {}), built,
+                                            self.spec.get("variable_files", {}))
 
 
 def _clean(text: str) -> str:
