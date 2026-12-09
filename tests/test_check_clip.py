@@ -289,6 +289,18 @@ def test_landscape_clip_passes_shape_in_16_9_film(tmp_path):
 
 
 @pytest.mark.ffmpeg
+def test_rounded_480p_size_passes_shape_and_the_40_case_still_fails(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    hw = make_clip(tmp_path / "h.mp4", size=(854, 480), seconds=6.0)
+    flags, _ = local_checks(hw, 6.0, aspect="16:9")
+    assert [f for f in flags if f.category == "shape"] == []
+    small = make_clip(tmp_path / "s.mp4", size=(640, 360), seconds=6.0)
+    flags, _ = local_checks(small, 6.0, aspect="9:16")
+    assert [f.severity for f in flags if f.category == "shape"] == ["high"]
+
+
+@pytest.mark.ffmpeg
 def test_short_trimmed_take_is_a_high_length_flag(tmp_path):
     """A Blender take is trimmed to the clay's real length, so being short means Omni returned too little."""
     from story_shorts.check_clip import local_checks

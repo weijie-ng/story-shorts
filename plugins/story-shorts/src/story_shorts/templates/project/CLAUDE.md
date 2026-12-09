@@ -6,7 +6,7 @@ Claude loads this file in every session in this folder. It says where each file 
 |---|---|---|---|---|
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
-| `.env` | 0 | you | `GEMINI_API_KEY`, never committed | the paid commands, from this folder only |
+| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model served through OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
 | `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |

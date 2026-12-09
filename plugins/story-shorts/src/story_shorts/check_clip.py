@@ -943,8 +943,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
                           "(the clay's length): the restyle came back short"))
     elif abs(dur - planned_s) > 0.6:
         flags.append(Flag("length", "medium", f"length {dur:.1f}s, planned {planned_s}s"))
-    aw, ah = (int(n) for n in aspect.split(":"))
-    if v["width"] * ah != v["height"] * aw:
+    if not media.aspect_ok(v["width"], v["height"], aspect):
         flags.append(Flag("shape", "high", f"not {aspect} ({v['width']}x{v['height']})"))
     if not mean:
         flags.append(Flag("audio", "medium", "no audio track"))

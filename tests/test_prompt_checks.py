@@ -39,3 +39,16 @@ def test_omni_is_the_default_and_keeps_its_checks(project):
     spec = _spec(project, [_shot("S01", action="She never opens the door.")])
     out = prompt_checks.warnings(project, spec)
     assert any("has a negative" in line for line in out)
+
+
+def test_a_happywan_film_reads_frames_shots_with_its_rules_and_blender_shots_with_omnis(project):
+    from helpers import _clay_shot
+
+    (project / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "alibaba/happywan"\n', encoding="utf-8")
+    spec = _spec(project, [_shot("S01", dur="50s", action="She never opens the door."),
+                           _clay_shot("S02", action="She never opens the door.")])
+    assert prompt_checks.family(project, "frames") == "HappyWan" and prompt_checks.family(project, "blender") == "Omni"
+    out = prompt_checks.warnings(project, spec)
+    s1 = [line for line in out if line.startswith("warn  S01:")]
+    assert s1 == ["warn  S01: dur 50s is outside HappyWan's 2-45 s"]  # Omni's negative check did not read it
+    assert any(line.startswith("warn  S02:") and "has a negative" in line for line in out)

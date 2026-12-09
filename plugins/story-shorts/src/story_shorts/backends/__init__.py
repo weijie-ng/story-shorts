@@ -2,6 +2,8 @@
 from pathlib import Path
 from typing import Protocol, Sequence
 
+from story_shorts import video_models
+
 
 # How the prompt tells a video backend what each attached image is (shared by shot.py and the backends)
 ROLES_R2V = ("The attached images are references for the characters, props and set. "
@@ -14,7 +16,7 @@ ROLES_ONE = "The attached image is the opening frame of this shot: begin exactly
 ROLES_REFS = ("The other attached images are references only, for how the characters and props look: keep their "
               "shapes, head-to-body proportions, colours and materials exactly as in them. Do not copy their "
               "backgrounds, framing or poses, and never show them as pictures in the video.")
-MAX_IMAGES = 6  # the Gemini API takes up to 6 reference images; the frames count toward it here, to be safe
+MAX_IMAGES = video_models.OMNI.max_images  # Omni takes up to 6 images; the frames count toward it here, to be safe
 
 
 def frame_roles(frames: int, refs: int) -> str:
@@ -52,9 +54,15 @@ class TtsBackend(Protocol):
 
 
 def video_backend_for(cfg, root: Path) -> VideoBackend:
-    """cfg.backend picks it: "api" is Omni on the Gemini API, "gflow" is Google Flow through gflow."""
+    """A "/" in [models] video is HappyWan on OpenRouter. Otherwise cfg.backend picks it: "api" is Omni on the
+    Gemini API, "gflow" is Google Flow through gflow."""
     from story_shorts.project import load_key
 
+    video_models.video_model_for(cfg, "frames")  # refuses gflow with a HappyWan model, and an unknown "/" model
+    if video_models.on_openrouter(cfg.models["video"]):
+        from story_shorts.backends.openrouter import OpenRouterVideo
+
+        return OpenRouterVideo(load_key(root, "OPENROUTER_API_KEY"), cfg.models["video"], cfg.prices, cfg.aspect)
     if cfg.backend == "gflow":
         from story_shorts.backends.gflow import GflowBackend
 
@@ -68,7 +76,7 @@ def image_backend_for(model: str, root: Path) -> ImageBackend:
     """A "/" in the model name means OpenRouter; anything else runs on the Gemini API."""
     from story_shorts.project import load_config, load_key
 
-    if "/" in model:
+    if video_models.on_openrouter(model):
         from story_shorts.backends.openrouter import OpenRouterImages
 
         return OpenRouterImages(load_key(root, "OPENROUTER_API_KEY"))

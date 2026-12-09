@@ -10,7 +10,7 @@ from helpers import make_clip
 
 from conftest import spend_lines
 from story_shorts import spend
-from story_shorts.project import ProjectError, load_config
+from story_shorts.project import DEFAULT_PRICES, ProjectError, load_config
 from story_shorts.spend import format_estimate, record
 from test_shot import film_with_shots  # noqa: F401
 
@@ -170,7 +170,7 @@ def test_image_job_reserves_before_the_call_and_releases(project):
     fake = FakeImages()
     spy = Spy(project, fake, "generate")
     run_jobs(project, _jobs(project), backend=fake)
-    assert spy.seen == [[0.13], [0.13]]  # one reservation per job, at the image price
+    assert spy.seen == [[DEFAULT_PRICES["image"]]] * 2  # one reservation per job, at the image price
     assert reservations(project) == [] and len(spend_lines(project)) == 2
 
 
@@ -181,16 +181,16 @@ def test_image_job_retries_share_one_reservation(project):
     fake = FakeImages(fail_on=["job-j0"])
     spy = Spy(project, fake, "generate")
     run_jobs(project, _jobs(project, 1), backend=fake)
-    assert len(spy.seen) == 3 and all(s == [0.13] for s in spy.seen)
+    assert len(spy.seen) == 3 and all(s == [DEFAULT_PRICES["image"]] for s in spy.seen)
     assert reservations(project) == []
 
 
 def test_image_job_over_the_cap_is_refused_before_the_call(project):
     from story_shorts.jobs import run_jobs
 
-    set_cap(project, 0.2)
+    set_cap(project, 0.15)
     fake = FakeImages()
-    with pytest.raises(ProjectError, match=r"budget cap is US\$0.20"):
+    with pytest.raises(ProjectError, match=r"budget cap is US\$0.15"):
         run_jobs(project, _jobs(project), backend=fake)
     assert len(fake.calls) == 1 and len(spend_lines(project)) == 1  # the first job was made, the second stopped
     assert reservations(project) == []

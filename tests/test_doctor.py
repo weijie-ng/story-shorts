@@ -389,3 +389,143 @@ def test_status_with_an_unreadable_production_md_gives_the_message_and_no_traceb
     err = capsys.readouterr().err
     assert "production.md could not be read (" in err and expected in err
     assert "Traceback" not in err
+
+
+# ---------------------------------------------------------------- a film on HappyWan
+
+from story_shorts.backends import ROLES_ONE
+from test_shot import happywan_film
+
+
+def _hw_film(film, model="alibaba/happywan"):
+    happywan_film(film, model)
+    return film
+
+
+def test_live_happywan_film_runs_three_probes(film):
+    _hw_film(film)
+    omni, hw, tts = FakeVideo(size=(360, 640)), FakeVideo(size=(480, 854)), FakeTts()
+    checks = doctor.live_probes(film, video=omni, tts=tts, happywan=hw)
+    assert all(c.ok for c in checks), [(c.name, c.fix) for c in checks]
+    assert [c.name.split(" (")[0] for c in checks] == ["happywan", "omni edit", "tts"]
+    assert checks[0].name == "happywan (alibaba/happywan, 2 s at 480p)"
+    assert checks[1].name == "omni edit (gemini-omni-1.2-flash, 3 s at 360p)"
+    (call,) = hw.calls
+    assert call["res"] == "480p" and call["duration"] == 2 and call["roles"] == ROLES_ONE and len(call["images"]) == 1
+    assert "edit" in omni.calls[0] and len(tts.calls) == 1
+    assert [l["command"] for l in spend_lines(film)] == ["doctor"] * 3
+    assert not call["images"][0].exists() and not call["out"].exists()  # the probe files are gone
+
+
+def test_live_happywan_probe_frame_is_in_the_films_shape(film, monkeypatch):
+    from PIL import Image
+
+    _hw_film(film)
+    sizes = []
+
+    class Looks(FakeVideo):
+        def generate(self, prompt, images, roles, res, duration, out):
+            with Image.open(images[0]) as im:
+                sizes.append(im.size)
+            return super().generate(prompt, images, roles, res, duration, out)
+
+    doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts(), happywan=Looks(size=(480, 854)))
+    assert sizes == [(480, 854)]
+
+
+def test_live_happywan_wrong_shape_fails_its_line(film):
+    _hw_film(film)
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts(),
+                                happywan=FakeVideo(size=(640, 360)))
+    assert not checks[0].ok and "640x360" in checks[0].fix and "9:16" in checks[0].fix
+    assert checks[1].ok and checks[2].ok
+    assert len(spend_lines(film)) == 3  # money first
+
+
+def test_live_happywan_failed_call_has_the_changed_hint(film):
+    _hw_film(film)
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts(), happywan=FakeVideo(fail=True))
+    assert not checks[0].ok and "may have changed" in checks[0].fix
+
+
+def test_live_happywan_billed_failure_is_recorded_without_a_recover_hint(film, capsys):
+    _hw_film(film)
+
+    class Billed(FakeVideo):
+        recoverable = False
+
+        def generate(self, *a, **k):
+            super().generate(*a, **k)
+            self.billed, self.last_id = 0.1, "job-5"
+            return None
+
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts(), happywan=Billed(fail=True))
+    assert not checks[0].ok and "billed" in checks[0].fix and "job-5" in checks[0].fix
+    assert "--recover" not in capsys.readouterr().out
+    first = spend_lines(film)[0]
+    assert first["usd"] == pytest.approx(0.1) and "job-5" in str(first)
+
+
+def test_live_an_omni_film_has_no_happywan_probe(film):
+    checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts(), happywan=FakeVideo())
+    assert len(checks) == 2 and "happywan" not in checks[0].name
+
+
+def test_live_estimate_has_the_happywan_line(film):
+    _hw_film(film)
+    assert "happywan probe, 2 s at 480p (alibaba/happywan): US$0.10" in doctor.live_estimate(film)
+    _hw_film(film, "alibaba/happywan-prime")
+    out = doctor.live_estimate(film)
+    assert "happywan probe, 2 s at 480p (alibaba/happywan-prime): US$0.14" in out
+    assert "omni edit probe, 3 s at 360p (gemini-omni-1.2-flash)" in out
+    assert "happywan" not in doctor.live_estimate(_omni_film(film))
+
+
+def _omni_film(film):
+    (film / "story-shorts.toml").write_text('title = "Test Film"\n', encoding="utf-8")
+    return film
+
+
+def test_openrouter_key_check_appears_only_for_a_slash_model(film):
+    assert "OPENROUTER_API_KEY" not in [c.name for c in run_checks(film)]
+    _hw_film(film)
+    (c,) = [c for c in run_checks(film) if c.name == "OPENROUTER_API_KEY"]
+    assert not c.ok and "add OPENROUTER_API_KEY=... to the project's .env file" in c.fix
+    (film / ".env").write_text("GEMINI_API_KEY=k\nOPENROUTER_API_KEY=or\n", encoding="utf-8")
+    (c,) = [c for c in run_checks(film) if c.name == "OPENROUTER_API_KEY"]
+    assert c.ok
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nimage = "google/some-image"\n', encoding="utf-8")
+    assert "OPENROUTER_API_KEY" in [c.name for c in run_checks(film)]
+
+
+def test_live_missing_openrouter_key_skips_the_probes(film, machine_ok, monkeypatch, capsys):
+    _hw_film(film)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    video, tts = FakeVideo(), FakeTts()
+    _fake_backends(monkeypatch, video, tts)
+    monkeypatch.chdir(film)
+    assert main(["doctor", "--live"]) == 1
+    out = capsys.readouterr().out
+    assert "live checks skipped: fix OPENROUTER_API_KEY first" in out
+    assert "✗ OPENROUTER_API_KEY: add OPENROUTER_API_KEY=... to the project's .env file" in out
+    assert video.calls == [] and tts.calls == []
+
+
+def test_live_omni_edit_probe_names_the_edit_model_on_a_happywan_film(film, monkeypatch):
+    _hw_film(film)
+    seen = []
+    monkeypatch.setattr("story_shorts.backends.video_backend_for",
+                        lambda cfg, root: (seen.append(cfg.models["video"]), FakeVideo(size=(360, 640)))[1])
+    doctor.live_probes(film, tts=FakeTts(), happywan=FakeVideo(size=(480, 854)))
+    assert seen == ["gemini-omni-1.2-flash"]
+
+
+def test_live_gflow_with_a_slash_model_fails_the_happywan_line(film):
+    _hw_film(film)
+    cfg = film / "story-shorts.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace('title = "Test Film"', 'title = "Test Film"\nbackend = "gflow"'),
+                   encoding="utf-8")
+    hw = FakeVideo()
+    checks = doctor.live_probes(film, video=FakeVideo(), tts=FakeTts(), happywan=hw)
+    assert not checks[0].ok and "runs Omni only" in checks[0].fix and hw.calls == []
+    assert len(spend_lines(film)) == 1  # the TTS probe only

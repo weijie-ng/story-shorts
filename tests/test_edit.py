@@ -8,7 +8,7 @@ from story_shorts.cli import main
 from story_shorts.edit import run_edit
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import takes
-from test_shot import build_film, keep
+from test_shot import build_film, happywan_film, keep
 
 pytestmark = pytest.mark.ffmpeg  # nearly every test here makes or reads a clip
 
@@ -332,3 +332,72 @@ def test_edit_sends_no_portrait_sentence(kept):
     run_edit(kept, "S01", "T04", named="tag", video=v)
     for call in v.calls:
         assert call["edit"].endswith("Keep everything else the same.") and PORTRAIT not in call["edit"]
+
+
+def test_edit_of_a_480p_take_runs_at_360p_with_a_note(film, capsys):
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="480p")
+    v = FakeVideo()
+    assert run_edit(film, "S01", "T01", instruction="Add rain.", video=v) == "T02"
+    assert v.calls[0]["res"] == "360p" and (film / "06_generations" / "S01_T02_360p.mp4").exists()
+    assert "note: Omni has no 480p, so the edit is made at 360p; pass --res 720p for a keeper" in capsys.readouterr().out
+    assert run_edit(film, "S01", "T01", instruction="Add fog.", video=v, res="720p") == "T03"
+    assert v.calls[1]["res"] == "720p"
+
+
+def test_edit_of_a_360p_take_on_a_happywan_film_says_no_note(film, capsys):
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="360p")
+    run_edit(film, "S01", "T01", instruction="Add rain.", video=FakeVideo())
+    assert "Omni has no 480p" not in capsys.readouterr().out
+
+
+def test_edit_of_a_non_whole_second_happywan_clip_says_so(film):
+    from helpers import make_clip
+
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="480p")
+    make_clip(film / "06_generations" / "S01_T01_480p.mp4", seconds=3.5)
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="HappyWan's clip is not a whole number of seconds; Omni edits need that"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v)
+    assert v.calls == [] and spend_lines(film) == []
+
+
+def test_edit_of_a_happywan_take_outside_omnis_length_is_refused(film, capsys):
+    from helpers import make_clip
+
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="720p")
+    clip = film / "06_generations" / "S01_T01_720p.mp4"
+    for seconds in (30.0, 2.0):
+        make_clip(clip, seconds=seconds)
+        for dry in (False, True):
+            v = FakeVideo()
+            with pytest.raises(ProjectError, match="3-15 s"):
+                run_edit(film, "S01", "T01", instruction="Add rain.", video=v, dry_run=dry)
+            assert v.calls == [] and spend_lines(film) == []
+    make_clip(film / "a.mp4", seconds=16.0)
+    with pytest.raises(ProjectError, match="3-15 s"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=FakeVideo(), src="a.mp4")
+    for seconds in (3.0, 15.0):
+        make_clip(clip, seconds=seconds)
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=FakeVideo(), dry_run=True)
+
+
+def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
+    from story_shorts import edit as edit_mod
+
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="360p")
+    seen = []
+    monkeypatch.setattr(edit_mod, "video_backend_for", lambda cfg, root: (seen.append(cfg.models["video"]), FakeVideo())[1])
+    run_edit(film, "S01", "T01", instruction="Add rain.")
+    assert seen == ["gemini-omni-1.2-flash"]
+    assert "with gemini-omni-1.2-flash:" in capsys.readouterr().out
+    assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"

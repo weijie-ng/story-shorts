@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, spend
+from story_shorts import conformance, folders, media, spend, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -39,7 +39,7 @@ def _named(root: Path, sid: str, name: str) -> str:
     return text
 
 
-MAX_REFS = 6
+MAX_REFS = video_models.OMNI.max_images
 
 
 def _resolve_refs(root: Path, refs) -> list:
@@ -80,7 +80,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     cfg = load_config(root)
     if (instruction is None) == (named is None):
         raise ProjectError("give either an instruction or --named NAME")
-    if res is not None and res not in ("360p", "720p"):
+    if res is not None and res not in video_models.OMNI.resolutions:
         raise ProjectError(f"--res must be 360p or 720p, not {res!r}")
     ref_paths = _resolve_refs(root, refs)
     row = None
@@ -97,6 +97,10 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         src = root / folders.GENERATIONS / f"{sid}_{take}_{row.res}.mp4"
         if not src.is_file():
             raise ProjectError(f"the clip for {sid} {take} is missing: expected {folders.GENERATIONS}/{src.name}")
+        if res is None and row.res not in video_models.OMNI.resolutions:  # a 480p HappyWan take
+            print(f"note: Omni has no {row.res}, so the edit is made at {video_models.OMNI.test_res}; "
+                  f"pass --res {video_models.OMNI.keeper_res} for a keeper")
+            res = video_models.OMNI.test_res
         res = res or row.res
     text = (_named(root, sid, named) if named else instruction).strip()
     if not text:
@@ -105,10 +109,20 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         text = f"{text} {KEEP}"
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
-    media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+    try:
+        media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+    except ProjectError:
+        if row is not None and row.res not in video_models.OMNI.resolutions:
+            family = video_models.video_model(cfg.models["video"]).family if video_models.on_openrouter(cfg.models["video"]) else "the take"
+            raise ProjectError(f"{family}'s clip is not a whole number of seconds; Omni edits need that") from None
+        raise
     seconds = media.clip_frames(src) / media.FPS
+    omni = video_models.OMNI
+    if not omni.min_s <= round(seconds) <= omni.max_s:  # a HappyWan take can run 2 to 45 s
+        raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but an Omni edit takes a clip of "
+                           f"{omni.min_s}-{omni.max_s} s: edit a whole-second cut of it with --src, or make a retake")
     est = spend.estimate_edit(cfg, seconds, res)
-    print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {cfg.models['video']}: {text}")
+    print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.edit_model(cfg)}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
@@ -116,7 +130,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         print("dry run: nothing sent")
         return ""
 
-    video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
+    video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
     tid = next_free_take(root, sid)
     target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
@@ -130,7 +144,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         size = result.refused
         spend.record(root, "edit", item, cost,  # money before the row
                      result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
-                     extra=result.fields("edit", cfg.models["video"], res))
+                     extra=result.fields("edit", video_models.edit_model(cfg), res))
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
         raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "

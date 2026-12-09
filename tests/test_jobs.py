@@ -13,7 +13,7 @@ from story_shorts.backends import image_backend_for
 from story_shorts.backends.openrouter import OpenRouterImages
 from story_shorts.cli import main
 from story_shorts.jobs import load_spec, run_jobs
-from story_shorts.project import ProjectError
+from story_shorts.project import DEFAULT_PRICES, ProjectError
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +122,7 @@ def test_dry_run_spends_nothing(project, capsys, monkeypatch):
     assert not (project / "out").exists() and not (project / "sheet.png").exists()
     assert spend_lines(project) == []
     out = capsys.readouterr().out
-    assert "Estimate" in out and "US$0.26" in out
+    assert "Estimate" in out and f"US${2 * DEFAULT_PRICES['image']:.2f}" in out
 
 
 def test_variables_from(project):
@@ -210,7 +210,7 @@ def test_crop_and_lineup(project):
 
 
 def test_missing_key_stops_before_any_work(project, monkeypatch):
-    from story_shorts.project import ProjectError
+    from story_shorts.project import DEFAULT_PRICES, ProjectError
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     make_png(project, "a.png")
@@ -238,6 +238,17 @@ def test_missing_prompt_fails_job(project):
     r = run_jobs(project, jobs, backend=FakeImages())
     assert [x.status for x in r] == ["fail", "saved"]
     assert r[0].note == "no prompt"
+
+
+def test_a_job_with_more_references_than_the_model_takes_is_refused_before_the_call(project):
+    for i in range(15):
+        make_png(project, f"r{i}.png")
+    refs = [f"r{i}.png" for i in range(15)]
+    jobs = write_jobs(project, [img_job("a", refs=refs), img_job("b", refs=refs[:14])])
+    fake = FakeImages()
+    r = run_jobs(project, jobs, backend=fake)
+    assert [x.status for x in r] == ["fail", "saved"]
+    assert "15 references" in r[0].note and "14" in r[0].note and len(fake.calls) == 1
 
 
 @pytest.mark.parametrize("jobs, field", [
@@ -838,6 +849,20 @@ def test_resolve_spec_records_variable_refs(project):
                                       "HERO": None}  # None: the file's own "variables"
     assert spec["variables"]["HERO"] == "a girl with a yellow raincoat"  # the value is still resolved
     assert spec["variables"]["INLINE"] == "plain words"
+
+
+def test_a_jpeg_reply_is_saved_as_a_png(project):
+    import io
+
+    class JpegImages(FakeImages):
+        def generate(self, model, refs, prompt, aspect, size):
+            buf = io.BytesIO()
+            Image.new("RGB", (8, 8), "red").save(buf, "JPEG")
+            return buf.getvalue(), 0.07
+
+    r = run_jobs(project, write_jobs(project, [img_job("a")]), backend=JpegImages())
+    assert [x.status for x in r] == ["saved"]
+    assert (project / "out/a.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_image_spend_line_records_the_shape_asked_and_got(project):

@@ -480,6 +480,176 @@ def test_google_flow_omni_links_the_reference():
         assert pinned in text, pinned
 
 
+HAPPYWAN_PROMPTING = SKILLS / "camera" / "references" / "happywan-prompting.md"
+HAPPYWAN_FACTS = SKILLS / "camera" / "references" / "happywan-facts.md"
+HAPPYWAN_MARKS = ("**measured**", "**described**", "**second-hand**", "**sources disagree**", "**untested on our route**")
+HAPPYWAN_SOURCE_NAMES = ("Martini", "varg", "Morphic", "eachlabs", "Runware", "Alibaba page", "OpenRouter")
+HAPPYWAN_SLUG = '"alibaba/happywan"'
+
+
+def _happywan_prompting() -> str:
+    assert HAPPYWAN_PROMPTING.is_file(), "no skills/camera/references/happywan-prompting.md"
+    return HAPPYWAN_PROMPTING.read_text(encoding="utf-8")
+
+
+def _happywan_facts() -> str:
+    assert HAPPYWAN_FACTS.is_file(), "no skills/camera/references/happywan-facts.md"
+    return HAPPYWAN_FACTS.read_text(encoding="utf-8")
+
+
+def _rows(text: str, heading: str, first_column: str = "Item") -> list:
+    """{column name: cell} for each row of the table under `## heading`."""
+    lines = [line for line in section(text, heading).splitlines() if line.startswith("|")]
+    assert len(lines) > 2, f"no table under ## {heading}"
+    header, *body = ([cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines[:1] + lines[2:])
+    assert header[0] == first_column, header
+    assert all(len(cells) == len(header) for cells in body), f"a row of ## {heading} has the wrong number of cells"
+    return [dict(zip(header, cells)) for cells in body]
+
+
+def test_happywan_prompting_reference_shape():
+    """Both files exist and are dated and sourced; every item and anti-pattern row carries one mark."""
+    text = _happywan_prompting()
+    _happywan_facts()
+    assert re.search(r"^## Contents\s*$", text, re.M) and "- [" in section(text, "Contents")
+    assert "Read 2026-12-09" in text
+    for host in ("martini.film", "github.com/vargHQ", "openrouter.ai", "morphic.com", "eachlabs.ai", "runware.ai",
+                 "alibabacloud.com"):
+        assert host in text, host
+    rows = _item_rows(text) + _rows(text, "Anti-patterns", "Pattern")
+    for row in rows:
+        mark = row["Mark"]
+        assert [m for m in HAPPYWAN_MARKS if m in mark] == [mark], row
+    assert {row["Mark"] for row in rows} == set(HAPPYWAN_MARKS)
+    assert sum(text.count(m) for m in HAPPYWAN_MARKS) == len(rows), "a bold mark outside the Mark column"
+
+
+def test_happywan_prompting_every_row_names_its_source():
+    text = _happywan_prompting()
+    for row in _item_rows(text) + _rows(text, "Anti-patterns", "Pattern"):
+        assert any(name in row["Source"] for name in HAPPYWAN_SOURCE_NAMES), row
+
+
+def test_happywan_prompting_covers_the_issue_topics():
+    text = _happywan_prompting()
+    rows = _item_rows(text)
+    for item in ("Structure: short clip", "Structure: long clip", "Structure: form", "Binding references: number",
+                 "Binding references: name form", "Binding references: fence", "Single take",
+                 "Multi-shot: time ranges", "Multi-shot: layout", "Camera: shot and move", "Dialogue: quote",
+                 "Audio: effects", "Audio: stop", "Negatives: one final line", "Negatives: where",
+                 "Clay or frame input"):
+        _item_row(rows, item)
+    assert len(_rows(text, "Anti-patterns", "Pattern")) >= 12
+    disagree = [line for line in section(text, "Where the sources disagree").splitlines() if re.match(r"\d+\. ", line)]
+    assert len(disagree) >= 6
+    section(text, "What to test first")
+    negatives = " ".join(_item_row(rows, "Negatives: one final line").values())
+    assert "4 of 4" in negatives and "2 of the 4" in negatives
+    for cell in re.findall(r"[^|\n]*6 of 11[^|\n]*", text):
+        assert "without" in cell, cell
+    assert "about 4 s" in text
+
+
+def test_happywan_prompting_recommends_no_at_form():
+    row = _item_row(_item_rows(_happywan_prompting()), "Binding references: name form")
+    assert "Image 1" in row["What we do"] and "write @" not in row["What we do"]
+
+
+def test_happywan_facts_pin_the_catalog():
+    text = _happywan_facts()
+    assert re.search(r"^## Contents\s*$", text, re.M)
+    rows = _rows(text, "Facts")
+    names = [row["Item"] for row in rows]
+    assert names == ["Model", "Clip length", "Resolution", "Aspect ratios", "Tasks", "Inputs", "Reference limits",
+                     "Frames and references", "Prompt length", "Audio", "Seed", "Price", "Time", "Submit and poll",
+                     "Billing", "Auth"]
+    for need in ("2 to 45", "24 fps", "480p", "720p", "1080p", "21:9", "alibaba/happywan-prime", "https",
+                 "frame_images", "50 images"):
+        assert need in text, need
+    price = " ".join(next(row for row in rows if row["Item"] == "Price").values())
+    for need in ("0.068", "0.28", "4.50", "6.30"):
+        assert need in price, need
+    assert "read 2026-12-09" in text.lower()
+    section(text, "Not documented")
+    sources = [line for line in text.splitlines() if line.startswith("Sources:")]
+    assert len(sources) == 1 and "openrouter.ai" in sources[0]
+
+
+def test_happywan_facts_agree_with_the_route():
+    """The facts say what the happywan backend offers: 720p keepers, frames or references, no edit through
+    OpenRouter, audio always sent, set references refused until a live test."""
+    text = _happywan_facts()
+    rows = {row["Item"]: " ".join(row.values()) for row in _rows(text, "Facts")}
+    assert "not offered" in rows["Resolution"] and "720p" in rows["Resolution"]
+    assert "never both" in rows["Frames and references"] and "frames win" in rows["Frames and references"]
+    assert "public https" in section(text, "Edit and extend")
+    assert "send" in rows["Audio"] and "always" in rows["Audio"]
+    assert "blender" in section(text, "Edit and extend") and "Omni" in section(text, "Edit and extend")
+    assert "set (location)" in text
+
+
+def test_camera_links_the_happywan_reference():
+    part = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
+    for need in ("references/happywan-prompting.md", "references/happywan-facts.md", "alibaba/happywan", "Omni only",
+                 "story-shorts prompts", "HappyWan's own checks", "last sentence of ACTION"):
+        assert need in part, need
+    assert "ignore that warning" not in part
+
+
+def test_camera_happywan_prompts_are_for_frames_shots():
+    part = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
+    opening = part.strip().split("\n\n")[0]
+    assert "`frames`" in opening and "`blender`" in opening and "Omni rule" in opening
+    where = _paragraph(part, "- **Where it goes")
+    assert "no `frames`" in where and "`chain`" in where and "figure looks exactly like" not in where
+    checks = _paragraph(part, "- **Checks:**")
+    assert "`frames`" in checks and "`blender`" in checks
+    stage = _paragraph(skill_md("camera"), "   **When the film's video model is HappyWan**")
+    assert "no frames and no chain" in stage
+    guide = _happywan_prompting()
+    assert "`blender`" in guide.split("## Contents")[0]
+    assert "hinge" in section(guide, "What stays the same as Omni")
+
+
+def test_reviewer_reads_a_happywan_frames_prompt_by_the_happywan_guide():
+    para = _paragraph(skill_md("reviewer"), "**On a HappyWan film**")
+    for need in (HAPPYWAN_SLUG, "happywan-prompting.md", "`frames`", "quoted", "planned", "`jump`"):
+        assert need in para, need
+    assert "`jump`" in section(_happywan_prompting(), "What stays the same as Omni")
+
+
+def test_happywan_first_take_result_stays_in_the_film():
+    guide = _happywan_prompting()
+    first = section(guide, "What to test first")
+    assert "table above" not in first and "omni-prompting.md does" not in first and "## Decisions" in first
+    cam = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
+    assert "back into the guide" not in cam and "## Decisions" in cam
+    row = _item_row(_item_rows(guide), "Binding references: name form")
+    assert "record the result here" not in row["What we do"]
+
+
+def test_planning_lengths_name_happywan_45_s():
+    director = skill_md("director")
+    for heading in ("4 Narration", "5 Shot list, routes and transitions"):
+        part = section(director, heading)
+        assert "HappyWan" in part and "45" in part, heading
+    camera = skill_md("camera")
+    dur = next(l for l in camera.splitlines() if l.startswith("| `dur` |"))
+    assert "45" in dur and "45" in _paragraph(camera, "**Lengths.**")
+
+
+def test_image_size_note_keeps_the_2k_price():
+    text = " ".join(section(skill_md("art-designer"), "The image model").split())
+    assert "so raise it before a 4K or 8K run" not in text
+    assert "Keep `[prices] image` at the 2K price" in text and "cap_usd" in text
+
+
+def test_happywan_docs_use_the_config_key():
+    camera = section(skill_md("camera"), "Prompts when the film's video model is HappyWan")
+    for text in (_happywan_prompting(), _happywan_facts(), camera):
+        assert "[models] video" in text and HAPPYWAN_SLUG in text
+
+
 def test_pilot_passes_on_confirmed_flags_only():
     """A layout flag the reviewer dismisses does not fail the pilot; a failed pilot is the route-change trigger."""
     director = skill_md("director")
@@ -1764,6 +1934,17 @@ def test_camera_clay_checks_row_names_the_layout_feet_opt_out():
     line = next(l for l in skill_md("camera").splitlines() if l.startswith("| `clay_checks`"))
     assert "layout asks to exclude a part it cannot fix" in line
     assert "next `story-shorts clay`" in line and "must-fix flags" in line
+
+
+def test_art_designer_states_the_image_model_notes():
+    text = " ".join(section(skill_md("art-designer"), "The image model").split())
+    for word in ("gemini-nano-banana-3", "14 reference images", "8K", "capital K", "US$0.07"):
+        assert word in text, word
+    unused = text[text.index("Do not use yet"):]
+    for word in ("transparent", "layer", "mask", "grounding"):
+        assert word in unused, word
+    assert "US$0.07" in skill_md("director") and "US$0.13 each" not in skill_md("director")
+    assert "US$0.13 an image)" not in skill_md("art-designer")
 
 
 def test_reviewer_names_the_tone_flag_and_its_limits():

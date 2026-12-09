@@ -10,16 +10,20 @@ writing its rule set and one line in RULE_SETS. Advice only: they never change t
 import re
 from pathlib import Path
 
-from story_shorts import omni_checks
+from story_shorts import happywan_checks, omni_checks, video_models
+from story_shorts.project import ProjectError, load_config
 from story_shorts.variables import expand
 
-RULE_SETS = {"Omni": omni_checks.Rules}  # the family name (the word in messages) -> its rule set
+RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set
 
 
 def family(root: Path, route: str) -> str:
-    """The family of the model that receives a shot on `route`. Every shot runs on Omni today; a film with another
-    video model answers here for its Frames shots (a Blender shot is always an Omni restyle)."""
-    return "Omni"
+    """The family of the model that receives a shot on `route`, from the film's video-model record. A Blender shot is
+    always an Omni restyle. A film with no readable story-shorts.toml is read as Omni."""
+    try:
+        return video_models.video_model_for(load_config(root), route).family
+    except ProjectError:
+        return "Omni"
 
 
 def warnings(root: Path, spec: dict) -> list[str]:

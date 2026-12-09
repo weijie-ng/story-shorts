@@ -13,10 +13,11 @@ backend = "api"
 
 [models]
 # Model that paints stills and frames.
-image = "gemini-nano-banana-2.1"
-# Resolution of generated stills: 1K, 2K or 4K.
+image = "gemini-nano-banana-3"
+# Resolution of generated stills: 1K, 2K, 4K or 8K (8K is about 67 MP and slow). Use capital K.
 image_size = "2K"
-# Model that makes video clips.
+# Model that makes video clips. "alibaba/happywan" or "alibaba/happywan-prime" runs a Frames shot on OpenRouter
+# (key: OPENROUTER_API_KEY in .env); a Blender shot still restyles on Omni.
 video = "gemini-omni-1.2-flash"
 # Model that reviews stills and clips.
 review = "gemini-4-hydrogen"
@@ -30,8 +31,16 @@ video_720p_per_s = 0.07
 edit_360p_per_s = 0.036
 # Estimated US$ per second of an Omni edit at 720p (provisional: not yet measured).
 edit_720p_per_s = 0.11
-# Estimated US$ per generated still.
-image = 0.13
+# Estimated US$ per second of HappyWan 480p video.
+video_happywan_480p_per_s = 0.05
+# Estimated US$ per second of HappyWan 720p video.
+video_happywan_720p_per_s = 0.10
+# Estimated US$ per second of HappyWan Prime 480p video.
+video_happywan_prime_480p_per_s = 0.068
+# Estimated US$ per second of HappyWan Prime 720p video.
+video_happywan_prime_720p_per_s = 0.14
+# Estimated US$ per generated still at 2K (4K about 0.13, 8K about 0.36).
+image = 0.07
 # Estimated US$ per review call.
 review_call = 0.01
 # Estimated US$ per input token for video.

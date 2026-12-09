@@ -61,7 +61,8 @@ GEMINI_API_KEY=your-key-here
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
 something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
-US$0.11, that show a changed Omni or TTS request before a film depends on it). Each session starts with
+US$0.11, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
+call, a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime). Each session starts with
 `story-shorts status`, which shows the stage you are at.
 
 ## The stages
@@ -93,7 +94,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 |---|---|---|---|---|
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
-| `.env` | 0 | you | `GEMINI_API_KEY`, never committed | the paid commands, from this folder only |
+| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model served through OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
 | `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
@@ -117,8 +118,8 @@ style or voice). A test image or review render goes under `qc/`, never beside th
 Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
 `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
-`story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. Video tops out at 720p, so test shots at 360p
-and make the keeper at 720p. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
+`story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
+and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run 2 to 45 s, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
