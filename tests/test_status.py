@@ -394,3 +394,14 @@ def test_status_says_the_unreadable_count_once_when_nothing_was_read(film):
 
     _log(film, _row("S01_T01_720p", None))
     assert spec_lines(film) == [f"Off spec, restyle on {M} at 720p: no readable result in 1 call."]
+
+
+def test_status_image_native_sizes_are_not_off_spec(film):
+    from story_shorts import conformance
+    from story_shorts.status import spec_lines
+
+    rows = [{"command": "image", "item": f"hero{i}", "detail": "d",
+             **conformance.check_image(w, h, "9:16").fields("image", "nano-banana-3", "2K")}
+            for i, (w, h) in enumerate([(572, 1024), (768, 1376), (768, 1344), (1536, 2752)])]
+    _log(film, *rows)
+    assert spec_lines(film) == ["Off spec, image on nano-banana-3 at 2K: none in 4 calls."]

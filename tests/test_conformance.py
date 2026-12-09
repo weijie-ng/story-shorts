@@ -50,3 +50,9 @@ def test_image_shape_is_recorded_not_refused():
     off = conformance.check_image(2048, 2048, "9:16")
     assert ok.off == [] and off.off == ["shape"] and off.refused is None
     assert off.fields("image", "m")["got"] == {"size": "2048x2048"}
+
+
+def test_image_shape_allows_the_native_sizes_check_frame_accepts():
+    for size, aspect in [((572, 1024), "9:16"), ((768, 1376), "9:16"), ((1376, 768), "16:9")]:
+        assert conformance.check_image(*size, aspect).off == []
+    assert conformance.check_image(1024, 1024, "9:16").off == ["shape"]

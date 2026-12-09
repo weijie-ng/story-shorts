@@ -17,7 +17,7 @@ One rule for what happens next:
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from story_shorts import media
+from story_shorts import check_frame, media
 from story_shorts.project import ProjectError
 
 SECONDS_TOL = 0.5  # a video this much longer or shorter than asked is off in length
@@ -89,6 +89,7 @@ def check_video(clip, aspect: str, seconds: "float | None" = None, lenient: bool
 
 def check_image(width: int, height: int, aspect: str) -> Result:
     """Check a paid image against the `aspect` asked for. A wrong shape is recorded, not refused: the image is
-    saved, and check-frame flags it."""
-    off = [] if media.aspect_ok(width, height, aspect) else ["shape"]
+    saved, and check-frame flags it. Image models return their own native sizes (572 x 1024 for 9:16), so the shape
+    rule is check-frame's, a few percent of slack, not a video's 1 px."""
+    off = [] if check_frame.has_shape((width, height), aspect) else ["shape"]
     return Result({"aspect": aspect}, {"size": f"{width}x{height}"}, off, refuse=False)
