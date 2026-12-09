@@ -838,7 +838,6 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
 
 
-
 def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     """Issue 47: the set redrawn in one frame during a camera move."""
     takes = section(skill_md("reviewer"), "Takes (stage 11)")
@@ -849,6 +848,7 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
     assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
     assert "`snap`" in (PLUGIN / "skills" / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8")
+
 
 def test_a_props_design_reaches_the_prompt_and_the_take_check():
     """A prop with its own locked description is pasted into the action, its cut image is a warning, and the
