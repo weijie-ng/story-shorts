@@ -108,8 +108,8 @@ def register(sub) -> None:
     p.add_argument("shot", nargs="?", help="shot id, e.g. S04")
     p.add_argument("take", nargs="?", help="take id, e.g. T02")
     p.add_argument("text", nargs="?", help="what the flaw is, with its time")
-    p.add_argument("--edit", action="store_true", help="the flaw is one your hand fix in the cut hides (a trim, a cut-away)")
-    p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand fix or accept")
+    p.add_argument("--edit", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
+    p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand-fix or accept")
     p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
     p.add_argument("--list", action="store_true", help="print every logged flaw")
 
@@ -135,7 +135,7 @@ def run(args) -> int:
         return 0
     if args.list and (args.shot or args.take or args.text):
         raise ProjectError("--list takes no shot, take or text")
-    if args.list or not (args.shot or args.take or args.text):
+    if args.list or not (args.shot or args.take or args.text or fix):
         entries = [e for e in _read(root / FLAWS_FILE) if isinstance(e, dict)]
         print("\n".join(format_entry(e) for e in entries) if entries else "no flaws logged")
         return 0

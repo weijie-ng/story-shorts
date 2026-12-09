@@ -177,8 +177,6 @@ def test_header_says_a_kept_reject_has_no_number_and_where_its_answer_goes(tmp_p
 
 # ---- the fix type (#45) ----
 
-import pytest
-
 from story_shorts.known_flaws import FIX_TYPES, display_kind, normalize_fix
 
 
@@ -223,7 +221,7 @@ def test_a_reject_line_has_no_fix(tmp_path):
 def test_header_names_the_fix_type_only_when_one_is_typed(tmp_path):
     _logged(tmp_path, _entry(fix="edit"))
     typed = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
-    assert "(fix: ...)" in typed and "--dry-run" in typed
+    assert "(fix: ...)" in typed and "--dry-run" in typed and "export). A line's (fix: ...)" in typed
     _logged(tmp_path, _entry())
     plain = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
     assert "(fix:" not in plain and plain.startswith("Known flaws")
@@ -259,6 +257,7 @@ def test_flaw_command_rejects_a_bad_fix(film, monkeypatch, capsys):
     assert main(["flaw", "--answer", "1", "x", "--fix", "edit"]) == 2
     assert "--fix goes with a new flaw" in capsys.readouterr().err
     assert main(["flaw", "--list", "--fix", "edit"]) == 2
+    assert main(["flaw", "--fix", "edit"]) == 2
     assert (film / "qc" / "flaws.json").read_text(encoding="utf-8") == before
 
 

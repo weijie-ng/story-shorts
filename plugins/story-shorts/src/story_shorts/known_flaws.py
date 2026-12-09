@@ -112,7 +112,7 @@ def format_known_flaws(items) -> list:
              "reject has no number: write its answer under ## Decisions in production.md (the line is shown again "
              "on every cut and export):"]
     if any(x.get("fix") for x in items):
-        lines[0] = lines[0][:-1] + (" A line's (fix: ...) is the reviewer's cheapest fix: for edit, show the "
+        lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the reviewer's cheapest fix: for edit, show the "
                                     "story-shorts edit ... --dry-run estimate beside it:")
     for x in items:
         head = f"  {x['id']} {x['take']}"
