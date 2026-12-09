@@ -13,7 +13,7 @@ def _first_image(parts):
 
 
 class GeminiImages:
-    def __init__(self, key: str, price: float = 0.13):
+    def __init__(self, key: str, price: float = 0.07):
         self.key = key
         self.price = price  # US$ per image, from [prices] image
         self._client = None
