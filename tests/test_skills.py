@@ -913,6 +913,21 @@ def test_layout_says_how_to_hang_a_door_and_names_the_threshold():
     assert "set pieces uncovered by a moving object" in " ".join(skill_md("reviewer").split())
 
 
+def test_layout_names_the_feet_and_the_entry_rule():
+    layout = skill_md("layout")
+    stage8 = " ".join(section(layout, "Stage 8: stand-ins").split())
+    assert "**Name the feet:**" in stage8 and "`<name>_foot_L`" in stage8 and "`<name>_foot_R`" in stage8
+    assert "`check-clay` finds a character's contact points by these names" in stage8
+    rules = " ".join(section(layout, "Staging rules the restyle taught").split())
+    assert "**Feet enter standing or sliding.**" in rules and "mid-air" in rules and "3 cm" in rules
+    assert "more than 4 steps in one second" in rules and "2 cm" in rules
+    flat = " ".join(layout.split())
+    assert "parallax, set pieces uncovered by a moving object, feet)" in flat
+    assert "no foot first seen in the air" in flat
+    assert "each set piece's visible area, feet)" in flat
+    assert "set pieces uncovered by a moving object, feet, measured" in " ".join(skill_md("reviewer").split())
+
+
 def test_art_designer_records_the_door_threshold_in_the_plan():
     text = " ".join(skill_md("art-designer").split())
     assert 'its threshold' in text and '`"threshold"`' in text and "`story-shorts refs` prints a note for a door with" in text
