@@ -36,13 +36,13 @@ The plan labels its start-frame cameras P2 to P6, for shots the example only ske
 The three states of `color-keys.png`, each read through a variable in `refs.json` (`ATTIC_DUSK`, `ATTIC_NIGHT`, `ATTIC_TO_GLOW`).
 
 ### Dusk
-> Warm orange dusk light through the round window falls across the trunk and the floor in front of it; the roof slopes and the corners stay in soft brown shadow.
+> Warm orange dusk light through the round window falls across the trunk and the floor in front of it; the roof slopes and the corners stay in soft brown shadow. Rain taps on the glass and a thin haze of dust hangs in the beam.
 
 ### Night
-> Night: dim, cool moonlight blue through the round window; the rest of the attic falls into deep blue shadow.
+> Night: dim, cool moonlight blue through the round window; the rest of the attic falls into deep blue shadow. The rain has stopped and the air is clear and still.
 
 ### To glow
-> the compass in the open steamer trunk glows a strong cyan, and its light rises out of the trunk onto the faces and the wood nearest it.
+> the compass in the open steamer trunk glows a strong cyan, and its light rises out of the trunk onto the faces and the wood nearest it. The weather outside stays as it was, and the air near the trunk shimmers with a few cyan motes.
 
 ## Clay materials
 The example was made on the `frames` route, so the attic has no clay yet; this is the paragraph its set would get once layout gives it its colours and greys.
