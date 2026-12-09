@@ -24,6 +24,18 @@ Read 2026-12-09:
 - [Alibaba Model Studio text-to-video prompt page](https://www.alibabacloud.com/help/en/model-studio/text-to-video-prompt), called the Alibaba page. It was last updated Oct 11, 2026 and covers Wan 2.x to 3.0, not HappyWan.
 - [OpenRouter video guide](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) and [API reference](https://openrouter.ai/docs/api_reference/videos), called OpenRouter.
 
+Read 2026-12-10, for grouped takes (issue #79):
+
+- [ComfyUI wiki](https://comfyui-wiki.com/en/news/2026-12-08-happywan), called ComfyUI wiki, and [Runware multi-shot sequences](https://runware.ai/docs/models/alibaba-happywan/guides/multi-shot-sequences), also called Runware: timed segments for each shot in one request.
+- [kie.ai](https://kie.ai/blog/what-is-happywan), called kie.ai: identity drift in the last 10 s with many references.
+- [DEV post on faces changing mid-video](https://dev.to/lyric_li_3ece3678d9e199cb/why-happywan-ai-changes-faces-mid-video-and-how-to-fix-identity-drift-2c57), called DEV: drift after a cut or a sharp light change.
+- [XiaoHu.AI](https://xiaohu.ai/en/article/happy-wan/), called XiaoHu.AI: positions across cuts not stable.
+- [ImagineArt](https://www.imagine.art/insights/what-is-happywan), called ImagineArt: no seed setting.
+- [Medium, 45 seconds in one pass](https://medium.com/@subhamkumar754489/alibaba-made-a-45-second-ai-video-in-one-pass-thats-not-the-hard-part-6cddc7d28bbe), called Medium: no independent test of consistency across 45 s.
+- [invideo](https://invideo.io/faq/is-it-better-to-generate-ai-video-in-short-chunks-or/), called invideo: consistency drops past 3 to 4 shots.
+
+All of these describe; none measured.
+
 Martini and varg measured. Martini ran 41 takes, mostly 2 per version, and calls them "what we saw, not guarantees"; varg re-ran its prompts once. Morphic, eachlabs and Runware describe without measuring. The Alibaba page predates HappyWan. No official Alibaba HappyWan guide was found; eachlabs says one exists, so every row that rests on eachlabs alone is second-hand. All measured results come from providers other than OpenRouter's (fal, Martini's own, Runware), so every row is a starting point.
 
 ## How to read the marks
@@ -52,6 +64,10 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 | Single take | "One continuous take, no cuts". Write the camera as a path from start to end, not as cuts. A long take with one beat reads slow; use three beats. | varg, Morphic | **described** | Use path wording for one-shot clips. |
 | Multi-shot: time ranges | "0-7s:" ranges. Cuts landed within about 0.5 s in 2 takes each (6.9, 11.8, 16.5, 23.9, 36.9 for 7, 12, 17, 24, 37). Without times a flashback came 1.2 to 4.2 s early. The Alibaba page writes "Shot 1 [0-3 s]" and its examples leave gaps; eachlabs says no gaps, whole seconds. | Martini, Alibaba page, eachlabs | **sources disagree** | Use Martini's form with no gaps. |
 | Multi-shot: layout | A 45 s take: six beats (0-7, 7-12, 12-17, 17-24, 24-37, 37-45), one quoted line a beat, six shots, two places, five lines held. Each place is described once, where it first appears. | Martini | **measured** | Treat it as the longest layout we trust. |
+| Grouped take: when to group | Characters and props stay consistent across cuts in one call, and one call keeps the look, grade and light across its cuts. One practitioner says consistency drops past 3 to 4 shots in one call. | ComfyUI wiki, Runware, invideo | **second-hand** | Group consecutive `frames` shots of one scene when continuity across the cuts matters most, at most 4 shots to start with (provisional, set by the live test). Keep a hero beat, a hard effect or a likely retake alone. See [happywan-group-test.md](happywan-group-test.md). |
+| Grouped take: what goes once and what goes in each range | Overview, reference map, overall setup, then each shot as a time range, restating who is in it. | Martini, Runware, eachlabs | **described** | Write the map, the setup and any field that reads the same in every shot once, at the top; write a field that differs, and each shot's camera and action, in that shot's range. `story-shorts prompts` builds it. |
+| Grouped take: drift | Identity drifts in the last 10 s with many references (kie.ai). A face drifts after a cut or a sharp light change when the later shot does not restate the character (DEV). A character's position or facing does not always hold across a cut (XiaoHu.AI). There is no seed setting, so a retake is a new draw (ImagineArt). All reports, none measured. | kie.ai, DEV, XiaoHu.AI, ImagineArt | **second-hand** | Name every character in every shot of a group. Check the last shot's identity as strictly as the first. The group check reads positions and screen direction across each cut. |
+| Grouped take: one call against one by one | No test compares one 45 s call with the same shots made one by one. | Medium | **untested on our route** | The live test makes the same shots both ways and compares identity early and late, cut error, continuity across the cuts and cost with retakes. Until then every cap is provisional. |
 | Camera: shot and move | One shot type plus one move per shot; name the start and end of a move. | Morphic, Runware | **described** | Our camera plan already says this. Our [camera word map](omni-prompting.md#the-camera-word-map) stays valid: "camera pushes in" and "static camera" appear in OpenRouter's examples. |
 | Camera: lens | One lens per shot and a locked screen direction across cuts (35 mm to 85 mm, a "180 lock"), in one long example. An orbit limit (under 45 degrees) is in no source. | varg | **described** | Use lens words for multi-shot clips only. A take that needs an orbit gets a 480p test. |
 | Dialogue: quote | Quote the line and name the speaker: 13 of 15 takes came out word for word. This is the opposite of our Omni rule (colon form, no quotes, because quoted words may be drawn on screen). | Martini, varg | **untested on our route** | Write `Mira says: "..."` on HappyWan. The first take checks that no subtitle appears. |
@@ -65,6 +81,24 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 | On-screen text | The Alibaba page says text "renders approximately" (an older model). OpenRouter's example "Sign stays readable" and Martini's and varg's slides came out fine. | Alibaba page, OpenRouter, Martini, varg | **sources disagree** | Keep ON-SCREEN TEXT as none; titles go in the edit. A take that must show words quotes them and gets a 480p test. |
 | Draft cheap | Test at 5 s and 480p first, then run the keeper. | Martini, Morphic | **described** | Test at 480p and keep at 720p. This guide names the idea only. |
 | Clay or frame input | What a frame input or a clay restyle does on HappyWan: no source covers it. | OpenRouter (no guidance) | **untested on our route** | story-shorts sends no clay to HappyWan: a blender-route shot runs on Omni (see Edit and extend in [happywan-facts.md](happywan-facts.md#edit-and-extend)). The first `frames` test take checks the frame input. |
+
+## A group's prompt
+
+When the film's video model can cut within a take, `story-shorts prompts` builds one prompt for a group of shots, in `05_prompts/G01.md`. A field that reads the same in every shot is written once, at the top. A field that differs is written inside each shot's time range. `camera` and `action` are always per shot. A line with no text is left out. The ranges have no gaps and use whole seconds from each `dur`.
+
+```
+ONE TAKE:       <seconds> s, <n> shots, with hard cuts at <t1> s and <t2> s and at no other time. Each shot below is a time range.
+STYLE:          <shared style>
+LIGHTING:       <shared lighting>
+LOCATION:       <shared location>
+REFERENCES:     <groups.G01.map: one sentence per attached image, in attach order>
+SETUP:          <groups.G01.setup>
+VOICE / SOUND / ON-SCREEN TEXT: <shared lines>
+0-<t1>s:        SHOT & CAMERA: <camera> ACTION: <action, naming each character in the shot> <a field that differs from the shared one>
+<t1>-<t2>s:     ...
+```
+
+Name each character in each shot. Leave out "one continuous shot" and "no cuts". The group sends frames or references, never both.
 
 ## Anti-patterns
 
@@ -87,7 +121,7 @@ Each row of the two tables carries one mark and a Source column naming its sourc
 
 ## Where the sources disagree
 
-1. Cuts in a clip. The Alibaba page's older failure table says one clip is one shot, yet the same page documents a multi-shot formula, and Martini and varg measured cuts on HappyWan. We write cuts as timed ranges. Without times the drift was up to about 4 s early (19.7 s against 23.9 s), not the 3 s often quoted.
+1. Cuts in a clip. The Alibaba page's older failure table says one clip is one shot, yet the same page documents a multi-shot formula, and Martini and varg measured cuts on HappyWan. We write cuts as timed ranges, and we now send a run of shots as one grouped take when the model's record says it can cut. Without times the drift was up to about 4 s early (19.7 s against 23.9 s), not the 3 s often quoted. How many shots one call holds is open: the live test decides the caps.
 2. Lip sync. The Alibaba page says it is not reliable; Martini matched the words in 13 of 15 takes but never checked mouth shapes. We trust the words and leave the mouth to the reviewer.
 3. Reference name form. Four spellings, each fine in its own test. We write "Image 1" and let the first take decide.
 4. Audio default. OpenRouter's catalog says on; Morphic's UI says off. The backend sends audio on every time.
@@ -106,6 +140,7 @@ The film's first HappyWan take is a 480p test. Check each of these, then note ea
 - [ ] the clip's shape with a first frame
 - [ ] character drift with one sheet
 - [ ] whether a frame input works at all
+- [ ] the same 3 to 4 shots made as a group and one by one, compared (the written steps are in [happywan-group-test.md](happywan-group-test.md))
 
 ## What stays the same as Omni
 

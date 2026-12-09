@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from story_shorts.cli import main
@@ -10,13 +11,24 @@ def test_init_writes_project_only(tmp_path):
     f = tmp_path / "film"
     for p in ["story-shorts.toml", "production.md", "CLAUDE.md", ".env.example", ".gitignore",
               "03_blender/standins", "03_blender/locations", "03_blender/shots", "02_references/locations", "06_generations",
-              "qc/standins", "qc/clips", "qc/cuts"]:
+              "qc/standins", "qc/clips", "qc/groups", "qc/cuts"]:
         assert (f / p).exists(), p
     for p in [".claude", ".agents", ".opencode", ".codex", "AGENTS.md", ".story-shorts/manifest.json"]:
         assert not (f / p).exists(), p
     assert "@AGENTS.md" not in (f / "CLAUDE.md").read_text(encoding="utf-8")
     assert not list(f.rglob(".gitkeep"))
     assert not list(f.rglob("dot.*"))
+
+
+def test_shots_template_has_groups_and_the_folder_map_names_them(tmp_path):
+    init_project(tmp_path / "film", title="The Lantern")
+    f = tmp_path / "film"
+    spec = json.loads((f / "05_prompts/shots.json").read_text(encoding="utf-8"))
+    assert spec["groups"] == {} and spec["shots"] == []
+    claude = (f / "CLAUDE.md").read_text(encoding="utf-8")
+    for need in ("G01.md", "_groups/", "groups/"):
+        assert need in claude, need
+    assert "G01.md" in (f / "05_prompts/prompt-template.md").read_text(encoding="utf-8")
 
 
 def test_title_substituted(tmp_path):

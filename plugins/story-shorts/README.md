@@ -10,6 +10,7 @@ Make a short AI film by talking to Claude Code. The plugin adds:
   `blender-asset-qa`, `blender-scene-setup`, `blender-environment-kits`, `blender-geometry-nodes`);
 - agents: `art-designer`, `camera`, `layout`, `editor`, `reviewer`;
 - checks of look and light: the colour script (`02_references/style/colour-script.md`) and each shot's `mood` key, which `story-shorts prompts` warns about and `check-clip` and `check-cuts` read; the limits of the cut flags are provisional;
+- grouped takes: when a video model's record says it can cut within a take, several shots can be one call (`"group"` in `shots.json`, `story-shorts shot G01`). The take is split back into one take per shot, and a group check compares the pieces. The caps (4 shots, 3 s a shot, the cut finder's limits) are provisional until the live comparison in `tests/live/` has been run on real takes;
 - a SessionStart hook that, in a film folder, tells Claude to load the director and run `story-shorts status`;
 - the `story-shorts` command, put on PATH through `bin/`.
 

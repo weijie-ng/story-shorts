@@ -2,7 +2,7 @@
 
 `check-clip` and `check-cuts` catch sudden changes. A set piece that slides during a pan, a floor that widens a little each half second, or a door that opens the other way in another shot raises no flag, so the reviewer compares the set with itself. Do it for every take and every cut, flags or none.
 
-Contents: [Every take](#every-take-stage-11) · [A camera move](#a-camera-move) · [A blender take beside its clay](#a-blender-take-beside-its-clay) · [Every scene in a cut](#every-scene-in-a-cut-stages-12-and-13) · [Look and light across a scene](#look-and-light-across-a-scene) · [Doors, windows and furniture](#doors-windows-and-furniture) · [Reporting](#reporting)
+Contents: [Every take](#every-take-stage-11) · [A camera move](#a-camera-move) · [A blender take beside its clay](#a-blender-take-beside-its-clay) · [Every scene in a cut](#every-scene-in-a-cut-stages-12-and-13) · [Look and light across a scene](#look-and-light-across-a-scene) · [Across a cut inside a take](#across-a-cut-inside-a-take) · [Doors, windows and furniture](#doors-windows-and-furniture) · [Reporting](#reporting)
 
 ## Every take (stage 11)
 
@@ -61,6 +61,16 @@ Read the same scene sheets for the look and the light. For each row, compare the
 2. The light state and the weather are as the location's `location.md` states them for each shot's `lighting`.
 3. Read the `look` and `light` flags of `check-cuts`. A flag is a jump inside a scene that no colour-script change or light change plans. The cut's `report.json` gives a planned change as `planned_change`. The limits are provisional: a flag is a reason to look, not a verdict.
 4. Write one `Look and light <scene> (<shots>):` line per sheet (see Reporting).
+
+## Across a cut inside a take
+
+A grouped take is one video with hard cuts inside it, split into one piece per shot. Read the group's stills with the pieces' own. The video model drifts most late in a take and just after a cut, so read each cut on its two sides.
+
+1. **Identity, early and late.** Put the first shot's still of each character beside the last shot's still, and both against the model sheet: face, hair, costume and proportions. A change late in the take is a flaw even when the shot before it shows the same change.
+2. **Position.** Where each character and prop stands in the last frame before the cut and in the first frame after it. A move across the cut must be one the text plans.
+3. **Screen direction.** Which way each character faces and which side of the frame each enters from. A character who moves across a cut keeps screen direction unless the text plans a change.
+4. **Look and light.** The grade, the light and the weather on both sides, against the STYLE, mood key and LIGHTING of each shot. A change that the group's own text plans is not a flaw.
+5. Confirm each flag from the group check on enlarged stills at the cut time, two frames before and two after. Write what you read on the `Group:` line of the verdict.
 
 ## Doors, windows and furniture
 
