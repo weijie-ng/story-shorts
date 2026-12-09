@@ -151,8 +151,9 @@ def test_w1_more_than_the_shot_cap(project):
     spec = _spec(project, [_g(f"S0{i}") for i in range(1, 6)],
                  groups={"G01": {"map": MAP}})
     out = _warns(project, spec)
-    assert ("warn  G01: 5 shots in one call; this model's record starts at 4 (provisional, until the live test in "
-            "tests/live/test_group_takes.py); consistency is reported to drop past 3 to 4 shots") in out
+    assert ("warn  G01: 5 shots in one call; this model's record caps a group at 4 shots, and the cap is "
+            "provisional (until the live test in tests/live/test_group_takes.py sets it)") in out
+    assert not any("consistency" in w for w in out)
 
 
 def test_w2_a_short_shot(project):

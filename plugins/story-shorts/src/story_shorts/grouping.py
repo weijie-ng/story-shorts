@@ -11,14 +11,13 @@ import io
 import re
 from pathlib import Path
 
-from story_shorts import characters, folders, look_light, shotfile
+from story_shorts import characters, folders, image_names, look_light, shotfile
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import Member
 from story_shorts.variables import expand
 
 SHARED_KEYS = ("style", "lighting", "location", "voice", "sound", "text")  # one text for the whole take when it reads the same in every shot
 _NO_CUTS = re.compile(r"(?i)\bno (jump )?cuts?\b|one continuous (shot|take)")
-_IMAGE_N = re.compile(r"(?i)@?\bimage\s?(\d+)\b")
 
 
 def _shots(spec: dict) -> list:
@@ -275,8 +274,6 @@ def _cast(root, spec: dict, sid: str) -> list:
 
 def soft_warnings(root, spec: dict, caps) -> list:
     """The `warn  ...` lines for every group, in group order."""
-    from story_shorts.happywan_checks import _numbers
-
     root, out = Path(root), []
     for gid in group_ids(spec):
         members = members_of(spec, gid)
@@ -284,9 +281,9 @@ def soft_warnings(root, spec: dict, caps) -> list:
         frame_group = _starts_from_frame(members)
         attach = group_attach(spec, gid)
         if caps.group_max_shots and len(members) > caps.group_max_shots:  # W1
-            out.append(f"warn  {gid}: {len(members)} shots in one call; this model's record starts at "
-                       f"{caps.group_max_shots} (provisional, until the live test in tests/live/test_group_takes.py); "
-                       "consistency is reported to drop past 3 to 4 shots")
+            out.append(f"warn  {gid}: {len(members)} shots in one call; this model's record caps a group at "
+                       f"{caps.group_max_shots} shots, and the cap is provisional (until the live test in "
+                       "tests/live/test_group_takes.py sets it)")
         for m in members:
             s = windows[m["id"]].dur
             if s < caps.group_min_shot_s:  # W2
@@ -317,7 +314,7 @@ def soft_warnings(root, spec: dict, caps) -> list:
                 if not _in_attach(folder, attach):
                     out.append(f"warn  {gid}: no reference image for {_display(folder)}, who appears in {sid}; only the "
                                "first shot can take a start frame, so a group relies on references for the cast")
-            out += _map_warnings(spec, gid, len(attach), _numbers)
+            out += _map_warnings(spec, gid, len(attach), image_names.numbers)
         for m in members:
             sid, own = m["id"], " ".join(_text(spec, m, k) for k in ("camera", "action"))
             if m.get("solo"):  # W7
@@ -329,7 +326,7 @@ def soft_warnings(root, spec: dict, caps) -> list:
             if any(t.kept for t in shotfile.takes(root, sid)):  # W9
                 out.append(f"warn  {sid}: already has a kept take; a group call makes new takes of all its shots (the "
                            "kept take stays until you pick another)")
-            if _IMAGE_N.search(_text(spec, m, "action")):  # W10
+            if image_names.NAME.search(_text(spec, m, "action")):  # W10
                 out.append(f"warn  {sid}: its action holds a reference map; put it in groups.{gid}.map, where the group "
                            "prompt writes it once")
             frames = m.get("frames")

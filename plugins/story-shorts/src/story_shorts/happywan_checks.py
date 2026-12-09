@@ -4,15 +4,10 @@ they never change the exit code. The limits and the family name come from the fi
 import re
 from pathlib import Path
 
-from story_shorts import video_models
+from story_shorts import image_names, video_models
 from story_shorts.project import load_config
 
-# "Image 1", "@Image1", "image 1": every form worked in its own sources and none was tried against the others.
-NAME = re.compile(r"(?i)@?\bimage\s?(\d+)\b")
-
-
-def _numbers(text: str) -> list:
-    return sorted({int(n) for n in NAME.findall(text)})
+_numbers = image_names.numbers
 
 
 def _reference_lines(n: int, text: str):
