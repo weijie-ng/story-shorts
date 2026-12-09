@@ -985,7 +985,7 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
-Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a character or prop that moves by itself and moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom, it shows the region of a possible pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
+Study the stills of this generated clip for shot {shot.id} one by one, in time order, and find every continuity error and generation flaw. The plain CLIP stills are half a second apart (about 12 frames), so a character or prop that moves by itself and moved far between two of them moved: it did not teleport. Where an image is labelled CLIP zoom, it shows the region of a possible pop, the frame before on the left and the frame after on the right: something present on one side and absent on the other, with no path from the frame edge or from behind something, is an object_permanence issue. Where an image is labelled CLIP zoom on a possible set snap, compare the set pieces in the band on the left with those on the right: if their order, gaps or sizes differ although the camera moved only a little between the two frames, that is a set_continuity issue, high when a viewer would notice it. Report a pop, a vanish or a teleport only where the images labelled CLIP close-up (a few frames apart, taken where a measurement fired: a jump, a dissolve, a possible set snap, or a thing appearing or vanishing in place) show it, or where a thing is missing from two or more plain stills in a row. Where a character or prop is missing in one plain still and present in the next, say from the close-ups whether it came from the frame edge, from behind something along a path, or appeared in place, and report a pop only for the in-place case. Otherwise compare each still with the one before it for things that change.
 
 The set must hold still too, and a slow change is tiny between two neighbouring stills. So also compare the FIRST still with the LAST still, and the middle one with both, for slow changes to the set: a floor, wall, doorway or set piece widening, shifting or bending. On a still camera the set does not change at all. While the camera moves, static set pieces at about the same depth keep their order and the gaps between them. A nearer piece moves farther across the frame than a farther one, in the same direction, and may pass in front of it: that is parallax and correct. A piece that slides against its neighbours at the same depth, moves the opposite way across the frame from the rest of the set, or changes size without the camera nearing it is set_continuity.
 
@@ -1262,6 +1262,12 @@ def pop_zoom(clip, region: dict, fps: float) -> "bytes | None":
     return buf.tobytes() if ok else None
 
 
+def snap_zoom(clip, region: dict, fps: float) -> "bytes | None":
+    """JPEG of one set snap: its band cut from the frame before the step (left) and the frame after (right), the way
+    `pop_zoom` cuts a pop's patch: full width for an x band, padded by half its height. None when the clip ends first."""
+    return pop_zoom(clip, {"step": region["step"], "box": snap_box(region)}, fps)
+
+
 ENDS_TILE = 360  # the longest side of one tile of the ends image, in pixels
 
 
@@ -1292,6 +1298,34 @@ def write_ends_image(clip, out: Path) -> Path:
     tiles.append(label(blend, f"blend {times[0]:.2f}s + {times[2]:.2f}s"))
     imwrite(out, np.hstack(tiles))
     return Path(out)
+
+
+def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list:
+    """Free, in both modes: write the before/after crop of each set snap to qc/clips/<sid>_<take>_snap_<t>.jpg (the
+    ones of an earlier run of this take are removed first), name it in the region's "image" and in a note. Returns
+    the JPEG bytes of the crops that were written, in order, for the review."""
+    out_dir = Path(root) / "qc" / KIND
+    for old in out_dir.glob(f"{sid}_{take}_snap_*.jpg"):
+        old.unlink()
+    regions, written = metrics.get("snap_regions", [])[:MAX_SNAP_FLAGS], []
+    if not regions:
+        return written
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clip_fps = fps_of(clip)
+    for region in regions:
+        try:
+            data = snap_zoom(clip, region, clip_fps)
+            if not data:
+                raise ValueError("the clip ends before the step")
+            name = out_dir / f"{sid}_{take}_snap_{region['t']:.2f}.jpg"
+            name.write_bytes(data)
+        except Exception as e:  # a help for the reviewer; the checks go ahead without it
+            notes.append(f"snap zoom not written: {_one_line(e)}")
+            continue
+        region["image"] = name.relative_to(root).as_posix()
+        written.append((region, data))
+        notes.append(f"snap zoom: {region['image']} (the band at {region['t']}s, the frame before beside the frame after)")
+    return written
 
 
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
@@ -1333,6 +1367,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                               "and last: on a still camera the set shows no double image outside the characters)")
     except Exception as e:  # a help for the reviewer; the checks go ahead without it
         extra["notes"].append(f"ends image not written: {_one_line(e)}")
+    snap_images = _write_snap_crops(root, clip, sid, take, metrics, extra["notes"])
+    for t in metrics.get("hitch_steps_s", []):
+        extra["notes"].append(f"the camera move hitches around {t}s (a repeated or dropped frame)")
     if metrics["first_frame_match_prev"] is not None:
         extra["notes"].append(f"first frame vs previous last frame: {metrics['first_frame_match_prev']}")
 
@@ -1341,7 +1378,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         frames = stills(clip)
         images = [data for _, data in frames]
         layout = [f"CLIP frame at {t:.1f}s" for t, _ in frames]
-        close, cut = dense_times([f.at for f in flags if f.category in ("jump", "dissolve", "pop") and f.at is not None],
+        close, cut = dense_times([f.at for f in flags if f.category in ("jump", "dissolve", "pop", "snap") and f.at is not None],
                                  metrics["video_s"], exclude=[t for t, _ in frames], limit=MAX_CLOSE_UPS)
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
@@ -1360,6 +1397,12 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                 zooms += 1
         if zooms:
             extra["notes"].append(f"pop zoom images: {zooms}")
+        for region, data in snap_images:  # a snap's band, before beside after
+            images.append(data)
+            layout.append(f"CLIP zoom at {region['t']:.2f}s on a possible set snap: left the frame before, right the "
+                          "frame after, cropped to the band")
+        if snap_images:
+            extra["notes"].append(f"set snap zoom images: {len(snap_images)}")
         if cut:
             extra["notes"].append(f"close-up stills: {cut} left out (at most {MAX_CLOSE_UPS} are sent)")
         if prev_last:
