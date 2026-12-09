@@ -1666,6 +1666,8 @@ def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
     assert "`frames` take" in rule and "do not retry" in rule
     assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
     assert "portrait-frame sentence" in camera
+    assert "or `story-shorts edit` the failure" not in rule
+    assert "an edit is not retried" in rule
 
 
 def test_omni_docs_say_the_output_shape_of_an_edit_cannot_be_set():
