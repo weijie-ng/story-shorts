@@ -558,7 +558,7 @@ def test_restore_of_other_words_warns_and_a_plain_run_would_record_it(narr, monk
     run_narrate(narr, restore="N01")
     out = capsys.readouterr().out
     assert "N01: these words differ from the line in narration.json." in out
-    assert "story-shorts narrate --dry-run" in out and "Fix the line or record it again before story-shorts cut." in out
+    assert "story-shorts narrate --dry-run" in out and "story-shorts timing refuses the line until the words match" in out and "put the old words back in narration.json" in out
     assert run_narrate(narr, dry_run=True, only=["N01"]) == ["N01"]
 
 
