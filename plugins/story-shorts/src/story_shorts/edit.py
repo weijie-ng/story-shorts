@@ -98,6 +98,10 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         src = root / folders.GENERATIONS / f"{sid}_{take}_{row.res}.mp4"
         if not src.is_file():
             raise ProjectError(f"the clip for {sid} {take} is missing: expected {folders.GENERATIONS}/{src.name}")
+        if res is None and row.res not in video_models.OMNI.resolutions:  # a 480p HappyWan take
+            print(f"note: Omni has no {row.res}, so the edit is made at {video_models.OMNI.test_res}; "
+                  f"pass --res {video_models.OMNI.keeper_res} for a keeper")
+            res = video_models.OMNI.test_res
         res = res or row.res
     text = (_named(root, sid, named) if named else instruction).strip()
     if not text:
@@ -106,10 +110,15 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         text = f"{text} {KEEP}"
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
-    media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+    try:
+        media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+    except ProjectError:
+        if row is not None and row.res not in video_models.OMNI.resolutions:
+            raise ProjectError("HappyWan's clip is not a whole number of seconds; Omni edits need that") from None
+        raise
     seconds = media.clip_frames(src) / media.FPS
     est = spend.estimate_edit(cfg, seconds, res)
-    print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {cfg.models['video']}: {text}")
+    print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.edit_model(cfg)}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
@@ -117,7 +126,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         print("dry run: nothing sent")
         return ""
 
-    video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
+    video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
     tid = next_free_take(root, sid)
     target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
