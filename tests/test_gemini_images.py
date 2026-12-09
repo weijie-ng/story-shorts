@@ -24,10 +24,10 @@ class FakeClient:
         self.models = FakeModels(parts, candidates)
 
 
-def gen(parts, size="2K", price=0.07, candidates=True):
+def gen(parts, size="2K", price=0.07, candidates=True, model="gemini-nano-banana-3"):
     b = GeminiImages("k", price=price)
     b._client = FakeClient(parts, candidates)
-    return b, b.generate("m", [], "p", "9:16", size)
+    return b, b.generate(model, [], "p", "9:16", size)
 
 
 def test_first_non_thought_image_is_taken():
@@ -72,6 +72,11 @@ def test_logged_price_follows_the_size():
     assert prices["8K"] == pytest.approx(0.3598)
     assert prices["512"] == pytest.approx(0.07)
     assert gen([part(b"B")], size="1K", price=0.01)[1][1] == 0.0
+
+
+def test_a_model_without_a_size_table_logs_the_flat_price():
+    for size in ("1K", "4K", "8K"):
+        assert gen([part(b"B")], size=size, price=0.13, model="gemini-nano-banana-2.1")[1][1] == 0.13
 
 
 def test_request_sends_aspect_and_capital_size():

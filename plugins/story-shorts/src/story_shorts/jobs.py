@@ -15,6 +15,7 @@ from pathlib import Path
 from story_shorts import spend
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
+from story_shorts.backends.gemini_images import MAX_REFS
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
 from story_shorts.versions import old_name
@@ -242,14 +243,17 @@ def _build_local(root: Path, job: dict):
     return lu.compose(root, job, Image)
 
 
-def _refusal(root: Path, job: dict, variables: dict, character_refs: bool) -> str | None:
-    """Why a job is refused before any call (no prompt, a character named without a reference), else None.
-    Only the job itself is judged: its inputs are not looked at."""
+def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model: str = "") -> str | None:
+    """Why a job is refused before any call (no prompt, more references than the model takes, a character named
+    without a reference), else None. Only the job itself is judged: its inputs are not looked at."""
     if any(k in job for k in LOCAL_KEYS):
         return None
     if "prompt" not in job:
         return "no prompt"
     prompt = expand(job["prompt"], variables)
+    limit = MAX_REFS.get(job.get("model", model))
+    if limit and len(job.get("refs", [])) > limit:
+        return f"{len(job['refs'])} references, but {job.get('model', model)} takes at most {limit}; send fewer"
     if character_refs and not is_edit_job(job, prompt) and not job.get("no_character_refs"):
         lacking = missing_character_refs(root, job, prompt)
         if lacking:
@@ -276,7 +280,8 @@ def _late_note(job: dict, late: dict) -> str:
                      for p, by in late.items())
 
 
-def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool, character_refs: bool) -> tuple:
+def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool, character_refs: bool,
+                     model: str = "") -> tuple:
     """(viable, failing) for a dry run, in the order of the jobs, as a real run goes. `viable` are the outputs a
     real run would make: the job is not refused and each of its inputs exists or is made by a job listed earlier
     that is itself viable. `failing` maps the output of every other job that would make none to why, so a
@@ -290,7 +295,7 @@ def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool,
         out = root / job["out"]
         if skipped(job):
             continue
-        why = _refusal(root, job, variables, character_refs)
+        why = _refusal(root, job, variables, character_refs, model)
         late = _late_producers(root, job, jobs, at)
         if why:
             failing[out] = why
@@ -341,7 +346,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             if kind not in backends:
                 backends[kind] = image_backend_for(job.get("model", default_model), root)
 
-    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs) if dry_run else (set(), {})
+    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model) if dry_run else (set(), {})
     made_by = {root / j["out"]: j["id"] for j in jobs}
 
     for at, job in enumerate(jobs):
@@ -375,7 +380,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             continue
         prompt = expand(job["prompt"], variables) if not local else ""
         edit = not local and is_edit_job(job, prompt)
-        refusal = _refusal(root, job, variables, character_refs)
+        refusal = _refusal(root, job, variables, character_refs, job_model)
         if refusal:
             finish(job, "fail", refusal, line=f"FAIL   {job['id']}: {refusal}")
             continue

@@ -197,13 +197,14 @@ def test_submit_errors_are_unbilled(tmp_path, png, sleeps, capsys):
     assert "too many paid jobs at once; wait and run it again" in out
 
 
-def test_a_503_on_submit_is_never_retried(tmp_path, png, sleeps, capsys):
-    http = Http(_json({"error": {"message": "busy"}}, 503), accepted())
-    b = backend(http)
-    assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") is None
-    assert len(http.calls) == 1 and sleeps == []
-    out = capsys.readouterr().out
-    assert "did not send it again" in out and "https://openrouter.ai/activity" in out
+def test_a_server_error_on_submit_is_never_retried(tmp_path, png, sleeps, capsys):
+    for status in (408, 500, 502, 503, 504):
+        http = Http(_json({"error": {"message": "busy"}}, status), accepted())
+        b = backend(http)
+        assert b.generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4") is None
+        assert len(http.calls) == 1 and sleeps == []
+        out = capsys.readouterr().out
+        assert "did not send it again" in out and "https://openrouter.ai/activity" in out, status
 
 
 def test_timeout_scales_with_duration_and_stays_under_the_reservation_ttl():
@@ -291,6 +292,15 @@ def test_recover_of_a_running_job_returns_false(tmp_path, capsys):
     http = Http(_json({"id": JOB, "status": "in_progress"}))
     assert backend(http).recover(JOB, tmp_path / "r.mp4") is False
     assert "in_progress" in capsys.readouterr().out
+
+
+def test_recover_says_why_it_failed(tmp_path, capsys):
+    for status, body in ((401, {"error": {"message": "no key"}}), (404, {"error": {"message": "no such job"}})):
+        assert backend(Http(_json(body, status))).recover(JOB, tmp_path / "r.mp4") is False
+        out = capsys.readouterr().out
+        assert f"OpenRouter answered {status} for job {JOB}" in out
+    assert backend(Http((0, b"down"))).recover(JOB, tmp_path / "r.mp4") is False
+    assert "no reply" in capsys.readouterr().out
 
 
 def test_edit_is_refused():

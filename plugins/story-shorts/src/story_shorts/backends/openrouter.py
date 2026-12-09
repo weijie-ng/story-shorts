@@ -29,6 +29,17 @@ def openrouter_modalities(model: str) -> list[str]:
     return _MODALITIES[model]
 
 
+def _jpeg_data_url(im, max_side: int) -> str:
+    """A PIL image as a downscaled JPEG data URL, which keeps a request small."""
+    import base64
+
+    im = im.convert("RGB")
+    im.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
 def openrouter_image(model, refs, prompt, aspect, size, key):
     """One image from an OpenRouter image model. Returns (image bytes, cost in US$ or None).
 
@@ -40,14 +51,7 @@ def openrouter_image(model, refs, prompt, aspect, size, key):
     import urllib.error
     import urllib.request
 
-    parts = []
-    for im in refs:  # downscaled JPEGs keep the request small
-        im = im.convert("RGB")
-        im.thumbnail((1536, 1536))
-        buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=90)
-        url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
-        parts.append({"type": "image_url", "image_url": {"url": url}})
+    parts = [{"type": "image_url", "image_url": {"url": _jpeg_data_url(im, 1536)}} for im in refs]
     chat = "text" in openrouter_modalities(model)
     if chat:
         endpoint = "chat/completions"
@@ -131,16 +135,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _data_url(path, max_side: int) -> str:
-    import base64
-
     from PIL import Image
 
-    buf = io.BytesIO()
     with Image.open(path) as im:
-        im = im.convert("RGB")
-        im.thumbnail((max_side, max_side))
-        im.save(buf, "JPEG", quality=90)
-    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        return _jpeg_data_url(im, max_side)
 
 
 def _image_part(path, max_side: int, **extra) -> dict:
@@ -208,6 +206,8 @@ class OpenRouterVideo:
         status, data = self._call("GET", f"{BASE}/videos/{job_id}")
         reply = self._parse(status, data)
         if reply is None:
+            print(f"OpenRouter answered {status or 'no reply'} for job {job_id}: "
+                  f"{self._say(data.decode(errors='replace'))[:300]}")
             return False
         if reply.get("status") != "completed":
             print(f"OpenRouter job {job_id} is {reply.get('status')}, not completed" + self._error_text(reply))
@@ -270,12 +270,10 @@ class OpenRouterVideo:
             except (ValueError, AttributeError):
                 msg, code = text[:500], ""
             msg = self._say(msg or text[:500])
-            if status == 0:
-                print(f"could not reach OpenRouter: {msg}; the job may have started on OpenRouter; story-shorts did "
-                      f"not send it again. Check {ACTIVITY} before you run the shot again")
-            elif status == 503:
-                print(f"OpenRouter error 503: {msg}; the job may have started on OpenRouter; story-shorts did not "
-                      f"send it again. Check {ACTIVITY} before you run the shot again")
+            if status == 0 or status == 408 or status >= 500:  # anything but a clear 4xx leaves the job's state unknown
+                head = "could not reach OpenRouter" if status == 0 else f"OpenRouter error {status}"
+                print(f"{head}: {msg}; the job may have started on OpenRouter; story-shorts did not send it "
+                      f"again. Check {ACTIVITY} before you run the shot again")
             else:
                 more = (" (too many paid jobs at once; wait and run it again)"
                         if "in_flight_budget_exhausted" in code + text else "")

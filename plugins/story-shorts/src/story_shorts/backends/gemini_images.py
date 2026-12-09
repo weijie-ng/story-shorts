@@ -2,8 +2,11 @@
 from pathlib import Path
 
 TIMEOUT_MS = 300_000  # 4K and 8K stills at high thinking can take several minutes
-# Google's output price per size minus the 2K price, US$ per image.
-SIZE_EXTRA = {"1K": -0.0168, "2K": 0.0, "4K": 0.0626, "8K": 0.2898}
+# Per image model: Google's output price per size minus the 2K price, US$ per image. A model not listed has no
+# size pricing and logs [prices] image as it is.
+# Reference images one call takes, per image model, from Google's docs. A model not listed has no check.
+MAX_REFS = {"gemini-nano-banana-3": 14}
+SIZE_EXTRA = {"gemini-nano-banana-3": {"1K": -0.0168, "2K": 0.0, "4K": 0.0626, "8K": 0.2898}}
 
 
 def _first_image(parts):
@@ -46,4 +49,4 @@ class GeminiImages:
             reason = resp.candidates[0].finish_reason if resp.candidates else "no candidates"
             text = " ".join(p.text for p in parts if p.text and not getattr(p, "thought", False))[:200]
             raise RuntimeError(f"no image ({reason}) {text}")
-        return data, round(max(0.0, self.price + SIZE_EXTRA.get(size, 0.0)), 4)
+        return data, round(max(0.0, self.price + SIZE_EXTRA.get(model, {}).get(size, 0.0)), 4)

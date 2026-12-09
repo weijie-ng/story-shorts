@@ -240,6 +240,17 @@ def test_missing_prompt_fails_job(project):
     assert r[0].note == "no prompt"
 
 
+def test_a_job_with_more_references_than_the_model_takes_is_refused_before_the_call(project):
+    for i in range(15):
+        make_png(project, f"r{i}.png")
+    refs = [f"r{i}.png" for i in range(15)]
+    jobs = write_jobs(project, [img_job("a", refs=refs), img_job("b", refs=refs[:14])])
+    fake = FakeImages()
+    r = run_jobs(project, jobs, backend=fake)
+    assert [x.status for x in r] == ["fail", "saved"]
+    assert "15 references" in r[0].note and "14" in r[0].note and len(fake.calls) == 1
+
+
 @pytest.mark.parametrize("jobs, field", [
     ([{"id": "a", "prompt": "x"}], '"out"'),
     ([{"out": "a.png", "prompt": "x"}], '"id"'),
