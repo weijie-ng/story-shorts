@@ -400,3 +400,41 @@ def test_the_prompt_template_is_a_pointer():
     assert "No dialogue, no voice-over." in text
     assert "outside the quotes" not in text
     assert re.search(r"guide for the camera; no command reads", text)
+
+
+# --- HappyWan on OpenRouter (issue #48) ---------------------------------------------------------
+
+def _readme():
+    return (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+
+
+def test_camera_stage_11_has_a_happywan_paragraph():
+    text = _read("skills/camera/SKILL.md")
+    assert "When the film's video model is HappyWan" in text
+    para = text.split("When the film's video model is HappyWan", 1)[1].split("\n\n", 1)[0]
+    for word in ("480p", "--res 720p", "`frames`", "`attach`", "Image 1", "2 to 45 s", "Omni"):
+        assert word in para, word
+    assert "1080p" not in text
+    row = [l for l in text.splitlines() if l.startswith("| a `frames` shot with frames and references on HappyWan")]
+    assert len(row) == 1 and "HappyWan takes one or the other" in row[0]
+
+
+def test_director_names_the_happywan_price_and_probe():
+    text = _read("skills/director/SKILL.md")
+    assert "HappyWan" in text and "US$0.05 a second at 480p and US$0.10 at 720p" in text
+    assert "Prime US$0.068 and US$0.14" in text
+    assert "2 s HappyWan clip" in text
+
+
+def test_readme_cost_section_covers_happywan():
+    text = _readme()
+    cost = text.split("## What it costs", 1)[1].split("\n## ", 1)[0]
+    for word in ("On Omni, video tops out at 720p", "alibaba/happywan", "480p", "OPENROUTER_API_KEY",
+                 "Zero Data Retention", "not in the spend log"):
+        assert word in cost, word
+    assert "a 2 s clip at 480p, about US$0.10" in text
+
+
+def test_template_toml_names_happywan():
+    toml = (PLUGIN / "src/story_shorts/templates/project/story-shorts.toml").read_text(encoding="utf-8")
+    assert "alibaba/happywan-prime" in toml and "OPENROUTER_API_KEY" in toml
