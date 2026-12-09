@@ -148,3 +148,78 @@ def test_job_with_a_bad_swing_fails_with_the_reason(project):
     jobs = write_jobs(project, [{"id": "plan", "out": "set/plan.png", "floorplan": "plan.json"}])
     (r,) = run_jobs(project, jobs)
     assert r.status == "fail" and "swing" in r.note
+
+
+# ---------------------------------------------------------------- the door's threshold (#41)
+
+def test_threshold_flush_and_sill_are_valid(tmp_path):
+    for t in ("flush", {"height": 3, "depth": 12}, {"height": 0.5, "depth": 8.5}):
+        floor_plan.build(_plan(tmp_path, {"swing": "in", "hinge": "left", "threshold": t}))
+    floor_plan.build(_plan(tmp_path, {"threshold": "flush"}))  # a threshold needs no swing
+
+
+@pytest.mark.parametrize("bad", ["raised", {"height": 3}, {"height": -1, "depth": 5}, {"height": 3, "depth": 0},
+                                 {"height": 3, "depth": 5, "x": 1}, True, {"height": True, "depth": 1},
+                                 {"height": "3", "depth": 5}, {"height": float("inf"), "depth": 5}, 3, None, []])
+def test_bad_threshold_is_a_project_error(tmp_path, bad):
+    with pytest.raises(ProjectError, match='door "door" has "threshold".*"flush" or \\{"height": cm, "depth": cm\\}'):
+        floor_plan.build(_plan(tmp_path, {"swing": "in", "hinge": "left", "threshold": bad}))
+    with pytest.raises(ProjectError, match='has "threshold"'):
+        floor_plan.build(_plan(tmp_path, {"threshold": bad}))  # also on a door with no swing or hinge
+
+
+def test_a_window_with_a_threshold_is_a_project_error(tmp_path):
+    with pytest.raises(ProjectError, match='window "door" has a "threshold"; only doors do'):
+        floor_plan.build(_plan(tmp_path, {"kind": "window", "threshold": "flush"}))
+
+
+def test_threshold_notes_name_a_door_without_one_and_door_notes_stay_apart():
+    spec = {"openings": [{"wall": "top", "at": 1, "width": 1, "kind": "door", "key": "front door",
+                          "swing": "in", "hinge": "left"},
+                         {"wall": "top", "at": 1, "width": 1, "kind": "door", "label": "Side door", "threshold": "flush"},
+                         {"wall": "top", "at": 1, "width": 1, "kind": "window", "key": "window"}]}
+    (note,) = floor_plan.threshold_notes(spec)
+    assert 'door "front door" has no "threshold"' in note and '"flush"' in note and "height" in note
+    assert floor_plan.door_notes(spec) == floor_plan.door_notes({"openings": [spec["openings"][1]]}) \
+        and len(floor_plan.door_notes(spec)) == 1  # the second door lacks swing and hinge only
+
+
+def test_the_annotated_svg_says_the_threshold_and_the_raster_is_unchanged(tmp_path):
+    svg, plain, _ = floor_plan.build(_plan(tmp_path, {"swing": "in", "hinge": "left"}))
+    assert "threshold" not in svg and "sill" not in svg
+    svg_flush, flush, _ = floor_plan.build(_plan(tmp_path, {"swing": "in", "hinge": "left", "threshold": "flush"}))
+    svg_sill, sill, _ = floor_plan.build(_plan(tmp_path, {"swing": "in", "hinge": "left",
+                                                          "threshold": {"height": 3, "depth": 12}}))
+    assert ">threshold flush<" in svg_flush and ">sill 3 cm high x 12 cm deep<" in svg_sill
+    assert plain.tobytes() == flush.tobytes() == sill.tobytes() and plain.size == flush.size
+    for wall in ("top", "left", "right"):  # the text is drawn on every wall
+        svg_w, _, _ = floor_plan.build(_plan(tmp_path, {"wall": wall, "threshold": "flush"}))
+        assert ">threshold flush<" in svg_w
+
+
+def test_job_prints_a_note_for_a_door_without_a_threshold(project, capsys):
+    from story_shorts.jobs import run_jobs
+    from test_jobs import write_jobs
+
+    spec = json.loads(_plan(project, {"swing": "in", "hinge": "left"}).read_text(encoding="utf-8"))
+    (project / "plan.json").write_text(json.dumps(spec), encoding="utf-8")
+    jobs = write_jobs(project, [{"id": "plan", "out": "set/plan.png", "floorplan": "plan.json"}])
+    assert [x.status for x in run_jobs(project, jobs)] == ["built"]
+    out = capsys.readouterr().out
+    assert "note   plan:" in out and 'has no "threshold"' in out and "door" in out
+    spec["openings"][0]["threshold"] = "flush"
+    (project / "plan.json").write_text(json.dumps(spec), encoding="utf-8")
+    jobs = write_jobs(project, [{"id": "plan2", "out": "set/plan2.png", "floorplan": "plan.json"}])
+    run_jobs(project, jobs)
+    assert "threshold" not in capsys.readouterr().out
+
+
+def test_the_template_door_has_a_flush_threshold_and_explains_it():
+    from conftest import PLUGIN
+
+    f = PLUGIN / "src" / "story_shorts" / "templates" / "project" / "02_references" / "locations" / "_template" / "floor-plan.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    door = next(o for o in spec["openings"] if o["kind"] == "door")
+    assert door["threshold"] == "flush" and floor_plan.threshold_notes(spec) == []
+    assert '"threshold"' in spec["_how_to"] and "flush" in spec["_how_to"] and "height" in spec["_how_to"]
+

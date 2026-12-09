@@ -228,7 +228,8 @@ def _build_local(root: Path, job: dict):
         for k in drift:
             msg = k if k.startswith("could not") else f"'{k}' is on the plan but missing from the written layout"
             print(f"warn   {job['id']}: {msg}")
-        for msg in floor_plan.door_notes(json.loads((root / job["floorplan"]).read_text(encoding="utf-8"))):
+        plan = json.loads((root / job["floorplan"]).read_text(encoding="utf-8"))
+        for msg in floor_plan.door_notes(plan) + floor_plan.threshold_notes(plan):
             print(f"note   {job['id']}: {msg}")
         return sheet
     if "lineup" in job:

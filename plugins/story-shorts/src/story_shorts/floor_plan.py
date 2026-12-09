@@ -9,7 +9,10 @@ Spec (see 02_references/locations/_template/floor-plan.json):
   room      {"width", "depth", "wall"}  interior size; x runs right, y runs down,
             origin = inside top-left corner; the top wall is the far wall
   openings  [{"wall": top|bottom|left|right, "at", "width", "kind": window|door, "label", "key",
-              "swing": in|out, "hinge": left|right}]
+              "swing": in|out, "hinge": left|right, "threshold": "flush"|{"height", "depth"}}]
+            a door may say what its threshold is: "flush" (level with the floor on both sides, no height, no front
+            face) or a raised sill {"height": cm above the floor, "depth": cm along the passage}; the annotated
+            plan prints it under the label and threshold_notes() lists a door that has none.
             a door may say which way it opens: "swing" in (into the room) or out, and "hinge" left or right
             as seen from inside the room, facing the door's wall. Give both or neither. The plan draws the
             open leaf and the arc it sweeps; door_notes() lists a door that has neither.
@@ -130,6 +133,7 @@ class RasterCanvas:
 
 
 SWINGS, HINGES = ("in", "out"), ("left", "right")
+THRESHOLD_KEYS = ("height", "depth")
 
 
 def door_swing(spec, o):
@@ -169,8 +173,34 @@ def _door_name(o) -> str:
     return o.get("key") or o.get("label") or f"{o.get('wall', '?')} wall door"
 
 
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+
+
+def _check_threshold(o) -> None:
+    name = _door_name(o)
+    if o.get("kind", "window") != "door":
+        raise ProjectError(f'floor plan: window "{name}" has a "threshold"; only doors do')
+    t = o["threshold"]
+    if t == "flush" and isinstance(t, str):
+        return
+    if isinstance(t, dict) and sorted(t) == sorted(THRESHOLD_KEYS) and all(_number(t[k]) for k in THRESHOLD_KEYS):
+        return
+    raise ProjectError(f'floor plan: door "{name}" has "threshold" {t!r}; use "flush" or '
+                       '{"height": cm, "depth": cm} with both above 0')
+
+
+def threshold_words(t) -> str:
+    """The plan's words for a door's threshold: `threshold flush` or `sill 3 cm high x 12 cm deep`."""
+    return "threshold flush" if t == "flush" else f"sill {t['height']:g} cm high x {t['depth']:g} cm deep"
+
+
 def validate(spec) -> None:
-    """A door's swing and hinge must be given together, from the allowed words. ProjectError otherwise."""
+    """A door's swing and hinge must be given together, from the allowed words, and a threshold must be "flush" or
+    a height and depth above 0 (doors only). ProjectError otherwise."""
+    for o in spec.get("openings", []):
+        if "threshold" in o:
+            _check_threshold(o)
     for o in spec.get("openings", []):
         if o.get("kind", "window") != "door" or ("swing" not in o and "hinge" not in o):
             continue
@@ -188,6 +218,15 @@ def door_notes(spec) -> list:
             "its wall): record both so every shot opens it the same way"
             for o in spec.get("openings", [])
             if o.get("kind", "window") == "door" and "swing" not in o and "hinge" not in o]
+
+
+def threshold_notes(spec) -> list:
+    """One line for each door that records no threshold: without it every shot draws the floor of the opening its own
+    way. Apart from door_notes, which is about the swing."""
+    return [f'door "{_door_name(o)}" has no "threshold" ("flush", or {{"height": cm, "depth": cm}}): record it so '
+            "every shot draws the floor of the opening the same way"
+            for o in spec.get("openings", [])
+            if o.get("kind", "window") == "door" and "threshold" not in o]
 
 
 def _label(c, x, y, w, h, s):
@@ -294,6 +333,12 @@ def _draw(spec, c, annotate):
                 c.text(a, ty, o["label"], size=6)
             else:
                 c.text(x0 - 7 if wall == "left" else x0 + T + 7, ty, o["label"], size=6, rotate=-90)
+        if annotate and o.get("kind", "window") == "door" and "threshold" in o:  # text only: no change to the raster
+            words = threshold_words(o["threshold"])
+            if wall in ("top", "bottom"):
+                c.text(a, ty + 6, words, size=5)
+            else:
+                c.text(x0 - 13 if wall == "left" else x0 + T + 13, ty, words, size=5, rotate=-90)
 
     for cam in spec.get("cameras", []):
         x, y, col = cam["x"], cam["y"], cam.get("color", "#2b6cb0")
