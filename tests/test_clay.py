@@ -780,7 +780,7 @@ def test_clay_cli(film, monkeypatch, capsys):
 
 # ---------------------------------------------------------------- stills
 
-def _fake_stills(frames=168, moves=True, code=0, write=True):
+def _fake_stills(frames=168, moves=True, code=0, write=True, first=1):
     """A runner that does what render_clay.py --stills does: two PNGs and stills.json in --out."""
 
     def runner(argv, **kw):
@@ -794,7 +794,7 @@ def _fake_stills(frames=168, moves=True, code=0, write=True):
         for name, grey in (("first", 200), ("last", 100)):
             Image.new("RGB", size, (grey,) * 3).save(out / f"{sid}_{name}.png")
         info = {"shot": sid, "renderer": "workbench", "lighting": "studio", "clay_kind": "grey",
-                "frames": [1, frames], "camera": "Camera", "camera_moves": moves,
+                "frames": [first, frames], "camera": "Camera", "camera_moves": moves,
                 "camera_at": [[0.0, -10.0, 1.6], [1.5 if moves else 0.0, -10.0, 1.6]]}
         (out / "stills.json").write_text(json.dumps(info), encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0)
@@ -903,10 +903,10 @@ def _shots_row(film, dur):
                                                     encoding="utf-8")
 
 
-def _stills_cli(film, monkeypatch, capsys, *, moves=True, frames=168):
+def _stills_cli(film, monkeypatch, capsys, *, moves=True, frames=168, first=1):
     def fake(root, sid, *, runner=None):
         paths = clay.stills_paths(root, sid)
-        _fake_stills(frames, moves)(["x", "--", "--out", str(paths.dir), "--aspect", "9:16", "--res", "720p",
+        _fake_stills(frames, moves, first=first)(["x", "--", "--out", str(paths.dir), "--aspect", "9:16", "--res", "720p",
                                      "--stills", sid])
         return paths
 
@@ -940,6 +940,13 @@ def test_stills_cli_warns_when_the_length_is_not_the_shot(film, monkeypatch, cap
     assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=192)
     (film / "05_prompts" / "shots.json").unlink()
     assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=250)
+
+
+def test_stills_cli_length_advice_counts_from_the_first_frame(film, monkeypatch, capsys):
+    _shots_row(film, "8s")
+    out = _stills_cli(film, monkeypatch, capsys, frames=250, first=0)
+    assert "the blocking runs frames 0 to 250 (251 frames)" in out and "Set frame_end to 191 and render again." in out
+    assert "warn" not in _stills_cli(film, monkeypatch, capsys, frames=191, first=0)
 
 
 def test_stills_cli_reads_a_fractional_dur_and_survives_a_bad_shots_json(film, monkeypatch, capsys):

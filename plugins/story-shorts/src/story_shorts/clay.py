@@ -529,7 +529,7 @@ def _run_stills(root, args) -> int:
     if want and count != want:
         print(f"warn  {sid}: the blocking runs frames {first} to {last} ({count} frames); the shot is {seconds:g} s, "
               f"{want} frames; the last still is not the frame Omni will hold. "
-              f"Set frame_end to {want} and render again.")
+              f"Set frame_end to {first + want - 1} and render again.")
     print("These are not a clay: nothing is measured or approved, and `story-shorts shot` never reads them. "
           "Attach them to the frame jobs (camera skill, \"Frames for a moving camera\").")
     return 0
