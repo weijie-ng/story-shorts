@@ -749,6 +749,17 @@ def test_an_unchanged_edit_archives_nothing(project):
     assert _old_files(project, "04_frames") == ["a.unchanged.png"]  # the paid result, not the old output
 
 
+def test_a_second_unchanged_result_keeps_the_first(project):
+    base = make_frame(project)
+    job = frame_job("a", EDIT, refs=[base])
+    make_png(project, "04_frames/a.png")
+    for _ in range(2):
+        (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True), force=True)
+        assert r.status == "fail"
+    files = _old_files(project, "04_frames")
+    assert "a.unchanged.png" in files and len(files) == 2 and any(f.startswith("a.unchanged-") for f in files)
+
+
 def test_local_jobs_are_rebuilt_in_place_and_never_archived(project):
     make_png(project, "a.png")
     jobs = write_jobs(project, [{"id": "sheet", "out": "sheet.png", "compose": ["a.png"]}])
