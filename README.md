@@ -110,7 +110,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
 style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`; `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). `story-shorts refs --force` and
-`frames --force` move the image they replace to `_old/` in its folder.
+`frames --force` move the image they replace to `_old/` in its folder; `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`), and `narrate --restore <id>` puts a take back for free.
 
 ## What it costs
 

@@ -556,3 +556,12 @@ def test_cli_restore(narr, monkeypatch, capsys):
     assert main(["narrate", "--restore", "N01"]) == 0
     assert "put back the take from" in capsys.readouterr().out
     assert takes(narr)["N01"]["dur_s"] == 1.0
+
+
+def test_editor_and_director_skills_say_a_re_recorded_take_goes_to_old_and_how_to_restore():
+    from conftest import PLUGIN
+    editor = (PLUGIN / "skills" / "editor" / "SKILL.md").read_text(encoding="utf-8")
+    bullet = next(l for l in editor.splitlines() if "keeps its old take" in l)
+    assert "_old/" in bullet and "--restore" in bullet and "takes.json" in bullet and "`cut` does not check the words" in bullet
+    director = (PLUGIN / "skills" / "director" / "SKILL.md").read_text(encoding="utf-8")
+    assert "07_edit/vo/_old/" in director and "narrate --restore" in director
