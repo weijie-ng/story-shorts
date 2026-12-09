@@ -14,8 +14,8 @@ from story_shorts import conformance, folders, grouping, media, records, shotfil
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
-from story_shorts.shot import (RAW, _check_frames_approved, _check_take, _chain_start, _plan, _ref_name, _rel,
-                               id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note)
+from story_shorts.shot import (RAW, _alone_sends_group_refs, _check_frames_approved, _check_take, _chain_start, _plan,
+                               _ref_name, _rel, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note)
 
 # provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md)
 PROVISIONAL_CUT_MIN_STEP = 8.0  # grey levels: the smallest frame-to-frame change that counts as a cut
@@ -339,11 +339,19 @@ def retake_options(root, cfg, caps, shot, res) -> str:
     durations = {m.id: m.dur for m in g.members}
     est = spend.estimate_group(cfg, durations, res)
     sid = shot.id
-    how = ("a chain frame from the piece before it, so it may not match its neighbours" if shot.chain_from
-           else "its own frames or references")
+    if _alone_sends_group_refs(root, shot):
+        how, add = "the group's references and its reference map, as the group sends them", ""
+    elif shot.chain_from:
+        how = "a chain frame from the piece before it, so it may not match its neighbours"
+        add = "; add --with-refs to send the group's references instead"
+    elif shot.mode == "i2v":
+        how, add = "its own start frame", "; add --with-refs to send the group's references instead"
+    else:
+        how, add = ('it has no chain frame, so set "chain": true on it first, or add --with-refs to send the '
+                    "group's references"), ""
     return (f"{sid} is in group {gid}. Choose one:\n"
             f"  retake it alone: story-shorts shot {sid} --alone   (US${est.alone_usd[sid]:.2f} for {durations[sid]} s "
-            f"at {res}; {how}; add --with-refs to send the group's references instead)\n"
+            f"at {res}; {how}{add})\n"
             f"  rerun the group: story-shorts shot {gid}   (US${est.group_usd:.2f} for {g.total} s at {res}; "
             f"all {len(g.members)} shots come out again)")
 

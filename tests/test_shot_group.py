@@ -379,8 +379,8 @@ def test_a_chained_shot_can_be_retaken_alone_from_the_piece_before_it(gfilm):
     assert t.notes.endswith("retake of group G01") and t.group is None and "start from S01 T01" in t.notes
 
 
-def test_alone_without_a_chain_is_refused(film):
-    build_group_film(film)
+def test_alone_without_a_chain_is_refused_in_a_frame_group(film):
+    build_group_film(film, mode="F2V")
     spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
     del spec["shots"][1]["chain"]
     spec["shots"][1]["mode"] = "ING"
@@ -399,6 +399,80 @@ def test_alone_with_refs_sends_the_group_of_one_prompt_and_the_references(gfilm)
     assert call["prompt"].startswith("ONE TAKE: 5 s, one shot.")
     assert call["images"] == [gfilm / "02_references" / "hero.png"] and call["duration"] == 5
     assert takes(gfilm, "S02")[0].notes.endswith("retake of group G01 with references")
+
+
+def _unchain(film, *ids):
+    """Take "chain" off the named members of the group and rebuild the prompts."""
+    from story_shorts.prompts import build_prompts
+
+    path = film / "05_prompts" / "shots.json"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    for shot in spec["shots"]:
+        if shot["id"] in ids:
+            shot.pop("chain", None)
+            shot["mode"] = "ING"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    build_prompts(film)
+
+
+def test_alone_on_the_first_member_of_a_reference_group_sends_the_group_references_and_map(film):
+    build_group_film(film)
+    fake = FakeVideo()
+    assert run_shot(film, "S01", alone=True, video=fake, check=False) == ["T01"]
+    call = fake.calls[0]
+    assert "REFERENCES: Image 1 is Hero: face and costume only." in call["prompt"]
+    assert call["prompt"].startswith("ONE TAKE: 7 s, one shot.")
+    assert call["images"] == [film / "02_references" / "hero.png"]
+    assert takes(film, "S01")[0].notes.endswith("retake of group G01 with references")
+
+
+def test_alone_on_a_later_unchained_member_of_a_reference_group_sends_the_references_and_map(film):
+    build_group_film(film)
+    _unchain(film, "S03")
+    fake = FakeVideo()
+    assert run_shot(film, "S03", alone=True, video=fake, check=False) == ["T01"]
+    assert "REFERENCES: Image 1 is Hero" in fake.calls[0]["prompt"]
+    assert fake.calls[0]["images"] == [film / "02_references" / "hero.png"]
+
+
+def test_alone_on_a_chained_member_of_a_reference_group_keeps_the_chain_frame(film):
+    build_group_film(film)
+    keep(film, "S01", res="480p")
+    fake = FakeVideo()
+    assert run_shot(film, "S02", alone=True, video=fake, check=False) == ["T01"]
+    assert "REFERENCES:" not in fake.calls[0]["prompt"] and len(fake.calls[0]["images"]) == 1
+    assert takes(film, "S02")[0].notes.endswith("retake of group G01")
+
+
+def test_the_first_member_of_a_frame_group_alone_stays_a_normal_shot(film):
+    build_group_film(film, mode="F2V")
+    fake = FakeVideo()
+    assert run_shot(film, "S01", alone=True, video=fake, check=False) == ["T01"]
+    assert "REFERENCES:" not in fake.calls[0]["prompt"]
+    assert fake.calls[0]["images"] == [film / "04_frames" / "S01_start.png"]
+
+
+def test_the_retake_choice_says_what_each_lone_retake_sends(film):
+    build_group_film(film)
+    _unchain(film, "S03")
+    first = _choice(film, "S01")
+    assert "the group's references and its reference map" in first and "--with-refs" not in first.splitlines()[1]
+    assert "a chain frame from the piece before it" in _choice(film, "S02")
+    assert "--with-refs to send the group's references" in _choice(film, "S02")
+    assert 'no chain frame, so set "chain": true' not in first
+    gframe = _choice_frame_group(film)
+    assert "its own start frame" in gframe
+
+
+def _choice(film, sid):
+    with pytest.raises(ProjectError) as e:
+        run_shot(film, sid, video=FakeVideo())
+    return str(e.value)
+
+
+def _choice_frame_group(film):
+    build_group_film(film, mode="F2V")
+    return _choice(film, "S01")
 
 
 def test_alone_on_a_shot_outside_a_group_is_refused(film):

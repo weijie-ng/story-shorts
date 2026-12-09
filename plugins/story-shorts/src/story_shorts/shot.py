@@ -362,15 +362,26 @@ def retake_options(root, cfg, caps, shot, res) -> str:
     return group_take.retake_options(root, cfg, caps, shot, res)
 
 
+def _alone_sends_group_refs(root, shot) -> bool:
+    """Would a lone retake of this member of a group go out with the group's references and map by default?
+
+    Yes when the group's own call sends references and the member's own call would too, because it has no start frame
+    or chain frame to send instead. Without the group's map its references would arrive unexplained."""
+    from story_shorts import shotfile
+
+    return shot.mode == "r2v" and not shot.chain_from and shotfile.parse_group(root, shot.group).mode == "r2v"
+
+
 def _alone_in_group(root, shot, with_refs: bool) -> str:
     """Prepare a lone retake of a shot of a group (changes `shot` in place); returns the note for its row.
 
-    By default the shot starts from the chain frame of the piece before it (the first member runs as a normal shot).
-    With `with_refs` it sends the group's references, in a group of one."""
+    A member whose call would send references, in a group whose call sends references, sends the group's references
+    and map (as with `with_refs`). Any other member starts from the chain frame of the piece before it, and the first
+    member of a group that starts from a frame runs as a normal shot. `with_refs` asks for the references anyway."""
     from story_shorts import grouping, shotfile
 
     gid, sid = shot.group, shot.id
-    if with_refs:
+    if with_refs or _alone_sends_group_refs(root, shot):
         shot.prompt, shot.attach = grouping.single_in_group(root, gid, sid)
         shot.mode, shot.frames, shot.chain_from = "r2v", [], None
         return f", retake of group {gid} with references"
