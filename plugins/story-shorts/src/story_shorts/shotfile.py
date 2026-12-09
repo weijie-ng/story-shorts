@@ -2,11 +2,14 @@
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from story_shorts import folders
 from story_shorts.project import ProjectError
 
 SHOT_ID = r"S\d+[a-z0-9]*"
+GROUP_ID = r"G\d+[a-z0-9]*"
+GROUPS_DIR = "_groups"  # 06_generations/_groups/: the whole video of a grouped take, outside the S*_T*_*.mp4 pattern
 
 _ROW = re.compile(r"^\|\s*(T\d+)\s*\|\s*(\S+)\s*\|\s*(✓?)\s*\|\s*(.*?)\s*\|?\s*$")
 _TRIM = re.compile(r"trim (?:at )?(\d+(?:\.\d+)?)s", re.I)  # "Trim 3.2s" counts too
@@ -15,6 +18,12 @@ _HEAD = re.compile(r"\bhead (\d+(?:\.\d+)?)s", re.I)
 TRIMMED_TO = re.compile(r"\btrim to (\d+(?:\.\d+)?)s\b")
 TAKES_HEADER = "## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
 CLAY_MODE = "Clay→Video"  # the header of a Blender shot: `# S04 · 5s · Clay→Video`
+RUNS_HEADER = "## Runs\n\n| Run | Res | Pieces | Notes |\n|---|---|---|---|\n"
+# The marker a piece's Takes row starts its notes with. It never holds "trim" or "head" followed by a number.
+GROUP_NOTE = re.compile(r"\bgroup (G\d+[a-z0-9]*) (R\d+) piece (\d+) of (\d+)\b")
+_GROUP_LINE = re.compile(r"^\*\*Group:\*\* (G\d+[a-z0-9]*) · shot (\d+) of (\d+) · (\d+)-(\d+)s$", re.M)
+_RUN_ROW = re.compile(r"^\|\s*(R\d+)\s*\|\s*(\S+)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|?\s*$")
+_MEMBER = re.compile(rf"({SHOT_ID}) (\d+)-(\d+)s")
 
 
 @dataclass
@@ -28,6 +37,21 @@ class ShotFile:
     attach: list
     prompt: str
     route: str = "frames"  # "blender" (its approved clay is restyled) or "frames"
+    group: "str | None" = None  # the group the shot belongs to (its **Group:** line), if any
+
+
+class GroupPiece(NamedTuple):
+    group: str
+    run: str
+    index: int  # 1-based
+    of: int
+
+
+class Member(NamedTuple):
+    id: str
+    dur: int
+    start: int  # whole seconds in the call
+    end: int
 
 
 @dataclass
@@ -38,6 +62,7 @@ class Take:
     notes: str
     trim: "float | None"
     head: "float | None"
+    group: "GroupPiece | None" = None  # set when the row is a piece cut from a grouped take
 
 
 def shot_path(root: Path, sid: str) -> Path:
@@ -75,6 +100,7 @@ def parse_shot(root: Path, sid: str) -> ShotFile:
         attach=attach,
         prompt=prompt.group(1),
         route="blender" if blender else "frames",
+        group=group.group(1) if (group := _GROUP_LINE.search(text)) else None,
     )
 
 
@@ -90,7 +116,8 @@ def takes(root: Path, sid: str) -> list:
         take, res, kept, notes = m.groups()
         trim, head = _TRIM.search(notes), _HEAD.search(notes)
         out.append(Take(take, res, bool(kept), notes,
-                        float(trim.group(1)) if trim else None, float(head.group(1)) if head else None))
+                        float(trim.group(1)) if trim else None, float(head.group(1)) if head else None,
+                        piece_of(notes)))
     return out
 
 
@@ -125,16 +152,14 @@ def next_take_id(root: Path, sid: str) -> str:
     return f"T{max(nums, default=0) + 1:02d}"
 
 
-def append_take(root: Path, sid: str, take: str, res: str, notes: str) -> None:
-    """Add a row at the end of the ## Takes table (creating the section if the file has none)."""
-    f = _require(root, sid)
+def _append_row(f: Path, heading: str, header: str, row: str) -> None:
+    """Add `row` at the end of the table under `## heading` (creating the section from `header` if the file has none)."""
     lines = f.read_text(encoding="utf-8").splitlines()
-    row = f"| {take} | {res} |  | {notes} |"
-    start = next((i for i, ln in enumerate(lines) if re.match(r"##\s+Takes\s*$", ln)), None)
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"##\s+{heading}\s*$", ln)), None)
     if start is None:
         while lines and not lines[-1].strip():
             lines.pop()
-        lines += ["", *TAKES_HEADER.rstrip("\n").splitlines(), row]
+        lines += ["", *header.rstrip("\n").splitlines(), row]
     else:
         end = start + 1
         last_row = None
@@ -143,11 +168,16 @@ def append_take(root: Path, sid: str, take: str, res: str, notes: str) -> None:
                 last_row = end
             end += 1
         if last_row is None:  # heading without a table: add one
-            lines[start + 1:start + 1] = ["", "| Take | Res | Kept | Notes |", "|---|---|---|---|", row]
+            lines[start + 1:start + 1] = ["", *header.rstrip("\n").splitlines()[2:], row]
         else:
             lines.insert(last_row + 1, row)
     with open(f, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
+
+
+def append_take(root: Path, sid: str, take: str, res: str, notes: str) -> None:
+    """Add a row at the end of the ## Takes table (creating the section if the file has none)."""
+    _append_row(_require(root, sid), "Takes", TAKES_HEADER, f"| {take} | {res} |  | {notes} |")
 
 
 def head_of(root: Path, sid: str) -> float:
@@ -157,3 +187,124 @@ def head_of(root: Path, sid: str) -> float:
         if t.kept:
             return t.head or 0.0
     return 0.0
+
+
+# --- grouped takes: one call that holds several shots (05_prompts/G01.md, 06_generations/_groups/) ---
+
+def _num(x) -> str:
+    return f"{x:g}"
+
+
+def piece_of(notes: str) -> "GroupPiece | None":
+    """The group piece a Takes row's notes mark, or None for an ordinary take."""
+    m = GROUP_NOTE.search(notes or "")
+    return GroupPiece(m.group(1), m.group(2), int(m.group(3)), int(m.group(4))) if m else None
+
+
+def piece_note(group: str, run: str, index: int, of: int, from_s: float, to_s: float,
+               planned_from: float, planned_to: float) -> str:
+    """The marker text of a piece's notes, up to and including the plan:
+    `group G01 R01 piece 2 of 3, from 7.12s to 12s of the group take (planned 7s to 12s)`."""
+    return (f"group {group} {run} piece {index} of {of}, from {_num(from_s)}s to {_num(to_s)}s of the group take "
+            f"(planned {_num(planned_from)}s to {_num(planned_to)}s)")
+
+
+@dataclass
+class GroupFile:
+    id: str
+    total: int
+    mode: str  # "i2v" (starts from a frame) or "r2v" (sends references)
+    members: list  # of Member
+    frames: list
+    chain_from: "str | None"
+    chain_end: "str | None"  # the group's end frame when it starts from a chain frame
+    attach: list
+    prompt: str
+
+    def as_shot(self) -> ShotFile:
+        """The group as one ordinary shot, for the call."""
+        return ShotFile(id=self.id, duration=self.total, mode=self.mode, frames=self.frames, chain_from=self.chain_from,
+                        chain_end=self.chain_end, attach=self.attach, prompt=self.prompt, route="frames")
+
+
+@dataclass
+class GroupRun:
+    run: str
+    res: str
+    pieces: list  # of (shot id, take id)
+    notes: str
+
+
+def group_path(root: Path, gid: str) -> Path:
+    return Path(root) / folders.PROMPTS / f"{gid}.md"
+
+
+def parse_group(root: Path, gid: str) -> GroupFile:
+    f = group_path(root, gid)
+    if not f.exists():
+        raise ProjectError(f"{folders.PROMPTS}/{gid}.md not found: run story-shorts prompts")
+    text = f.read_text(encoding="utf-8")
+    head = re.search(r"^# \S+ · (\d+)s · (.+)$", text, re.M)
+    prompt = re.search(r"## Prompt[^\n]*\n\n```\n(.*?)\n```", text, re.S)
+    line = re.search(r"^\*\*Group:\*\* (.+)$", text, re.M)
+    if not head or not prompt or not line:
+        raise ProjectError(f"{folders.PROMPTS}/{gid}.md: expected a '# {gid} · Ns · …' header, a '**Group:**' line and "
+                           "a '## Prompt' code block; run story-shorts prompts")
+    members = [Member(m.group(1), int(m.group(3)) - int(m.group(2)), int(m.group(2)), int(m.group(3)))
+               for m in _MEMBER.finditer(line.group(1))]
+    frames = re.search(r"\*\*Frames:\*\* start `([^`]+)`(?: · end `([^`]+)`)?", text)
+    chained = re.search(
+        rf"\*\*Frames:\*\* start = the last frame of the kept ({SHOT_ID}) take \(chained\)(?: · end `([^`]+)`)?", text)
+    attach_line = re.search(r"^\*\*Attach:\*\* (.+)$", text, re.M)
+    return GroupFile(
+        id=gid,
+        total=int(head.group(1)),
+        mode="i2v" if frames or chained else "r2v",
+        members=members,
+        frames=[x for x in frames.groups() if x] if frames else [],
+        chain_from=chained.group(1) if chained else None,
+        chain_end=chained.group(2) if chained else None,
+        attach=re.findall(r"`([^`]+)`", attach_line.group(1)) if attach_line else [],
+        prompt=prompt.group(1),
+    )
+
+
+def group_runs(root: Path, gid: str) -> list:
+    f = group_path(root, gid)
+    if not f.exists():
+        return []
+    out = []
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        m = _RUN_ROW.match(ln)
+        if not m:
+            continue
+        run, res, pieces, notes = m.groups()
+        out.append(GroupRun(run, res, re.findall(rf"({SHOT_ID}) (T\d+)", pieces), notes))
+    return out
+
+
+def next_free_run(root: Path, gid: str) -> str:
+    """The next run id: past every row in ## Runs and every file in 06_generations/_groups/ (a paid video is never overwritten)."""
+    n = max((int(r.run[1:]) for r in group_runs(root, gid)), default=0) + 1
+    for p in (Path(root) / folders.GENERATIONS / GROUPS_DIR).glob(f"{gid}_R*_*"):
+        m = re.match(rf"{re.escape(gid)}_R(\d+)_", p.name)
+        if m:
+            n = max(n, int(m.group(1)) + 1)
+    return f"R{n:02d}"
+
+
+def append_group_run(root: Path, gid: str, run: str, res: str, pieces: list, notes: str) -> None:
+    """Add a row to the ## Runs table of G01.md (creating the section if the file has none). `pieces`: [(shot, take)]."""
+    cell = ", ".join(f"{sid} {take}" for sid, take in pieces)
+    f = group_path(root, gid)
+    if not f.exists():
+        raise ProjectError(f"{folders.PROMPTS}/{gid}.md not found: run story-shorts prompts")
+    _append_row(f, "Runs", RUNS_HEADER, f"| {run} | {res} | {cell} | {notes} |")
+
+
+def group_clip(root: Path, gid: str, run: str, res: str) -> Path:
+    return Path(root) / folders.GENERATIONS / GROUPS_DIR / f"{gid}_{run}_{res}.mp4"
+
+
+def group_sidecar(root: Path, gid: str, run: str, res: str) -> Path:
+    return group_clip(root, gid, run, res).with_suffix(".json")

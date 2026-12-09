@@ -124,3 +124,27 @@ def test_deprecated_tag_warning_is_off_for_happywan_frames_shots_only(project, c
     out = capsys.readouterr().out
     tags = [l for l in out.splitlines() if "deprecates" in l]
     assert len(tags) == 1 and tags[0].startswith("warn  S04:")
+
+
+# --- grouped shots ---
+
+def test_a_grouped_shot_earns_no_reference_line(hw):
+    two = [_refshot("S01", 2, group="G01")]
+    assert _warn(hw, *two) == []
+    assert _warn(hw, _refshot("S01", 2)) != []  # the same shot ungrouped is read
+
+
+def test_h1_on_a_long_group_prompt(hw):
+    spec = prompts._load(hw, Path(prompts.SHOTS_FILE)) if (hw / "05_prompts/shots.json").exists() else {"variables": {}}
+    (line,) = prompt_checks.group_warnings(hw, spec, {"G01": "x" * 26000})
+    assert line.startswith("warn  G01: prompt is 26000 characters; other HappyWan providers document 25000")
+    assert prompt_checks.group_warnings(hw, spec, {"G01": "x" * 100}) == []
+
+
+def test_a_rule_set_without_group_is_skipped(hw, monkeypatch):
+    class Bare:
+        def __init__(self, root, spec):
+            pass
+
+    monkeypatch.setitem(prompt_checks.RULE_SETS, "HappyWan", Bare)
+    assert prompt_checks.group_warnings(hw, {"variables": {}}, {"G01": "x" * 99999}) == []
