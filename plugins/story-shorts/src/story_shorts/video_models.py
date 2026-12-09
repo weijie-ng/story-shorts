@@ -24,14 +24,12 @@ class VideoModel:
     max_prompt_chars: "int | None"  # advice only; nothing refuses on it
     price_slug: str           # "" for Omni; the [prices] key is video_<slug><res>_per_s
     res_message: str          # the text after "Unsupported resolution 'x'. "
-    own_checks: bool = False  # `prompts` runs this family's own checks on its Frames shots, not Omni's
 
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
                   "Omni's top resolution is 720p; use 360p or 720p.")
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.")
-HAPPYWAN = dataclasses.replace(HAPPYWAN, own_checks=True)
 # Every model on OpenRouter that story-shorts knows: one record each. A model on the Gemini API is Omni.
 OPENROUTER_MODELS = {"alibaba/happywan": dataclasses.replace(HAPPYWAN, price_slug="happywan_"),
                      "alibaba/happywan-prime": dataclasses.replace(HAPPYWAN, price_slug="happywan_prime_")}

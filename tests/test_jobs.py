@@ -760,6 +760,17 @@ def test_an_unchanged_edit_archives_nothing(project):
     assert _old_files(project, "04_frames") == ["a.unchanged.png"]  # the paid result, not the old output
 
 
+def test_a_second_unchanged_result_keeps_the_first(project):
+    base = make_frame(project)
+    job = frame_job("a", EDIT, refs=[base])
+    make_png(project, "04_frames/a.png")
+    for _ in range(2):
+        (r,) = run_frames(project, [job], backend=FakeImages(echo_first=True), force=True)
+        assert r.status == "fail"
+    files = _old_files(project, "04_frames")
+    assert "a.unchanged.png" in files and len(files) == 2 and any(f.startswith("a.unchanged-") for f in files)
+
+
 def test_local_jobs_are_rebuilt_in_place_and_never_archived(project):
     make_png(project, "a.png")
     jobs = write_jobs(project, [{"id": "sheet", "out": "sheet.png", "compose": ["a.png"]}])
@@ -852,3 +863,13 @@ def test_a_jpeg_reply_is_saved_as_a_png(project):
     r = run_jobs(project, write_jobs(project, [img_job("a")]), backend=JpegImages())
     assert [x.status for x in r] == ["saved"]
     assert (project / "out/a.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_image_spend_line_records_the_shape_asked_and_got(project):
+    jobs = write_jobs(project, [img_job("a"), {**img_job("b"), "aspect": "16:9"}])
+    run_jobs(project, jobs, backend=FakeImages())
+    a, b = spend_lines(project)
+    assert a["task"] == "image" and a["asked"] == {"aspect": "9:16"} and a["got"] == {"size": "90x160"}
+    assert a["off"] == [] and a["model"] and a["res"]
+    assert b["off"] == ["shape"] and b["asked"] == {"aspect": "16:9"}  # recorded; the image is still saved
+    assert (project / "out/b.png").exists()

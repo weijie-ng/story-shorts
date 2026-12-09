@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, happywan_checks, omni_checks, video_models
+from story_shorts import clay, clay_check, folders, frame_sentence, prompt_checks
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -296,26 +296,14 @@ def _film_aspect(root: Path) -> str:
         return ""
 
 
-def _video_caps(root: Path):
-    """The film's video record (Omni's when story-shorts.toml is missing or unreadable)."""
-    try:
-        return video_models.video_model(load_config(root).models["video"])
-    except ProjectError:
-        return video_models.OMNI
-
-
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
-    caps = _video_caps(root)  # a model with its own checks gets them on its Frames shots; its Blender shots keep Omni's
-    omni_spec = spec if not caps.own_checks else {
-        **spec, "shots": [s for s in spec["shots"] if {**defaults, **s}.get("route", DEFAULT_ROUTE) == "blender"]}
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec) + omni_checks.warnings(root, omni_spec)
-                 + (happywan_checks.warnings(root, spec, caps) if caps.own_checks else [])):
+                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

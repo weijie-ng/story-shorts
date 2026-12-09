@@ -1003,7 +1003,7 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
         assert need in pop, need
     for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
         assert gone not in pop, gone
-    assert "around each `jump`, `dissolve`, `pop` or `snap` time, at most 12" in takes
+    assert "around each `jump`, `dissolve`, `pop`, `snap` or `tone` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
 
@@ -1014,7 +1014,7 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     snap = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `snap`"))
     for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "one measurement"):
         assert need in snap, need
-    assert "motion, pops and set snaps (medium)" in takes
+    assert "motion, pops, set snaps and exposure or colour jumps (medium)" in takes
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
     assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
     assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
@@ -1040,9 +1040,9 @@ def test_a_props_design_reaches_the_prompt_and_the_take_check():
 def test_logged_flaws_are_in_the_crew_skills():
     director, reviewer, editor = skill_md("director"), skill_md("reviewer"), skill_md("editor")
     assert 'story-shorts flaw <shot> <take> "<what, with its time>"' in director
-    assert '`--edit`' in director and "story-shorts flaw --answer N" in director
+    assert '`--hand-fix`' in director and "story-shorts flaw --answer N" in director
     assert "story-shorts flaw <shot> <take>" in section(reviewer, "Rough cut (stage 12)")
-    assert "--edit" in editor and "story-shorts flaw <shot> <take>" in editor
+    assert "--hand-fix" in editor and "story-shorts flaw <shot> <take>" in editor
     assert "story-shorts flaw" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
 
 
@@ -1072,51 +1072,53 @@ def test_camera_stage_10_names_the_door_threshold():
                          if b.startswith("**A door that opens in the shot")).split())
     assert "`threshold`" in door and "from the first frame to the last" in door and "flush" in door and "sill" in door
     assert "no `threshold` in the plan goes to the director" in door
+    assert "any other still piece that a moving object covers or uncovers, or that is a low step beside one" in door
 
 
-def test_layout_says_how_to_hang_a_door_and_names_the_threshold():
+def test_layout_says_how_to_place_a_mover_and_names_the_threshold():
     stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
-    assert "**Doors:**" in stage7 and "`set_<location>_threshold`" in stage7 and "flush" in stage7
-    assert "the room floor's role and grey" in stage7 and "role `threshold`" not in stage7
-    assert "never uncovers floor" in stage7 or "never uncovers" in stage7
-    assert "the plan's `threshold`" in stage7 and "light plane" in stage7 and "`check-clay`" in stage7
+    assert "**Anything that moves in front of a still piece" in stage7 and "a door leaf, a lid, a curtain, a cart" in stage7
+    assert "level with the room floor on both sides" in stage7
+    assert "uncovers none later" in stage7 and "the plan's `threshold`" in stage7 and "light plane" in stage7
+    assert "low step" in stage7 and "0.5 to 8 cm" in stage7 and "`check-clay`" in stage7
+    assert "set_<location>_threshold" not in stage7 and "*_threshold" not in stage7
+    assert "a moving character is not a cover" in stage7.lower()
     layout = " ".join(skill_md("layout").split())
-    assert "set pieces uncovered by a moving object" in layout
-    assert "No set piece uncovered by a moving object" in layout
-    assert "each set piece's visible area" in layout
-    assert "set pieces uncovered by a moving object" in " ".join(skill_md("reviewer").split())
+    assert "set pieces a moving object covers or uncovers, low steps beside a mover" in layout
+    assert "No still piece covered or uncovered by a moving object" in layout
+    assert "what a moving object covers of each still set piece" in layout
+    assert "set pieces a moving object covers or uncovers" in " ".join(skill_md("reviewer").split())
+
+
+def test_the_reveal_numbers_in_the_layout_doc_are_the_checks():
+    from story_shorts import clay_check as cc
+
+    stage7 = " ".join(section(skill_md("layout"), "Stage 7: set blockouts").split())
+    assert f"more than {round(cc.REVEAL_CHANGE * 100)}% of the piece or {round(cc.REVEAL_FRAME_SHARE * 100)}% of the frame" in stage7
+    assert f"{cc.LOW_STEP_MIN_M * 100:g} to {cc.LOW_STEP_MAX_M * 100:g} cm" in stage7
+    assert f"within {round(cc.LOW_STEP_NEAR_M * 100)} cm" in stage7
 
 
 def test_layout_names_the_feet_and_the_entry_rule():
     layout = skill_md("layout")
     stage8 = " ".join(section(layout, "Stage 8: stand-ins").split())
-    assert "**Name the feet:**" in stage8 and "`<name>_foot_L`" in stage8 and "`<name>_foot_R`" in stage8
-    assert "`check-clay` finds a character's contact points by these names" in stage8
+    assert "**Name the contact parts:**" in stage8 and "`<name>_foot_L`" in stage8 and "`<name>_foot_R`" in stage8
+    assert "`check-clay` finds a character's contact points by these names" in stage8 and "`_contact`" in stage8
+    assert "a step onto a stair, a platform or a bed is not a lift" in stage8
     rules = " ".join(section(layout, "Staging rules the restyle taught").split())
-    assert "**Feet enter standing or sliding.**" in rules and "mid-air" in rules and "3 cm" in rules
-    assert "more than 4 steps in one second" in rules and "2 cm" in rules
+    assert "**Contact parts enter planted, step at a walk and stay planted.**" in rules and "mid-air" in rules and "skating" in rules and "sinks into it" in rules and "3 cm" in rules
+    assert "more than 4 steps in one second" in rules and "2 cm" in rules and "from any camera" in rules
+    assert "a ray straight down" in rules and "exclude that foot" not in rules and "reads as a lift" not in rules
     flat = " ".join(layout.split())
-    assert "parallax, set pieces uncovered by a moving object, feet)" in flat
-    assert "no foot first seen in the air" in flat
-    assert "each set piece's visible area, feet)" in flat
-    assert "set pieces uncovered by a moving object, feet, measured" in " ".join(skill_md("reviewer").split())
-
-
-def test_layouts_door_threshold_rule_passes_check_spec():
-    """The values file the Doors bullet describes is one `story-shorts clay` accepts."""
-    layout = skill_md("layout")
-    block = re.search(r"```json\n(\{\"background\": 0\.70.*?)```", layout, re.S).group(1)
-    spec = json.loads(block)
-    rule = {"match": "set_*_threshold", "role": "ground", "grey": 0.58}
-    assert rule in spec["rules"]
-    assert spec["rules"].index(rule) < spec["rules"].index({"match": "set_*", "role": "set", "grey": 0.25})
-    assert check_spec(spec) == []
-    assert json.dumps(rule) in layout.replace("\n", " ")
+    assert "parallax, set pieces a moving object covers or uncovers, low steps beside a mover, contact parts)" in flat
+    assert "no contact part first seen in the air, sliding or sunk" in flat
+    assert "what a moving object covers of each still set piece, contact parts)" in flat
+    assert "low steps beside a mover, contact parts, measured" in " ".join(skill_md("reviewer").split())
 
 
 def test_layout_feet_opt_out_goes_through_the_camera_and_a_re_render():
     text = skill_md("layout")
-    line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "foot" in l)
+    line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "contact" in l)
     assert "camera" in line and "story-shorts clay" in line and "check-clay" in line and "`sizes`" in line
 
 
@@ -1124,9 +1126,11 @@ def test_layout_rendering_bullet_names_the_must_fix_feet_flags():
     from story_shorts import clay_check as cc
 
     flat = " ".join(skill_md("layout").split())
-    assert f"a whole foot first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the floor" in flat
+    assert f"a whole contact part first seen {round(cc.ENTRY_LIFT_MUST_M * 100)} cm or more above the surface under it" in flat
     assert f"more than {cc.MAX_STEPS_PER_S} steps a second held for half a second" in flat
     assert cc.MUST_RUN_S == 0.5
+    assert f"{round(cc.SKATE_M * 100)} cm or more along its surface over a stance of {cc.SKATE_MIN_DRAWINGS} drawings" in flat
+    assert f"more than {cc.SINK_M * 100:g} cm below its surface" in flat
 
 
 def test_art_designer_records_the_door_threshold_in_the_plan():
@@ -1782,14 +1786,14 @@ def test_credits_cover_every_vendored_skill():
     assert len(vendored) == 15 and "fifteen Blender skills" in " ".join(readme.split())
 
 
-def test_camera_has_frames_for_a_moving_camera():
+def test_camera_has_frames_from_the_shot_camera():
     camera = skill_md("camera")
-    text = section(camera, "Frames for a moving camera")
+    text = section(camera, "Frames from the shot camera")
     for needle in ("story-shorts clay S05 --stills", "Edit of the first attached image", "start frame", "--over",
                    '"chain": true', "real last frame"):
         assert needle in text, needle
     same_set = next(p for p in section(camera, "Stage 9").split("\n") if p.startswith("- **Same set.**"))
-    assert "A moving camera is the exception" in same_set and "Frames for a moving camera" in same_set
+    assert "which is the start frame's own render when the camera is still" in same_set and "Frames from the shot camera" in same_set
     assert "- Stills: layout renders the first and last frame (story-shorts clay S05 --stills)" in camera
     # the fit test of a chained part 2 names a path: the real frame is not a frame job
     assert "story-shorts check-frame 04_frames/S05_base.png --over 03_blender/shots/S05/stills/S05_first.png" in text
@@ -1891,7 +1895,9 @@ def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
     assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
     assert "portrait-frame sentence" in camera
     assert "or `story-shorts edit` the failure" not in rule
-    assert "an edit is not retried" in rule
+    assert "`story-shorts edit`) is not retried" in rule
+    assert "request can set the shape" in rule
+    assert "recorded and left to `story-shorts check-clip`" in rule
 
 
 def test_omni_docs_say_the_output_shape_of_an_edit_cannot_be_set():
@@ -1939,3 +1945,9 @@ def test_art_designer_states_the_image_model_notes():
         assert word in unused, word
     assert "US$0.07" in skill_md("director") and "US$0.13 each" not in skill_md("director")
     assert "US$0.13 an image)" not in skill_md("art-designer")
+
+
+def test_reviewer_names_the_tone_flag_and_its_limits():
+    takes = section(skill_md("reviewer"), "Takes (stage 11)")
+    assert "`tone` (\"the exposure or colour of the whole frame jumps in one frame\")" in takes
+    assert "step through every frame around it at full frame rate" in takes and "misses a slow ramp" in takes

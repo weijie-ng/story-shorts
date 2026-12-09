@@ -2382,19 +2382,19 @@ def test_a_step_in_a_smooth_move_is_a_shift_snap():
     assert abs(found[0]["shift"] - found[0]["ref_shift"]) >= 4.0
 
 
-def test_a_duplicated_or_dropped_frame_is_a_hitch_not_a_snap():
+def test_a_duplicated_or_dropped_frame_is_not_a_snap():
     import numpy as np
 
     steps = np.full(167, 4)
     steps[67], steps[68] = 0, 8  # frame 68 repeated, the timeline kept
     cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
-    found, info = _snaps(cols)
-    assert found == [] and any(abs(t - 68 / SNAP_FPS) <= 0.1 for t in info["hitch_steps"])
+    found, _ = _snaps(cols)
+    assert found == []
     steps = np.full(167, 4)
     steps[67], steps[68] = 8, 0  # a frame dropped, then one held to keep the count
     cols, _, _ = _truck_profiles(positions=np.concatenate([[0], np.cumsum(steps)]))
-    found, info = _snaps(cols)
-    assert found == [] and info["hitch_steps"]
+    found, _ = _snaps(cols)
+    assert found == []
 
 
 def test_one_band_alone_is_not_flagged_unless_the_drop_is_large():
@@ -2543,15 +2543,15 @@ def test_a_still_clip_and_the_slow_pan_clip_have_no_snap_flag(tmp_path):
 
 
 @pytest.mark.ffmpeg
-def test_an_encoded_frame_repeat_is_a_note_not_a_flag(tmp_path):
+def test_an_encoded_frame_repeat_is_not_a_flag(tmp_path):
     import numpy as np
 
     steps = np.full(167, 4)
     steps[67], steps[68] = 0, 8  # frame 68 shown twice, the timeline kept
     world = _world(1)
     frames = [_view(world, p / 4.0, 4) for p in np.concatenate([[0], np.cumsum(steps)])]
-    snaps, _, metrics = _snap_flags(_encode(tmp_path / "x.mp4", frames))
-    assert snaps == [] and any(abs(t - 68 / FPS) <= 0.15 for t in metrics["hitch_steps_s"])
+    snaps, _, _ = _snap_flags(_encode(tmp_path / "x.mp4", frames))
+    assert snaps == []
 
 
 @pytest.mark.ffmpeg
@@ -2721,3 +2721,94 @@ def test_an_old_snap_crop_that_cannot_be_removed_is_a_note_not_a_crash(tmp_path,
     notes = []
     check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", _crop_regions("x"), notes)
     assert any(n.startswith("old snap zoom not removed: ") and "in use" in n for n in notes)
+
+
+# ---- the tone check: a whole-frame exposure or colour jump in one frame, on a still or a moving camera ----
+
+def _tone_frames(step_at=None, gain=(1.0, 1.0, 1.0), add=(0, 0, 0), back_at=None, total=120, speed=4, camera=True):
+    """BGR frames of a truck (or a still camera); from frame `step_at` (to `back_at`) each channel is scaled by `gain`
+    and `add` is added: an exposure or a colour jump over the whole frame."""
+    import numpy as np
+
+    world = _world(1)
+    out = []
+    for i in range(total):
+        g = _view(world, i if camera else 0, speed) * 0.8 + 20
+        img = np.stack([g, g, g], axis=2)
+        if step_at is not None and i >= step_at and (back_at is None or i < back_at):
+            img = img * np.array(gain, np.float32) + np.array(add, np.float32)
+        out.append(np.clip(img, 0, 255))
+    return out
+
+
+def _encode_colour(path, frames, crf=20):
+    import subprocess
+
+    import numpy as np
+
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(crf), str(path)]
+    r = subprocess.run(cmd, input=b"".join(f.astype(np.uint8).tobytes() for f in frames), capture_output=True)
+    assert r.returncode == 0, r.stderr.decode()[-300:]
+    return path
+
+
+def _tone_flags(clip):
+    from story_shorts.check_clip import local_checks
+
+    flags, metrics = local_checks(clip, 5.0)
+    return [f for f in flags if f.category == "tone"], flags, metrics
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("camera", [True, False])
+@pytest.mark.parametrize("kind, kw", [("exposure", {"add": (9, 9, 9)}), ("colour", {"add": (-8, 0, 8)}),
+                                      ("gain", {"gain": (1.07, 1.07, 1.07)})])
+def test_a_whole_frame_exposure_or_colour_jump_is_a_tone_flag(tmp_path, camera, kind, kw):
+    clip = _encode_colour(tmp_path / "x.mp4", _tone_frames(step_at=60, camera=camera, **kw))
+    tones, flags, metrics = _tone_flags(clip)
+    assert [(f.severity, f.category) for f in tones] == [("medium", "tone")]
+    assert abs(tones[0].at - 60 / FPS) <= 0.1 and metrics["tones_s"] == [tones[0].at]
+    assert "exposure or colour" in tones[0].text
+
+
+@pytest.mark.ffmpeg
+def test_a_one_frame_exposure_blip_is_one_tone_flag(tmp_path):
+    clip = _encode_colour(tmp_path / "x.mp4", _tone_frames(step_at=60, back_at=61, add=(10, 10, 10)))
+    tones, _, _ = _tone_flags(clip)
+    assert len(tones) == 1 and abs(tones[0].at - 60 / FPS) <= 0.1
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("crf", [20, 30, 38])
+@pytest.mark.parametrize("camera", [True, False])
+def test_a_steady_clip_has_no_tone_flag_even_heavily_compressed(tmp_path, crf, camera):
+    clip = _encode_colour(tmp_path / "x.mp4", _tone_frames(camera=camera), crf=crf)
+    assert _tone_flags(clip)[0] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_slow_fade_or_exposure_ramp_is_not_a_tone_flag(tmp_path):
+    import numpy as np
+
+    frames = [f + min(max(i - 30, 0), 60) * 0.5 for i, f in enumerate(_tone_frames())]  # +30 over 2.5 s
+    assert _tone_flags(_encode_colour(tmp_path / "x.mp4", [np.clip(f, 0, 255) for f in frames]))[0] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_patch_changing_is_a_pop_and_not_a_tone_flag(tmp_path):
+    frames = _tone_frames(camera=False)
+    for f in frames[60:]:
+        f[300:400, 100:260] = 235.0
+    tones, _, _ = _tone_flags(_encode_colour(tmp_path / "x.mp4", frames))
+    assert tones == []
+
+
+@pytest.mark.ffmpeg
+def test_a_hard_cut_is_a_jump_and_not_a_tone_flag(tmp_path):
+    import numpy as np
+
+    a, b = _world(1), _world(2)
+    frames = [_view(a, i, 4) for i in range(60)] + [_view(b, i, 4) for i in range(60, 120)]
+    tones, flags, _ = _tone_flags(_encode_colour(tmp_path / "x.mp4", [np.stack([f] * 3, axis=2) for f in frames]))
+    assert tones == [] and any(f.category == "jump" for f in flags)

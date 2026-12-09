@@ -2,13 +2,12 @@
 
 Entries live in qc/flaws.json (a list). `cut`, `export` and `status` print them with the kept rejects."""
 import json
-import os
 import re
-import time
 from pathlib import Path
 from datetime import date
 
-from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, normalize_fix
+from story_shorts import records
+from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -28,18 +27,12 @@ def _read(path) -> list:
     return data
 
 
-def _write(path, entries) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes((json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-    for attempt in range(1, 6):  # Windows can briefly lock a file
-        try:
-            os.replace(tmp, path)
-            return
-        except OSError as e:
-            if attempt == 5:
-                raise ProjectError(f"could not write {path.name} ({e})") from None
-            time.sleep(attempt)
+def _update(path, change) -> None:
+    """Apply `change(entries)` to the flaws as they are on disk just now and save (see records)."""
+    try:
+        records.update_json(path, change, default=[], kind=list)
+    except OSError as e:
+        raise ProjectError(f"could not write {path.name} ({e})") from None
 
 
 def format_entry(e: dict) -> str:
@@ -50,11 +43,6 @@ def format_entry(e: dict) -> str:
            f"{display_kind(e.get('kind', KIND_MUST_FIX))}: {' '.join(str(e.get('text', '')).split())}{fix} [{state}]"
 
 
-def edit_hint(shot: str, take: str) -> str:
-    """The next command for a flaw whose cheapest fix is an Omni edit. Nothing is computed or sent."""
-    return f'next: story-shorts edit {shot} {take} "<one positive change>" --ref <character sheet> --dry-run'
-
-
 def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, fix: str | None = None) -> dict:
     if not re.fullmatch(SHOT_ID, shot):
         raise ProjectError(f"{shot!r} is not a shot id like S04")
@@ -63,11 +51,16 @@ def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, f
     if not text.strip():
         raise ProjectError("say what the flaw is, with its time")
     path = root / FLAWS_FILE
-    entries = _read(path)
-    n = max([e["n"] for e in entries if isinstance(e, dict) and isinstance(e.get("n"), int)] or [0]) + 1
-    entry = {"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind, "fix": fix,
-             "logged": date.today().isoformat(), "answer": None, "answered": None}
-    _write(path, entries + [entry])
+    _read(path)  # a file that cannot be read stops here with its own message
+    entry = {}
+
+    def add(entries):
+        n = max([e["n"] for e in entries if isinstance(e, dict) and isinstance(e.get("n"), int)] or [0]) + 1
+        entry.update({"n": n, "shot": shot, "take": take, "text": text.strip(), "kind": kind, "fix": fix,
+                      "logged": date.today().isoformat(), "answer": None, "answered": None})
+        entries.append(entry)
+
+    _update(path, add)
     return entry
 
 
@@ -93,14 +86,20 @@ def answer_flaw(root, n: int, answer: str) -> dict:
     if not answer.strip():
         raise ProjectError("give the user's answer: story-shorts flaw --answer N \"...\"")
     path = root / FLAWS_FILE
-    entries = _read(path)
-    for e in entries:
-        if isinstance(e, dict) and e.get("n") == n:
-            e["answer"] = answer.strip()
-            e["answered"] = date.today().isoformat()
-            _write(path, entries)
-            return e
-    raise ProjectError(f"no logged flaw number {n} (story-shorts flaw lists them)")
+    _read(path)
+    found = []
+
+    def put(entries):
+        for e in entries:
+            if isinstance(e, dict) and e.get("n") == n:
+                e["answer"] = answer.strip()
+                e["answered"] = date.today().isoformat()
+                found.append(e)
+                return
+        raise ProjectError(f"no logged flaw number {n} (story-shorts flaw lists them)")  # nothing is written
+
+    _update(path, put)
+    return found[0]
 
 
 def register(sub) -> None:
@@ -108,7 +107,7 @@ def register(sub) -> None:
     p.add_argument("shot", nargs="?", help="shot id, e.g. S04")
     p.add_argument("take", nargs="?", help="take id, e.g. T02")
     p.add_argument("text", nargs="?", help="what the flaw is, with its time")
-    p.add_argument("--edit", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
+    p.add_argument("--hand-fix", "--edit", dest="hand_fix", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
     p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand-fix or accept")
     p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
     p.add_argument("--list", action="store_true", help="print every logged flaw")
@@ -140,12 +139,12 @@ def run(args) -> int:
         print("\n".join(format_entry(e) for e in entries) if entries else "no flaws logged")
         return 0
     if not (args.shot and args.take and args.text):
-        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--edit] [--fix TYPE]')
-    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.edit else KIND_MUST_FIX, fix)
+        raise ProjectError('usage: story-shorts flaw <shot> <take> "<what, with its time>" [--hand-fix] [--fix TYPE]')
+    e = log_flaw(root, args.shot, args.take, args.text, KIND_EDIT if args.hand_fix else KIND_MUST_FIX, fix)
     print(f"logged #{e['n']}: {e['shot']} {e['take']} {display_kind(e['kind'])}")
     note = not_in_latest_cut(root, e["shot"], e["take"])
     if note:
         print(note)
-    if fix == "edit":
-        print(edit_hint(e["shot"], e["take"]))
+    if fix:
+        print(next_step(fix, e["shot"], e["take"]))
     return 0

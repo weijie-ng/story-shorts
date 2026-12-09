@@ -41,19 +41,31 @@ TRAVEL_BODY_LENGTHS = 1.0  # the subject travels when it moves this many body le
 SUBJECT_MOVE_MIN = 0.25  # frame widths the subject must cross on screen
 SUBJECT_SCALE_MIN = 1.4  # approaching or leaving the lens reads as travel
 OBJECT_MOVE_MIN = 0.10  # frame widths a set object must cross for the travel to read
-REVEAL_CHANGE = 0.20  # a still set piece's visible area changes by more than this share of the larger area (#41)
-REVEAL_MIN_SHARE = 0.002  # of the frame: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
-CAM_STILL_EPS = 1e-3  # the camera is still while its world-to-clip matrix stays this close to the span's first drawing
+REVEAL_CHANGE = 0.20  # what moving objects hide of a still set piece grows or shrinks by more than this share of the piece (#41) ...
+REVEAL_FRAME_SHARE = 0.02  # ... or this share of the frame, whichever is less: a big floor is judged by the frame
+REVEAL_MIN_SHARE = 0.002  # of the frame, at least: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
+# A low step is a still piece standing on the ground that is taller than a painted line and lower than anything built
+# to be seen as solid: above LOW_STEP_MIN_M (a flat floor object has no height) and up to LOW_STEP_MAX_M (a sill, a
+# mat edge, a kerb, a low platform; a restyle draws a lower one as a flat line and a higher one as a solid either way,
+# but one in between as a step that grows when something beside it moves).
+LOW_STEP_MIN_M = 0.005
+LOW_STEP_MAX_M = 0.08
+LOW_STEP_REST_M = 0.02  # it stands on the ground when its bottom is within this of the ground's top
+LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to the space a mover sweeps
+LOW_STEP_MIN_PX = 12  # it shows on a drawing when this many of its pixels show or are covered (see FOOT_MIN_PX)
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
-ENTRY_LIFT_M = 0.03  # a foot first seen more than this above the floor (the issue's "more than a few cm") is flagged
-ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole foot (ENTRY_FULL_SEEN)
-ENTRY_FULL_SEEN = 0.9  # share of the foot's own box inside the frame at entry that counts as a whole foot
-FOOT_MIN_PX = 12  # a foot is in frame when this many of its pixels show in the id pass (about 3 x 4 px at 640 x 360)
-STEP_UP_M = 0.008  # a foot is airborne above this height over the floor ...
+ENTRY_LIFT_M = 0.03  # a contact part first seen more than this above its support (the issue's "a few cm") is flagged
+ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole part (ENTRY_FULL_SEEN)
+ENTRY_FULL_SEEN = 0.9  # share of the part's own box inside the frame at entry that counts as a whole part
+FOOT_MIN_PX = 12  # a contact part is in frame when this many of its pixels show in the id pass (3 x 4 px at 640 x 360)
+STEP_UP_M = 0.008  # a contact part is airborne above this height over its support ...
 STEP_DOWN_M = 0.004  # ... and has landed below this (the gap stops a chatter around one line)
 STEP_WINDOW_S = 1.0  # steps are counted in a window of this length
-MAX_STEPS_PER_S = 4  # a child walks at about 2 to 3 a second; more than this reads as a scurry
-FLOOR_SHARE = 0.1  # the floor is the median of this share (at least 3) of the lowest sole heights
+MAX_STEPS_PER_S = 4  # for two contact parts, about 2 to 3 a second is a walk and more than this reads as a scurry
+SINK_M = 0.015  # a contact part whose sole is lower than this under the surface it stands on has sunk into it
+SKATE_M = 0.04  # a planted part (landed, in frame) that moves this far over its support in one stance is skating ...
+SKATE_MIN_DRAWINGS = 3  # ... judged over a stance of at least this many drawings (a shorter one is a step, not a stance)
+FLOOR_SHARE = 0.1  # the fallback floor (a part with nothing under it) is the median of this share of the lowest soles
 TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true ratio (stage-5 warning)
 # touching or overlapping elements should differ by this much (the skills' rule); MIN_ROLE_GAP is only the floor
 # check_spec enforces
@@ -767,119 +779,175 @@ def check_travel(m: dict, intents: dict, ctx: dict):
 
 # ---------------------------------------------------------------- the reveal check (#41)
 
-def _still_spans(drawings: list) -> list:
-    """Runs of drawing indexes whose camera matrix (`cam_pv`) stays within CAM_STILL_EPS of the run's first drawing.
-    A drawing that moves further starts the next run, so a slow drift cannot hide inside one long span. A drawing
-    with no matrix is in no span."""
-    spans: list = []
-    for i, d in enumerate(drawings):
-        pv = d.get("cam_pv")
-        if not (isinstance(pv, list) and len(pv) == 16 and all(isinstance(v, (int, float)) for v in pv)):
-            spans.append([])  # no matrix: the next drawing starts a new span
+def _still_pieces(m: dict) -> dict:
+    """{name: set_objects entry} of the set pieces that stand still (no bound_box corner travels more than
+    OBJ_STATIC_M) and are a mass or ground; a backdrop is a cover, never a reveal. An old report that does not say
+    how far the corners travel has none."""
+    out = {}
+    for n, v in (m.get("set_objects") or {}).items():
+        if not isinstance(v, dict) or v.get("kind") not in ("mass", "ground") or v.get("sampled", True) is False:
             continue
-        if spans and spans[-1] and spans[-1][-1] == i - 1:
-            base = drawings[spans[-1][0]]["cam_pv"]
-            if max(abs(a - b) for a, b in zip(pv, base)) <= CAM_STILL_EPS:
-                spans[-1].append(i)
-                continue
-        spans.append([i])
-    return [s for s in spans if len(s) >= MIN_DRAWINGS]
+        steady = v.get("corners_moved_m")
+        if isinstance(steady, (int, float)) and steady <= OBJ_STATIC_M + _EPS:
+            out[n] = v
+    return out
 
 
-def _vis_px(d: dict, name: str):
-    row = (d.get("set") or {}).get(name)
-    if not isinstance(row, dict) or row.get("behind") or row.get("box") is None:
-        return None
-    v = row.get("vis_px")
+def _count(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _covering_movers(m: dict, name: str, lo: int, hi: int) -> list:
-    """Names of the moving set objects whose screen box overlaps `name`'s box on a drawing from `lo` to `hi`."""
-    found: set = set()
+def _cover_row(d: dict, name: str):
+    """The measured row of a still piece on a drawing: (`held_px`, `vis_px`, {mover: pixels it covers}, {mover:
+    pixels it uncovers}), or None when the pass counted no pixel of the piece there or the file has no held pass
+    (an older file, which has no `held_px`)."""
+    row = (d.get("cover") or {}).get(name)
+    if not isinstance(row, dict) or _count(row.get("held_px")) is None or _count(row.get("vis_px")) is None:
+        return None
+    by, unc = ({k: v for k, v in (row.get(f) or {}).items() if _count(v)} for f in ("by", "unc"))
+    return row["held_px"], row["vis_px"], by, unc
+
+
+def _shown_px(row) -> float:
+    """The pixels of a piece that show on a drawing, or would show with the movers at their first pose (the larger
+    of the two passes). A file from before the held pass has the full count and what the movers cover of it."""
+    if not isinstance(row, dict) or _count(row.get("vis_px")) is None:
+        return 0
+    held = _count(row.get("held_px"))
+    if held is None:
+        held = row["vis_px"] + sum(v for v in (row.get("by") or {}).values() if _count(v))
+    return max(row["vis_px"], held)
+
+
+def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str):
     drawings = m.get("drawings", [])
-    for i in range(lo, hi + 1):
-        row = (drawings[i].get("set") or {}).get(name)
-        if not isinstance(row, dict) or row.get("box") is None:
+    fs = int(m.get("frame_start", 1))
+    marks: list = [None] * len(drawings)
+    changes: dict = {}  # drawing -> (pixels covered, pixels uncovered)
+    for i, d in enumerate(drawings):
+        got = _cover_row(d, name)
+        if got is None:
             continue
-        for mover, box in (drawings[i].get("movers") or {}).items():
-            if isinstance(box, (list, tuple)) and len(box) == 4 and geo.box_overlap(row["box"], box) > 0:
-                found.add(mover)
-    return sorted(found)
+        held, _vis, by, unc = got
+        changes[i] = (sum(by.values()), sum(unc.values()))
+        need = max(REVEAL_MIN_SHARE * area, min(REVEAL_CHANGE * held, REVEAL_FRAME_SHARE * area))
+        marks[i] = abs(changes[i][0] - changes[i][1]) >= need - _EPS
+    stats = run_stats(marks, m, step_s)
+    level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
+    if level is None:
+        return None
+    first, last, _s = max(geo.runs(marks, step_s, _breaks(drawings)), key=lambda r: r[2])
+    total: dict = {}
+    for i in range(first, last + 1):
+        got = _cover_row(drawings[i], name)
+        for part in (got[2:] if got else ()):
+            for mover, px in part.items():
+                total[mover] = total.get(mover, 0) + px
+    movers = sorted(total, key=lambda k: (-total[k], k))
+    marked = [i for i, f in enumerate(marks) if f]
+    wi = max(marked, key=lambda i: (abs(changes[i][0] - changes[i][1]), -i))
+    cov, unc = changes[wi]
+    t = _t(drawings[wi], step_s, wi, fs)
+    text = (f"{sid}: {name} stands still, but at {t:.1f} s what {', '.join(movers[:3])} hides of it differs from the "
+            f"same view with every moving object at its first pose: {cov / area:.1%} of the frame covered and "
+            f"{unc / area:.1%} uncovered, so it shows {abs(cov - unc) / area:.1%} of the frame "
+            f"{'less' if cov > unc else 'more'}. A restyle draws what a moving object uncovers as new geometry, so it can "
+            "come back as a step, a ledge or a thicker edge.")
+    fix = (f"Place or time {movers[0]} so that it hides none of {name} on the first drawn frames and uncovers none "
+           f"later, or build {name} so it shows the same with or without {movers[0]} in front (an opening's floor "
+           "level with the floor on both sides, with the same pattern). If the cover is meant, give "
+           f"{name}'s rule \"measure\": false in clay-values.json.")
+    worst = {"i": wi, "t": t, "covered_px": int(cov), "uncovered_px": int(unc)}
+    return Flag(f"{sid}:reveal:{name}", "reveal", level, stats["flagged"] / stats["judged"], stats["longest_s"],
+                stats["ranges"], worst, text, fix)
+
+
+def _box_gap(a, b) -> float:
+    """The distance between two world boxes [x0, y0, z0, x1, y1, z1]; 0 when they touch or overlap."""
+    return math.sqrt(sum(max(0.0, b[k] - a[k + 3], a[k] - b[k + 3]) ** 2 for k in range(3)))
+
+
+def _world_box(v):
+    box = v.get("world_box") if isinstance(v, dict) else None
+    return box if isinstance(box, (list, tuple)) and len(box) == 6 and all(_count(x) is not None for x in box) else None
+
+
+def _step_flags(m: dict, pieces: dict, step_s: float, sid: str) -> list:
+    """A still piece standing on the ground that is LOW_STEP_MIN_M to LOW_STEP_MAX_M high, whose world box comes
+    within LOW_STEP_NEAR_M of the space a moving set object sweeps, and that shows on the drawings: a restyle
+    redraws a low step beside something that moves as a step that grows (a raised sill beside a door that opens
+    looks the same on every frame in the clay and still comes back taller). Should-fix: it is a risk, not a measured
+    change. The ground is the lowest top of the ground pieces, or the lowest bottom of the masses."""
+    boxes = {n: _world_box(v) for n, v in pieces.items()}
+    boxes = {n: b for n, b in boxes.items() if b is not None}
+    swept = {n: b for n, v in (m.get("set_objects") or {}).items()
+             if isinstance(v, dict) and v.get("kind") == "moving" and (b := _world_box(v)) is not None}
+    if not boxes or not swept:
+        return []
+    tops = [b[5] for n, b in boxes.items() if pieces[n].get("kind") == "ground"]
+    ground = min(tops) if tops else min(b[2] for b in boxes.values())
+    drawings = m.get("drawings", [])
+    flags = []
+    for name, box in sorted(boxes.items()):
+        height = box[5] - ground
+        if not (LOW_STEP_MIN_M - _EPS <= height <= LOW_STEP_MAX_M + _EPS) or box[2] > ground + LOW_STEP_REST_M + _EPS:
+            continue
+        gap, mover = min((_box_gap(box, b), n) for n, b in swept.items())
+        if gap > LOW_STEP_NEAR_M + _EPS:
+            continue
+        marks = []
+        for d in drawings:
+            row = (d.get("cover") or {}).get(name)
+            marks.append(_shown_px(row) >= LOW_STEP_MIN_PX)
+        stats = run_stats(marks, m, step_s)
+        if severity(stats["flagged"], stats["judged"], stats["longest_s"]) is None:
+            continue
+        text = (f"{sid}: {name} is a low step ({height * 100:.1f} cm high) {gap * 100:.0f} cm from where {mover} "
+                "moves. A restyle can redraw a low step beside something that moves as a step that grows.")
+        fix = (f"Make {name} level with the floor around it (no height, no front face), or keep {mover} clear of it. "
+               f"If it has to stand, name its height in the restyle prompt as the same from the first frame to the "
+               f"last. If the step is meant, give {name}'s rule \"measure\": false in clay-values.json.")
+        flags.append(Flag(f"{sid}:reveal:step:{name}", "reveal", MEDIUM, stats["flagged"] / stats["judged"],
+                          stats["longest_s"], stats["ranges"],
+                          {"height_cm": round(height * 100, 1), "gap_cm": round(gap * 100, 1), "mover": mover},
+                          text, fix))
+    return flags
 
 
 def check_reveal(m: dict, intents: dict, ctx: dict):
-    """A set mass that stands still, with the camera still, whose visible area changes by more than REVEAL_CHANGE
-    while a moving set object overlaps it: a door's floor or threshold that the leaf hides and then uncovers. The
-    restyle draws what a moving object uncovers as new geometry, so it can come back as a step. Should-fix only:
-    the numbers are uncalibrated and a cover is sometimes meant."""
+    """A still set piece that a moving set object covers or uncovers (a floor under a door that swings, a lid, a
+    curtain or a cart; a box a door hides at first), or a low step beside a moving object. The restyle draws what a
+    moving object uncovers as new geometry, so it can come back as a step. It is judged on every drawing, whatever
+    the camera does: the pass renders each drawing from its own view twice, as it is and with the scene at the base
+    frame of its camera segment (every moving set object at its base pose, characters hidden), so a camera move
+    changes both alike and only a mover's own motion shows. A drawing is flagged when what the movers hide of the piece (covered
+    less uncovered) grows or shrinks by REVEAL_CHANGE of the piece (or REVEAL_FRAME_SHARE of the frame, if less; at least
+    REVEAL_MIN_SHARE of the frame); the severity is the one every per-drawing check uses. A low step (see
+    LOW_STEP_MIN_M) is a should-fix."""
     sid, step_s = ctx["sid"], ctx["step_s"]
     if m.get("vis_error"):
         return [], [f"reveal: not checked; the visible-area pass failed ({m['vis_error']})"], []
     size = m.get("vis_size")
-    drawings = m.get("drawings", [])
     if not (isinstance(size, (list, tuple)) and len(size) == 2 and size[0] * size[1] > 0):
         return [], [], []
-    if not any(d.get("movers") for d in drawings):
-        return [], [], []
     area = size[0] * size[1]
-    fs = int(m.get("frame_start", 1))
-    spans = _still_spans(drawings)
-    flags: list = []
-    for name in sorted(_masses(m)):
-        steady = (m["set_objects"][name]).get("corners_moved_m")
-        if not isinstance(steady, (int, float)) or steady > OBJ_STATIC_M + _EPS:
-            continue
-        marks: list = [None] * len(drawings)
-        base_of: dict = {}
-        base_px: dict = {}
-        for span in spans:
-            base = next((i for i in span if _vis_px(drawings[i], name) is not None), None)
-            if base is None:
-                continue
-            b = _vis_px(drawings[base], name)
-            for i in span:
-                v = _vis_px(drawings[i], name)
-                if v is None:
-                    continue
-                big = max(v, b)
-                marks[i] = big > 0 and abs(v - b) / big > REVEAL_CHANGE and big / area >= REVEAL_MIN_SHARE - _EPS
-                base_of[i], base_px[i] = base, b
-        stats = run_stats(marks, m, step_s)
-        level = severity(stats["flagged"], stats["judged"], stats["longest_s"])
-        if level is None:
-            continue
-        found = geo.runs(marks, step_s, _breaks(drawings))
-        first, last, _s = max(found, key=lambda r: r[2])
-        movers = _covering_movers(m, name, base_of[first], last)
-        if not movers:
-            continue
-        marked = [i for i, f in enumerate(marks) if f]
-        wi = max(marked, key=lambda i: (abs(_vis_px(drawings[i], name) - base_px[i]), -i))
-        a, b = base_px[wi], _vis_px(drawings[wi], name)
-        t0, t1 = _t(drawings[base_of[wi]], step_s, base_of[wi], fs), _t(drawings[wi], step_s, wi, fs)
-        more = b > a
-        change = f" ({abs(b - a) / a:.0%} {'more' if more else 'less'})" if a > 0 else ""  # from none: no share
-        text = (f"{sid}: {name} stands still with the camera still, but its visible area goes from "
-                f"{a / area:.1%} of the frame at {t0:.1f} s to {b / area:.1%} at {t1:.1f} s"
-                f"{change}; it is {'uncovered' if more else 'covered'} by "
-                f"something that moves ({', '.join(movers[:3])}). A restyle draws what a moving object uncovers "
-                "as new geometry, so it can come back as a step or a ledge.")
-        fix = (f"Hang or place {movers[0]} so it never hides {name} on the first drawn frames, or build {name} so "
-               "it shows the same on every drawn frame (a flush threshold: no height, no front face, the floor "
-               f"beyond at the same level and plank pattern). If the cover is meant, give {name}'s rule "
-               "\"measure\": false in clay-values.json.")
-        worst = {"i": wi, "t": t1, "from_px": int(a), "to_px": int(b)}
-        flags.append(Flag(f"{sid}:reveal:{name}", "reveal", MEDIUM, stats["flagged"] / stats["judged"],
-                          stats["longest_s"], stats["ranges"], worst, text, fix))
-    return flags, [], []
+    pieces = _still_pieces(m)
+    flags = [f for f in (_reveal_flag(m, n, area, step_s, sid) for n in sorted(pieces)) if f is not None]
+    # an object a collection instance draws is keyed `<instancer>/<object>`; the pass cannot hide it, so what it
+    # covers is not measured
+    inside = sorted(n for n, v in (m.get("set_objects") or {}).items()
+                    if isinstance(v, dict) and v.get("kind") == "moving" and "/" in n)
+    notes = [f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance, so what it "
+             "covers or uncovers is not measured. Check it by eye, or make it a plain object in the shot."] if inside else []
+    return flags + _step_flags(m, pieces, step_s, sid), notes, []
 
 
 # ---------------------------------------------------------------- the feet check (#42)
 
 def _foot_rows(m: dict, name: str) -> dict:
-    """{part: [row per drawing]} of one character's feet, a row being `[sole_z_m, seen, vis_px]` or None where the
-    part is not on that drawing."""
+    """{part: [row per drawing]} of one character's contact parts, a row being `[sole_z_m, seen, vis_px, support_z_m]`
+    (the last two may be None or missing: older files have three numbers) or None where the part is not on that
+    drawing."""
     drawings = m.get("drawings", [])
     parts: dict = {}
     for i, d in enumerate(drawings):
@@ -900,10 +968,33 @@ def _foot_in_frame(row) -> bool:
     return isinstance(row[1], (int, float)) and row[1] > 0
 
 
+def _lift(row, floor):
+    """How far the part's sole is above what it stands on: its sole height less the support height under it (the
+    surface a ray down from the part hit) or, where there is none (off the set, over a void), less the character's
+    robust floor. None when neither is known."""
+    support = row[3] if len(row) > 3 else None
+    if isinstance(support, (int, float)) and not isinstance(support, bool):
+        return row[0] - support
+    return None if floor is None else row[0] - floor
+
+
+def _support_z(row):
+    """The measured support height under the part, or None (older files and off-set parts have none)."""
+    z = row[3] if len(row) > 3 else None
+    return z if isinstance(z, (int, float)) and not isinstance(z, bool) else None
+
+
+def _place(row):
+    """The part's [x, y] on the surface under it (in that surface's own space), or None."""
+    p = row[4] if len(row) > 4 else None
+    ok = isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p)
+    return (p[0], p[1]) if ok else None
+
+
 def foot_floor(parts: dict):
-    """The floor height of a character: the median of the lowest FLOOR_SHARE (at least 3) of its sole heights over
-    the shot, so one drawing where a keyed foot sinks into the floor does not move it. None with fewer than 3
-    samples."""
+    """The fallback floor of a character, for a part with no support height: the median of the lowest FLOOR_SHARE (at
+    least 3) of its sole heights over the shot, so one drawing where a keyed part sinks into the floor does not move
+    it. None with fewer than 3 samples."""
     soles = sorted(r[0] for rows in parts.values() for r in rows if r is not None)
     if len(soles) < 3:
         return None
@@ -915,17 +1006,15 @@ def foot_landings(m: dict, name: str) -> list:
     above STEP_UP_M over the floor and lands below STEP_DOWN_M; only drawings where it shows are looked at."""
     parts = _foot_rows(m, name)
     floor = foot_floor(parts)
-    if floor is None:
-        return []
     drawings = m.get("drawings", [])
     step_s, fs = step_seconds(m), int(m.get("frame_start", 1))
     found: list = []
     for rows in parts.values():
         up = False
         for i, row in enumerate(rows):
-            if not _foot_in_frame(row):
+            lift = _lift(row, floor) if _foot_in_frame(row) else None
+            if lift is None:
                 continue
-            lift = row[0] - floor
             if not up and lift > STEP_UP_M + _EPS:
                 up = True
             elif up and lift < STEP_DOWN_M - _EPS:
@@ -938,7 +1027,7 @@ def _foot_name(name: str, part: str) -> str:
     return part[len(name) + 1:] if part.lower().startswith(name.lower() + "_") and len(part) > len(name) + 1 else part
 
 
-def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
+def _entry_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
     sid, step_s = ctx["sid"], ctx["step_s"]
     drawings = m.get("drawings", [])
     fs = int(m.get("frame_start", 1))
@@ -948,8 +1037,9 @@ def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
             shown = False
             for i in seg:
                 now = _foot_in_frame(rows[i])
-                if now and not shown:
-                    entries.append((i, part, rows[i][0] - floor, rows[i][1]))
+                lift = _lift(rows[i], floor) if now else None
+                if now and not shown and lift is not None:
+                    entries.append((i, part, lift, rows[i][1]))
                 shown = now
     events = [e for e in entries if e[2] > ENTRY_LIFT_M + _EPS]
     if not events:
@@ -959,12 +1049,12 @@ def _entry_flag(m: dict, name: str, parts: dict, floor: float, ctx: dict):
     must = bool(whole)
     wi, wpart, wlift, _seen = max(whole or events, key=lambda e: (e[2], -e[0]))
     t = _t(drawings[wi], step_s, wi, fs)
-    text = (f"{sid}: {name}'s {_foot_name(name, wpart)} first shows {wlift * 100:.0f} cm above the floor at {t:.1f} s, "
-            "as it comes into the frame. A foot in the air at the frame edge reads as a jump or a drop.")
+    text = (f"{sid}: {name}'s {_foot_name(name, wpart)} first shows {wlift * 100:.0f} cm above the surface under it "
+            f"at {t:.1f} s, as it comes into the frame. A contact part in the air at the frame edge reads as a jump or a drop.")
     if len(entries) > 1:
         text += f" {len(entries)} entries in all."
-    fix = (f"Show {name}'s feet standing on the floor, or sliding in along it, on the drawn frame where they first "
-           "appear; keep lifts under 2 cm near the edge.")
+    fix = (f"Show {name}'s contact parts (feet, paws, pads) on the surface, or sliding in along it, on the drawn "
+           "frame where they first appear; keep lifts under 2 cm near the edge.")
     ranges = [[_t(drawings[i], step_s, i, fs), _t(drawings[i], step_s, i, fs) + step_s] for i, *_r in events]
     worst = {"i": wi, "t": t, "foot": wpart, "lift_cm": round(wlift * 100, 1)}
     return Flag(f"{sid}:feet:entry:{name}", "feet", HIGH if must else MEDIUM, len(events) / len(entries), step_s,
@@ -978,7 +1068,7 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
     window = max(1, round(STEP_WINDOW_S / step_s))  # drawings in a second: counted, so rounding in "t" cannot matter
     landed = [i for i, _t_ in foot_landings(m, name)]
     nfeet = max(2, len(parts))
-    limit = MAX_STEPS_PER_S * nfeet / 2  # the limit is for two feet: more feet land more often
+    limit = MAX_STEPS_PER_S * nfeet / 2  # the limit is for two parts: more parts land more often
     marks: list = []
     counts: list = []
     for i in range(len(drawings)):
@@ -995,28 +1085,83 @@ def _rate_flag(m: dict, name: str, parts: dict, ctx: dict):
         return None
     wi = max((i for i, f in enumerate(marks) if f), key=lambda i: (counts[i], -i))
     t = _t(drawings[wi], step_s, wi, fs)
-    if nfeet > 2:
-        text = (f"{sid}: {name}'s {nfeet} feet land {counts[wi]} times in one second at {t:.1f} s "
-                f"({_fmt_range(stats['longest_range'])}); more than {limit:g} ({MAX_STEPS_PER_S // 2} a second for "
-                "each foot) reads as a scurry.")
-        fix = (f"Space {name}'s steps at {MAX_STEPS_PER_S // 2} a second or fewer for each foot: fewer, longer "
-               "strides or a slower cadence.")
-    else:
-        text = (f"{sid}: {name}'s feet land {counts[wi]} times in one second at {t:.1f} s "
-                f"({_fmt_range(stats['longest_range'])}); a child walks at about 2 to 3 steps a second, and more "
-                f"than {MAX_STEPS_PER_S} reads as a scurry.")
-        fix = f"Space {name}'s steps at 3 a second or fewer: fewer, longer strides or a slower cadence."
+    text = (f"{sid}: {name}'s {nfeet} contact parts land {counts[wi]} times in one second at {t:.1f} s "
+            f"({_fmt_range(stats['longest_range'])}); more than {limit:g} a second reads as a scurry.")
+    fix = (f"Space {name}'s steps at {limit * 3 / 4:g} a second or fewer: fewer, longer strides or a slower cadence.")
     return Flag(f"{sid}:feet:rate:{name}", "feet", level, stats["flagged"] / stats["judged"], stats["longest_s"],
                 stats["ranges"], {"i": wi, "t": t, "steps": counts[wi]}, text, fix)
 
 
+def _contact_flag(m: dict, name: str, parts: dict, floor, ctx: dict, kind: str, mark, text: str, fix: str):
+    """A per-drawing flag on a character's contact parts: `marks[i]` is `mark(i)` (True, False) where any part shows
+    on drawing i, else None. Always should-fix: a glide or a deep tread can be what the shot means (skates, a sled,
+    a deep carpet), and the owner of the shot decides."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    drawings = m.get("drawings", [])
+    fs = int(m.get("frame_start", 1))
+    marks = [mark(i) if any(_foot_in_frame(rows[i]) for rows in parts.values()) else None
+             for i in range(len(drawings))]
+    stats = run_stats(marks, m, step_s)
+    if severity(stats["flagged"], stats["judged"], stats["longest_s"]) is None:
+        return None
+    first = next(i for i, f in enumerate(marks) if f)
+    t = _t(drawings[first], step_s, first, fs)
+    return Flag(f"{sid}:feet:{kind}:{name}", "feet", MEDIUM, stats["flagged"] / stats["judged"], stats["longest_s"],
+                stats["ranges"], {"i": first, "t": t}, text.format(sid=sid, name=name, t=t, r=_fmt_range(stats["longest_range"])),
+                fix.format(name=name))
+
+
+def _sink_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
+    def sunk(i):
+        return any(_foot_in_frame(rows[i]) and _support_z(rows[i]) is not None
+                   and rows[i][0] - _support_z(rows[i]) < -SINK_M - _EPS for rows in parts.values())
+
+    return _contact_flag(m, name, parts, floor, ctx, "sink", sunk,
+                         "{sid}: {name}'s contact parts sink into the surface under them at {t:.1f} s "
+                         f"(more than {SINK_M * 100:g} cm; " "{r}).",
+                         "Raise {name}'s planted contact parts so each sole rests on the surface, or lower the surface.")
+
+
+def _skating(rows: list) -> list:
+    """The drawings in which a part is skating: planted in a run of consecutive drawings (in frame, a support under
+    it, landed) that is at least SKATE_MIN_DRAWINGS long and in which it ends up SKATE_M or more from where the run
+    began, measured in the space of the surface under it."""
+    out: list = []
+    run: list = []
+
+    def close():
+        if len(run) >= SKATE_MIN_DRAWINGS:
+            x0, y0 = _place(rows[run[0]])
+            if any(math.hypot(_place(rows[j])[0] - x0, _place(rows[j])[1] - y0) >= SKATE_M - _EPS for j in run):
+                out.extend(run)
+        run.clear()
+
+    for i, row in enumerate(rows):
+        lift = _lift(row, None) if row is not None and _support_z(row) is not None else None
+        if _foot_in_frame(row) and _place(row) is not None and lift is not None and lift < STEP_DOWN_M - _EPS:
+            run.append(i)
+        else:
+            close()
+    close()
+    return out
+
+
+def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
+    skating = {i for rows in parts.values() for i in _skating(rows)}
+    return _contact_flag(m, name, parts, floor, ctx, "skate", lambda i: i in skating,
+                         "{sid}: {name}'s planted contact parts slide along the surface under them at {t:.1f} s "
+                         f"(more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
+                         "Hold each of {name}'s planted contact parts still on the surface until it lifts; "
+                         "move the body over it, or mark the part for exclusion if the slide is meant.")
+
+
 def check_feet(m: dict, intents: dict, ctx: dict):
-    """Feet recorded on a character's parts named like feet (layout Stage 8): a foot first seen more than ENTRY_LIFT_M
-    above the floor, which reads as a jump or a drop (must-fix only for a whole foot above ENTRY_LIFT_MUST_M), and
-    more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (scaled up for a character with more than two
-    feet: MAX_STEPS_PER_S for each pair), which reads as a scurry. An entry is must-fix when any whole foot is at or
-    above ENTRY_LIFT_MUST_M. The floor is the
-    character's own robust low sole (`foot_floor`); a character with no foot data is not judged and gives no note."""
+    """Contact parts recorded on a character (layout Stage 8): a part first seen more than ENTRY_LIFT_M above the
+    surface under it, which reads as a jump or a drop (must-fix only for a whole part, at or above ENTRY_LIFT_MUST_M),
+    and more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (MAX_STEPS_PER_S for each pair of parts),
+    which reads as a scurry. A part is lifted by its sole height less the support height measured under it, or, where
+    the file has none, less the character's robust low sole (`foot_floor`). A character with no contact data is not
+    judged and gives no note."""
     names: list = []
     for d in m.get("drawings", []):
         for n, c in _lower(d.get("chars")).items():
@@ -1026,9 +1171,8 @@ def check_feet(m: dict, intents: dict, ctx: dict):
     for name in names:
         parts = _foot_rows(m, name)
         floor = foot_floor(parts)
-        if floor is None:
-            continue
-        for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx)):
+        for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx),
+                     _sink_flag(m, name, parts, floor, ctx), _skate_flag(m, name, parts, floor, ctx)):
             if flag is not None:
                 flags.append(flag)
     return flags, [], []

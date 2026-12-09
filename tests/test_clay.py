@@ -924,11 +924,12 @@ def test_stills_cli_output_and_warning(film, monkeypatch, capsys):
         "  03_blender/shots/S05/stills/S05_last.png",
         "The camera moves between the two frames: (0.0, -10.0, 1.6) at frame 1, (1.5, -10.0, 1.6) at frame 168.",
         "These are not a clay: nothing is measured or approved, and `story-shorts shot` never reads them. "
-        "Attach them to the frame jobs (camera skill, \"Frames for a moving camera\")."]
+        "Attach them to the frame jobs (camera skill, \"Frames from the shot camera\")."]
     assert "story-shorts approve" not in out
     out = _stills_cli(film, monkeypatch, capsys, moves=False)
-    assert ("warn  S05: the camera is the same at frame 1 and frame 168, so the two stills match; "
-            "key the move in the .blend and render again.") in out.splitlines()
+    assert ("The camera is the same at frame 1 and frame 168, so the two stills match. "
+            "If the shot should move the camera, key the move in the .blend and render again.") in out.splitlines()
+    assert "warn" not in out
     assert "story-shorts approve" not in out
 
 

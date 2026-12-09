@@ -1761,46 +1761,47 @@ def test_a_prop_word_in_the_camera_line_is_not_a_named_prop(film, capsys):
 
 # --- the spend line records the shape an edit call returned (#40) -------------------------------------
 
-def test_edit_task_fields():
-    assert shot_mod.edit_task_fields(None, "9:16", True, 2090) == {
-        "task": "edit", "aspect": "9:16", "wrong_shape": False, "frame_sentence": True, "prompt_words": 2090}
-    assert shot_mod.edit_task_fields("640x360", "9:16", False, 12) == {
-        "task": "edit", "aspect": "9:16", "wrong_shape": True, "got": "640x360", "frame_sentence": False,
-        "prompt_words": 12}
-    unreadable = shot_mod.edit_task_fields("unreadable", "9:16", False)
-    assert unreadable["wrong_shape"] is None and unreadable["got"] == "unreadable"
-    assert "prompt_words" not in unreadable
-
-
 @pytest.mark.ffmpeg
-def test_restyle_spend_line_records_the_returned_shape(film):
+def test_restyle_spend_line_records_what_was_asked_and_got(film):
     _blender_film(film)
     _fake_clay(film)
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     (line,) = spend_lines(film)
-    assert line["task"] == "edit" and line["aspect"] == "9:16" and line["wrong_shape"] is False
-    assert "got" not in line
+    assert line["task"] == "restyle" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 5} and line["got"]["size"] == "180x320"
+    assert line["off"] == []
     assert isinstance(line["prompt_words"], int) and line["prompt_words"] > 0
     assert line["detail"] == "api, clay restyle 5s, edit task, uploaded clip"
 
 
 @pytest.mark.ffmpeg
-def test_wrong_shape_restyle_spend_line_records_got_and_wrong_shape(film):
+def test_wrong_shape_restyle_spend_line_records_got_and_off(film):
     _blender_film(film)
     _fake_clay(film)
     run_shot(film, "S04", video=FakeVideo(seconds=5.0, size=WIDE))
     (line,) = spend_lines(film)
-    assert line["got"] == "320x180" and line["wrong_shape"] is True and line["task"] == "edit"
+    assert line["got"]["size"] == "320x180" and line["off"] == ["shape"] and line["task"] == "restyle"
 
 
 @pytest.mark.ffmpeg
 def test_unreadable_restyle_is_logged_apart_from_a_wrong_shape(film, monkeypatch):
+    from story_shorts import conformance
+
     _blender_film(film)
     _fake_clay(film)
-    monkeypatch.setattr(shot_mod, "wrong_shape", lambda clip, aspect, lenient=False: "unreadable")
+    monkeypatch.setattr(conformance.media, "clip_size",
+                        lambda clip: (_ for _ in ()).throw(conformance.ProjectError("no stream")))
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     (line,) = spend_lines(film)
-    assert line["got"] == "unreadable" and line["wrong_shape"] is None
+    assert line["off"] == ["unreadable"] and line["got"] == {}
+
+
+@pytest.mark.ffmpeg
+def test_frames_take_spend_line_records_the_length_off_the_ask(film_with_shots):
+    run_shot(film_with_shots, "S01", video=FakeVideo(seconds=2.0), check=False)
+    line = spend_lines(film_with_shots)[-1]
+    assert line["task"] == "frames" and line["asked"]["aspect"] == "9:16" and line["got"]["size"] == "180x320"
+    assert line["asked"]["seconds"] == 6 and line["off"] == ["length"]  # 6 s asked, 2 s came back: recorded only
 
 
 @pytest.mark.ffmpeg

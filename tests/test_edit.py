@@ -310,15 +310,17 @@ def test_wrong_shape_edit_is_paid_kept_in_raw_and_not_logged(kept, capsys):
     assert "06_generations/_raw/S01_T05_360p.mp4" in capsys.readouterr().out
 
 
-def test_edit_spend_line_records_the_returned_shape(kept):
+def test_edit_spend_line_records_what_was_asked_and_got(kept):
     run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo())
     line = spend_lines(kept)[-1]
-    assert line["task"] == "edit" and line["aspect"] == "9:16" and line["wrong_shape"] is False
-    assert line["frame_sentence"] is False and "got" not in line and "prompt_words" not in line
+    assert line["task"] == "edit" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 3.0} and line["got"]["size"] == "180x320"
+    assert line["off"] == ["length"]  # the fake clip is 2 s, 3 s asked: recorded, not refused
+    assert "frame_sentence" not in line and "prompt_words" not in line
     with pytest.raises(ProjectError):
         run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo(size=(320, 180)))
     line = spend_lines(kept)[-1]
-    assert line["wrong_shape"] is True and line["got"] == "320x180" and line["frame_sentence"] is False
+    assert "shape" in line["off"] and line["got"]["size"] == "320x180"
 
 
 def test_edit_sends_no_portrait_sentence(kept):

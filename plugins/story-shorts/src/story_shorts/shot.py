@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
-from story_shorts import approvals, check_clip, clay, folders, frame_sentence, media, spend, video_models
+from story_shorts import approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_models
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -173,40 +173,6 @@ def shape_note(video) -> str:
     return f", {shape}" if shape else ""
 
 
-def wrong_shape(clip: Path, aspect: str, lenient: bool = False) -> "str | None":
-    """None when `clip` has the film's aspect, else the size that came back ("640x360"). A paid clip whose size
-    cannot be read is refused ("unreadable"), since nothing shows its shape is right. `lenient` is for recovering
-    a take with no ffmpeg on the machine: it prints a warning and lets the take through."""
-    try:
-        if media.matches_aspect(clip, aspect):
-            return None
-        return "x".join(str(n) for n in media.clip_size(clip))
-    except ProjectError as e:
-        if lenient:
-            print(f"warning: could not check the shape of {Path(clip).name} ({e}); run check-clip on it")
-            return None
-        return "unreadable"
-
-
-def shape_detail(base: str, size: "str | None", aspect: str) -> str:
-    """The spend line's detail: `base`, plus a note when the video came back the wrong shape. Its wording is read
-    by `status.shape_lines` for log rows written before the `task` key existed; change both together."""
-    return base if size is None else f"{base}; video was {size}, not {aspect}: wrong shape, no take logged"
-
-
-def edit_task_fields(size: "str | None", aspect: str, with_sentence: bool, prompt_words: "int | None" = None) -> dict:
-    """The keys an Omni edit call's spend line records about the shape it returned. `size` is what `wrong_shape`
-    gave: None (right shape), "WxH" (wrong) or "unreadable" (says nothing about the shape: wrong_shape is null).
-    `with_sentence`: whether the sent text held the portrait-frame sentence."""
-    fields: dict = {"task": "edit", "aspect": aspect, "wrong_shape": None if size == "unreadable" else size is not None}
-    if size is not None:
-        fields["got"] = size
-    fields["frame_sentence"] = with_sentence
-    if prompt_words is not None:
-        fields["prompt_words"] = prompt_words
-    return fields
-
-
 def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str) -> Path:
     """Move a wrong-shape video to _raw/ (so check-clip --all finds no clip without a row), say so, and return
     where it is. `label` is what the message starts with, e.g. "S04 T01"."""
@@ -362,12 +328,14 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
                 record_billed_failure(root, "shot", item, video)
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
-            size = wrong_shape(raw, cfg.aspect)  # the raw restyle, before the trim
+            result = conformance.check_video(raw, cfg.aspect, padded_s)  # the raw restyle, before the trim
+            size = result.refused
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,
-                         shape_detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}", size, cfg.aspect),
-                         extra=edit_task_fields(size, cfg.aspect, frame_sentence.PORTRAIT in shot.prompt,
-                                                len(shot.prompt.split())))
+                         result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
+                         extra={**result.fields("restyle", cfg.models["video"], res),
+                                "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
+                                "prompt_words": len(shot.prompt.split())})
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
@@ -502,12 +470,14 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
                 record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
-            size = wrong_shape(target, cfg.aspect)
+            result = conformance.check_video(target, cfg.aspect, shot.duration)
+            size = result.refused
             # money first: the spend line is written before the take row, so a failure after the call never loses it
             cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
             spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
-                         shape_detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}"
-                                      + (f"; {cost_note}" if cost_note else ""), size, cfg.aspect))
+                         result.detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}"
+                                       + (f"; {cost_note}" if cost_note else "")),
+                         extra=result.fields("frames", cfg.models["video"], res))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
@@ -555,7 +525,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     out.parent.mkdir(parents=True, exist_ok=True)
     if not video.recover(interaction_id, out):
         raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
-    size = wrong_shape(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe")))  # already billed: no spend line, but the shape is checked all the same
+    size = conformance.check_video(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused  # already billed: no spend line, but the shape is checked all the same
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)
         raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")

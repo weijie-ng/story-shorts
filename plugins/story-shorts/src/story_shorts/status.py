@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, migrate, spend
+from story_shorts import __version__, approvals, clay, conformance, migrate, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -105,12 +105,12 @@ def table_matches(prod: Production) -> bool:
 
 def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
                   unapproved_frames: Sequence[str] = (), changed_frames: Sequence[str] = (),
-                  needs_review: Sequence[str] = (), shape_lines: Sequence[str] = ()) -> list[str]:
+                  needs_review: Sequence[str] = (), spec_lines: Sequence[str] = ()) -> list[str]:
     """Lines printed by `status`. `stale_clay`: shots whose clay changed after approval (clay.stale_clay).
     `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
     (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
-    something that changed since (clay.review_clay, approvals.frame_review). `shape_lines`: the wrong-shape rate of
-    the film's Omni edit calls (shape_lines below)."""
+    something that changed since (clay.review_clay, approvals.frame_review). `spec_lines`: how often the film's paid
+    results were not what was asked for (spec_lines below)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
@@ -126,7 +126,7 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     if changed_frames:
         lines.append(f"Changed frames: {', '.join(changed_frames)} (changed after approval; check each, then "
                      "story-shorts approve <id>)")
-    lines += shape_lines
+    lines += spec_lines
     if not table_matches(prod):
         lines.append(OLD_TABLE)
     if prod.version != __version__:
@@ -134,24 +134,26 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _edit_call(entry: dict) -> "tuple[bool | None, bool, str] | None":
-    """(wrong shape or None when unreadable, portrait sentence sent, "restyle" or "edit") for a spend line of an Omni edit call that
-    returned a video; None for any other line (checks, narration, images, billed lines with no video, frames
-    takes, doctor probes). Rows written before the `task` key existed are read from their detail text, which
-    `shot.shape_detail` writes: change both together."""
-    if entry.get("task") == "edit":
-        wrong = entry.get("wrong_shape")
-        kind = "restyle" if entry.get("command") == "shot" else "edit"
-        return (wrong if isinstance(wrong, bool) else None), entry.get("frame_sentence") is True, kind
+def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None":
+    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent) for a spend line of a
+    paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
+    doctor probes). Rows written before `task` existed are read from their detail text, which
+    `conformance.Result.detail` writes: change both together."""
+    task = entry.get("task")
+    if task in conformance.TASKS:
+        off = entry.get("off")
+        off = off if isinstance(off, list) and "unreadable" not in off else None
+        return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
+            entry.get("frame_sentence") is True
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
     command = entry.get("command")
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
-        kind = "restyle" if command == "shot" else "edit"
-        if "video was unreadable" in detail:  # shape_detail wrote "wrong shape" for an unreadable video too
-            return None, False, kind
-        return "wrong shape" in detail, False, kind  # they predate the sentence
+        task = "restyle" if command == "shot" else "edit"
+        if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
+            return task, "unknown model", _resolution(entry), None, False
+        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False
     return None
 
 
@@ -162,44 +164,46 @@ def _resolution(entry: dict) -> str:
 
 
 def _calls(n: int) -> str:
-    return f"{n} Omni edit call" + ("" if n == 1 else "s")
+    return f"{n} call" + ("" if n == 1 else "s")
 
 
-def shape_lines(root) -> list[str]:
-    """The wrong-shape rate of the film's Omni edit calls (clay restyles and `story-shorts edit`), from its spend
-    log, one line per resolution, lowest first. Resolutions are never pooled: the 360p rate must not be diluted
-    by 720p calls. Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
-    groups: dict[str, list[tuple[bool | None, bool, str]]] = {}
+def spec_lines(root) -> list[str]:
+    """How often the film's paid results were not what was asked for (shape, length), from its spend log: one line
+    per task, model and resolution, never pooled (the 360p rate must not be diluted by 720p calls, nor a restyle's
+    by an edit's). Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
+    groups: dict[tuple, list] = {}
     for entry in spend.entries(root):
-        call = _edit_call(entry)
+        call = _result_call(entry)
         if call is not None:
-            groups.setdefault(_resolution(entry), []).append(call)
+            groups.setdefault(call[:3], []).append(call[3:])
     lines: list[str] = []
-    for res in sorted(groups, key=lambda r: (not r[:-1].isdigit(), int(r[:-1]) if r[:-1].isdigit() else 0)):
-        calls = groups[res]
+    for key in sorted(groups, key=lambda k: (conformance.TASKS.index(k[0]), k[2][:-1].isdigit() is False,
+                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1])):
+        task, model, res = key
+        calls = groups[key]
         read = [c for c in calls if c[0] is not None]
-        unread = len(calls) - len(read)
-        wrong = sum(1 for w, _, _ in read if w)
+        label = f"Off spec, {task} on {model} at {res}"
         if not read:
-            lines.append(f"Wrong shape at {res}: no readable video in {_calls(len(calls))}.")
-        elif not wrong:
-            lines.append(f"Wrong shape at {res}: none in {_calls(len(read))}.")
+            lines.append(f"{label}: no readable result in {_calls(len(calls))}.")
+            continue
+        off = [c for c in read if c[0]]
+        if not off:
+            lines.append(f"{label}: none in {_calls(len(read))}.")
         else:
-            lines.append(f"Wrong shape at {res}: {wrong} of {_calls(len(read))} ({round(100 * wrong / len(read))}%); "
-                         "each one is billed and refused. Budget one retry per blender keeper.")
-        # the sentence is judged on clay restyles only: a `story-shorts edit` never carries it
-        restyles = [(w, sent) for w, sent, kind in read if kind == "restyle"]
-        edits = [w for w, _, kind in read if kind == "edit"]
-        if any(sent for _, sent in restyles):
-            with_s = [w for w, sent in restyles if sent]
-            without = [w for w, sent in restyles if not sent]
-            lines.append(f"  With the portrait sentence: {sum(with_s)} of {len(with_s)}. "
-                         + (f"Without it: {sum(without)} of {len(without)}." if without
-                            else "Without it: none sent."))
-            if edits:
-                lines.append(f"  story-shorts edit: {sum(edits)} of {len(edits)}.")
-        if unread and read:  # with nothing read, the first line already says so
-            lines.append(f"  {unread} video{'' if unread == 1 else 's'} could not be read and "
+            kinds = ", ".join(f"{k} {sum(k in c[0] for c in read)}" for k in ("shape", "length")
+                              if any(k in c[0] for c in read))
+            lines.append(f"{label}: {len(off)} of {_calls(len(read))} ({round(100 * len(off) / len(read))}%; {kinds})."
+                         + (" " + conformance.retry_note(task) if any("shape" in c[0] for c in off) else ""))
+        if task == "restyle":  # the portrait sentence is judged on clay restyles only: nothing else carries it
+            with_s = [c[0] for c in read if c[1]]
+            without = [c[0] for c in read if not c[1]]
+            if with_s:
+                lines.append(f"  With the portrait sentence: {sum('shape' in o for o in with_s)} of {len(with_s)} "
+                             f"wrong shape. " + (f"Without it: {sum('shape' in o for o in without)} of {len(without)}."
+                                                 if without else "Without it: none sent."))
+        unread = len(calls) - len(read)
+        if unread:  # with nothing read, the first line already says so
+            lines.append(f"  {unread} result{'' if unread == 1 else 's'} could not be read and "
                          f"{'is' if unread == 1 else 'are'} left out of the rate.")
     return lines
 
@@ -249,7 +253,7 @@ def run(args) -> int:
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
     for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
-                              shape_lines(root)):
+                              spec_lines(root)):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

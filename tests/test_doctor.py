@@ -172,7 +172,7 @@ def test_live_unexpected_shape_check_error_keeps_the_spend_line(film, monkeypatc
     def boom(*a, **k):
         raise OSError("probe vanished")
 
-    monkeypatch.setattr("story_shorts.shot.wrong_shape", boom)
+    monkeypatch.setattr("story_shorts.conformance.check_video", boom)
     checks = doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts())
     assert not checks[0].ok and "unreadable" in checks[0].fix
     assert len(spend_lines(film)) == 2

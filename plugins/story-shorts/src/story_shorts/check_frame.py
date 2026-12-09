@@ -252,13 +252,21 @@ LABEL_H = 16  # the label strip above each panel
 def draw_overlay(frame: Path, other: Path, out: Path) -> bool:
     """Write `out`: the frame, the other image (scaled to the frame's size) and their 50/50 blend side by side,
     each with a label strip above; the blend has the grid of draw_grid, so a shift is counted in percent of the
-    width. Returns whether the two images have the same shape within SHAPE_TOLERANCE."""
+    width. An image of another shape is scaled to fit inside the frame, centred on black, never stretched, so a
+    set piece keeps its proportions and a distance read on the grid stays true. Returns whether the two images
+    have the same shape within SHAPE_TOLERANCE."""
     from PIL import Image, ImageDraw
 
     with Image.open(frame) as a, Image.open(other) as b:
         one, two = a.convert("RGB"), b.convert("RGB")
     same = abs(two.size[0] * one.size[1] / (two.size[1] * one.size[0]) - 1) <= SHAPE_TOLERANCE
-    two = two.resize(one.size, Image.LANCZOS)
+    if same:
+        two = two.resize(one.size, Image.LANCZOS)
+    else:
+        k = min(one.size[0] / two.size[0], one.size[1] / two.size[1])
+        fit = two.resize((max(1, round(two.size[0] * k)), max(1, round(two.size[1] * k))), Image.LANCZOS)
+        two = Image.new("RGB", one.size, (0, 0, 0))
+        two.paste(fit, ((one.size[0] - fit.size[0]) // 2, (one.size[1] - fit.size[1]) // 2))
     blend = Image.blend(one, two, 0.5)
     k = PANEL_LONG / max(one.size)
     panel = (max(1, round(one.size[0] * k)), max(1, round(one.size[1] * k)))
@@ -327,10 +335,11 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | 
         except OSError:
             raise ProjectError(f"{over} is not an image") from None
         result["overlay"] = out.relative_to(root).as_posix()
-        notes.append(f"overlay: {result['overlay']} (the frame, the render it was made from, and a 50/50 blend; "
+        notes.append(f"overlay: {result['overlay']} (the frame, the image it was made from, and a 50/50 blend; "
                      "a set piece in a different place or drawn differently shows double)")
         if not same:
-            notes.append("the render and the frame differ in shape: the overlay stretches the render to the frame")
+            notes.append("the two images differ in shape: the overlay fits the second inside the frame, centred on black, "
+                         "so only the area they share can be compared")
     measured = [measure(b, size) for b in parsed]
     summary = []
     if measured:

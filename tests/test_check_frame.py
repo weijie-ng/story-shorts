@@ -327,8 +327,10 @@ def test_over_notes_a_shape_mismatch(film):
     render = _render(film, (1280, 720))
     cf.check_frame(film, "S01_start", over=str(render))
     notes = _report(film, "S01_start")["notes"]
-    assert any("the render and the frame differ in shape: the overlay stretches the render to the frame" in n
-               for n in notes)
+    assert any("the two images differ in shape: the overlay fits the second inside the frame" in n for n in notes)
+    with Image.open(film / "qc" / "frames" / "S01_start_over.png") as im:
+        px = im.convert("RGB").getpixel  # panels are 450 x 800; the 16:9 render fits as 450 x 253, centred
+        assert px((450 + 225, 16 + 400))[0] > 150 and px((450 + 225, 16 + 20)) == (0, 0, 0)
 
 
 def test_cli_over_prints_the_overlay_path(film, monkeypatch, capsys):
