@@ -272,7 +272,10 @@ def restore_take(root, i: str, which: "str | None" = None) -> Path:
     src = vo / chosen["file"]
     if not src.is_file():
         raise ProjectError(f"{i}: the earlier take's file {VO_DIR}/{chosen['file']} is missing")
-    aside = _swap_in(i, src, wav)
+    try:
+        aside = _swap_in(i, src, wav)
+    except OSError as e:
+        raise ProjectError(f"{i}: could not put the earlier take back ({e}); nothing was changed") from None
     entry = {k: v for k, v in chosen.items() if k != "file"}
     rest = [h for h in history if h is not chosen]
     if aside:

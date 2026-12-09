@@ -540,6 +540,26 @@ def test_restore_of_other_words_warns_and_a_plain_run_would_record_it(narr, monk
     assert run_narrate(narr, dry_run=True, only=["N01"]) == ["N01"]
 
 
+def test_restore_that_cannot_swap_the_file_says_nothing_changed(narr, monkeypatch):
+    _two_takes(narr, monkeypatch)
+    second = (_vo(narr) / "N01.wav").read_bytes()
+    before = takes(narr)
+    import os
+    from pathlib import Path
+    real, fails = os.replace, []
+
+    def locked(src, dst, *a, **k):
+        if Path(dst).name == "N01.wav" and Path(src).parent.name == "_old" and not fails:
+            fails.append(1)
+            raise PermissionError("locked")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    with pytest.raises(ProjectError, match="could not put the earlier take back .*nothing was changed"):
+        run_narrate(narr, restore="N01")
+    assert (_vo(narr) / "N01.wav").read_bytes() == second
+    assert takes(narr) == before
+
+
 def test_restore_whose_takes_save_fails_gives_the_entry_to_add(narr, monkeypatch):
     _two_takes(narr, monkeypatch)
     _locked_takes(monkeypatch)
