@@ -343,7 +343,7 @@ def _clear_stills(p: StillsPaths) -> None:
 
 def run_stills(root, sid: str, *, runner=None) -> StillsPaths:
     """Render the first and last frame of shot `sid`'s camera in the clay look: a camera-only blocking for a
-    `frames` shot whose camera moves. No encode, no measurement, no clay.json: these are never a clay."""
+    `frames` shot, still camera or moving. No encode, no measurement, no clay.json: these are never a clay."""
     root = Path(root)
     blend = clay_paths(root, sid).blend
     s = stills_paths(root, sid)
@@ -521,8 +521,8 @@ def _run_stills(root, args) -> int:
         print(f"The camera moves between the two frames: {tuple(at[0])} at frame {first}, "
               f"{tuple(at[1])} at frame {last}.")
     else:
-        print(f"warn  {sid}: the camera is the same at frame {first} and frame {last}, so the two stills match; "
-              "key the move in the .blend and render again.")
+        print(f"The camera is the same at frame {first} and frame {last}, so the two stills match. "
+              "If the shot should move the camera, key the move in the .blend and render again.")
     seconds = _shot_seconds(root, sid)
     count = last - first + 1
     want = round(seconds * FPS) if seconds is not None else None
@@ -531,7 +531,7 @@ def _run_stills(root, args) -> int:
               f"{want} frames; the last still is not the frame Omni will hold. "
               f"Set frame_end to {first + want - 1} and render again.")
     print("These are not a clay: nothing is measured or approved, and `story-shorts shot` never reads them. "
-          "Attach them to the frame jobs (camera skill, \"Frames for a moving camera\").")
+          "Attach them to the frame jobs (camera skill, \"Frames from the shot camera\").")
     return 0
 
 

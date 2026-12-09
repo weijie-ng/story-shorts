@@ -127,13 +127,13 @@ The camera plans them with `story-shorts:transitions`; you build them inside the
 - **A whip pan has no blur in clay:** the clay turns motion blur off, because blur mixes neighbouring values. Block it as a fast camera move ending on a clean frame and tell the camera that the blur must be built in the edit.
 - Untested transitions need one short 360p test take before a film relies on them. That is the camera's paid call; say so in your report.
 
-### A camera-only blocking (a frames shot whose camera moves)
+### A camera-only blocking (a frames shot)
 
-The camera asks for the stills of a `frames` shot whose camera moves; they are the first and last frame of its camera in the clay look. The file is the same as for a `blender` shot, `03_blender/shots/<shot>/<shot>.blend`, built by `build_<shot>.py`: append the location's `SET_<location>`, delete its reference cameras, add the one scene camera and key the move on the plan's frames (first key on frame 1, last on frame `dur` x 24, a clean hold at each end). Build it with no stand-ins, props or beats table. Save on the first frame. Keep `frame_start` 1 and `frame_end` `dur` x 24: the command warns when they differ from the shot's `dur`.
+The camera asks for the stills of a `frames` shot (required when its camera moves; a still camera has the same two stills); they are the first and last frame of its camera in the clay look. The file is the same as for a `blender` shot, `03_blender/shots/<shot>/<shot>.blend`, built by `build_<shot>.py`: append the location's `SET_<location>`, delete its reference cameras, add the one scene camera and key the move on the plan's frames (first key on frame 1, last on frame `dur` x 24, a clean hold at each end). Build it with no stand-ins, props or beats table. Save on the first frame. Keep `frame_start` 1 and `frame_end` `dur` x 24: the command warns when they differ from the shot's `dur`.
 
 Run `story-shorts clay <shot> --stills` (free). It renders only the scene's first and last frame, in the same look as `story-shorts clay` (Workbench or EEVEE by the same rule, 720p, the film's shape), into `03_blender/shots/<shot>/stills/` as `<shot>_first.png`, `<shot>_last.png` and `stills.json`. It skips the measurement, the encode and the approval: no `clay/` folder, no `clay.json`, nothing for `story-shorts approve`: the stills are never approved and never count as a clay. It still refuses an unmapped object and a bad `clay-values.json`, and it warns when the camera is the same at both frames.
 
-Self-check: both stills against the plan's framing; the camera never passes through a set piece; set pieces at several distances (parallax is the point). A chained part is blocked only after the part before it has a final trim: its first key is the pose of the keeper's last frame (camera skill, "Frames for a moving camera", chained parts).
+Self-check: both stills against the plan's framing; the camera never passes through a set piece; set pieces at several distances (parallax is the point). A chained part is blocked only after the part before it has a final trim: its first key is the pose of the keeper's last frame (camera skill, "Frames from the shot camera", chained parts).
 
 ## Clay values
 
