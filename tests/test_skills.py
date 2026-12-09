@@ -833,7 +833,7 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
         assert need in pop, need
     for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
         assert gone not in pop, gone
-    assert "around each `jump`, `dissolve`, `pop` or `snap` time, at most 12" in takes
+    assert "around each `jump`, `dissolve`, `pop`, `snap` or `tone` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
 
@@ -844,7 +844,7 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     snap = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `snap`"))
     for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "one measurement"):
         assert need in snap, need
-    assert "motion, pops and set snaps (medium)" in takes
+    assert "motion, pops, set snaps and exposure or colour jumps (medium)" in takes
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
     assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
     assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
@@ -1758,3 +1758,9 @@ def test_camera_clay_checks_row_names_the_layout_feet_opt_out():
     line = next(l for l in skill_md("camera").splitlines() if l.startswith("| `clay_checks`"))
     assert "layout asks to exclude a part it cannot fix" in line
     assert "next `story-shorts clay`" in line and "must-fix flags" in line
+
+
+def test_reviewer_names_the_tone_flag_and_its_limits():
+    takes = section(skill_md("reviewer"), "Takes (stage 11)")
+    assert "`tone` (\"the exposure or colour of the whole frame jumps in one frame\")" in takes
+    assert "step through every frame around it at full frame rate" in takes and "misses a slow ramp" in takes
