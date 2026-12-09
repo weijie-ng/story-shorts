@@ -1614,3 +1614,24 @@ def test_reviewer_checks_the_frame_pair():
         assert needle in text, needle
     assert "--over" in section(reviewer, "Which check to run")
     assert "stills" in section(reviewer, "Clay (stage 9)") and "not a clay" in section(reviewer, "Clay (stage 9)")
+
+
+def test_director_offers_an_omni_edit_with_its_estimate():
+    director = " ".join(skill_md("director").split())
+    rough = " ".join(section(skill_md("director"), "12 Rough cut").split())
+    for word in ("Omni edit", "--dry-run", "free hand fix", "--fix <type>"):
+        assert word in rough, word
+    takes = " ".join(section(skill_md("director"), "11 Takes").split())
+    assert "Edit or retake" in takes and "an edit keeps the source's motion" in takes
+    assert "Edit the 720p keeper" in director
+
+
+def test_camera_has_the_edit_or_retake_rule_and_the_resolution_rule():
+    camera = skill_md("camera")
+    stage = " ".join(section(camera, "Stage 11: takes").split())
+    assert "Edit or retake" in stage and "--src" in stage
+    edits = " ".join(section(camera, "Edits: fix a detail instead of rerolling").split())
+    for word in ("Edit the keeper by default", "--res 720p", "unmeasured", "once per film", "Check every edit"):
+        assert word in edits, word
+    omni = (PLUGIN / "skills" / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
+    assert "not yet measured" in " ".join(section(omni, "Edits: a fix on a kept take").split())

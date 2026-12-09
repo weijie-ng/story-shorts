@@ -89,6 +89,7 @@ Omni makes every clip on its own: it never sees the clip before it. References k
 
 - **Send the references** of every character in the frame, and the prop: the edit then keeps them on-model. A `locations/` reference is refused, because a set image makes Omni drift toward its view.
 - **Whole seconds only.** A `blender` take cut to a length that isn't whole seconds can't be sent as it is: edit its untrimmed restyle from `06_generations/_raw/` with `--src`, and give the result a `trim` at the clay's real length.
+- **The result's resolution comes from the request, not the source** (the API gets only the type and the resolution). A 360p source with `--res 720p` is accepted; how well the 720p result holds the edited detail is not yet measured.
 - **Check the result like any take.** It can still change small things, such as a glow turning warmer.
 - **Words only at a readable size.** A label only a few pixels high, as in a wide shot, gets enlarged or written somewhere else, even when the instruction says to keep its size. Use edits on details that are big in frame.
 - An edit costs about 1.5 times a generation per second at the result's resolution (`edit_360p_per_s`, `edit_720p_per_s`).
