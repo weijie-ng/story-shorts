@@ -44,10 +44,10 @@ Run it at the 480p test resolution. Repeat for at least 3 groups before changing
 
 Each is a starting point (provisional), to be replaced as the data comes in.
 
-- **Raise `group_max_shots` by one** only when, over at least 3 groups at the current cap, the late-piece identity flags are no more than for the same shots made alone, every cut is within 0.5 s of its plan, and the group check raised no high `position` or `screen_direction` flag.
+- **Raise `group_max_shots` by one** only when, over at least 3 groups at the current cap, the late-piece identity flags are no more than for the same shots made alone, every cut is within the record's `cut_tol_s` of its plan, and the group check raised no high `position` or `screen_direction` flag.
 - **Lower it** when two of three groups show a late identity flag that the alone takes did not.
-- **Set the length cap** (a group's total seconds, in practice) from the longest group that held.
-- **Set `cut_tol_s` and `PROVISIONAL_CUT_MIN_STEP`** from the measured cut errors and from the false finds: cuts found where none was planned.
+- **A group's length** is bounded by the model's `max_s` (or `max_two_frames_s`), and the test makes groups of at most `group_max_shots`, so it does not set a separate length cap. Note the longest group that held in the result.
+- **Set `cut_tol_s`, `cut_search_s` and `PROVISIONAL_CUT_MIN_STEP`** from the measured cut errors and from the false finds: cuts found where none was planned.
 - **Check the light and colour limits** (`look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`, which belong to the look and light checks) against the group check's `light` and `look` flags and what the reviewer judged real. Report the result to the look and light calibration in `tests/live/README.md`, which owns those numbers. This test sets none of them.
 - **Cost.** Count the retakes. A group is cheaper only when its retakes are fewer than the one-by-one retakes by about the cost of its longer redo. Quote both costs from `story-shorts shot S03 --dry-run`.
 

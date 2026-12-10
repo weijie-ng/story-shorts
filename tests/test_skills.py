@@ -2100,11 +2100,11 @@ def _grouped(name: str = "camera") -> str:
 def test_camera_says_when_to_group_and_when_to_keep_a_shot_alone():
     part = _grouped()
     when = _bullet_block(part, "- **When to group.**")
-    for need in ("consecutive `frames` shots", "one scene", "colour script", "`blender`", "3 s", "4 shots", "provisional",
+    for need in ("consecutive `frames` shots", "one scene", "colour script", "`blender`", "group_min_shot_s", "group_max_shots", "provisional",
                  "references", "one conversation", "one action across angles", "longest clip"):
         assert need in when, need
     alone = _bullet_block(part, "- **When to keep a shot alone.**")
-    for need in ("hero beat", "hard effect", "retakes", '"solo": true', "US$4.50", "US$6.30"):
+    for need in ("hero beat", "hard effect", "retakes", '"solo": true', "--dry-run", "retake line"):
         assert need in alone, need
     assert "cannot cut" in part and "One take per shot stays the default" in part
     assert "references/grouped-takes-test.md" in part
@@ -2140,8 +2140,8 @@ def test_camera_group_takes_start_at_480p_then_split_and_report_drift():
     block = _paragraph(skill_md("camera"), "**A group**")
     stage = skill_md("camera")[skill_md("camera").index("**A group**"):]
     stage = stage[:stage.index("### `story-shorts shot` refusals")]
-    for need in ("story-shorts shot G01 --dry-run", "480p", "--skip-test", "background", "10 to 12 minutes",
-                 "--recover", "one piece per shot", "1 s", "piece 2 of 3", "_groups/", "0.5 s", "`trim`", "`head`",
+    for need in ("story-shorts shot G01 --dry-run", "480p", "--skip-test", "background", "many minutes",
+                 "--recover", "one piece per shot", "cut_search_s", "piece 2 of 3", "_groups/", "cut_tol_s", "`trim`", "`head`",
                  "story-shorts check-clip G01", "check-clip G01 --take R01", "keeper per shot"):
         assert need in stage, need
     assert "suggests a `head`" in stage and "only" in stage
@@ -2277,7 +2277,7 @@ def test_the_group_test_procedure_is_written_with_its_decision_rules():
                  "story-shorts shot S02 --alone", "story-shorts check-clip --all", "group_compare.py", "G01_comparison.md",
                  "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "look_light.PROVISIONAL_LIGHT_DL",
                  "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "video_models.py",
-                 "identity", "cost", "at least 3 groups", "0.5 s", "Who reads what"):
+                 "identity", "cost", "at least 3 groups", "cut_search_s", "Who reads what"):
         assert need in text, need
     assert "alibaba" not in text.lower(), "the procedure names no model route"
 
@@ -2289,3 +2289,7 @@ def test_group_docs_name_no_model_in_their_rules():
     assert "HappyWan" not in camera_part and "Omni" not in camera_part
     assert "HappyWan" not in _bullet_block(section(skill_md("director"), "11 Takes"), "- **A group**")
     assert "HappyWan" not in _bullet_block(section(skill_md("reviewer"), "Takes (stage 11)"), "- **Group (REQUIRED")
+    director_group = _bullet_block(section(skill_md("director"), "11 Takes"), "- **A group**")
+    for neutral in (camera_part, director_group):
+        for figure in ("Prime", "US$4.50", "US$6.30", "10 to 12 minutes", "4 shots", "within 1 s", "more than 0.5 s"):
+            assert figure not in neutral, figure
