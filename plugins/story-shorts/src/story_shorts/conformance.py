@@ -102,12 +102,12 @@ def settable(task: str, prop: str, model=None) -> bool:
     return bool(getattr(model, "sets_audio", False)) if can == MODEL else bool(can)
 
 
-_CHANCE = "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind."
-_RERUN = " Rerun it with --retry-shape N (the dry run quotes the worst case)."
+_CHANCE = ("The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind "
+           "and rerun with --retry-shape 1.")
 _CHANGED = "The request sets the shape, so a miss means it changed: do not retry; run {command}, which {what}."
 _SHAPE_RETRY = {
-    "restyle": _CHANCE + _RERUN,
-    "edit": _CHANCE + _RERUN,
+    "restyle": _CHANCE,
+    "edit": _CHANCE,
     "frames": _CHANGED.format(command=probe_command("frames"),
                               what="sends the film's video model one short clip from a first frame"),
     "image": _CHANGED.format(command=probe_command("image"), what="makes one small image with the film's image model"),
