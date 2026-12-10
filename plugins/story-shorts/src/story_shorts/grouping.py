@@ -339,14 +339,35 @@ def soft_warnings(root, spec: dict, caps) -> list:
             if image_names.NAME.search(_text(spec, m, "action")):  # W10
                 out.append(f"warn  {sid}: its action holds a reference map; put it in groups.{gid}.map, where the group "
                            "prompt writes it once")
-            frames = m.get("frames")
-            if frame_group and m is not members[-1] and isinstance(frames, list) and len(frames) >= 2:  # W11
-                out.append(f"warn  {sid}: its end frame is not used; a group's end frame is only the last shot's")
+            out += _unused_frames(m, members, frame_group)  # W11
     named = set(group_ids(spec))  # W12
     for f in sorted((root / folders.PROMPTS).glob("G*.md")):
         if re.fullmatch(shotfile.GROUP_ID, f.stem) and f.stem not in named:
             out.append(f"warn  {folders.PROMPTS}/{f.name} is a group no shot names any more")
     return out
+
+
+def _unused_frames(m: dict, members: list, frame_group: bool) -> list:
+    """W11: the member's own frames that the group call does not send. A frame group sends the first shot's start frame
+    (or the chain) and the last shot's end frame; a reference group sends no frame."""
+    frames = m.get("frames")
+    if not isinstance(frames, list) or not frames:
+        return []
+    first, last = m is members[0], m is members[-1]
+    unused = []
+    if not frame_group:
+        unused = [("start", frames[0])] + ([("end", frames[1])] if len(frames) >= 2 else [])
+    else:
+        if not first or m.get("chain"):
+            unused.append(("start", frames[0]))
+        if len(frames) >= 2 and not last:
+            unused.append(("end", frames[1]))
+    if not unused:
+        return []
+    what = " and ".join(f"its {k} frame ({n})" for k, n in unused)
+    sends = ("a group that starts from a frame sends only its first shot's start frame and its last shot's end frame"
+             if frame_group else "a group of references sends no frame")
+    return [f"warn  {m['id']}: {what} {'is' if len(unused) == 1 else 'are'} not used; {sends}"]
 
 
 def _map_warnings(spec: dict, gid: str, n: int, numbers) -> list:

@@ -255,10 +255,26 @@ def test_w10_a_reference_map_in_an_action(project):
             in _warns(project, spec))
 
 
-def test_w11_an_end_frame_on_a_member_that_is_not_last(project):
+def _w11(project, spec):
+    return [w for w in _warns(project, spec) if "not used" in w]
+
+
+def test_w11_a_frame_group_names_each_frame_it_does_not_send(project):
     spec = _clean(project)
-    spec["shots"][0].update(frames=["start", "mid"], mode="F2V")
-    assert ("warn  S01: its end frame is not used; a group's end frame is only the last shot's") in _warns(project, spec)
+    spec["shots"][0].update(frames=["a"], mode="F2V")
+    spec["shots"][1].update(frames=["c", "d"], mode="F2V")
+    spec["shots"][2].update(frames=["e", "f"], mode="F2V")
+    got = _w11(project, spec)
+    assert any(w.startswith("warn  S02: its start frame (c) and its end frame (d) are not used") for w in got)
+    assert any(w.startswith("warn  S03: its start frame (e) is not used") for w in got)
+    assert not any("(f)" in w or "S01" in w for w in got)
+
+
+def test_w11_a_reference_group_sends_no_frame(project):
+    spec = _clean(project)
+    spec["shots"][1]["frames"] = ["c", "d"]
+    got = _w11(project, spec)
+    assert got == ["warn  S02: its start frame (c) and its end frame (d) are not used; a group of references sends no frame"]
 
 
 def test_w12_a_group_file_no_shot_names(project):
