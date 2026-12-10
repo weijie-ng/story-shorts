@@ -30,6 +30,7 @@ class VideoModel:
     group_max_s: int = 0             # PROVISIONAL: longest grouped take that held identity in its last piece; 0 until the
                                      # live test sets it (the model's longest clip then bounds a group)
     cut_tol_s: float = 0.5           # PROVISIONAL: a cut this far off its plan is reported; set from the live test
+    sets_audio: bool = False         # the request can say whether the clip carries sound (generate_audio)
     cut_search_s: float = 1.0        # PROVISIONAL: the split looks this far either side of a planned cut
 
 
@@ -41,7 +42,7 @@ OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, 
                   "Omni's top resolution is 720p; use 360p or 720p.")
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
-                      cuts_in_take=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
+                      cuts_in_take=True, sets_audio=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
                       group_min_shot_s=PROVISIONAL_GROUP_MIN_SHOT_S)
 # Every model on OpenRouter that story-shorts knows: one record each. A model on the Gemini API is Omni.
 OPENROUTER_MODELS = {"alibaba/happywan": dataclasses.replace(HAPPYWAN, price_slug="happywan_"),

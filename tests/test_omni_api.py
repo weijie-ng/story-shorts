@@ -151,7 +151,7 @@ def test_shape_is_recorded(bodies, uploads, tmp_path):
 def test_edit_signature_has_one_shape():
     import inspect
 
-    assert list(inspect.signature(OmniAPI.edit).parameters) == ["self", "clip", "instruction", "res", "out", "refs"]
+    assert list(inspect.signature(OmniAPI.edit).parameters) == ["self", "clip", "instruction", "res", "out", "refs", "audio"]
 
 
 # -- the upload ------------------------------------------------------------------------------

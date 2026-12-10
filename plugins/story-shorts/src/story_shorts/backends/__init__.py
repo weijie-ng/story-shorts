@@ -34,16 +34,19 @@ class ImageBackend(Protocol):
 
 
 class VideoBackend(Protocol):
-    def generate(self, prompt: str, images: list[Path], roles: str, res: str, duration: int, out: Path) -> "float | None":
-        """One clip written to `out`: its cost in US$, or None on failure (the reason is printed).
+    def generate(self, prompt: str, images: list[Path], roles: str, res: str, duration: int, out: Path,
+                 audio: bool = True) -> "float | None":
+        """One clip written to `out`: its cost in US$, or None on failure (the reason is printed). `audio` says
+        whether sound is wanted; a backend whose request cannot set it (`VideoModel.sets_audio` False) ignores it.
 
         A backend whose failed call was still billed sets `billed` (US$) and `last_id` (the interaction id) for the
         caller to record; otherwise `billed` is None or absent."""
         ...
 
     def edit(self, clip: Path, instruction: str, res: str, out: Path, refs: Sequence[Path] = (),
-             ) -> "float | None":
-        """The clip restyled per `instruction`, with up to MAX_IMAGES reference images, written to `out`."""
+             audio: bool = True) -> "float | None":
+        """The clip restyled per `instruction`, with up to MAX_IMAGES reference images, written to `out`. `audio`
+        as for `generate`."""
         ...
 
 

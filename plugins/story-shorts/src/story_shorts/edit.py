@@ -7,8 +7,8 @@ from story_shorts import conformance, folders, media, spend, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note
-from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes
+from story_shorts.shot import Attempt, RETRY_MAX, check_retry, retry_shape_loop, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note
+from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes, wants_audio
 
 KEEP = "Keep everything else the same."
 
@@ -70,14 +70,16 @@ def _ref_name(root: Path, p: Path) -> str:
 
 
 def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, video=None,
-             src=None, refs=(), res=None) -> str:
+             src=None, refs=(), res=None, retry_shape=0) -> str:
     """Edit take `take` of shot `sid`; returns the new take id ('' for a dry run).
 
     With `src` the source clip is that file and `take` is only a label for the log. `refs` are up to 6 images
     (paths, or names under 02_references/). `res` overrides the result resolution (default: the source take's,
-    or 360p with `src`). Raises ProjectError when the source or a reference is missing, or the edit call fails."""
+    or 360p with `src`). `retry_shape` reruns an edit that comes back in the wrong shape, that many times, inside the
+    worst case the dry run quotes. Raises ProjectError when the source or a reference is missing, or the edit call fails."""
     root = Path(root)
     cfg = load_config(root)
+    check_retry(retry_shape, "edit")
     if (instruction is None) == (named is None):
         raise ProjectError("give either an instruction or --named NAME")
     if res is not None and res not in video_models.OMNI.resolutions:
@@ -126,29 +128,44 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
-        print(spend.format_estimate([(f"{sid} {take} edit {res} {seconds:.1f}s", est)], root, cfg))
+        lines = [(f"{sid} {take} edit {res} {seconds:.1f}s", est)]
+        if retry_shape:  # the worst case, shown as part of the total
+            lines.append(spend.retry_line(f"{sid} {take} edit {res} {seconds:.1f}s", est, retry_shape))
+        print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return ""
 
     video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
-    tid = next_free_take(root, sid)
+    spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
+    audio = wants_audio(root, sid)
+
+    def call(n):
+        tid = next_free_take(root, sid)  # a kept wrong-shape video is counted, so a rerun gets a new id
+        target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
+        print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
+        item = f"{sid}_{tid}_{res}"
+        with spend.reserve(root, cfg, est, item):
+            cost = video.edit(src, text, res, target, ref_paths, audio=audio)
+            if cost is None:
+                record_billed_failure(root, "edit", item, video)
+                return None
+            result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit",
+                                             model=video_models.OMNI)
+            spend.record(root, "edit", item, cost,  # money before the row
+                         result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
+                         extra={**result.fields("edit", video_models.edit_model(cfg), res), "retry": n})
+        if result.refused:
+            keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
+        return Attempt(tid, cost, result.refused)
+
+    got, used = retry_shape_loop(retry_shape, sid, call)
+    if got is None:
+        raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
+    tid, cost, size = got.tid, got.cost, got.size
     target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
-    print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-    item = f"{sid}_{tid}_{res}"
-    with spend.reserve(root, cfg, est, item):
-        cost = video.edit(src, text, res, target, ref_paths)
-        if cost is None:
-            record_billed_failure(root, "edit", item, video)
-            raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
-        result = conformance.check_video(target, cfg.aspect, seconds)
-        size = result.refused
-        spend.record(root, "edit", item, cost,  # money before the row
-                     result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
-                     extra=result.fields("edit", video_models.edit_model(cfg), res))
     if size:
-        keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
-        raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}; "
-                           "no take was logged")
+        raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}"
+                           + (f" after {used} rerun(s)" if retry_shape else "") + "; no take was logged")
     # The source's cut points go first and the snippet is defused ("trim 3s" -> "trim: 3s"), so the first
     # trim/head match in the notes is always the carried one and the edit can replace the source safely.
     extra = ""
@@ -179,6 +196,9 @@ def register(sub) -> None:
     p.add_argument("--ref", action="append", default=[], metavar="NAME",
                    help=f"reference image (repeatable, up to 6): a path, or a name under {folders.REFERENCES}/ without .png")
     p.add_argument("--res", choices=["360p", "720p"], help="result resolution (default: the source take's, or 360p with --src)")
+    p.add_argument("--retry-shape", type=int, default=0, metavar="N",
+                   help=f"rerun an edit that comes back in the wrong shape, up to N times (0 to {RETRY_MAX}); the dry run "
+                        "quotes the worst case")
 
 
 def run(args) -> int:
@@ -187,5 +207,5 @@ def run(args) -> int:
     if not args.src and not re.fullmatch(r"T\d+", args.take):
         raise ProjectError(f"{args.take!r} is not a take id (expected something like T04)")
     run_edit(find_root(), args.shot, args.take, instruction=args.instruction, named=args.named, dry_run=args.dry_run,
-             src=args.src, refs=args.ref, res=args.res)
+             src=args.src, refs=args.ref, res=args.res, retry_shape=args.retry_shape)
     return 0

@@ -170,3 +170,35 @@ def test_cut_segment_refuses_an_empty_or_backwards_range(tmp_path):
     for start, end in ((1.0, 1.0), (1.5, 1.0)):
         with pytest.raises(ProjectError, match="must end after it starts"):
             media.cut_segment(clip, tmp_path / "seg.mp4", start, end)
+
+
+def test_clip_fps_reads_the_average_rate(tmp_path):
+    assert media.clip_fps(make_clip(tmp_path / "a.mp4")) == pytest.approx(24)
+    assert media.clip_fps(make_clip(tmp_path / "b.mp4", fps=12)) == pytest.approx(12)
+
+
+def test_clip_fps_audio_only_is_project_error(tmp_path):
+    sound = tmp_path / "a.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(sound)], check=True)
+    with pytest.raises(ProjectError, match="no video stream"):
+        media.clip_fps(sound)
+
+
+def test_a_rate_that_cannot_be_read_is_zero():
+    assert media._rate("24/1") == 24 and media._rate("0/0") == 0.0 and media._rate("N/A") == 0.0
+
+
+def test_clip_fps_reads_the_average_of_a_variable_rate_clip(tmp_path):
+    out = tmp_path / "vfr.mp4"
+    src = make_clip(tmp_path / "src.mp4", seconds=3.0, fps=30, audio=False)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf",
+                    "select='lt(mod(n,5),3)'", "-fps_mode", "vfr", "-c:v", "libx264",
+                    str(out)], check=True)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=avg_frame_rate,r_frame_rate", "-of", "default=nw=1", str(out)],
+                           capture_output=True, text=True, check=True).stdout
+    fields = dict(line.split("=") for line in probe.split())
+    if fields["avg_frame_rate"] == fields["r_frame_rate"]:
+        pytest.skip("this ffmpeg wrote a constant rate")
+    assert media.clip_fps(out) == pytest.approx(media._rate(fields["avg_frame_rate"]))
+    assert media.clip_fps(out) != pytest.approx(media._rate(fields["r_frame_rate"]))
