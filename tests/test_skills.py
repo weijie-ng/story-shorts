@@ -1884,7 +1884,7 @@ def test_editor_calls_ffmpeg_work_a_hand_fix():
 
 def test_stage_11_budgets_one_wrong_shape_retry_per_blender_keeper():
     director = skill_md("director")
-    assert "one retry for each `blender` keeper" in director and "US$13.20" in director and "US$4.32" in director
+    assert "one retry for each keeper whose call cannot set its output shape" in director and "US$13.20" in director and "US$4.32" in director
     assert "usually does" in director and "3 of 7" in director
 
 
