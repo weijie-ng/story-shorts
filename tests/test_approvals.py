@@ -283,8 +283,21 @@ def test_file_state_of_each_state_and_of_an_unrelated_file(film):
     fs = approvals.file_state(film, "04_frames/S01_start.png")
     assert (fs.state, fs.id, fs.command) == ("changed", "S01_start", "story-shorts approve S01_start")
     assert approvals.file_state(film, "04_frames/S02_start.png") is None  # no image yet
-    for resolve in approvals.APPROVABLE:
-        assert resolve(film, "notes/readme.md") is None
+    for kind in approvals.APPROVABLE:
+        assert kind.resolve(film, "notes/readme.md") is None
+
+
+def test_each_approvable_kind_declares_its_resolver_and_approver_and_approve_uses_them(film, monkeypatch):
+    from story_shorts import approvals
+
+    kinds = approvals.APPROVABLE
+    assert len({k.kind for k in kinds}) == len(kinds)
+    assert all(callable(k.resolve) and callable(k.owns) and callable(k.approve) for k in kinds)
+    seen = []
+    fake = approvals.Approvable("new", lambda r, rel: None, lambda i: i.startswith("new:"),
+                                lambda root, i, o: seen.append(i) or "ok")
+    monkeypatch.setattr(approvals, "APPROVABLE", (fake, *kinds))
+    assert approvals.approve(film, "new:1") == "ok" and seen == ["new:1"]
 
 
 def test_every_state_has_a_sentence():

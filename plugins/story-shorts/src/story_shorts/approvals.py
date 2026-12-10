@@ -12,6 +12,7 @@ rule or an input that has since changed. An approval with no record (made by an 
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -281,17 +282,43 @@ def _clay_file_state(root: Path, rel: str) -> "FileState | None":
     return FileState("clay", f"{sid}:clay", "unapproved", approve_cmd)
 
 
-# One resolver per kind of approvable file: (root, rel path) -> FileState, or None for a file it does not judge.
-# A new approvable item joins this tuple; a test fails when its states have no sentence in `describe`.
-APPROVABLE = (_frame_file_state, _clay_file_state)
+@dataclass(frozen=True)
+class Approvable:
+    """One kind of approvable item: `resolve` says what its approval now says about a file, `owns` says whether an
+    id given to `story-shorts approve` is one of this kind, `approve` marks it approved."""
+    kind: str
+    resolve: Callable
+    owns: Callable
+    approve: Callable
+
+
+def _approve_clay_item(root: Path, item_id: str, override: str | None) -> str:
+    from story_shorts.clay import approve_clay  # clay imports this module
+
+    return approve_clay(root, item_id[: -len(":clay")], override)
+
+
+def _approve_frame_item(root: Path, item_id: str, override: str | None) -> str:
+    if override is not None:
+        raise ProjectError("--override applies only to <shot>:clay")
+    return _approve_frame(root, item_id)
+
+
+# Every kind of approvable item, once: `approve` takes the first kind that owns the id (the frame kind owns the
+# rest), and `file_state` asks each kind's resolver. A new kind joins this tuple and so is both approved and
+# described by `restore`; a test fails when a kind's states have no sentence in `describe` or it has no resolver.
+APPROVABLE = (
+    Approvable("clay", _clay_file_state, lambda i: i.endswith(":clay"), _approve_clay_item),
+    Approvable("frame", _frame_file_state, lambda i: True, _approve_frame_item),
+)
 
 
 def file_state(root: Path, rel: str) -> "FileState | None":
     """What the approval of the file at `rel` (inside the film) now says, or None when the file is not an approvable
     item or its records cannot be read. Never approves anything."""
-    for resolve in APPROVABLE:
+    for kind in APPROVABLE:
         try:
-            found = resolve(Path(root), rel)
+            found = kind.resolve(Path(root), rel)
         except (ProjectError, OSError, KeyError, TypeError, ValueError):
             found = None
         if found:
@@ -324,12 +351,10 @@ def approve(root: Path, item_id: str, override: str | None = None) -> str:
         override = override.strip()
         if not override:
             raise ProjectError("--override needs a reason: the user's words for accepting the must-fix flags")
-    if item_id.endswith(":clay"):
-        from story_shorts.clay import approve_clay  # clay imports this module
+    return next(k for k in APPROVABLE if k.owns(item_id)).approve(root, item_id, override)
 
-        return approve_clay(root, item_id[: -len(":clay")], override)
-    if override is not None:
-        raise ProjectError("--override applies only to <shot>:clay")
+
+def _approve_frame(root: Path, item_id: str) -> str:
     if _read_json(root / FRAMES) is None:
         raise ProjectError(f"unknown id {item_id!r}; known ids: none")
     out = []
