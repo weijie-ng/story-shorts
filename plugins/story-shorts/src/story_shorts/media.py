@@ -84,11 +84,12 @@ def clip_fps(clip) -> float:
     ProjectError when it has no video stream."""
     require_ffmpeg()
     out = _probe(["-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate", "-of",
-                  "csv=p=0", str(clip)]).strip()
+                  "default=nw=1", str(clip)]).strip()
     if not out:
         raise ProjectError(f"no video stream in {Path(clip).name}")
-    avg, _, base = out.partition(",")
-    rate = _rate(avg) or _rate(base)
+    # ffprobe prints the fields in its own order, so they are read by key: the average, else the nominal rate.
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    rate = _rate(fields.get("avg_frame_rate", "")) or _rate(fields.get("r_frame_rate", ""))
     if not rate:
         raise ProjectError(f"could not read the frame rate of {Path(clip).name}")
     return rate
