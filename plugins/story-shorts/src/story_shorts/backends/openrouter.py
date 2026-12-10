@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-from story_shorts import video_models
+from story_shorts import model_table, video_models
 from story_shorts.backends import ROLES_R2V, ROLES_TWO
 from story_shorts.project import ProjectError
 
@@ -290,7 +290,7 @@ class OpenRouterVideo:
         return job_id, url if isinstance(url, str) and _is_openrouter(url) else f"{BASE}/videos/{job_id}"
 
     def _estimate(self, res, duration) -> float:
-        return duration * self.prices[f"video_{self.caps.price_slug}{res}_per_s"]
+        return duration * self.prices[model_table.video_price_key(self.caps, res)]
 
     def _unconfirmed(self, job_id, res, duration, why,
                      state="still running when story-shorts stopped waiting") -> None:

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PLUGIN, VENDORED_PREFIXES
-from story_shorts import cli
+from story_shorts import cli, model_docs
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.prompts import FIELDS
 from story_shorts.status import STAGES
@@ -21,7 +21,7 @@ COMMAND = re.compile(r"(?<![\w-])story-shorts\s+([A-Za-z][\w-]*)(.*)")
 
 
 def skill_md(name: str) -> str:
-    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    return model_docs.visible((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))
 
 
 def all_docs() -> dict:
@@ -495,7 +495,7 @@ def _happywan_prompting() -> str:
 
 def _happywan_facts() -> str:
     assert HAPPYWAN_FACTS.is_file(), "no skills/camera/references/happywan-facts.md"
-    return HAPPYWAN_FACTS.read_text(encoding="utf-8")
+    return model_docs.visible(HAPPYWAN_FACTS.read_text(encoding="utf-8"))
 
 
 def _rows(text: str, heading: str, first_column: str = "Item") -> list:

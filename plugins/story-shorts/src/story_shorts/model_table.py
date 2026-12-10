@@ -40,6 +40,10 @@ class VideoModel:
     backend: str = "gemini-omni"     # the id of the backend that runs it (a key of backends.BACKENDS)
     key_env: str = GEMINI_KEY        # the .env key that backend needs
     roles: frozenset = frozenset({"frames", "restyle"})  # what it can do: "frames" (a start/end-frame take), "restyle" (a clip in)
+    label: str = ""                  # the model's name in docs and [prices] comments ("HappyWan Prime")
+    prices: dict = field(default_factory=dict)       # resolution -> estimated US$ per second of a generation
+    edit_prices: dict = field(default_factory=dict)  # resolution -> estimated US$ per second of a restyle or edit; {} without the role
+    provisional: tuple = ()          # ("edit", "720p"): prices not yet measured, named so in the docs
 
 
 @dataclass(frozen=True)
@@ -58,7 +62,9 @@ PROVISIONAL_GROUP_SHOTS = 4
 PROVISIONAL_GROUP_MIN_SHOT_S = 3
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
-                  "Omni's top resolution is 720p; use 360p or 720p.")
+                  "Omni's top resolution is 720p; use 360p or 720p.",
+             label="Omni", prices={"360p": 0.023, "720p": 0.07}, edit_prices={"360p": 0.036, "720p": 0.11},
+             provisional=(("edit", "720p"),))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
                       cuts_in_take=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
@@ -67,8 +73,11 @@ HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p
 
 VIDEO_MODELS = {
     "gemini-omni-1.2-flash": OMNI,
-    "alibaba/happywan": replace(HAPPYWAN, price_slug="happywan_"),
-    "alibaba/happywan-prime": replace(HAPPYWAN, price_slug="happywan_prime_"),
+    # HappyWan on OpenRouter (the catalog's duration_seconds_* prices); a take's real cost is the poll's usage.cost.
+    "alibaba/happywan": replace(HAPPYWAN, price_slug="happywan_", label="HappyWan",
+                                prices={"480p": 0.05, "720p": 0.10}),
+    "alibaba/happywan-prime": replace(HAPPYWAN, price_slug="happywan_prime_", label="HappyWan Prime",
+                                      prices={"480p": 0.068, "720p": 0.14}),
 }
 
 _NB_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
@@ -77,6 +86,45 @@ IMAGE_MODELS = {
     "gemini-nano-banana-3": ImageModel("gemini-images", GEMINI_KEY, "Nano Banana", 14, _NB_ASPECTS,
                                        {"1K": 0.0532, "2K": 0.07, "4K": 0.1326, "8K": 0.3598}),
 }
+
+# The prices no model record holds: (default, the comment the template toml carries).
+OTHER_PRICES = {
+    "review_call": (0.01, "Estimated US$ per review call."),
+    "omni_in_per_token": (1.5e-6, "Estimated US$ per input token for video."),
+    "omni_out_per_token": (12e-6, "Estimated US$ per output token for video."),
+    "omni_think_per_token": (9e-6, "Estimated US$ per thinking token for video."),
+    "tts_per_s": (0.00025, "Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens)."),
+}
+
+
+def video_price_key(rec: VideoModel, res: str, edit: bool = False) -> str:
+    """The [prices] key of a generation (or an edit) at `res`; the one place the key is spelled."""
+    return f"edit_{res}_per_s" if edit else f"video_{rec.price_slug}{res}_per_s"
+
+
+def price_entries(default_image: str) -> list:
+    """Every default price as (key, value, comment), in the order the template toml lists them: each video model's
+    generation prices, its edit prices, the image price at PRICE_SIZE, then the prices no record holds."""
+    out = []
+    for rec in VIDEO_MODELS.values():
+        for res, usd in rec.prices.items():
+            out.append((video_price_key(rec, res), usd, f"Estimated US$ per second of {rec.label} {res} video."))
+    for rec in VIDEO_MODELS.values():
+        for res, usd in rec.edit_prices.items():
+            note = "; provisional: not yet measured" if ("edit", res) in rec.provisional else ""
+            out.append((video_price_key(rec, res, True), usd,
+                        f"Estimated US$ per second of an {rec.label} edit at {res} (a blender take's clay restyle, "
+                        f"or `story-shorts edit`{note})."))
+    image = IMAGE_MODELS[default_image].sizes[PRICE_SIZE]
+    out.append(("image", image, f"Estimated US$ per generated still at {PRICE_SIZE}. The model's own price per size "
+                "applies unless you change this line; then the other sizes keep their steps from it."))
+    out += [(k, v, c) for k, (v, c) in OTHER_PRICES.items()]
+    return out
+
+
+def default_prices(default_image: str) -> dict:
+    """The [prices] defaults, built from the records; a film's own [prices] overrides key by key."""
+    return {key: usd for key, usd, _ in price_entries(default_image)}
 
 
 def has_video_record(name: str) -> bool:

@@ -3,6 +3,7 @@ import json
 import pytest
 
 from conftest import PLUGIN
+from story_shorts import model_docs
 from story_shorts.init import init_project
 from story_shorts.jobs import load_spec
 
@@ -211,7 +212,7 @@ def test_gitignore_keeps_env_and_the_spend_lock_but_not_the_spend_log(tmp_path):
 
 
 def _read(rel):
-    return (PLUGIN / rel).read_text(encoding="utf-8")
+    return model_docs.visible((PLUGIN / rel).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("name", ["layout", "art-designer", "camera", "editor"])
@@ -407,7 +408,7 @@ def test_the_prompt_template_is_a_pointer():
 # --- HappyWan on OpenRouter (issue #48) ---------------------------------------------------------
 
 def _readme():
-    return (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    return model_docs.visible((PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8"))
 
 
 def test_camera_stage_11_has_a_happywan_paragraph():
@@ -426,9 +427,9 @@ def test_camera_stage_11_has_a_happywan_paragraph():
 
 def test_director_names_the_happywan_price_and_probe():
     text = _read("skills/director/SKILL.md")
-    assert "HappyWan" in text and "US$0.05 a second at 480p and US$0.10 at 720p" in text
-    assert "Prime US$0.068 and US$0.14" in text
-    assert "2 s HappyWan clip" in text
+    assert "HappyWan" in text and "US$0.05 per second at 480p and US$0.10 at 720p" in text
+    assert "Prime US$0.068 per second at 480p and US$0.14 at 720p" in text
+    assert "adds a third call, a 2 s clip at 480p" in text
 
 
 def test_readme_cost_section_covers_happywan():

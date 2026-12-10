@@ -11,6 +11,7 @@ from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
+from story_shorts import model_table
 from story_shorts.project import Config, ProjectError
 
 _LOCK = threading.Lock()
@@ -215,7 +216,7 @@ def estimate_video(cfg: Config, seconds: float, res: str) -> float:
 
     model = video_models.video_model(cfg.models["video"])
     _check_res(res, model)
-    return seconds * cfg.prices[f"video_{model.price_slug}{res}_per_s"]
+    return seconds * cfg.prices[model_table.video_price_key(model, res)]
 
 
 class GroupEstimate(NamedTuple):
@@ -252,13 +253,11 @@ def estimate_edit(cfg: Config, seconds: float, res: str) -> float:
     """An Omni edit (a blender take's clay restyle, or `story-shorts edit`): seconds at [prices] edit_<res>_per_s.
     Always Omni's price, also on a film whose video model is HappyWan."""
     _check_res(res)
-    return seconds * cfg.prices[f"edit_{res}_per_s"]
+    return seconds * cfg.prices[model_table.video_price_key(model_table.OMNI, res, edit=True)]
 
 
 def estimate_image(cfg: Config, model: str, size: str) -> float:
     """One image of `model` at `size`: the price in the model's record (see `model_table.image_price`)."""
-    from story_shorts import model_table
-
     return model_table.image_price(model, size, cfg.prices["image"])
 
 

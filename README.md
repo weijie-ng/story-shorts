@@ -61,8 +61,8 @@ GEMINI_API_KEY=your-key-here
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
 something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
-US$0.11, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
-call, a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime). Each session starts with
+<!-- models:begin doctor-live-cost -->US$0.11<!-- models:end doctor-live-cost -->, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
+call, <!-- models:begin doctor-clip-probe -->a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime<!-- models:end doctor-clip-probe -->). Each session starts with
 `story-shorts status`, which shows the stage you are at.
 
 ## The stages
@@ -123,6 +123,22 @@ nothing. The director shows you that estimate and runs the real command only aft
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
 and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run 2 to 45 s, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
 
+Every model story-shorts has a record for, with its limits and estimated prices (a model with no record is read as Omni, and `story-shorts doctor` says so):
+
+<!-- models:begin video-models-table -->
+| Video model | Backend | Roles | Clip length | With a start and an end frame | Images in a call | Resolutions | Generation, per second | Edit, per second |
+|---|---|---|---|---|---|---|---|---|
+| `gemini-omni-1.2-flash` | gemini-omni | frames, restyle | 3 to 15 s | 3 to 10 s | 6 | 360p tests, 720p keepers | US$0.023 at 360p, US$0.07 at 720p | US$0.036 at 360p, US$0.11 at 720p |
+| `alibaba/happywan` | openrouter-video | frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.05 at 480p, US$0.10 at 720p | none |
+| `alibaba/happywan-prime` | openrouter-video | frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.068 at 480p, US$0.14 at 720p | none |
+<!-- models:end video-models-table -->
+
+<!-- models:begin image-models-table -->
+| Image model | Backend | Reference images | Aspects | US$ per image, by size |
+|---|---|---|---|---|
+| `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 |
+<!-- models:end image-models-table -->
+
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
 says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; an image reply that held no image, or narration audio that the voice backend could not write, was paid for but is not in the spend log. An image that came back but could not be read or saved is in the log ("billed, image not saved").
@@ -149,6 +165,8 @@ The plugin does not ship this connection.
   shows what it would do first); the director skill has the steps.
 
 ## Contributing
+
+A figure about a model (a price, a clip length, a size) is typed once, in its record in `plugins/story-shorts/src/story_shorts/model_table.py`. The docs show it between `<!-- models:begin ... -->` markers: after changing a record, run `uv run --project plugins/story-shorts python -m story_shorts.model_docs --write` to rewrite them. A test fails when a block differs from the table.
 
 Run the tests from the repository root (no paid API is called; tests that need ffmpeg or Blender skip without them):
 
