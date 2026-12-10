@@ -553,3 +553,16 @@ def test_check_frame_prints_the_size_advisory_only_when_the_spend_line_says_off_
     (note,) = [n for n in _report(film, "S01_start")["notes"] if n.startswith(cf.SIZE_NOTE)]
     assert "1536x2752" in note and "doctor --live --route image" in note
     assert _report(film, "S01_start")["flags"] == []  # advice, not a flag
+
+
+def test_the_cli_prints_the_size_advisory_before_the_flags_and_the_shift_line(film, monkeypatch, capsys):
+    render = _pair(film, 3.0)
+    log = film / ".story-shorts" / "spend.jsonl"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(json.dumps({"command": "frames", "item": "S01_start", "usd": 0.1, "detail": "m", "task": "image",
+                               "model": "m", "asked": {"aspect": "9:16", "size": "2K", "expected_px": ["1536x2752"]},
+                               "got": {"size": "1080x1920"}, "off": ["size"]}) + "\n", encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["check-frame", "S01_start", "--over", str(render)]) == 0
+    out = capsys.readouterr().out
+    assert out.index(cf.SIZE_NOTE) < out.index("shift against") < out.index("Overlay:") < out.index("Report:")

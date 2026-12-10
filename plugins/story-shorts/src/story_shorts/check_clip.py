@@ -390,6 +390,9 @@ MAX_DISSOLVE_FLAGS = 3
 # `basis`, the words the bullet uses for what the numbers were measured on; `real`, whether any real takes were used;
 # `flags`, False while the measure is only reported (its findings go to the report's `local` metrics, named in
 # `reported_in`, and no Flag is raised, because it has not been calibrated well enough to raise one); `bullet`, the skill's bullet that describes it.
+# The other flags of `local_checks` are not image measures: they read the file (its length, shape, frame rate, sound track)
+# or a plain statistic of the frames (motion, a frozen head or tail), have no calibrated limit, and are declared in
+# FILE_FLAGS below, so that no flag category is outside both tables.
 MEASURES = {
     "jump": {"category": "jump", "bullet": "jump", "real": False, "flags": True,
              "basis": "No calibration figures were recorded",
@@ -424,6 +427,14 @@ MEASURES = {
              "constants": ["TONE_STEP", "TONE_RATIO", "TONE_WINDOW", "TONE_CELLS", "MAX_TONE_FLAGS"],
              "quoted": ["TONE_STEP", "TONE_RATIO", "TONE_CELLS"]},
 }
+
+# The flags `local_checks` raises from the file's own properties, not from a measure of the picture's change (so not in
+# MEASURES): each category and what it is read from. `fps` and `audio` are probes of the file (ffprobe, volumedetect);
+# `audio` is raised only for a shot that wants sound (`audio_wanted`), and `fps` against the film's frame rate.
+FILE_FLAGS = {"length": "the clip's duration against the plan", "shape": "the frame's aspect",
+              "fps": "the frame rate the file reports", "audio": "the sound track's presence and level",
+              "motion": "the median frame difference of the whole clip", "frozen": "a run of unchanged frames at the head or tail"}
+
 
 def find_jumps(d, fps: float, *, floor: float = JUMP_FLOOR, ratio: float = JUMP_RATIO,
                window_s: float = JUMP_WINDOW_S) -> list:

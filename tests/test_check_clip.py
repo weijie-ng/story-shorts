@@ -3318,7 +3318,8 @@ def test_the_flag_categories_the_local_checks_raise_from_a_picture_are_all_decla
 
     src = __import__("inspect").getsource(cc.local_checks)
     raised = set(__import__("re").findall(r'Flag\("(\w+)"', src))
-    other = {"length", "shape", "audio", "motion", "frozen"}  # not measured from the picture's change
+    other = set(cc.FILE_FLAGS)  # read from the file or a plain statistic, not measured from the picture's change
+    assert raised >= {"fps", "audio"} and not set(cc.FILE_FLAGS) & {m["category"] for m in cc.MEASURES.values()}
     for category in raised - other:
         assert any(m["category"] == category for m in cc.MEASURES.values()), f"{category} is not in MEASURES"
 
