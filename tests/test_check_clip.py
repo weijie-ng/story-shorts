@@ -2816,8 +2816,11 @@ def _snap_times(clip):
 
 
 def _found(clip):
-    flagged, candidates, _ = _snap_times(clip)
-    return sorted(set(flagged + candidates))
+    """Every set snap the take reports, whichever path found it and whether or not it raised a flag."""
+    from story_shorts.check_clip import _snap_candidates
+
+    flagged, candidates, metrics = _snap_times(clip)
+    return sorted(set(flagged + candidates + [r["t"] for r in _snap_candidates(metrics)]))
 
 
 @pytest.mark.ffmpeg
