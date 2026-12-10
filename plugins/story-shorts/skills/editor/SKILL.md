@@ -63,7 +63,7 @@ When your own hand fix hides a flaw (a reframe or a cut-away that covers a pop, 
 - **Peaks** stay under −1 dBFS.
 - **A change that is not planned stays visible.** Do not hide a look or light change that the colour script and the light states do not plan. The dip-to-colour transition takes its colour from the mood key image of the shot it dips into (`style/colour-script/<key>.png`).
 
-It cannot hide a continuity change, a look or light jump (the `look` and `light` flags of `check-cuts`, from `dL`, `da` and `db`; a jump that the colour script or a light change plans is not flagged, and the limits are provisional), a same-framing time jump, an edited take whose change is missing from the chained shot after it, or a sound whose action a re-cut moved into another shot.
+It cannot hide a continuity change, a look or light jump (the `look` and `light` flags of `check-cuts`, from `dL`, `da` and `db`; a jump that the colour script or a light change plans is not flagged, and a shot that comes back to a scene is compared with the scene's earlier shot, not only with its neighbour, and the limits are provisional), a same-framing time jump, an edited take whose change is missing from the chained shot after it, or a sound whose action a re-cut moved into another shot.
 
 ### `edit.reframe`: a free hand fix in the cut
 
