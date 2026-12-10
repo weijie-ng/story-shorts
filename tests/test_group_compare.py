@@ -64,8 +64,9 @@ def test_identity_is_counted_for_the_first_and_the_last_shot_each_way(tmp_path):
     _write(tmp_path / "qc" / "clips" / "S02_T05.json", {"flags": []})
     _write(tmp_path / "qc" / "clips" / "S04_T05.json", {"flags": [_flag("identity")]})
     out = gc.compare(tmp_path, "G01", "R01")
-    # early: the S02 piece's one flag and the group flag at 3.0 s; late: two piece flags and the group flag at 14.0 s
-    assert out["grouped"]["identity"] == {"early": 2, "late": 3}
+    # early: the S02 piece's one flag; late: the S04 piece's two. The group report's flags are their own rows.
+    assert out["grouped"]["identity"] == {"early": 1, "late": 2}
+    assert out["grouped"]["group_check"]["identity"] == {"early": 1, "late": 1}
     assert out["alone"]["identity"] == {"early": 0, "late": 1}
 
 
@@ -78,16 +79,19 @@ def test_a_missing_report_is_not_read_never_zero(tmp_path):
     assert "not read" in gc.render(out)
 
 
-def test_continuity_flags_are_counted_by_category_in_both_arms(tmp_path):
+def test_continuity_flags_come_from_one_report_per_shot_in_both_arms(tmp_path):
     _film(tmp_path)
     _write(tmp_path / "qc" / "groups" / "G01_R01.json", {"flags": [
         _flag("position", at=7.1), _flag("position", at=12.0), _flag("screen_direction", at=12.0), _flag("light", at=7.1),
         _flag("look", at=7.1), _flag("look", at=12.0), _flag("timing", at=7.1)]})
+    _write(tmp_path / "qc" / "clips" / "S03_T01.json", {"flags": [_flag("light"), _flag("position"), _flag("jump")]})
+    _write(tmp_path / "qc" / "clips" / "S04_T01.json", {"flags": [_flag("position")]})
     _write(tmp_path / "qc" / "clips" / "S03_T05.json", {"flags": [_flag("light"), _flag("look"), _flag("jump")]})
-    _write(tmp_path / "qc" / "clips" / "S03_T06.json", {"flags": [_flag("light")]})
+    _write(tmp_path / "qc" / "clips" / "S03_T06.json", {"flags": [_flag("light")]})  # a retake: not counted again
     out = gc.compare(tmp_path, "G01", "R01")
-    assert out["grouped"]["continuity"] == {"position": 2, "screen_direction": 1, "light": 1, "look": 2}
-    assert out["alone"]["continuity"] == {"position": 0, "screen_direction": 0, "light": 2, "look": 1}
+    assert out["grouped"]["continuity"] == {"position": 2, "screen_direction": 0, "light": 1, "look": 0}
+    assert out["alone"]["continuity"] == {"position": 0, "screen_direction": 0, "light": 1, "look": 1}
+    assert out["grouped"]["group_check"]["continuity"] == {"position": 2, "screen_direction": 1, "light": 1, "look": 2}
 
 
 def test_cost_counts_the_group_calls_and_a_retake_is_a_take_beyond_the_first(tmp_path):
@@ -123,7 +127,8 @@ def test_compare_writes_the_markdown_table_and_render_shows_each_column(tmp_path
     assert md == gc.render(out)
     for need in ("| Measure | Grouped | Alone |", "Identity flags, first shot (early)", "Identity flags, last shot (late)",
                  "Continuity flags: position", "Continuity flags: screen_direction", "Continuity flags: light",
-                 "Continuity flags: look", "| Cost (US$) | 1.800 | 1.090 |", "| Retakes | 0 | 1 |",
+                 "Continuity flags: look", "Group check: continuity flags: position", "Group check: identity flags in the last piece",
+                 "| Cost (US$) | 1.800 | 1.090 |", "| Retakes | 0 | 1 |",
                  "| S02/S03 | 7 | 7.12 | +0.12 |", "| S03/S04 | 12 | no cut found | n/a |", "at least 3 groups"):
         assert need in md, need
 

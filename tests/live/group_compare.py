@@ -16,8 +16,13 @@ Rules the numbers follow:
   - A shot's takes made alone are the takes the spend log holds for it that are not pieces of a group run, oldest
     first. Run it on a film where the shots had no other takes before the test, or the counts include them.
   - A retake is a take beyond the first of a shot (alone), or a run beyond the first of the group (grouped).
-  - Identity is counted for the first shot (early) and the last shot (late) of the group. Grouped counts the first
-    and last pieces' own reports, and the group report's identity flags whose time falls inside that piece.
+  - Both arms are counted from the same kind of report: the check-clip report of one take of each shot, which is the
+    shot's piece (grouped) or its first take made alone. A shot retaken alone counts once, not once per take, and a
+    flag is counted once. Identity is counted for the first shot (early) and the last shot (late); continuity is
+    summed over every shot's report.
+  - The group check's report has no alone equivalent, so it is its own rows ("Group check"): its continuity flags,
+    and its identity flags whose time falls inside the first and the last piece. They are never added to the
+    grouped column above.
   - Cut error is the found time minus the planned time of each cut. Only a grouped take has cuts.
 """
 import json
@@ -137,9 +142,8 @@ def compare(root, gid: str, run: str, *, write: bool = True) -> dict:
     def piece_flags(p):
         return _flags(_json(root / "qc" / "clips" / f"{p['shot']}_{p['take']}.json"))
 
-    def grouped_identity(p):
-        window = (float(p.get("from_s") or 0.0), float(p.get("to_s") or 0.0))
-        return _sum(_count(piece_flags(p), "identity"), _count(group_flags, "identity", window))
+    def group_window(p):
+        return (float(p.get("from_s") or 0.0), float(p.get("to_s") or 0.0))
 
     cuts = [{"between": f"{c.get('after')}/{c.get('before')}", "planned_s": c.get("planned_s"),
              "found_s": c.get("found_s"), "found": bool(c.get("found")),
@@ -150,9 +154,13 @@ def compare(root, gid: str, run: str, *, write: bool = True) -> dict:
     first_run_usd = sum(_usd(e) for e in group_lines if str(e["item"]).split("_")[1] == (runs[0] if runs else run))
     total_usd = sum(_usd(e) for e in group_lines)
     grouped = {
-        "identity": {"early": grouped_identity(first), "late": grouped_identity(last)},
+        "identity": {"early": _count(piece_flags(first), "identity"), "late": _count(piece_flags(last), "identity")},
         "cut_error_s": cuts,
-        "continuity": {c: _count(group_flags, c) for c in CONTINUITY},
+        "continuity": {c: _sum(*[_count(piece_flags(p), c) for p in pieces]) for c in CONTINUITY},
+        "group_check": {
+            "identity": {"early": _count(group_flags, "identity", group_window(first)),
+                         "late": _count(group_flags, "identity", group_window(last))},
+            "continuity": {c: _count(group_flags, c) for c in CONTINUITY}},
         "cost": {"usd": round(total_usd, 4), "calls": len(group_lines), "retakes": max(0, len(runs) - 1),
                  "retake_usd": round(total_usd - first_run_usd, 4)},
     }
@@ -164,8 +172,8 @@ def compare(root, gid: str, run: str, *, write: bool = True) -> dict:
         takes = alone_takes[sid]
         return _flags(_json(root / "qc" / "clips" / f"{sid}_{takes[0][0]}.json")) if takes else None
 
-    all_alone = [_flags(_json(root / "qc" / "clips" / f"{sid}_{t}.json")) for sid in shots for t, _ in alone_takes[sid]]
-    continuity = {c: _sum(*[_count(f, c) for f in all_alone]) for c in CONTINUITY}
+    first_alone = [first_alone_flags(sid) for sid in shots]
+    continuity = {c: _sum(*[_count(f, c) for f in first_alone]) for c in CONTINUITY}
     retake_lines = [(t, u) for sid in shots for t, u in alone_takes[sid][1:]]
     alone = {
         "identity": {"early": _count(first_alone_flags(shots[0]), "identity"),
@@ -198,6 +206,9 @@ def render(result: dict) -> str:
         ("Identity flags, first shot (early)", g["identity"]["early"], a["identity"]["early"]),
         ("Identity flags, last shot (late)", g["identity"]["late"], a["identity"]["late"]),
     ] + [(f"Continuity flags: {c}", g["continuity"][c], a["continuity"][c]) for c in CONTINUITY] + [
+        ("Group check: identity flags in the first piece", g["group_check"]["identity"]["early"], "n/a"),
+        ("Group check: identity flags in the last piece", g["group_check"]["identity"]["late"], "n/a"),
+    ] + [(f"Group check: continuity flags: {c}", g["group_check"]["continuity"][c], "n/a") for c in CONTINUITY] + [
         ("Cost (US$)", f"{gc['usd']:.3f}", f"{ac['usd']:.3f}"),
         ("Calls", gc["calls"], ac["calls"]),
         ("Retakes", gc["retakes"], ac["retakes"]),

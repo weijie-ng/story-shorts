@@ -2274,7 +2274,7 @@ def test_each_provisional_constant_the_facts_name_is_in_the_code(name, module):
 def test_the_group_test_procedure_is_written_with_its_decision_rules():
     text = GROUP_TEST.read_text(encoding="utf-8")
     for need in ("STORY_SHORTS_LIVE", "STORY_SHORTS_LIVE_FILM", "STORY_SHORTS_LIVE_MAX_USD", "story-shorts shot G01 --dry-run",
-                 "story-shorts shot S02 --alone", "story-shorts check-clip --all", "group_compare.py", "G01_comparison.md",
+                 "story-shorts shot S02 --alone", "story-shorts check-clip S01", "group_compare.py", "G01_comparison.md",
                  "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "look_light.PROVISIONAL_LIGHT_DL",
                  "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "video_models.py",
                  "identity", "cost", "at least 3 groups", "cut_search_s", "Who reads what"):

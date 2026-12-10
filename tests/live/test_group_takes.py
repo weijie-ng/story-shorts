@@ -9,7 +9,8 @@ It never runs in the normal suite. It is skipped unless every one of these is se
                                  and frame made, and `[budget] cap_usd` set in its story-shorts.toml
   STORY_SHORTS_LIVE_MAX_USD      optional: the most the whole test may estimate (default 8)
 
-It spends the estimate of the group and of each member alone, at the test resolution. It asserts only that the
+It spends the estimate of the group (its dry run's total, which holds the review of each piece and of the group)
+and of each member alone (its lone video price, plus the review `shot` runs after it), at the test resolution. It asserts only that the
 run happened and the comparison table exists, never a quality number. The procedure, who reads the result and
 the decision rules are in skills/camera/references/grouped-takes-test.md.
 """
@@ -23,6 +24,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
+
+from story_shorts.project import load_config
 
 HERE = Path(__file__).parent
 FILM = os.environ.get("STORY_SHORTS_LIVE_FILM", "")
@@ -97,10 +100,13 @@ def test_grouped_take_against_the_same_shots_one_by_one():
     gid, ids = _group(film)
 
     # every estimate first: nothing is sent until the whole test fits the limit. A chained shot cannot be estimated
-    # alone before the piece ahead of it is kept, so each lone price comes from the group's own retake line.
+    # alone before the piece ahead of it is kept, so each lone price comes from the group's own retake line. That
+    # price is video only; `shot` also reviews each take it makes (unless told not to), so one review is added per shot.
     dry = _story_shorts(film, "shot", gid, "--dry-run")
     assert dry.returncode == 0, dry.stdout + dry.stderr
-    estimates = {gid: _total(dry.stdout), **_alone_prices(dry.stdout, ids)}
+    review = load_config(film).prices["review_call"]
+    estimates = {gid: _total(dry.stdout),
+                 **{sid: price + review for sid, price in _alone_prices(dry.stdout, ids).items()}}
     assert sum(estimates.values()) <= MAX_USD, (
         f"estimated US${sum(estimates.values()):.2f} is over STORY_SHORTS_LIVE_MAX_USD ({MAX_USD:g}): {estimates}")
 
@@ -115,8 +121,8 @@ def test_grouped_take_against_the_same_shots_one_by_one():
         assert alone.returncode == 0, alone.stdout + alone.stderr
         _keep_newest_take(film, sid)  # the next shot chains from this one, so its take must be kept
 
-    checked = _story_shorts(film, "check-clip", "--all")
-    assert checked.returncode in (0, 1), checked.stdout + checked.stderr  # a flagged take is not a failed test
+    # No check-clip step: `shot` already reviewed every take above (the pieces, the group, each lone take), and
+    # `check-clip --all` would also review every other pending take in the film, which the estimate does not hold.
 
     result = _compare_module().compare(film, gid, run)
     table = film / "qc" / "groups" / f"{gid}_comparison.md"
