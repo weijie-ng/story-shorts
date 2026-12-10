@@ -22,7 +22,11 @@ EDIT_WORDS = re.compile(r"keep everything else|change only|only change|everythin
 NOT_SENT = re.compile(
     r"transparent (?:background|png)|alpha channel|layered (?:svg|psd|file|image)|separate layers|layer decomposition|"
     r"\binpaint|mask(?:ed)? edit|\bupscal\w* (?:it )?to 8K|\b8K upscal|(?:google|image) search|search grounding", re.I)
-GREY_BACKGROUND = re.compile(r"light[- ]gr[ae]y", re.I)
+# any grey ground in the prompt's own words: "plain grey background", "pale gray backdrop", "light-grey ground", or
+# a background sentence that names grey ("a background of plain grey"). A grey subject elsewhere ("a grey cat") is not one.
+GREY_BACKGROUND = re.compile(
+    r"\bgr[ae]y\b(?:[- ]\w+){0,2}[- ](?:background|backdrop|ground|studio|seamless)|"
+    r"\b(?:background|backdrop|ground)\b[^.;\n]{0,40}\bgr[ae]y\b", re.I)
 SHEET_FOLDERS = ("characters/", "props/")  # under 02_references: a sheet or hero image has a plain light-grey ground
 
 CHECKS = [
@@ -44,7 +48,7 @@ CHECKS = [
           "search grounding are not sent by the plugin", "documented",
           {"id": "J4", "out": "04_frames/J4.png", "prompt": "A lamp on a transparent background."}),
     Check("I5", "image", "any",
-          "art-designer sheet rule 1: character and prop images have a plain light-grey background",
+          "art-designer sheet rule 1: character and prop images have a plain light-grey background (any plain grey ground the prompt words is read as asking for it)",
           "documented", {"id": "J5", "out": "02_references/characters/mira/sheet.png", "prompt": "A turnaround of Mira."}),
 ]
 

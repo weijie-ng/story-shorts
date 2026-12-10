@@ -190,3 +190,16 @@ def test_a_keyed_shots_frame_jobs_are_read_by_frames_and_prompts_and_never_by_re
     (project / "02_references/refs.json").write_text((project / "04_frames/frames.json").read_text(), encoding="utf-8")
     assert main(["refs", "--dry-run"]) == 0
     assert "S01 has mood" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ground", ["on the plain grey background with no ground shadow", "On a pale grey background",
+                                    "against a neutral gray backdrop", "a background of plain grey",
+                                    "on a plain light gray background"])
+def test_any_plain_grey_ground_the_prompt_words_counts(project, ground):
+    sheet = _job(out="02_references/characters/mira/fullbody.png", prompt=f"One figure, front on, {ground}.")
+    assert _lines(project, [sheet]) == []
+
+
+def test_a_grey_subject_is_not_a_grey_ground(project):
+    sheet = _job(out="02_references/props/cat/hero.png", prompt="A grey cat on a table.")
+    assert len(_lines(project, [sheet])) == 1

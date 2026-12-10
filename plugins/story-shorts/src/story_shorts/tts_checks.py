@@ -11,7 +11,7 @@ import re
 
 from story_shorts.prompt_check_types import Check, Finding
 
-LONG_DELIVERY = 35  # words. Longest delivery in the calibration film that was not read aloud: 32 (see T1's check)
+LONG_DELIVERY = 35  # words. An unvalidated ceiling: just above the longest delivery (32) on a calibration film that was not read aloud
 QUOTED = re.compile(r'"[^"\n]+\s[^"\n]+"|“[^”\n]+\s[^”\n]+”')  # a quoted run of two words or more
 SAYS = re.compile(r"\b(?:says?|saying|reads?|read aloud|speaks?)\s*:", re.I)
 
@@ -19,7 +19,7 @@ CHECKS = [
     Check("T1", "tts", "Gemini",
           "narrate.duration_warning: a delivery that is long enough can be read aloud as words (the take is then closer "
           "to the delivery's length than to the line's); on 19 lines of one film the longest delivery that was not read "
-          "aloud was 32 words, and the two that were read aloud were short, so this is advice", "advice",
+          "aloud was 32 words, and the two that were read aloud were short, so 35 is a ceiling chosen only to stay silent on that film, not a measured read-aloud length, and this is advice", "advice",
           {"id": "N01", "text": "A short line.", "delivery": " ".join(["gentle"] * 36)}),
     Check("T2", "tts", "Gemini",
           "art-designer skill: never put words to be spoken in the locked voice paragraph; it is sent with every line "
