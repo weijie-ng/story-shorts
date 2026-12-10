@@ -1974,3 +1974,15 @@ def test_retry_shape_refuses_before_any_call_when_the_worst_case_passes_the_cap(
         run_shot(film, "S04", video=fake, retry_shape=1, check=False)
     assert fake.calls == [] and spend_lines(film) == []
     assert run_shot(film, "S04", video=fake, check=False) == ["T01"]  # without the rerun it fits
+
+
+def test_retry_shape_never_reruns_an_unreadable_video(capsys):
+    calls = []
+
+    def call(n):
+        calls.append(n)
+        return shot_mod.Attempt("T01", 0.4, "unreadable")
+
+    attempt, reruns = shot_mod.retry_shape_loop(2, "S04", call)
+    assert calls == [0] and reruns == 0 and attempt.size == "unreadable"
+    assert "rerunning" not in capsys.readouterr().out
