@@ -134,8 +134,9 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None":
-    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent) for a spend line of a
+def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset] | None":
+    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent, the properties the
+    call recorded as asked) for a spend line of a
     paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
     doctor probes). Rows written before `task` existed are read from their detail text, which
     `conformance.Result.detail` writes: change both together."""
@@ -143,8 +144,9 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None
     if task in conformance.TASKS:
         off = entry.get("off")
         off = off if isinstance(off, list) and "unreadable" not in off else None
+        asked = entry.get("asked")
         return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
-            entry.get("frame_sentence") is True
+            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {})
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
@@ -152,9 +154,16 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
         task = "restyle" if command == "shot" else "edit"
         if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
-            return task, "unknown model", _resolution(entry), None, False
-        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False
+            return task, "unknown model", _resolution(entry), None, False, frozenset()
+        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False, \
+            frozenset(["shape"])
     return None
+
+
+def _asked_props(asked: dict) -> frozenset:
+    """The properties (keys of conformance.PROPS) a spend line recorded as asked: rows written before a property
+    joined the table do not hold it, and cannot be counted toward its rate."""
+    return frozenset(k for k, prop in conformance.PROPS.items() if prop.asked in asked)
 
 
 def _resolution(entry: dict) -> str:
@@ -168,7 +177,7 @@ def _calls(n: int) -> str:
 
 
 def spec_lines(root) -> list[str]:
-    """How often the film's paid results were not what was asked for (shape, length), from its spend log: one line
+    """How often the film's paid results were not what was asked for (the properties of conformance.PROPS), from its spend log: one line
     per task, model and resolution, never pooled (the 360p rate must not be diluted by 720p calls, nor a restyle's
     by an edit's). Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
     groups: dict[tuple, list] = {}
@@ -190,10 +199,20 @@ def spec_lines(root) -> list[str]:
         if not off:
             lines.append(f"{label}: none in {_calls(len(read))}.")
         else:
-            kinds = ", ".join(f"{k} {sum(k in c[0] for c in read)}" for k in ("shape", "length")
+            kinds = ", ".join(f"{p.label} {sum(k in c[0] for c in read)}" for k, p in conformance.PROPS.items()
                               if any(k in c[0] for c in read))
             lines.append(f"{label}: {len(off)} of {_calls(len(read))} ({round(100 * len(off) / len(read))}%; {kinds})."
-                         + (" " + conformance.retry_note(task) if any("shape" in c[0] for c in off) else ""))
+                         + "".join(" " + conformance.retry_note(task, k) for k in conformance.PROPS
+                                   if any(k in c[0] for c in off)))
+        recorded: dict = {}  # how many read calls recorded each property, grouped by that count
+        for k, p in conformance.PROPS.items():
+            n = sum(k in c[2] for c in read)
+            if p.newer and conformance.applies(task, k) and n < len(read):
+                recorded.setdefault(n, []).append(p.label)
+        for n, labels in sorted(recorded.items(), reverse=True):
+            text = ", ".join(labels[:-1]) + " and " + labels[-1] if len(labels) > 1 else labels[0]
+            lines.append(f"  {text[0].upper() + text[1:]} {'were' if len(labels) > 1 else 'was'} recorded on {n} of "
+                         f"{_calls(len(read))}; earlier calls did not record {'them' if len(labels) > 1 else 'it'}.")
         if task == "restyle":  # the portrait sentence is judged on clay restyles only: nothing else carries it
             with_s = [c[0] for c in read if c[1]]
             without = [c[0] for c in read if not c[1]]

@@ -152,3 +152,9 @@ def test_prime_inherits_group_fields():
     prime = model_table.VIDEO_MODELS["alibaba/happywan-prime"]
     assert prime.cuts_in_take and prime.group_max_shots == vm.PROVISIONAL_GROUP_SHOTS
     assert prime.price_slug == "happywan_prime_"
+
+
+def test_every_video_model_declares_whether_the_request_sets_sound():
+    assert vm.HAPPYWAN.sets_audio is True and vm.OMNI.sets_audio is False
+    assert all(isinstance(m.sets_audio, bool) for m in model_table.VIDEO_MODELS.values())
+    assert all(m.sets_audio for m in model_table.VIDEO_MODELS.values() if m.backend == "openrouter-video")  # generate_audio is sent for every OpenRouter model

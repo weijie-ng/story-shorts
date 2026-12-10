@@ -1,9 +1,7 @@
 """Spend log (append-only JSONL) and cost estimates."""
 import contextlib
-import errno
 import json
 import os
-import sys
 import threading
 import time
 import uuid
@@ -11,7 +9,7 @@ from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
-from story_shorts import model_table
+from story_shorts import locks, model_table
 from story_shorts.project import Config, ProjectError
 
 _LOCK = threading.Lock()
@@ -19,42 +17,10 @@ LOCK_TIMEOUT_S = 60
 LOCK_FILE = Path(".story-shorts") / "spend.lock"
 
 
-@contextlib.contextmanager
 def _file_lock(path: Path):
     """Exclusive cross-process lock on a sidecar file, held only inside the with block."""
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
-    try:
-        if sys.platform == "win32":
-            import msvcrt
+    return locks.hold(path, timeout=LOCK_TIMEOUT_S, label=".story-shorts/spend.lock")
 
-            deadline = time.monotonic() + LOCK_TIMEOUT_S
-            while True:  # LK_LOCK gives up after ~10 s with EDEADLOCK; keep waiting up to the deadline
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                    break
-                except OSError as e:
-                    if e.errno != errno.EDEADLOCK:
-                        raise
-                    if time.monotonic() >= deadline:
-                        raise ProjectError(
-                            "could not lock .story-shorts/spend.lock for 60 s; "
-                            "is another story-shorts command stuck?"
-                        ) from None
-            try:
-                yield
-            finally:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 LOG = Path(".story-shorts") / "spend.jsonl"
 RESERVATIONS = Path(".story-shorts") / "reservations.json"

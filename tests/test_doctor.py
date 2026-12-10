@@ -424,10 +424,10 @@ def test_live_happywan_probe_frame_is_in_the_films_shape(film, monkeypatch):
     sizes = []
 
     class Looks(FakeVideo):
-        def generate(self, prompt, images, roles, res, duration, out):
+        def generate(self, prompt, images, roles, res, duration, out, audio=True):
             with Image.open(images[0]) as im:
                 sizes.append(im.size)
-            return super().generate(prompt, images, roles, res, duration, out)
+            return super().generate(prompt, images, roles, res, duration, out, audio)
 
     doctor.live_probes(film, video=FakeVideo(size=(360, 640)), tts=FakeTts(), happywan=Looks(size=(480, 854)))
     assert sizes == [(480, 854)]

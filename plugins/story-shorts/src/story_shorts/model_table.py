@@ -37,6 +37,7 @@ class VideoModel:
                                      # live test sets it (the model's longest clip then bounds a group)
     cut_tol_s: float = 0.5           # PROVISIONAL: a cut this far off its plan is reported; set from the live test
     cut_search_s: float = 1.0        # PROVISIONAL: the split looks this far either side of a planned cut
+    sets_audio: bool = False         # the request can say whether the clip carries sound (generate_audio)
     backend: str = "gemini-omni"     # the id of the backend that runs it (a key of backends.BACKENDS)
     key_env: str = GEMINI_KEY        # the .env key that backend needs
     roles: frozenset = frozenset({"frames", "restyle"})  # what it can do: "frames" (a start/end-frame take), "restyle" (a clip in)
@@ -67,7 +68,7 @@ OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, 
              provisional=(("edit", "720p"),))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
-                      cuts_in_take=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
+                      cuts_in_take=True, sets_audio=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
                       group_min_shot_s=PROVISIONAL_GROUP_MIN_SHOT_S,
                       backend="openrouter-video", key_env=OPENROUTER_KEY, roles=frozenset({"frames"}))
 

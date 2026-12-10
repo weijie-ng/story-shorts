@@ -268,7 +268,7 @@ def _row(item, wrong, sentence=None, task="restyle", model=M, length=False, **kw
     """A new-format row (`wrong` is True, False or None for an unreadable video)."""
     off = ["unreadable"] if wrong is None else (["shape"] if wrong else []) + (["length"] if length else [])
     row = {"command": "edit" if task == "edit" else "shot", "item": item, "detail": "d", "task": task, "model": model,
-           "asked": {"aspect": "9:16"}, "got": {}, "off": off, "frame_sentence": bool(sentence)}
+           "asked": {"aspect": "9:16", "fps": 24, "audio": True}, "got": {}, "off": off, "frame_sentence": bool(sentence)}
     return {**row, **kw}
 
 
@@ -294,7 +294,9 @@ def test_status_counts_old_log_rows(film):
          {"command": "narrate", "item": "L01", "detail": "tts"})
     assert spec_lines(film) == [
         "Off spec, restyle on unknown model at 360p: 1 of 2 calls (50%; shape 1). " + RETRY,
-        "Off spec, edit on unknown model at 360p: none in 1 call."]
+        "  Frame rate and sound were recorded on 0 of 2 calls; earlier calls did not record them.",
+        "Off spec, edit on unknown model at 360p: none in 1 call.",
+        "  Frame rate and sound were recorded on 0 of 1 call; earlier calls did not record them."]
 
 
 def test_status_splits_the_rate_by_the_portrait_sentence(film):
@@ -335,11 +337,12 @@ def test_status_rates_each_task_and_model_apart(film):
     assert "none in 1 call" in lines[3]
 
 
-def test_status_counts_a_wrong_length_apart_and_adds_no_retry_advice(film):
+def test_status_counts_a_wrong_length_apart_and_says_it_is_recorded_only(film):
     from story_shorts.status import spec_lines
 
     _log(film, _row("S01_T01_360p", False, task="frames", length=True), _row("S01_T02_360p", False, task="frames"))
-    assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: 1 of 2 calls (50%; length 1)."]
+    assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: 1 of 2 calls (50%; length 1). "
+                                "A length miss is recorded only: check-clip rates it, and it is never refused or retried."]
 
 
 def test_status_leaves_unreadable_rows_out_of_the_rate(film):
@@ -386,6 +389,7 @@ def test_status_reads_an_old_unreadable_row_as_unreadable(film):
     _log(film, {"command": "shot", "item": "S04_T01_360p", "detail": unreadable},
          {"command": "shot", "item": "S04_T02_360p", "detail": "api, clay restyle 5s, edit task, uploaded clip"})
     assert spec_lines(film) == ["Off spec, restyle on unknown model at 360p: none in 1 call.",
+                                 "  Frame rate and sound were recorded on 0 of 1 call; earlier calls did not record them.",
                                  "  1 result could not be read and is left out of the rate."]
 
 
@@ -405,3 +409,23 @@ def test_status_image_native_sizes_are_not_off_spec(film):
             for i, (w, h) in enumerate([(572, 1024), (768, 1376), (768, 1344), (1536, 2752)])]
     _log(film, *rows)
     assert spec_lines(film) == ["Off spec, image on nano-banana-3 at 2K: none in 4 calls."]
+
+
+def test_status_rates_frame_rate_and_sound_from_the_calls_that_recorded_them(film):
+    from story_shorts.status import spec_lines
+
+    old = _row("S01_T01_360p", False, task="frames", asked={"aspect": "9:16"})
+    slow = _row("S01_T02_360p", False, task="frames", off=["fps", "audio"])
+    fine = _row("S01_T03_360p", False, task="frames")
+    _log(film, old, slow, fine)
+    lines = spec_lines(film)
+    assert lines[0].startswith(f"Off spec, frames on {M} at 360p: 1 of 3 calls (33%; frame rate 1, sound 1).")
+    assert "A frame rate miss is recorded only" in lines[0] and "A sound miss is recorded only" in lines[0]
+    assert lines[1] == "  Frame rate and sound were recorded on 2 of 3 calls; earlier calls did not record them."
+
+
+def test_status_says_nothing_of_old_rows_when_every_call_recorded_every_property(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01_T01_360p", False, task="frames"), _row("S01_T02_360p", False, task="frames"))
+    assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: none in 2 calls."]

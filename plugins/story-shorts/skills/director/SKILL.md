@@ -17,7 +17,7 @@ Your files: `01_story/brief.md`, `script.md`, `narration.json`, `shot-list.md`, 
    - "Stale clay: ..." names shots whose clay was rendered again after approval. See stage 9.
    - "Needs review (...)" lists approved clay and frames whose character rule (or stand-in, `.blend`, build script or reference image) changed after the approval, one line per change. See stage 9.
    - "Unapproved frames: ..." names frames that have an image but no approval, and "Changed frames: ..." names frames whose image was replaced after approval. `story-shorts shot` refuses a take from either. See stage 9.
-   - "Off spec, restyle on <model> at 360p: ..." (one line per task, model and resolution; tasks are restyle, edit, frames and image) counts this film's paid results that came back in another shape or length than the call asked for, and says whether to budget a retry. A restyle line also splits the count by the portrait-frame sentence once one was sent. These are counts, not a verdict. See stage 11.
+   - "Off spec, restyle on <model> at 360p: ..." (one line per task, model and resolution; tasks are restyle, edit, frames and image) counts this film's paid results that came back in another shape, length, frame rate or sound than the call asked for, and says whether to budget a retry (only a wrong shape is ever refused; the others are recorded for `check-clip`). Each kind is rated from the calls that recorded it, and a line says so when earlier calls did not. A restyle line also splits the count by the portrait-frame sentence once one was sent. These are counts, not a verdict. See stage 11.
    - "production.md has the stage table of an older story-shorts..." means a film begun with story-shorts 0.1. Go to "Older films" before anything else.
    - "this film uses the folder names of story-shorts 0.2..." means the folders have the old names, and every command but `story-shorts status`, `story-shorts doctor` and `story-shorts migrate` refuses to run (`story-shorts blender` also runs: it only finds and runs Blender). Go to "Older films" before anything else.
    - "an earlier `story-shorts migrate` stopped before it had rewritten every file; run `story-shorts migrate` again" means a migrate renamed the folders and stopped (a file was open in another program, or read-only). Every command refuses until it is run again, except `story-shorts status`, `story-shorts doctor`, `story-shorts migrate` and `story-shorts blender`. Go to "Older films" and do step 3 of "A film started with story-shorts 0.2" again.
@@ -334,6 +334,7 @@ A crew agent reports back with what it made or checked, the paths, the money spe
 - Test at 360p (480p for a HappyWan `frames` shot), make the keeper at 720p and chain from the 720p keeper. Never plan an upscale or a re-render pass.
 - The API key stays in `.env`.
 - Shot order comes from `05_prompts/shots.json`.
+- **Agents may run in parallel.** Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is locked while a command changes it, so two runs never lose each other's entries. A command that says `could not lock <file> for 60 s` waits on another story-shorts command that is stuck: find it and stop it. Parallel runs of paid commands still each cost money, so each goes through the cost gate.
 
 ## Older films
 
