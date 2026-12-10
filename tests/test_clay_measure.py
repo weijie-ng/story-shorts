@@ -533,6 +533,14 @@ kite = slab("kite_a", 0.4, 0.4, 0.4, -1.5, 0.0, z=1.5)  # keyed across the frame
 kite.keyframe_insert("location", frame=1)
 kite.location.x = 1.5
 kite.keyframe_insert("location", frame=12)
+trap = plane("trap_panel", 1.0, y=-1.5, z=0.01)   # a floor panel that slides 1 m: its role says ground
+trap.keyframe_insert("location", frame=1)
+trap.location.x = 1.0
+trap.keyframe_insert("location", frame=12)
+wide = plane("floor_slide", 12.0, y=-0.5, z=0.02)  # flat and wide by shape, and it slides
+wide.keyframe_insert("location", frame=1)
+wide.location.x = 1.0
+wide.keyframe_insert("location", frame=12)
 slab("tag_flag", 0.4, 0.4, 0.4, 1.0, -1.0)    # named in the exclude globs
 slab("ghost_a", 0.4, 0.4, 0.4, -1.0, -1.0)     # its rule says measure false
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
@@ -547,7 +555,7 @@ bpy.ops.wm.save_as_mainfile(filepath=f"{out}/set.blend")
 SET_VALUES = {"background": 0.85, "lighting": "flat", "rules": [
     {"match": "mira*", "role": "hero", "grey": 0.12},
     {"match": "floor*", "role": "set", "grey": 0.5}, {"match": "lawn*", "role": "ground", "grey": 0.4},
-    {"match": "log*", "role": "set", "grey": 0.5}, {"match": "rock*", "role": "set", "grey": 0.5},
+    {"match": "trap*", "role": "ground", "grey": 0.4}, {"match": "log*", "role": "set", "grey": 0.5}, {"match": "rock*", "role": "set", "grey": 0.5},
     {"match": "stump*", "role": "post", "grey": 0.7}, {"match": "sky*", "role": "sky", "grey": 0.95},
     {"match": "kite*", "role": "prop", "grey": 0.3}, {"match": "tag*", "role": "tag", "grey": 0.2},
     {"match": "ghost*", "role": "ghost", "grey": 0.25, "measure": False}]}
@@ -584,12 +592,22 @@ def colour_set_measure(tmp_path_factory):
     return _measure_set(tmp_path_factory, "clay_set_colour", COLOUR_SET_VALUES)
 
 
+def test_what_is_ground_is_its_own_flag_whatever_it_does(set_measure):
+    objs = set_measure["set_objects"]
+    grounds = {k for k, v in objs.items() if v["ground"]}
+    assert grounds == {"floor_big", "lawn_patch", "trap_panel", "floor_slide"}  # still or moving, by role or by shape
+    assert objs["trap_panel"]["kind"] == "moving" and objs["floor_slide"]["kind"] == "moving"
+    assert objs["trap_panel"]["world_box"][3] - objs["trap_panel"]["world_box"][0] > 1.9  # it covers its sweep
+    assert objs["tag_flag"]["ground"] is False and objs["kite_a"]["ground"] is False
+    assert all(k not in d["set"] for d in set_measure["drawings"] for k in ("trap_panel", "floor_slide"))
+
+
 def test_the_set_is_classified_into_kinds(set_measure):
     objs = set_measure["set_objects"]
     kinds = {k: v["kind"] for k, v in objs.items()}
     assert kinds == {"floor_big": "ground", "lawn_patch": "ground", "log_a": "mass", "rock_a": "mass",
                      "stump_a": "mass", "sky_dome": "backdrop", "kite_a": "moving", "tag_flag": "excluded",
-                     "ghost_a": "excluded"}
+                     "ghost_a": "excluded", "trap_panel": "moving", "floor_slide": "moving"}
     assert objs["log_a"]["role"] == "set" and objs["log_a"]["grey"] == 0.5 and objs["stump_a"]["role"] == "post"
     assert 2.5 < objs["kite_a"]["moved_m"] <= 3.0  # keyed 3 m over frames 1 to 12, drawn to frame 11
     assert objs["log_a"]["moved_m"] == pytest.approx(0.0, abs=0.001) and objs["tag_flag"]["moved_m"] is None
@@ -1246,6 +1264,78 @@ def test_no_support_is_null_and_a_hit_on_its_own_body_is_passed(support_measure)
         assert feet["kit_contact"][3:] == [None, None]  # off the set: the check falls back to the character's floor
         assert feet["kit_paw"][0] == pytest.approx(0.60, abs=0.002)
         assert feet["kit_paw"][3] == pytest.approx(0.0, abs=0.002)  # the body under it is its own: the floor counts
+
+
+MOVING_FLOOR_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-8, -3, 0), (8, -3, 0), (8, 3, 0), (-8, 3, 0)], [], [(0, 1, 2, 3)])
+sc.collection.objects.link(bpy.data.objects.new("set_floor", fl))
+pm = bpy.data.meshes.new("set_panel")   # a floor panel, 2 cm proud, that slides 5 m
+pm.from_pydata([(-1, -1.5, 0.02), (1, -1.5, 0.02), (1, 1.5, 0.02), (-1, 1.5, 0.02)], [], [(0, 1, 2, 3)])
+panel = bpy.data.objects.new("set_panel", pm)
+sc.collection.objects.link(panel)
+character("kit", 0.60)
+bpy.data.objects["kit_body"].location = (6.0, 1.0, 0.0)
+foot = box("kit_foot_L", 0.05, x=-2.5, y=-0.2, w=0.08, coll=bpy.data.collections["kit"])  # stands on the panel
+foot.location.z = 0.02
+for fr, x in ((1, -2.5), (6, 2.5)):
+    panel.location.x = x
+    panel.keyframe_insert("location", frame=fr)
+    foot.location.x = x
+    foot.keyframe_insert("location", frame=fr)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 6
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/moving_floor.blend")
+"""
+
+
+@pytest.fixture(scope="module")
+def moving_floor_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_moving_floor")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, MOVING_FLOOR_SHOT, "moving_floor.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_*", "role": "ground", "grey": 0.6}]}),
+        encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "moving_floor.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def test_a_floor_panel_that_slides_is_a_mover_and_judged_where_it_covers_the_floor(moving_floor_measure):
+    m = moving_floor_measure
+    assert m.get("error") is None and "vis_error" not in m
+    objs = m["set_objects"]
+    assert objs["set_panel"]["kind"] == "moving" and objs["set_panel"]["ground"] is True
+    assert objs["set_floor"]["kind"] == "ground" and objs["set_floor"]["ground"] is True
+    assert objs["set_panel"]["world_box"][3] - objs["set_panel"]["world_box"][0] > 6.0  # its sweep, not its leaf
+    covers = [d["cover"] for d in m["drawings"]]
+    assert all("set_panel" not in c for c in covers)  # a mover is not judged
+    assert covers[0]["set_floor"]["by"] == {} and covers[0]["set_floor"]["unc"] == {}  # the base pose: nothing changed
+    assert any(c["set_floor"]["by"].get("set_panel", 0) > 100 for c in covers[1:])  # it covers floor held bare
+    assert any(c["set_floor"]["unc"].get("set_panel", 0) > 100 for c in covers[1:])  # and uncovers where it began
+    assert any(c["set_floor"]["held_px"] != c["set_floor"]["vis_px"] for c in covers)  # the held pass shows it at base
+
+
+def test_a_character_on_a_floor_that_slides_keeps_its_support_and_place(moving_floor_measure):
+    for d in moving_floor_measure["drawings"]:
+        foot = d["chars"]["kit"]["feet"]["kit_foot_L"]
+        assert foot[3] == pytest.approx(0.02, abs=0.002)  # the panel's top, whatever the drawing
+        assert foot[4] == pytest.approx([0.0, -0.2], abs=0.02)  # its place in the panel's own space does not change
 
 
 SCALED_SHOT = BOX + """

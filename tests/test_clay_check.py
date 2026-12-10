@@ -1291,6 +1291,24 @@ def test_low_step_a_ground_piece_raised_above_the_floor_is_a_step_too():
     assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]
 
 
+def test_a_floor_that_moves_is_a_mover_and_names_itself_in_the_reveal():
+    m = reveal_measure([0] * 4 + [share(0.025)] * 6, held=share(0.4), name="set_hall_floor", kind="ground",
+                       mover="trapdoor")
+    m["set_objects"]["trapdoor"]["ground"] = True  # a floor panel that slides: ground by what it is, moving by what it does
+    (f,), _ = reveal(m)
+    assert f.id == "S04:reveal:set_hall_floor" and "what trapdoor hides of it" in f.message
+
+
+def test_low_step_the_ground_reference_ignores_a_floor_that_moves():
+    m = step_measure()
+    m["set_objects"]["lift_floor"] = meta(kind="moving", ground=True, moved_m=2.0, corners_moved_m=2.0,
+                                          world_box=[-5, -5, -2.1, 5, 5, -2.0])
+    assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]  # the still floor's top stays the reference
+    for v in m["set_objects"].values():
+        v.pop("ground", None)  # an old report has no flag: its kinds say the same
+    assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]
+
+
 def test_low_step_the_floor_itself_and_a_tall_piece_are_not_steps():
     assert steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 1.0, 0.0))) == []
     assert steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 1.0, 1.0))) == []

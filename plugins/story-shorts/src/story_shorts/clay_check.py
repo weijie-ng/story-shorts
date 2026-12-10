@@ -829,6 +829,14 @@ def check_travel(m: dict, intents: dict, ctx: dict):
 
 # ---------------------------------------------------------------- the reveal check (#41)
 
+def _is_ground(v) -> bool:
+    """Whether a set_objects entry is a floor (or a flat wide object), whether or not it moves. An old report has no
+    `ground` flag and says it in its kind."""
+    if not isinstance(v, dict):
+        return False
+    return bool(v["ground"]) if "ground" in v else v.get("kind") == "ground"
+
+
 def _still_pieces(m: dict) -> dict:
     """{name: set_objects entry} of the set pieces that stand still (no bound_box corner travels more than
     OBJ_STATIC_M) and are a mass or ground; a backdrop is a cover, never a reveal. An old report that does not say
@@ -936,14 +944,15 @@ def _step_flags(m: dict, pieces: dict, step_s: float, sid: str) -> list:
     within LOW_STEP_NEAR_M of the space a moving set object sweeps, and that shows on the drawings: a restyle
     redraws a low step beside something that moves as a step that grows (a raised sill beside a door that opens
     looks the same on every frame in the clay and still comes back taller). Should-fix: it is a risk, not a measured
-    change. The ground is the lowest top of the ground pieces, or the lowest bottom of the masses."""
+    change. The ground is the lowest top of the still ground pieces (a floor that moves is never the reference), or the
+    lowest bottom of the masses."""
     boxes = {n: _world_box(v) for n, v in pieces.items()}
     boxes = {n: b for n, b in boxes.items() if b is not None}
     swept = {n: b for n, v in (m.get("set_objects") or {}).items()
              if isinstance(v, dict) and v.get("kind") == "moving" and (b := _world_box(v)) is not None}
     if not boxes or not swept:
         return []
-    tops = [b[5] for n, b in boxes.items() if pieces[n].get("kind") == "ground"]
+    tops = [b[5] for n, b in boxes.items() if _is_ground(pieces[n])]
     ground = min(tops) if tops else min(b[2] for b in boxes.values())
     drawings = m.get("drawings", [])
     flags = []

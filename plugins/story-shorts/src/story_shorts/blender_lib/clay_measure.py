@@ -21,9 +21,10 @@ local space of the object that surface belongs to (so it holds still on a floor 
 `characters[name]["feet"]` lists the part names.
 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
-the end `classify` gives each a kind (`excluded`, `ground`, `moving`, `backdrop` or `mass`) and only the masses
+the end `classify` gives each a kind (`excluded`, `moving`, `ground` for a still floor, `backdrop` or `mass`) and a
+`ground` flag (a floor or a flat wide object, whether or not it moves) and only the masses
 stay in the per-drawing `set` samples: `{box, seen, depth_range [near, far], behind}`, from the 8 bound_box corners.
-`set_objects[name]` holds `role`, `grey` (the effective luma), `colour` (a palette name or None), `kind` and
+`set_objects[name]` holds `role`, `grey` (the effective luma), `colour` (a palette name or None), `kind`, `ground` and
 `moved_m` (how far its centre travels), `corners_moved_m` (how far any bound_box corner travels from its first
 place: a turn or a scale about a fixed centre shows here, not in `moved_m`), `world_box` ([x0, y0, z0, x1, y1, z1] in
 metres: the box of its bound_box corners over every drawing, so for a still object its box and for a moving one the
@@ -484,11 +485,13 @@ def _cover(row) -> float:
 
 def classify(ctx) -> dict:
     """Give every candidate its kind, once, in this order: `excluded` (the rule's `"measure": false` or an exclude
-    glob); `ground` (the role is `ground`, or it is flat and wide: thinner than FLAT_RATIO of its larger
-    horizontal extent, and that extent at least WIDE_BODIES tallest characters); `moving` (its centre or any
-    bound_box corner moves more than STATIC_EPS_M over the shot, so an object that only turns in place moves); `backdrop` (its box covers BACKDROP_COVER of the frame on at least
+    glob); `moving` (its centre or any bound_box corner moves more than STATIC_EPS_M over the shot, so an object
+    that only turns in place moves); `ground` (still, and the role is `ground`, or it is flat and wide: thinner than
+    FLAT_RATIO of its larger horizontal extent, and that extent at least WIDE_BODIES tallest characters); `backdrop` (its box covers BACKDROP_COVER of the frame on at least
     BACKDROP_SHARE of the drawings); `mass` (the rest). Keeps the MAX_MASSES most-often-seen masses in the
-    per-drawing `set` samples and drops every other object from them. Returns `set_objects`."""
+    per-drawing `set` samples and drops every other object from them. What an object is and how it behaves are
+    separate: `ground` (a boolean on every entry) says it is a floor or a flat wide object whatever it does, so a
+    trapdoor or a sliding floor panel is `kind` `moving` with `ground` true. Returns `set_objects`."""
     tallest = max((c["ext_m"][2] for d in ctx.drawings for c in d["chars"].values() if c.get("ext_m")), default=0.0)
     n = len(ctx.drawings)
     objs: dict = {}
@@ -496,7 +499,7 @@ def classify(ctx) -> dict:
         if rec is None:
             continue
         entry = {"role": rec["role"], "grey": rec["grey"], "colour": rec["colour"], "kind": "excluded",
-                 "moved_m": None, "corners_moved_m": None}
+                 "ground": False, "moved_m": None, "corners_moved_m": None}
         objs[name] = entry
         if rec["excluded"]:
             continue
@@ -506,11 +509,12 @@ def classify(ctx) -> dict:
         entry["world_box"] = [_r(v) for v in (*rec["lo"], *rec["hi"])]
         ext = rec["ext"] or [0.0, 0.0, 0.0]
         wide = max(ext[0], ext[1])
-        if rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
-                                               and ext[2] < FLAT_RATIO * wide):
-            entry["kind"] = "ground"
-        elif max(entry["moved_m"], entry["corners_moved_m"]) > STATIC_EPS_M:
+        entry["ground"] = rec["role"].lower() == "ground" or (tallest > 0 and wide >= WIDE_BODIES * tallest
+                                                               and ext[2] < FLAT_RATIO * wide)
+        if max(entry["moved_m"], entry["corners_moved_m"]) > STATIC_EPS_M:
             entry["kind"] = "moving"
+        elif entry["ground"]:
+            entry["kind"] = "ground"
         elif n and sum(1 for i in range(n) if _cover(rec["rows"].get(i)) >= BACKDROP_COVER) >= BACKDROP_SHARE * n:
             entry["kind"] = "backdrop"
         else:
