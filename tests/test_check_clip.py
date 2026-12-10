@@ -3037,3 +3037,151 @@ def test_an_old_style_project_gets_the_same_flags_as_before(film_with_shots):
     _take(film_with_shots, seconds=6.0)
     check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
     assert [(f["category"], f["severity"]) for f in _flags(film_with_shots)] == [("identity", "high"), ("scale", "low")]
+
+
+# ---- a piece of a grouped take is checked as a take of its shot ----
+
+def _piece(root, sid="S01", take="T01", index=3, of=3, seconds=2.0):
+    clip = make_clip(root / "06_generations" / f"{sid}_{take}_360p.mp4", seconds=seconds)
+    f = root / "05_prompts" / f"{sid}.md"
+    note = f"group G01 R01 piece {index} of {of}, from 4s to 6s of the group take (planned 4s to 6s), api"
+    f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + f"\n| {take} | 360p |  | {note} |\n", encoding="utf-8")
+    return clip
+
+
+GROUP_PARAGRAPH = "This clip is shot 3 of 3 cut from one take of 3 shots (group G01)."
+
+
+def test_a_pieces_review_prompt_holds_the_group_paragraph_and_an_ordinary_takes_does_not(film_with_shots):
+    _piece(film_with_shots)
+    _take(film_with_shots, "S02", seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    check_clip(film_with_shots, "S02", reviewer=rev)
+    piece_prompt, plain_prompt = rev.calls[0][1], rev.calls[1][1]
+    assert GROUP_PARAGRAPH in piece_prompt and "drifts most late in a long take and after a cut" in piece_prompt
+    assert "even when the previous shot shows the same change" in piece_prompt
+    assert piece_prompt.index("There is no previous shot") < piece_prompt.index(GROUP_PARAGRAPH)
+    assert "group G01" not in plain_prompt and "cut from one take" not in plain_prompt
+
+
+def test_a_late_piece_is_told_its_prompt_and_frames_are_its_plan_and_the_first_piece_is_not(film_with_shots):
+    from story_shorts.check_clip import group_note_text, intended_label
+    from story_shorts.shotfile import GroupPiece
+    late, first = GroupPiece("G01", "R01", 3, 3), GroupPiece("G01", "R01", 1, 3)
+    assert "not what the call was given" in group_note_text(late, "G01")
+    assert "not sent" in intended_label(late) and "not sent" not in intended_label(first)
+    assert intended_label(first) == intended_label(None) == "REFERENCES this shot was generated from"
+    _piece(film_with_shots)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert "not what the call was given" in rev.calls[0][1]
+
+
+def test_a_pieces_report_says_which_group_run_and_place_it_came_from(film_with_shots):
+    _piece(film_with_shots, index=2)
+    check_clip(film_with_shots, "S01", local_only=True)
+    data = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    assert data["group"] == {"group": "G01", "run": "R01", "piece": 2, "of": 3}
+    assert "piece 2 of 3 of group G01 R01" in data["notes"]
+    _take(film_with_shots, "S02", seconds=2.0)
+    check_clip(film_with_shots, "S02", local_only=True)
+    assert "group" not in json.loads((film_with_shots / "qc" / "clips" / "S02_T01.json").read_text(encoding="utf-8"))
+
+
+def test_a_piece_that_runs_off_its_plan_still_gets_the_length_flag(film_with_shots):
+    _piece(film_with_shots, seconds=2.0)  # shot S01 plans 6 s
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "length" in {f["category"] for f in _flags(film_with_shots)}
+
+
+def test_all_lists_a_group_run_with_no_report(film_with_shots, monkeypatch, capsys):
+    from test_check_group import _group
+
+    _group(film_with_shots)
+    monkeypatch.chdir(film_with_shots)
+    assert main(["check-clip", "--all", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "check  G01_R01  (group take)" in out and "4 review call(s)" in out
+    assert main(["check-clip", "--all", "--local-only"]) == 0
+    assert (film_with_shots / "qc" / "groups" / "G01_R01.json").exists()
+    assert main(["check-clip", "--all", "--local-only"]) == 2  # every take and the group run have a report
+
+
+def test_check_clip_accepts_a_group_id_and_a_run_and_refuses_a_take(film_with_shots, monkeypatch, capsys):
+    from story_shorts import check_group
+
+    calls = []
+    monkeypatch.setattr(check_group, "check_group", lambda root, gid, run=None, **kw: calls.append((gid, run, kw)) or [])
+    monkeypatch.chdir(film_with_shots)
+    assert main(["check-clip", "G01", "--take", "R01", "--local-only"]) == 0
+    assert main(["check-clip", "G01", "--dry-run"]) == 0
+    assert main(["check-clip", "G01", "--take", "R1", "--local-only"]) == 0  # R1 is run 1, written R01
+    assert [(g, r) for g, r, _ in calls] == [("G01", "R01"), ("G01", None), ("G01", "R01")]
+    assert calls[0][2]["local_only"] is True and calls[1][2]["dry_run"] is True
+    assert main(["check-clip", "G01", "--take", "T01"]) == 2
+    assert "not a run id for a group" in capsys.readouterr().err and len(calls) == 3
+    assert main(["check-clip", "S01", "--take", "R01"]) == 2
+
+ON_PLAN = [(7, "white"), (5, "gray"), (5, "black")]
+
+
+def _image_labels(prompt):
+    return [ln for ln in prompt.splitlines() if ln[:1].isdigit() and ("REFERENCES this shot" in ln or "DESIGNED" in ln)]
+
+
+def _review_pieces(film, ids):
+    rev = FakeReviewer(REPLY)
+    for sid in ids:
+        check_clip(film, sid, reviewer=rev)
+    return {sid: prompt for sid, (_imgs, prompt) in zip(ids, rev.calls)}
+
+
+def test_every_piece_of_a_reference_group_is_labelled_with_the_references_the_call_sent(film):
+    from helpers_group import CutVideo, build_group_film
+    from story_shorts import group_take
+    build_group_film(film)
+    group_take.run_group(film, "G01", video=CutVideo(ON_PLAN), check=False)
+    prompts = _review_pieces(film, ("S01", "S02", "S03"))
+    for sid, prompt in prompts.items():
+        labels = _image_labels(prompt)
+        assert any(ln.endswith("REFERENCES this shot was generated from: hero.png") for ln in labels), (sid, labels)
+        assert not any("DESIGNED" in ln for ln in labels), (sid, labels)
+        assert "sent the group prompt and the group's references" in prompt
+
+
+def test_a_frame_groups_pieces_are_labelled_with_the_frames_the_call_sent(film):
+    from helpers_group import CutVideo, build_group_film
+    from story_shorts import group_take
+    from story_shorts.prompts import build_prompts
+    from test_shot import _png
+    build_group_film(film, mode="F2V")
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][0]["frames"] = ["S01_start", "S01_end"]
+    spec["shots"][2]["frames"] = ["S03_x", "S03_end"]
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    for n in ("S01_end", "S03_x", "S03_end"):
+        _png(film / "04_frames" / f"{n}.png")
+    build_prompts(film)
+    group_take.run_group(film, "G01", video=CutVideo(ON_PLAN), check=False, allow_unapproved=True)
+    prompts = _review_pieces(film, ("S01", "S03"))
+    first, last = _image_labels(prompts["S01"]), _image_labels(prompts["S03"])
+    assert any(ln.endswith("REFERENCES this shot was generated from: S01_start.png") for ln in first), first
+    assert all("DESIGNED" in ln for ln in first if ln.endswith("S01_end.png") or ln.endswith("hero.png")), first
+    assert any(ln.endswith("REFERENCES this shot was generated from: S03_end.png") for ln in last), last
+    assert any(ln.endswith("hero.png") and "DESIGNED" in ln for ln in last), last
+    assert "sent the group prompt and the first shot's start frame." in prompts["S01"]
+    assert "sent the group prompt and the last shot's end frame." in prompts["S03"]
+
+
+def test_a_piece_plans_a_hold_only_where_the_group_call_started_from_a_frame_or_ended_on_one(film):
+    from helpers_group import build_group_film
+    from story_shorts.check_clip import group_inputs
+    from story_shorts.shotfile import GroupPiece
+    build_group_film(film, mode="F2V")
+    first, middle, last = (group_inputs(film, GroupPiece("G01", "R01", i, 3)) for i in (1, 2, 3))
+    assert (first.head, first.tail) == (True, False)
+    assert (middle.head, middle.tail) == (False, False)
+    assert (last.head, last.tail) == (False, False)  # this group has no end frame
+    build_group_film(film)
+    assert not any(group_inputs(film, GroupPiece("G01", "R01", i, 3)).head for i in (1, 2, 3))

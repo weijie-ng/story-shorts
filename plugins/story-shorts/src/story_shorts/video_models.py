@@ -24,12 +24,25 @@ class VideoModel:
     max_prompt_chars: "int | None"  # advice only; nothing refuses on it
     price_slug: str           # "" for Omni; the [prices] key is video_<slug><res>_per_s
     res_message: str          # the text after "Unsupported resolution 'x'. "
+    cuts_in_take: bool = False       # the model can cut between shots inside one take (a "grouped" take)
+    group_max_shots: int = 0         # PROVISIONAL: most shots in one grouped take; 0 when cuts_in_take is False
+    group_min_shot_s: int = 3        # PROVISIONAL: a shot in a group is at least this long
+    group_max_s: int = 0             # PROVISIONAL: longest grouped take that held identity in its last piece; 0 until the
+                                     # live test sets it (the model's longest clip then bounds a group)
+    cut_tol_s: float = 0.5           # PROVISIONAL: a cut this far off its plan is reported; set from the live test
+    cut_search_s: float = 1.0        # PROVISIONAL: the split looks this far either side of a planned cut
 
+
+# Provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md).
+PROVISIONAL_GROUP_SHOTS = 4
+PROVISIONAL_GROUP_MIN_SHOT_S = 3
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
                   "Omni's top resolution is 720p; use 360p or 720p.")
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
-                      25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.")
+                      25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
+                      cuts_in_take=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
+                      group_min_shot_s=PROVISIONAL_GROUP_MIN_SHOT_S)
 # Every model on OpenRouter that story-shorts knows: one record each. A model on the Gemini API is Omni.
 OPENROUTER_MODELS = {"alibaba/happywan": dataclasses.replace(HAPPYWAN, price_slug="happywan_"),
                      "alibaba/happywan-prime": dataclasses.replace(HAPPYWAN, price_slug="happywan_prime_")}

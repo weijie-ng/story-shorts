@@ -2,7 +2,21 @@
 
 Tests in this folder call paid APIs with your own key and your own images. They are skipped unless `STORY_SHORTS_LIVE=1` is set, and they are left out of the sdist.
 
-There are no paid live tests at the moment. The storyboard-panel acceptance test went away with the panels. The folder also holds the calibration script for the cut limits, which is free (see the end of this file).
+There is one paid live test: `test_group_takes.py`, the comparison of a grouped take with the same shots made one by one (see below). The storyboard-panel acceptance test went away with the panels. The folder also holds the calibration script for the cut limits, which is free (see the end of this file), and `group_compare.py`, which reads the files a group run leaves and writes the comparison table; it is free.
+
+## Grouped takes against shots made one by one
+
+`test_group_takes.py` runs a group once (`story-shorts shot G01`, at the test resolution), then each of its shots alone (`story-shorts shot S01 --alone`, then `S02`, and the rest; the first sends the group's references and map, the rest chain from the lone take before them), (each `shot` also reviews the takes it makes, so no separate check runs). A chained shot needs the piece before it kept, so the test ticks each lone take before the next, and it takes the lone prices from the group's retake line. Then `group_compare.compare` writes `qc/groups/G01_comparison.md`. It compares, from one check-clip report per shot on each side (the piece, or the first take made alone), the identity flags of the first and the last shot, the continuity flags (`position`, `screen_direction`, `light`, `look`) summed over the shots, how close each cut lands to its plan and the cost, counting retakes. The group check's own flags are separate rows, since a shot made alone has no such report.
+
+It spends money, so it runs only when all of these are set:
+
+- `STORY_SHORTS_LIVE=1`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY`;
+- `STORY_SHORTS_LIVE_FILM`, a film folder with one group of 3 or 4 shots (a reference group), every reference and frame made, and `[budget] cap_usd` set;
+- `STORY_SHORTS_LIVE_MAX_USD`, optional, default 8. The test makes the group's dry run and takes each shot's lone price from it, adds one review price per shot, and fails before sending when the total estimate is over it.
+
+Run it with `python -m pytest tests/live/test_group_takes.py`. It asserts only that the run happened and the table exists. It never asserts a quality number: the numbers are for a person to read. The caps and limits it sets are provisional until it has been run on at least 3 groups. The steps, who reads what and the decision rules are in `plugins/story-shorts/skills/camera/references/grouped-takes-test.md`. The group check's `light` and `look` flags are an input to the calibration in the next section, which owns those limits.
+
+`tests/test_group_compare.py` tests `group_compare.py` offline, with fake files.
 
 ## Calibrating the look and light limits of check-cuts
 

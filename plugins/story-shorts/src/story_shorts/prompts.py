@@ -16,12 +16,12 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, look_light, prompt_checks
+from story_shorts import clay, clay_check, folders, frame_sentence, grouping, look_light, prompt_checks, video_models
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, named_props, prop_locked
-from story_shorts.shotfile import CLAY_MODE, SHOT_ID, TAKES_HEADER
+from story_shorts.shotfile import CLAY_MODE, GROUP_ID, RUNS_HEADER, SHOT_ID, TAKES_HEADER
 from story_shorts.variables import expand
 
 SHOTS_FILE = f"{folders.PROMPTS}/shots.json"
@@ -82,6 +82,7 @@ def _check(spec, name: str) -> None:
         raise ProjectError(f'{name}: "shots" must be a list of shot objects')
     if not isinstance(defaults, dict):
         raise ProjectError(f'{name}: "defaults" must be an object')
+    _check_groups(spec.get("groups"), name)
     for index, raw in enumerate(shots):
         sid = raw.get("id")
         if not isinstance(sid, str) or not re.fullmatch(SHOT_ID, sid):
@@ -96,6 +97,10 @@ def _check(spec, name: str) -> None:
         if "mood" in shot and not (isinstance(shot["mood"], str) and look_light.KEY_NAME.fullmatch(shot["mood"])):
             raise ProjectError(f'{name}: {sid} has "mood" {shot["mood"]!r}; expected a colour-script key such as '
                                '"warm-attic"')
+        if "group" in shot and not (isinstance(shot["group"], str) and re.fullmatch(GROUP_ID, shot["group"])):
+            raise ProjectError(f'{name}: {sid} has "group" {shot["group"]!r}; expected a group id like G01')
+        if "solo" in shot and not isinstance(shot["solo"], bool):
+            raise ProjectError(f'{name}: {sid} has "solo" {shot["solo"]!r}; expected true or false')
         chain = bool(shot.get("chain"))
         if route == "blender":  # anything that would be sent on the Frames route must not be silently dropped
             if chain or shot.get("frames"):
@@ -110,6 +115,23 @@ def _check(spec, name: str) -> None:
             raise ProjectError(f"{name}: {sid} is chained, but it is the first shot")
         if "clay_checks" in raw:  # a malformed block fails here, before any file is written
             clay_check.parse_intents(raw["clay_checks"], f"{name}: {sid}")
+
+
+def _check_groups(groups, name: str) -> None:
+    """The top-level "groups" object: each group has an optional "map" and "setup" (text) and "attach" (a list of names)."""
+    if groups is None:
+        return
+    if not isinstance(groups, dict) or not all(isinstance(g, dict) for g in groups.values()):
+        raise ProjectError(f'{name}: "groups" must be an object of objects, one per group, such as {{"G01": {{"map": "..."}}}}')
+    for gid, group in groups.items():
+        if not re.fullmatch(GROUP_ID, gid):
+            raise ProjectError(f'{name}: groups has the key {gid!r}; expected a group id like G01')
+        for key in ("map", "setup"):
+            if key in group and not isinstance(group[key], str):
+                raise ProjectError(f'{name}: groups.{gid}.{key} must be text')
+        attach = group.get("attach", [])
+        if not isinstance(attach, list) or not all(isinstance(n, str) for n in attach):
+            raise ProjectError(f'{name}: groups.{gid}.attach must be a list of reference names')
 
 
 def _cells(line: str) -> list[str]:
@@ -165,6 +187,12 @@ def _shot_list_warnings(root: Path, spec: dict) -> list[str]:
         route, want = row.get("route", "").lower(), shot.get("route", DEFAULT_ROUTE)
         if route in ROUTES and route != want:
             out.append(f'warn  shot list: {sid} has route {route} in the shot list but "route" {want} in shots.json')
+        if any("group" in r for r in rows):
+            listed_group = row.get("group", "")
+            listed_group = None if listed_group.lower() in ("", "-", "—", "none", "n/a") else listed_group
+            if listed_group != shot.get("group"):
+                out.append(f'warn  shot list: {sid} has group {listed_group or "none"} in the shot list but "group" '
+                           f'{shot.get("group") or "none"} in shots.json')
         place, scene = row.get("location", ""), shot.get("scene")
         if place and isinstance(scene, str) and not (_norm(place) in _norm(scene) or _norm(scene) in _norm(place)):
             out.append(f'warn  shot list: {sid} has location {place} in the shot list but "scene" {scene} in shots.json')
@@ -302,19 +330,65 @@ def _film_aspect(root: Path) -> str:
         return ""
 
 
+def _group_file(root: Path, spec: dict, gid: str, windows: list, prompt: str, order: list) -> str:
+    """The text of 05_prompts/<gid>.md above its ## Runs table (see grouping.py)."""
+    members = grouping.members_of(spec, gid)
+    first, frame_group = members[0], grouping._starts_from_frame(members)
+    total = windows[-1].end
+    mode = MODES["F2V"] if frame_group else MODES["ING"]
+    head = [f"# {gid} · {total}s · {mode} (group of {len(windows)}: {', '.join(w.id for w in windows)})", "",
+            "**Group:** " + " · ".join(f"{w.id} {w.start}-{w.end}s" for w in windows)]
+    files = []
+    if frame_group:  # a group sends frames or references, never both
+        end = grouping._end_frame(members)
+        tail = f" · end `{folders.FRAMES}/{end}.png`" if end else ""
+        if first.get("chain"):
+            head.append(f"**Frames:** start = the last frame of the kept {order[order.index(first['id']) - 1]} take (chained){tail}")
+        else:
+            head.append(f"**Frames:** start `{folders.FRAMES}/{first['frames'][0]}.png`{tail}")
+        files = [f"{folders.FRAMES}/{n}.png" for n in ([] if first.get("chain") else first["frames"][:1])
+                 + ([end] if end else [])]
+    else:
+        files = [f"{folders.REFERENCES}/{n}.png" for n in grouping.group_attach(spec, gid)]
+        if files:
+            head.append("**Attach:** " + " · ".join(f"`{f}`" for f in files))
+    for f in files:
+        if not (root / f).exists():
+            print(f"warn  {gid}: missing {f}")
+    if first.get("notes"):
+        head.append(f"**Check:** {first['notes']}")
+    head += ["", f"## Prompt ({len(prompt.split())} words)", "", "```", prompt, "```", ""]
+    return "\n".join(head) + "\n"
+
+
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
+    problems = 0
+    gids = grouping.group_ids(spec)
+    group_lines, group_prompts, windows = [], {}, {}
+    if gids or spec.get("groups"):  # a grouped take needs a model that can cut within a take
+        caps = video_models.video_model_for(load_config(root), "frames")
+        grouping.check_structure(spec, caps)  # raises before anything is written, like _check
+        group_lines = grouping.soft_warnings(root, spec, caps)
+        for gid in gids:
+            windows[gid] = grouping.plan(spec, gid)
+            try:
+                group_prompts[gid] = grouping.build_prompt(root, spec, gid)
+            except ProjectError as e:
+                print(f"error {e}")
+                problems += 1
+        group_lines += prompt_checks.group_warnings(root, spec, group_prompts)
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec)):
+                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)
     order = [x["id"] for x in spec["shots"]]
-    built, problems, pending = [], 0, []
+    built, pending = [], []
     aspect = _film_aspect(root)
 
     for index, shot in enumerate(spec["shots"]):
@@ -361,6 +435,11 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
                         + (f" · end `{folders.FRAMES}/{end[0]}.png`" if end else ""))
         if shot.get("attach"):  # sent with the clay, or after the frames of a Frames shot, on the Gemini API
             head.append("**Attach:** " + " · ".join(f"`{folders.REFERENCES}/{p}.png`" for p in shot["attach"]))
+        if shot.get("group") and shot["group"] in windows:
+            members = windows[shot["group"]]
+            at = next(i for i, m in enumerate(members) if m.id == sid)
+            head.append(f"**Group:** {shot['group']} · shot {at + 1} of {len(members)} · "
+                        f"{members[at].start}-{members[at].end}s")
         if shot.get("state"):
             head.append(f"**Continuity:** {shot['state']}")
         if shot.get("mood"):
@@ -370,16 +449,22 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         words = len(prompt.split())
         head += ["", f"## Prompt ({words} words)", "", "```", prompt, "```", ""]
 
-        pending.append((out_dir / f"{sid}.md", "\n".join(head) + "\n", words))
+        pending.append((out_dir / f"{sid}.md", "\n".join(head) + "\n", words, "## Takes", TAKES_HEADER))
+    for gid, prompt in group_prompts.items():
+        names = [m.id for m in windows[gid]]
+        if only and only not in gid and not any(only in n for n in names):
+            continue
+        pending.append((out_dir / f"{gid}.md", _group_file(root, spec, gid, windows[gid], prompt, order),
+                        len(prompt.split()), "## Runs", RUNS_HEADER))
     if problems:  # a {VARIABLE} left in a prompt would reach Omni as written: write nothing
         print(f"nothing written: fix the {problems} error(s) above, then run `story-shorts prompts` again")
         return [], problems
-    for out, text, words in pending:
-        takes = TAKES_HEADER
+    for out, text, words, marker, header in pending:
+        takes = header
         if out.exists():
             old = out.read_text(encoding="utf-8")
-            if "## Takes" in old:
-                takes = old[old.index("## Takes"):]
+            if marker in old:
+                takes = old[old.index(marker):]
         out.write_text(text + takes, encoding="utf-8", newline="\n")
         print(f"built  {out.relative_to(root).as_posix()} ({words} words)")
         built.append(out)

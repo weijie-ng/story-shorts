@@ -483,7 +483,8 @@ def test_google_flow_omni_links_the_reference():
 HAPPYWAN_PROMPTING = SKILLS / "camera" / "references" / "happywan-prompting.md"
 HAPPYWAN_FACTS = SKILLS / "camera" / "references" / "happywan-facts.md"
 HAPPYWAN_MARKS = ("**measured**", "**described**", "**second-hand**", "**sources disagree**", "**untested on our route**")
-HAPPYWAN_SOURCE_NAMES = ("Martini", "varg", "Morphic", "eachlabs", "Runware", "Alibaba page", "OpenRouter")
+HAPPYWAN_SOURCE_NAMES = ("Martini", "varg", "Morphic", "eachlabs", "Runware", "Alibaba page", "OpenRouter",
+                         "ComfyUI wiki", "kie.ai", "DEV", "XiaoHu.AI", "ImagineArt", "Medium", "invideo")
 HAPPYWAN_SLUG = '"alibaba/happywan"'
 
 
@@ -2086,9 +2087,240 @@ def test_local_only_recheck_does_not_read_look_and_light():
     assert "re-measure does not" in " ".join(skill_md("camera").split())
 
 
+# Grouped takes (#79): several shots as one call, on a model whose record says it can cut within a take.
+
+GROUP_TEST = SKILLS / "camera" / "references" / "grouped-takes-test.md"
+SRC = PLUGIN / "src" / "story_shorts"
+
+
+def _grouped(name: str = "camera") -> str:
+    return section(skill_md(name), "Grouped takes")
+
+
+def test_camera_says_when_to_group_and_when_to_keep_a_shot_alone():
+    part = _grouped()
+    when = _bullet_block(part, "- **When to group.**")
+    for need in ("consecutive `frames` shots", "one scene", "colour script", "`blender`", "group_min_shot_s", "group_max_shots", "provisional",
+                 "references", "one conversation", "one action across angles", "longest clip"):
+        assert need in when, need
+    alone = _bullet_block(part, "- **When to keep a shot alone.**")
+    for need in ("hero beat", "hard effect", "retakes", '"solo": true', "--dry-run", "retake line"):
+        assert need in alone, need
+    assert "cannot cut" in part and "One take per shot stays the default" in part
+    assert "references/grouped-takes-test.md" in part
+
+
+def test_camera_group_rows_and_the_groups_object_are_in_the_shots_json_table():
+    camera = skill_md("camera")
+    group = next(line for line in camera.splitlines() if line.startswith("| `group` |"))
+    assert "G01" in group and "consecutive" in group and "`frames`" in group
+    solo = next(line for line in camera.splitlines() if line.startswith("| `solo` |"))
+    assert "alone" in solo and "hero beat" in solo
+    para = _paragraph(camera, "`groups` (top level, optional)")
+    for need in ("`map`", "`attach`", "`setup`", "in `attach` order", "{VARIABLES}"):
+        assert need in para, need
+
+
+def test_camera_group_prompt_restates_each_character_and_writes_shared_text_once():
+    how = _bullet_block(_grouped(), "- **How to write it.**")
+    for need in ("Name every character", "in each shot", "one continuous shot", "no cuts", '"chain": true',
+                 "groups.G01.map", "never in a member's action", "written once", "time range", "whole seconds"):
+        assert need in how, need
+    inputs = _bullet_block(_grouped(), "- **The group sends frames or references, never both.**")
+    assert "start frame" in inputs and "words alone" in inputs
+
+
+def test_camera_no_longer_puts_time_ranges_in_action_for_a_multi_shot_clip():
+    camera = skill_md("camera")
+    assert "in ACTION for a multi-shot clip" not in camera
+    assert "has `story-shorts prompts` build the ranges from `dur`" in camera
+
+
+def test_camera_group_takes_start_at_the_test_resolution_then_split_and_report_drift():
+    block = _paragraph(skill_md("camera"), "**A group**")
+    stage = skill_md("camera")[skill_md("camera").index("**A group**"):]
+    stage = stage[:stage.index("### `story-shorts shot` refusals")]
+    for need in ("story-shorts shot G01 --dry-run", "test_res", "--skip-test", "background", "many minutes",
+                 "--recover", "one piece per shot", "cut_search_s", "piece 2 of 3", "_groups/", "cut_tol_s", "`trim`", "`head`",
+                 "story-shorts check-clip G01", "check-clip G01 --take R01", "keeper per shot"):
+        assert need in stage, need
+    assert "suggests a `head`" in stage and "only" in stage
+    assert block
+
+
+def test_camera_group_retake_shows_both_costs_and_the_director_chooses():
+    stage = skill_md("camera")
+    retakes = _bullet_block(stage[stage.index("**A group**"):], "- **Retakes.**")
+    for need in ("story-shorts shot S03 --alone", "--with-refs", "story-shorts shot G01", "story-shorts shot S03 --dry-run",
+                 "both costs", "chain frame", "frames or references, not both", "The director chooses", "Never pick for the director"):
+        assert need in retakes, need
+
+
+def test_camera_refusals_and_the_take_log_cover_groups():
+    camera = skill_md("camera")
+    refusals = section(camera, "`story-shorts shot` refusals, and the way out of each")
+    for need in ("a grouped shot run without `--alone`", "a group on a model that cannot cut within a take",
+                 "members not consecutive", "a group of one shot", "a member that is not a `frames` shot",
+                 "shorter with a start and an end frame", "no run at the test resolution yet", "`G01.md` missing or out of date", "story-shorts prompts"):
+        assert need in refusals, need
+    log = section(camera, "Rules for the take log")
+    assert "A group's pieces are ordinary takes" in log and "one ✓ per shot" in log and "_groups/" in log
+    report = section(camera, "Report back")
+    assert "drift report" in report and "group check" in report
+
+
+def test_camera_links_the_group_test_and_the_files_exist():
+    assert "references/grouped-takes-test.md" in skill_md("camera")
+    assert "references/grouped-takes.md" in _grouped()
+    assert (SKILLS / "camera" / "references" / "grouped-takes.md").is_file()
+    assert GROUP_TEST.is_file()
+    assert "grouped-takes-test.md" in skill_md("director")
+
+
+def test_director_names_the_group_column_the_group_estimate_and_the_retake_choice():
+    director = skill_md("director")
+    stage5 = section(director, "5 Shot list, routes and transitions")
+    assert "Group column" in stage5 and "`G01`" in stage5
+    groups = _bullet_block(stage5, "- **Groups.**")
+    for need in ("one conversation", "hero beats", "colour script", "warns where the list and `shots.json` differ on `group`"):
+        assert need in groups, need
+    stage11 = section(director, "11 Takes")
+    group = _bullet_block(stage11, "- **A group**")
+    for need in ("whole call", "story-shorts shot G01 --dry-run", "retake line", "test_res", "before a group goes to the record's `keeper_res`",
+                 "--alone", "story-shorts shot G01", "both costs", "## Decisions", "provisional"):
+        assert need in group, need
+    gate = section(director, "Cost gate: nothing paid runs without the user's yes to an estimate")
+    assert "A group's estimate is for the whole call" in gate
+
+
+def test_reviewer_requires_the_group_line_and_the_continuity_recipe():
+    reviewer = skill_md("reviewer")
+    takes = section(reviewer, "Takes (stage 11)")
+    group = _bullet_block(takes, "- **Group (REQUIRED")
+    for need in ("`Group:` line", "qc/groups/G01_R01.md", "planned and found", "early and late", "as strictly as the first",
+                 "positions and screen direction", "`look` and `light`", "confirmed on stills"):
+        assert need in group, need
+    assert "Group:" in section(reviewer, "The verdict for the director")
+    continuity = (SKILLS / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8")
+    part = section(continuity, "Across a cut inside a take")
+    for need in ("Identity, early and late", "Position", "Screen direction", "Look and light", "model sheet"):
+        assert need in part, need
+    for agent in ("camera", "reviewer"):
+        text = (PLUGIN / "agents" / f"{agent}.md").read_text(encoding="utf-8")
+        assert "group" in text.lower(), agent
+
+
+def test_the_happywan_guide_has_the_grouped_take_rows_with_marks():
+    rows = _item_rows(_happywan_prompting())
+    for item, mark in (("Grouped take: when to group", "**second-hand**"),
+                       ("Grouped take: what goes once and what goes in each range", "**described**"),
+                       ("Grouped take: drift", "**second-hand**"),
+                       ("Grouped take: one call against one by one", "**untested on our route**")):
+        assert _item_row(rows, item)["Mark"] == mark, item
+    text = _happywan_prompting()
+    first = section(text, "What to test first")
+    assert "grouped-takes-test.md" in first and "one by one" in first
+    disagree = section(text, "Where the sources disagree")
+    assert "we now send a run of shots as one grouped take" in disagree and "live test decides the caps" in disagree
+
+
+def test_the_group_prompt_form_lives_in_a_neutral_page_and_the_model_files_point_to_it():
+    refs = SKILLS / "camera" / "references"
+    page = (refs / "grouped-takes.md").read_text(encoding="utf-8")
+    form = section(page, "The group's prompt")
+    for need in ("ONE TAKE:", "REFERENCES:", "SETUP:", "time range", "whole seconds", "Name each character in each shot",
+                 "one continuous shot", "never both"):
+        assert need in form, need
+    assert "HappyWan" not in form and "HappyWan" not in section(page, "Retaking one shot of a group")
+    assert "grouped-takes-test.md" in page
+    prompting = _happywan_prompting()
+    assert "ONE TAKE:" not in prompting and "grouped-takes.md" in section(prompting, "A group's prompt")
+    assert "grouped-takes.md" in _happywan_facts() and "grouped-takes-test.md" in _happywan_facts()
+    template = (PLUGIN / "src" / "story_shorts" / "templates" / "project" / "05_prompts" / "prompt-template.md").read_text(encoding="utf-8")
+    assert "references/grouped-takes.md" in template and "happywan" not in template
+    assert not (refs / "happywan-group-test.md").exists()
+
+
+def test_camera_retake_and_recovery_say_what_a_lone_group_call_sends_and_how_to_split_again():
+    stage = skill_md("camera")
+    stage = stage[stage.index("**A group**"):]
+    retakes = " ".join(_bullet_block(stage, "- **Retakes.**").split())
+    for need in ("first shot of a reference group", "reference map", "no start frame and no chain frame"):
+        assert need in retakes, need
+    wait = " ".join(_bullet_block(stage, "- Start it in the background").split())
+    for need in ("the split failed", "--recover R01 --res <test_res>", "no new call and no new spend"):
+        assert need in wait, need
+
+
+def test_the_facts_list_every_provisional_value_and_name_light_and_colour_as_78s():
+    facts = section(_happywan_facts(), "Grouped takes")
+    for need in ("PROVISIONAL_GROUP_SHOTS", "PROVISIONAL_GROUP_MIN_SHOT_S", "PROVISIONAL_CUT_MIN_STEP",
+                 "PROVISIONAL_CUT_RATIO", "look_light.PROVISIONAL_LIGHT_DL", "look_light.PROVISIONAL_LOOK_CHROMA", "look and light checks",
+                 "cuts_in_take", "group_max_shots", "group_min_shot_s", "cut_tol_s", "cut_search_s", "US$4.50", "US$6.30",
+                 "10 to 12 minutes", "new draw", "never both", "only the first shot", "only the last"):
+        assert need in facts, need
+    assert "- [Grouped takes](#grouped-takes)" in section(_happywan_facts(), "Contents")
+
+
+@pytest.mark.parametrize("name,module", [("PROVISIONAL_GROUP_SHOTS", "video_models.py"),
+                                         ("PROVISIONAL_GROUP_MIN_SHOT_S", "video_models.py"),
+                                         ("PROVISIONAL_CUT_MIN_STEP", "group_take.py"),
+                                         ("PROVISIONAL_CUT_RATIO", "group_take.py")])
+def test_each_provisional_constant_the_facts_name_is_in_the_code(name, module):
+    assert name in (SRC / module).read_text(encoding="utf-8")
+    assert name in _happywan_facts()
+
+
+def test_the_group_test_procedure_is_written_with_its_decision_rules():
+    text = GROUP_TEST.read_text(encoding="utf-8")
+    for need in ("STORY_SHORTS_LIVE", "STORY_SHORTS_LIVE_FILM", "STORY_SHORTS_LIVE_MAX_USD", "story-shorts shot G01 --dry-run",
+                 "story-shorts shot S02 --alone", "story-shorts check-clip S01", "group_compare.py", "G01_comparison.md",
+                 "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "look_light.PROVISIONAL_LIGHT_DL",
+                 "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "video_models.py",
+                 "identity", "cost", "at least 3 groups", "cut_search_s", "Who reads what"):
+        assert need in text, need
+    assert "alibaba" not in text.lower(), "the procedure names no model route"
+
+
+def test_group_docs_name_no_model_in_their_rules():
+    """Behaviour comes from the model's record: the group rules in the skills say 'the model's record', and HappyWan
+    appears only in the files that are about it."""
+    camera_part = _grouped()
+    assert "HappyWan" not in camera_part and "Omni" not in camera_part
+    assert "HappyWan" not in _bullet_block(section(skill_md("director"), "11 Takes"), "- **A group**")
+    assert "HappyWan" not in _bullet_block(section(skill_md("reviewer"), "Takes (stage 11)"), "- **Group (REQUIRED")
+    director_group = _bullet_block(section(skill_md("director"), "11 Takes"), "- **A group**")
+    for neutral in (camera_part, director_group):
+        for figure in ("Prime", "US$4.50", "US$6.30", "10 to 12 minutes", "4 shots", "within 1 s", "more than 0.5 s"):
+            assert figure not in neutral, figure
+
+
 def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
     camera, reviewer = skill_md("camera"), skill_md("reviewer")
     assert "A frame job for a shot with a mood key pastes the key's `{MOOD_<KEY>}` variable" in camera
     assert "No video model gets them" in camera
     assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
     assert "colour key panel for each light state the shot pastes, in order" in reviewer
+
+
+def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_models_values():
+    """A model with its own `test_res`, `keeper_res` and caps is told its own values: the text says which record field
+    holds each, and quotes none."""
+    camera = skill_md("camera")
+    steps = section(camera, "Stage 11")
+    steps = steps[steps.index("**A group** (a `frames` shot"):]
+    rows = [ln for ln in camera.splitlines() if ln.startswith("| a group")]
+    neutral = {
+        "camera steps": steps,
+        "camera refusal rows": "\n".join(rows),
+        "director": _bullet_block(section(skill_md("director"), "11 Takes"), "- **A group**"),
+        "camera section": _grouped(),
+        "test procedure": GROUP_TEST.read_text(encoding="utf-8"),
+        "README": next(ln for ln in (PLUGIN / "README.md").read_text(encoding="utf-8").splitlines() if "grouped takes" in ln),
+    }
+    assert len(rows) == 4
+    for where, text in neutral.items():
+        for figure in ("480p", "720p", "4 shots", "3 s a shot"):
+            assert figure not in text, (where, figure)
+    assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
+    assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]

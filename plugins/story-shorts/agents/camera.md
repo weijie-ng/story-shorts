@@ -13,5 +13,6 @@ You may change only these paths:
 - `tools/**`
 Everything else is read-only for you; ask the director for changes elsewhere.
 `qc/**` is only for your own tests, crops and review renders, in `qc/<kind>/` (see your skill), never beside the work. `tools/**` is only for helper scripts you write for this film.
+When the film's video model can cut within a take, several shots can be one grouped take; follow the camera skill's Grouped takes rules, and never choose between a lone retake and a group rerun for the director.
 Run paid work only when the hand-off quotes the user's approval and a cost cap; stop before the cap.
 End with a short report: what you made or checked, the paths, the money spent, and anything that needs the user's decision.

@@ -705,3 +705,126 @@ def test_a_default_mood_is_applied_to_every_shot(project):
     build_prompts(project)
     for sid in ("S01", "S02"):
         assert "**Mood:** warm-attic\n" in (project / "05_prompts" / f"{sid}.md").read_text(encoding="utf-8")
+
+
+# --- grouped takes ---
+
+import pytest  # noqa: E402
+
+from story_shorts.project import ProjectError  # noqa: E402
+
+RUNS = "## Runs\n\n| Run | Res | Pieces | Notes |\n|---|---|---|---|\n"
+
+
+def _hw_film(root, shots, **extra):
+    (root / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "alibaba/happywan"\n', encoding="utf-8")
+    _refs(root)
+    (root / "02_references/characters/mira").mkdir(parents=True, exist_ok=True)
+    (root / "02_references/characters/mira/character-sheet.png").write_bytes(b"x")
+    _shots(root, shots, **extra)
+
+
+def _member(sid, **kw):
+    base = {"group": "G01", "attach": ["characters/mira/character-sheet"], "action": "Mira walks."}
+    return _shot(sid, **{**base, **kw})
+
+
+def _group_film(root):
+    _hw_film(root, [_member("S02"), _member("S03", dur="4s"), _member("S04")],
+             groups={"G01": {"map": "Image 1 is Mira: her face and costume only."}})
+
+
+def test_a_grouped_film_writes_the_group_file_and_the_member_lines(project):
+    _group_film(project)
+    out = build_prompts(project)
+    assert [p.name for p in out] == ["S02.md", "S03.md", "S04.md", "G01.md"]
+    g = (project / "05_prompts/G01.md").read_text(encoding="utf-8")
+    assert g.startswith("# G01 · 14s · Ingredients→Video (group of 3: S02, S03, S04)\n\n"
+                        "**Group:** S02 0-5s · S03 5-9s · S04 9-14s\n"
+                        "**Attach:** `02_references/characters/mira/character-sheet.png`\n\n## Prompt (")
+    assert "ONE TAKE: 14 s, 3 shots, with hard cuts at 5 s and 9 s" in g and g.endswith(RUNS)
+    s3 = (project / "05_prompts/S03.md").read_text(encoding="utf-8")
+    assert "**Attach:** `02_references/characters/mira/character-sheet.png`\n**Group:** G01 · shot 2 of 3 · 5-9s\n" in s3
+
+
+def test_a_frame_group_file_has_frames_and_no_attach(project):
+    _hw_film(project, [_member("S02", frames=["S02_start"], mode="F2V"), _member("S03", frames=["-", "S03_end"], chain=True)])
+    build_prompts(project)
+    g = (project / "05_prompts/G01.md").read_text(encoding="utf-8")
+    assert "**Frames:** start `04_frames/S02_start.png` · end `04_frames/S03_end.png`\n" in g
+    assert "**Attach:**" not in g and "Frames→Video (group of 2: S02, S03)" in g
+
+
+def test_a_rebuild_keeps_the_runs(project):
+    _group_film(project)
+    build_prompts(project)
+    path = project / "05_prompts/G01.md"
+    kept = RUNS + "| R01 | 480p | S02 T01, S03 T01, S04 T01 | api US$0.70 |\n"
+    path.write_text(path.read_text(encoding="utf-8").replace(RUNS, kept), encoding="utf-8")
+    build_prompts(project)
+    assert path.read_text(encoding="utf-8").endswith(kept)
+
+
+def test_only_a_member_rebuilds_the_group(project):
+    _group_film(project)
+    out = build_prompts(project, only="S03")
+    assert [p.name for p in out] == ["S03.md", "G01.md"]
+    assert [p.name for p in build_prompts(project, only="G01")] == ["G01.md"]
+
+
+def test_a_model_that_cannot_cut_refuses_a_group_and_writes_nothing(project):
+    _group_film(project)
+    (project / "story-shorts.toml").write_text('title = "T"\n', encoding="utf-8")
+    with pytest.raises(ProjectError, match=r"G01: Omni cannot cut within a take"):
+        build_prompts(project)
+    assert not list((project / "05_prompts").glob("*.md"))
+
+
+def test_group_warnings_print_with_the_others(project, capsys):
+    _group_film(project)
+    shots = json.loads((project / "05_prompts/shots.json").read_text(encoding="utf-8"))
+    shots["shots"][1]["solo"] = True
+    (project / "05_prompts/shots.json").write_text(json.dumps(shots), encoding="utf-8")
+    build_prompts(project)
+    assert 'warn  S03: marked "solo" but in group G01' in capsys.readouterr().out
+
+
+def test_a_bad_group_id_or_solo_is_refused(project):
+    _hw_film(project, [_member("S02", group=7)])
+    with pytest.raises(ProjectError, match=r'S02 has "group" 7; expected a group id like G01'):
+        build_prompts(project)
+    _hw_film(project, [_member("S02", solo="yes")])
+    with pytest.raises(ProjectError, match=r'S02 has "solo" \'yes\'; expected true or false'):
+        build_prompts(project)
+    _hw_film(project, [_member("S02")], groups=["G01"])
+    with pytest.raises(ProjectError, match=r'"groups" must be an object of objects'):
+        build_prompts(project)
+
+
+def test_an_unknown_variable_in_the_group_map_writes_nothing(project, capsys):
+    _hw_film(project, [_member("S02"), _member("S03")], groups={"G01": {"map": "Image 1 is {NOBODY}."}})
+    assert build_prompts(project) == []
+    out = capsys.readouterr().out
+    assert "error G01: unknown variable(s) {NOBODY} in groups.G01.map" in out
+    assert not list((project / "05_prompts").glob("*.md"))
+
+
+def test_shot_list_group_column(project, capsys):
+    _group_film(project)
+    (project / "01_story").mkdir(exist_ok=True)
+    (project / "01_story/shot-list.md").write_text(
+        "| Shot | Dur | Group |\n|---|---|---|\n| S02 | 5s | G01 |\n| S03 | 4s | - |\n| S04 | 5s | G02 |\n", encoding="utf-8")
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert 'warn  shot list: S03 has group none in the shot list but "group" G01 in shots.json' in out
+    assert 'warn  shot list: S04 has group G02 in the shot list but "group" G01 in shots.json' in out
+    assert "S02 has group" not in out
+
+
+def test_an_ungrouped_film_is_unchanged_by_the_group_code(project):
+    _refs(project)
+    _shots(project, [_shot("S01"), _shot("S02", chain=True)])
+    build_prompts(project)
+    texts = {p.name: p.read_bytes() for p in (project / "05_prompts").glob("S*.md")}
+    assert set(texts) == {"S01.md", "S02.md"} and not (project / "05_prompts/G01.md").exists()
+    assert all(b"**Group:**" not in t for t in texts.values())

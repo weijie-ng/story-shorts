@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import uuid
+from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -215,6 +216,36 @@ def estimate_video(cfg: Config, seconds: float, res: str) -> float:
     model = video_models.video_model(cfg.models["video"])
     _check_res(res, model)
     return seconds * cfg.prices[f"video_{model.price_slug}{res}_per_s"]
+
+
+class GroupEstimate(NamedTuple):
+    group_usd: float  # the whole group in one call
+    alone_usd: dict   # {shot id: what that shot alone costs}
+    seconds: int
+
+
+def estimate_group(cfg: Config, durations: dict, res: str) -> GroupEstimate:
+    """A grouped take: `durations` is {shot id: whole seconds}. The group is priced as one clip of the summed length."""
+    seconds = sum(durations.values())
+    return GroupEstimate(estimate_video(cfg, seconds, res),
+                         {sid: estimate_video(cfg, d, res) for sid, d in durations.items()}, seconds)
+
+
+def group_estimate_lines(cfg: Config, gid: str, durations: dict, res: str, count: int, check: bool) -> list:
+    """The dry run's lines for `count` grouped takes; `check` adds the check-clip review of each piece and one group check."""
+    est = estimate_group(cfg, durations, res)
+    n = len(durations)
+    lines = [(f"{gid} {res} {est.seconds}s x{count}, {n} shots in one call", est.group_usd * count)]
+    if check:
+        lines.append((f"{gid} check-clip review x{n * count}", n * count * cfg.prices["review_call"]))
+        lines.append((f"{gid} group check review x{count}", count * cfg.prices["review_call"]))
+    return lines
+
+
+def retake_text(est: GroupEstimate, gid: str, durations: dict, res: str) -> str:
+    """What a retake would cost, shown with the estimate (not part of its total). `gid` and `res` name the group call."""
+    alone = "; ".join(f"{sid} alone US${est.alone_usd[sid]:.2f} ({d} s)" for sid, d in durations.items())
+    return f"If a shot needs a retake: {alone}; the whole group again US${est.group_usd:.2f} ({est.seconds} s)."
 
 
 def estimate_edit(cfg: Config, seconds: float, res: str) -> float:

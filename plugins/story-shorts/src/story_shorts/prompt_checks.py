@@ -47,3 +47,17 @@ def warnings(root: Path, spec: dict) -> list[str]:
         messages = rules[name].shot(raw, shot, texts, route) if name in RULE_SETS else []
         out += [f"warn  {raw['id']}: {message}" for message in messages + common.shot(raw, shot, texts, route)]
     return out
+
+
+def group_warnings(root: Path, spec: dict, prompts_by_gid: dict) -> list[str]:
+    """The `warn  <GID>: <message>` lines for each group prompt, read by the rule set of the model that receives it.
+    A rule set with no `group` method is skipped."""
+    if not prompts_by_gid:
+        return []
+    name = family(root, "frames")
+    if name not in RULE_SETS:
+        return []
+    rules = RULE_SETS[name](root, spec)
+    if not hasattr(rules, "group"):
+        return []
+    return [f"warn  {gid}: {message}" for gid, prompt in prompts_by_gid.items() for message in rules.group(gid, prompt)]

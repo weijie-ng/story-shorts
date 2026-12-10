@@ -291,3 +291,100 @@ def test_flaw_usage_line_names_the_fix_flag(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["flaw", "S04"]) == 2
     assert "--fix" in capsys.readouterr().err
+
+
+def test_a_retake_of_a_grouped_shot_names_both_ways_and_the_director_chooses():
+    from story_shorts.known_flaws import next_step
+
+    text = next_step("retake", "S03", "T01", group="G01")
+    assert text == ("next: S03 is in group G01: retake it alone (story-shorts shot S03 --alone --dry-run) or rerun the "
+                    "group (story-shorts shot G01 --dry-run); the dry run shows both costs and the director chooses")
+    assert next_step("retake", "S03", "T01") == next_step("retake", "S03", "T01", group=None)
+    assert "--alone" not in next_step("retake", "S03", "T01")
+    for fix in ("trim", "edit", "hand fix", "accept"):  # a piece is a normal take: these do not change
+        assert next_step(fix, "S03", "T01", group="G01") == next_step(fix, "S03", "T01")
+
+
+def test_flaw_prints_the_group_choice_only_for_a_grouped_shot(film, monkeypatch, capsys):
+    import json as _json
+
+    from story_shorts.cli import main
+
+    spec = {"shots": [{"id": "S03", "group": "G01"}, {"id": "S04"}]}
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(_json.dumps(spec), encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S03", "T01", "x", "--fix", "retake"]) == 0
+    assert "S03 is in group G01: retake it alone" in capsys.readouterr().out
+    assert main(["flaw", "S04", "T01", "x", "--fix", "retake"]) == 0
+    assert "in group" not in capsys.readouterr().out
+
+
+# --- a reject of the group review ---
+
+def _group_report(root, item="G01_R01", **data):
+    f = root / "qc" / "groups" / f"{item}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"item": item, **data}), encoding="utf-8")
+
+
+def _piece_take(root, sid, take="T01", run="R01"):
+    f = root / "05_prompts" / f"{sid}.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"# {sid}\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
+                 f"| {take} | 720p | ✓ | group G01 {run} piece 2 of 3, from 4s to 8s of the group take (planned 4s to 8s) |\n",
+                 encoding="utf-8")
+
+
+def _group_rows():
+    return [{"id": s, "start": 4.0 * i, "clip": f"06_generations/{s}_T01_720p.mp4"} for i, s in enumerate(("S01", "S02", "S03"))]
+
+
+def test_a_group_reject_is_listed_for_every_piece_and_a_piece_keep_does_not_hide_it(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+        _report(tmp_path, f"{s}_T01", adjusted_verdict="keep")
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 2, "summary": "her face drifts"},
+                  flags=[{"severity": "high", "text": "her face drifts late in the take", "category": "identity"}])
+    got = known_flaws(tmp_path, _group_rows())
+    assert [x["id"] for x in got] == ["S01", "S02", "S03"]
+    assert all(x["group"] == "G01 R01" and x["score"] == 2 for x in got)
+    assert "(the group call G01 R01)" in format_known_flaws(got)[1]
+
+
+def test_a_group_reject_across_one_cut_lists_only_the_shots_it_names(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3},
+                  flags=[{"severity": "high", "text": "(between S02/S03) she leaves left, enters left"}])
+    assert [x["id"] for x in known_flaws(tmp_path, _group_rows())] == ["S02", "S03"]
+
+
+def test_each_shot_lists_the_group_flaw_that_touches_it(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3}, flags=[
+        {"severity": "high", "text": "(between S01/S02) the cup jumps left"},
+        {"severity": "high", "text": "(between S02/S03) she reverses direction"}])
+    by_id = {}
+    for x in known_flaws(tmp_path, _group_rows()):
+        by_id.setdefault(x["id"], []).append(x["flaw"])
+    assert by_id == {"S01": ["(between S01/S02) the cup jumps left"], "S02": ["(between S01/S02) the cup jumps left"],
+                     "S03": ["(between S02/S03) she reverses direction"]}
+
+
+def test_a_group_flaw_across_a_cut_that_names_no_shot_touches_every_piece(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3},
+                  flags=[{"severity": "high", "text": "(between the second and third shots) she reverses"}])
+    got = known_flaws(tmp_path, _group_rows())
+    assert [x["id"] for x in got] == ["S01", "S02", "S03"]
+    assert format_known_flaws(got)
+
+
+def test_a_group_keep_or_a_missing_group_report_lists_nothing(tmp_path):
+    _piece_take(tmp_path, "S01")
+    assert known_flaws(tmp_path, _group_rows()[:1]) == []
+    _group_report(tmp_path, adjusted_verdict="keep", review={"verdict": "reject"})
+    assert known_flaws(tmp_path, _group_rows()[:1]) == []

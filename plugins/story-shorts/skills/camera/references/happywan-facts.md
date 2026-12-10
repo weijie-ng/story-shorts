@@ -6,6 +6,7 @@ What HappyWan can do through OpenRouter, what story-shorts offers of it, and wha
 
 - [Facts](#facts)
 - [Frames and references](#frames-and-references)
+- [Grouped takes](#grouped-takes)
 - [Edit and extend](#edit-and-extend)
 - [Not documented](#not-documented)
 
@@ -33,6 +34,28 @@ What HappyWan can do through OpenRouter, what story-shorts offers of it, and wha
 ## Frames and references
 
 Read 2026-12-09. A `frames` shot gives HappyWan its frames or its references. When both are sent, OpenRouter treats the request as image to video and the references are probably dropped. The camera chooses one per shot: frames when the shot must start and end on set pictures, references when the characters matter more than the first picture. The first-frame input may also set the clip's shape (Morphic), so the shape check stays. The matching anti-pattern row is in [happywan-prompting.md](happywan-prompting.md#anti-patterns).
+
+## Grouped takes
+
+Several shots can be one call when a model's record says it can cut within a take. The record lives in `video_models.py`; behaviour comes from it, never from a model's name. The group prompt's form and the live test's steps are not model facts: they are in [grouped-takes.md](grouped-takes.md) and [grouped-takes-test.md](grouped-takes-test.md). The test sets every value below marked provisional.
+
+| Field | Value | Where |
+|---|---|---|
+| `cuts_in_take` | true for both HappyWan models, false for Omni | `video_models.py` |
+| `group_max_shots` | 4, provisional (`PROVISIONAL_GROUP_SHOTS`): more shots warn | `video_models.py` |
+| `group_min_shot_s` | 3, provisional (`PROVISIONAL_GROUP_MIN_SHOT_S`): a shorter shot warns | `video_models.py` |
+| `group_max_s` | 0 until the live test sets it: a longer group warns | `video_models.py` |
+| `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `video_models.py` |
+| `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `video_models.py` |
+| the cut finder | `PROVISIONAL_CUT_MIN_STEP` (8.0 grey levels) and `PROVISIONAL_CUT_RATIO` (3.0): the smallest frame change that counts as a cut, and its ratio to the change around it | `group_take.py` |
+| light and colour jump at a cut | `look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`; these belong to the look and light checks, and their calibration owns the numbers | `look_light.py` |
+| longest group | the record's `max_s` (45 s); with a start and an end frame, `max_two_frames_s` | `video_models.py` |
+
+- **Price.** The price is per second of output, so one call and several calls of the same seconds cost the same.
+- **Retake.** A retake is where they differ. A bad shot inside a group costs the whole call to redo the group: 45 s at 720p is US$4.50 standard and US$6.30 Prime. Alone it costs only its own seconds.
+- **Time.** A 45 s take took 10 to 12 minutes in the first reports. Start it in the background.
+- **Seed.** A retake is a new draw: the catalog lists a seed, but it is not guaranteed to repeat.
+- **Inputs.** A group sends frames or references, never both. A start frame fixes only the first shot, and an end frame only the last. The shots between rest on the references and the words.
 
 ## Edit and extend
 

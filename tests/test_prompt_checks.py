@@ -77,3 +77,22 @@ def test_the_common_messages_follow_the_models_own(project, monkeypatch):
                         lambda root, spec: type("C", (), {"shot": lambda self, *a: ["common message"]})())
     out = prompt_checks.warnings(project, spec)
     assert out[-1] == "warn  S01: common message" and any("has a negative" in line for line in out[:-1])
+
+
+def test_group_warnings_ask_the_rule_set_of_the_models_family(project, monkeypatch):
+    class Other:
+        def __init__(self, root, spec):
+            pass
+
+        def group(self, gid, prompt):
+            return [f"read {len(prompt)} characters"]
+
+    monkeypatch.setattr(prompt_checks, "family", lambda root, route: "Other")
+    monkeypatch.setitem(prompt_checks.RULE_SETS, "Other", Other)
+    assert prompt_checks.group_warnings(project, {}, {"G01": "abc"}) == ["warn  G01: read 3 characters"]
+    assert prompt_checks.group_warnings(project, {}, {}) == []
+
+
+def test_a_family_with_no_rule_set_gets_no_group_checks(project, monkeypatch):
+    monkeypatch.setattr(prompt_checks, "family", lambda root, route: "Nobody")
+    assert prompt_checks.group_warnings(project, {}, {"G01": "abc"}) == []

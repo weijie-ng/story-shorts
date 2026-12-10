@@ -11,6 +11,7 @@
     "voice": "No dialogue, no voice-over.",
     "text": "none"
   },
+  "groups": {},
   "shots": [],
   "continuity_rules": []
 }
