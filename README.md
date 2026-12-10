@@ -63,7 +63,7 @@ director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python pack
 something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
 US$0.11, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
 call, a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime). Each session starts with
-`story-shorts status`, which shows the stage you are at.
+`story-shorts status`, which shows the stage you are at. `story-shorts off-spec <film> <film> ...` pools the Off spec counts of several films' spend logs (free, read-only), because one film makes too few calls to judge a change.
 
 ## The stages
 

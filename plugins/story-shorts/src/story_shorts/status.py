@@ -176,34 +176,58 @@ def _calls(n: int) -> str:
     return f"{n} call" + ("" if n == 1 else "s")
 
 
+FEW_CALLS = 20  # a pooled group with fewer readable calls than this says it is too few for a verdict
+FILM_KEY = "_film"  # the key a pooled entry carries: which film it came from (off_spec sets it)
+
+
 def spec_lines(root) -> list[str]:
-    """How often the film's paid results were not what was asked for (the properties of conformance.PROPS), from its spend log: one line
-    per task, model and resolution, never pooled (the 360p rate must not be diluted by 720p calls, nor a restyle's
-    by an edit's). Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
+    """How often the film's paid results were not what was asked for: spec_report over its own spend log."""
+    return spec_report(spend.entries(root))
+
+
+def spec_report(entries, *, pooled: bool = False) -> list[str]:
+    """How often paid results were not what was asked for (the properties of conformance.PROPS), from spend entries: one
+    line per task, model and resolution, never pooled across those (the 360p rate must not be diluted by 720p calls, nor a
+    restyle's by an edit's). Nothing when there is no such call. Counts only: a film has too few calls for a verdict.
+    `pooled`: the entries come from several films (each carries FILM_KEY). A line then also names how many films made its
+    calls, a rerun (`retry` above 0) is counted on its own line so a chance-miss rate is not diluted by reruns, a group of
+    fewer than FEW_CALLS readable calls says it is too few for a verdict, and a last line counts the rows with no task."""
     groups: dict[tuple, list] = {}
-    for entry in spend.entries(root):
+    films: dict[tuple, set] = {}
+    old_rows = 0
+    for entry in entries:
         call = _result_call(entry)
-        if call is not None:
-            groups.setdefault(call[:3], []).append(call[3:])
+        if call is None:
+            continue
+        retry = entry.get("retry")
+        rerun = pooled and isinstance(retry, int) and retry > 0
+        key = (*call[:3], rerun)
+        groups.setdefault(key, []).append(call[3:])
+        films.setdefault(key, set()).add(entry.get(FILM_KEY))
+        old_rows += entry.get("task") not in conformance.TASKS
     lines: list[str] = []
     for key in sorted(groups, key=lambda k: (conformance.TASKS.index(k[0]), k[2][:-1].isdigit() is False,
-                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1])):
-        task, model, res = key
+                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1], k[3])):
+        task, model, res, rerun = key
         calls = groups[key]
         read = [c for c in calls if c[0] is not None]
         label = f"Off spec, {task} on {model} at {res}"
+        if pooled:
+            label += ", reruns" if rerun else ""
+            label += f" ({len(films[key])} film{'' if len(films[key]) == 1 else 's'})"
+        few = " Too few calls for a verdict." if pooled and len(read) < FEW_CALLS else ""
         if not read:
             lines.append(f"{label}: no readable result in {_calls(len(calls))}.")
             continue
         off = [c for c in read if c[0]]
         if not off:
-            lines.append(f"{label}: none in {_calls(len(read))}.")
+            lines.append(f"{label}: none in {_calls(len(read))}." + few)
         else:
             kinds = ", ".join(f"{p.label} {sum(k in c[0] for c in read)}" for k, p in conformance.PROPS.items()
                               if any(k in c[0] for c in read))
             lines.append(f"{label}: {len(off)} of {_calls(len(read))} ({round(100 * len(off) / len(read))}%; {kinds})."
                          + "".join(" " + conformance.retry_note(task, k) for k in conformance.PROPS
-                                   if any(k in c[0] for c in off)))
+                                   if any(k in c[0] for c in off)) + few)
         recorded: dict = {}  # how many read calls recorded each property, grouped by that count
         for k, p in conformance.PROPS.items():
             n = sum(k in c[2] for c in read)
@@ -224,6 +248,9 @@ def spec_lines(root) -> list[str]:
         if unread:  # with nothing read, the first line already says so
             lines.append(f"  {unread} result{'' if unread == 1 else 's'} could not be read and "
                          f"{'is' if unread == 1 else 'are'} left out of the rate.")
+    if pooled and old_rows:
+        lines.append(f"{_calls(old_rows)} had no task recorded (written before 0.10). They are read from their detail text "
+                     f"and pooled under 'unknown model', which hides any difference between models.")
     return lines
 
 
