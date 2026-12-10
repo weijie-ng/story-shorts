@@ -344,3 +344,82 @@ def test_cli_over_prints_the_overlay_path(film, monkeypatch, capsys):
     except SystemExit:
         pass
     assert "--over" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- the render a frame is checked against
+
+def _shots(root, shots, defaults=None):
+    folder = root / "05_prompts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "shots.json").write_text(json.dumps({"defaults": defaults or {"route": "frames"}, "shots": shots}),
+                                       encoding="utf-8")
+
+
+def _stills(root, sid, *, record=True, last=True):
+    from story_shorts import clay
+    s = clay.stills_paths(root, sid)
+    s.dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (540, 960), (60, 90, 60)).save(s.first)
+    if last:
+        Image.new("RGB", (540, 960), (90, 60, 60)).save(s.last)
+    if record:
+        s.json.write_text("{}", encoding="utf-8")
+    return s
+
+
+def test_render_for_follows_the_shots_frames_list_not_the_name(film):
+    _shots(film, [{"id": "S05", "frames": ["opening", "closing"]}, {"id": "S06", "frames": ["lone"]}])
+    s5, s6 = _stills(film, "S05"), _stills(film, "S06")
+    assert cf.render_for(film, "opening") == s5.first
+    assert cf.render_for(film, "closing") == s5.last
+    assert cf.render_for(film, "lone") == s6.first  # a shot with one frame has a first still only
+    assert cf.render_for(film, "in_no_shot") is None
+
+
+def test_a_chained_shot_has_only_its_end_frame_as_an_input(film):
+    _shots(film, [{"id": "S05", "frames": ["a", "b"]}, {"id": "S06", "chain": True, "frames": ["ignored", "tail"]}])
+    s6 = _stills(film, "S06")
+    assert cf.render_for(film, "tail") == s6.last
+    assert cf.render_for(film, "ignored") is None
+
+
+def test_render_for_is_none_without_stills_json_or_the_png_and_for_a_blender_shot(film):
+    _shots(film, [{"id": "S05", "frames": ["a", "b"]}, {"id": "S07", "route": "blender"}])
+    s = _stills(film, "S05", record=False)
+    assert cf.render_for(film, "a") is None  # no stills.json: not a finished render
+    s.json.write_text("{}", encoding="utf-8")
+    s.last.unlink()
+    assert cf.render_for(film, "a") == s.first and cf.render_for(film, "b") is None
+    assert cf.render_for(film, "S07") is None
+
+
+def test_check_frame_lays_the_frame_over_its_render_when_over_is_not_given(film):
+    _frame(film, job="opening")
+    _shots(film, [{"id": "S05", "frames": ["opening", "closing"]}])
+    _stills(film, "S05")
+    cf.check_frame(film, "opening")
+    data = _report(film, "opening")
+    assert data["overlay"] == "qc/frames/opening_over.png"
+    assert any(n.startswith("render: 03_blender/shots/S05/stills/S05_first.png") and "shot S05" in n
+               for n in data["notes"])
+
+
+def test_check_frame_says_when_there_is_no_render_and_over_still_overrides(film):
+    _frame(film, job="opening")
+    _shots(film, [{"id": "S05", "frames": ["opening"]}])
+    cf.check_frame(film, "opening")
+    data = _report(film, "opening")
+    assert "overlay" not in data
+    assert any("no render to measure this frame against" in n and "single-camera blockout" in n for n in data["notes"])
+    _stills(film, "S05")
+    other = film / "other.png"
+    Image.new("RGB", (540, 960), (10, 10, 10)).save(other)
+    cf.check_frame(film, "opening", over="other.png")
+    assert not any(n.startswith("render:") for n in _report(film, "opening")["notes"])
+    assert "overlay" in _report(film, "opening")
+
+
+def test_a_frame_in_no_shot_gets_no_render_note(film):
+    _frame(film)
+    cf.check_frame(film, "S01_start")
+    assert not any("render" in n for n in _report(film, "S01_start")["notes"])

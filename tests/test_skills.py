@@ -2324,3 +2324,14 @@ def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_mod
             assert figure not in text, (where, figure)
     assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
     assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]
+
+
+def test_any_frames_location_can_get_a_single_camera_blockout():
+    """The frame-from-render procedure is not tied to camera motion: a location whose frames shots hold a still
+    camera may have a single-camera blockout, and the four skills that spoke of 'no blockout' now say so."""
+    for name in ("layout", "director", "art-designer", "camera"):
+        text = skill_md(name)
+        assert "single-camera blockout" in text, name
+        assert "gets none" not in text and "needs no blockout, and its frames" not in text, name
+        assert "gets no set; its frame jobs" not in text, name
+    assert "-- attic C1" in _scripts_md()

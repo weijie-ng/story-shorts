@@ -28,6 +28,8 @@ Templates for the build and check scripts. Copy one into `03_blender/` beside th
 
 Run: `story-shorts blender run 03_blender/locations/build_set.py -- attic`
 
+For a single-camera blockout (stage 7), add a comma list of the plan's view cameras after the location: `-- attic C1` or `-- attic C1,C3`. The set then holds only those cameras, and drops any item whose plan rectangle lies wholly outside every listed camera's view (with a 1 m margin). Walls and floor are always built. Run it again with a longer list, or none, to rebuild the same file for a second camera.
+
 ```python
 import json
 import math
@@ -39,10 +41,13 @@ import bmesh
 import bpy
 from mathutils import Matrix
 
-LOC = sys.argv[sys.argv.index("--") + 1]
+ARGS = sys.argv[sys.argv.index("--") + 1:]
+LOC = ARGS[0]
+ONLY = [n for n in ARGS[1].split(",") if n] if len(ARGS) > 1 else None  # view cameras to build; None builds every one
 ROOT = os.path.abspath(os.getcwd())
 PLAN = os.path.join(ROOT, "02_references", "locations", LOC, "floor-plan.json")
 OUT = os.path.join(ROOT, "03_blender", "locations", f"{LOC}.blend")
+MARGIN = 100                     # cm kept around a listed camera's view, so a piece at its edge is not dropped
 WALL_H = 2.4                     # metres; heights come from location.md, the plan has none
 HEIGHTS = {"table": 0.75}        # item key -> height in metres
 OPENING = {"window": (0.9, 2.0), "door": (-0.1, 2.0)}  # bottom and top of the hole, metres
@@ -50,10 +55,31 @@ EYE = 1.2                        # reference camera height; the shot's camera pl
 VIEW_CAMERA = re.compile(r"C\d")  # view cameras are labelled C1, C2 ...; every other label is a shot id
 
 plan = json.load(open(PLAN, encoding="utf-8"))
+if ONLY is not None:
+    known = {c["label"] for c in plan.get("cameras", []) if VIEW_CAMERA.match(c["label"])}
+    if not set(ONLY) <= known:
+        sys.exit(f"build_set.py: no view camera {sorted(set(ONLY) - known)} on the plan; the plan has {sorted(known)}")
 for o in list(bpy.data.objects):  # the factory scene's cube, camera and light
     bpy.data.objects.remove(o)
 coll = bpy.data.collections.new(f"SET_{LOC}")
 bpy.context.scene.collection.children.link(coll)
+
+
+def in_view(it, c):
+    """Whether the plan rectangle of item `it` reaches camera `c`'s view: not wholly behind or beside it. The view is
+    the cone between the two edges of the horizontal fov; the rectangle is out only when all four corners lie
+    beyond one edge by more than MARGIN. Plan x runs right and y down; aim 0 looks toward y = 0."""
+    half = math.radians(c.get("fov", 55)) / 2
+    a = math.radians(c["aim"])
+    fwd, right = (math.sin(a), -math.cos(a)), (math.cos(a), math.sin(a))
+    corners = [(it["x"] + dx * it["w"], it["y"] + dy * it["d"]) for dx in (0, 1) for dy in (0, 1)]
+    for sign in (1, -1):  # the left and the right edge of the view
+        # the edge's outward normal is (sign * right) turned back by the half angle toward the view's centre
+        n = (sign * right[0] * math.cos(half) - fwd[0] * math.sin(half),
+             sign * right[1] * math.cos(half) - fwd[1] * math.sin(half))
+        if all((px - c["x"]) * n[0] + (py - c["y"]) * n[1] > MARGIN for px, py in corners):
+            return False
+    return True
 
 
 def box(name, x0, y0, x1, y1, z0, z1):
@@ -87,13 +113,18 @@ for side, (x0, y0, x1, y1) in walls.items():
         cut.hide_render, cut.display_type = True, "WIRE"  # a cutter never renders, so it needs no clay rule
         mod = wall.modifiers.new("opening", "BOOLEAN")
         mod.operation, mod.object = "DIFFERENCE", cut
+views = [c for c in plan.get("cameras", []) if VIEW_CAMERA.match(c["label"]) and (ONLY is None or c["label"] in ONLY)]
 for it in plan.get("items", []):
     if {"x", "y", "w", "d"} <= it.keys():  # rect, bed, hatch; build bulbs and circles by hand
+        if ONLY is not None and not any(in_view(it, c) for c in views):
+            continue  # a single-camera blockout leaves out what no listed camera sees
         box(f"set_{LOC}_{it['key']}", it["x"], it["y"], it["x"] + it["w"], it["y"] + it["d"],
             0.0, HEIGHTS.get(it["key"], 0.5))
 for c in plan.get("cameras", []):  # the plan's views, to check the blockout against the reference images
     if not VIEW_CAMERA.match(c["label"]):
         continue  # labelled with a shot id: a frames shot's start frame, a composition note, not built
+    if ONLY is not None and c["label"] not in ONLY:
+        continue  # a single-camera blockout builds only the cameras it was asked for
     data = bpy.data.cameras.new(c["label"])
     data.sensor_fit = "HORIZONTAL"
     data.angle_x = math.radians(c.get("fov", 55))

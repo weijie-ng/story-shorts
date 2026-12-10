@@ -109,6 +109,43 @@ def _frame_jobs(root: Path) -> list[dict]:
     return [j for j in (data or {}).get("jobs", []) if isinstance(j, dict) and "id" in j and "out" in j]
 
 
+def frame_slot(root: Path, name: str) -> "tuple[str, str] | None":
+    """(shot id, "first" or "last") for the frame a shot of 05_prompts/shots.json lists by this name, or None
+    when no shot lists it. A shot's `frames` list is its start frame then its end frame; a chained shot starts
+    from the last picture of the shot before it, so only its end frame (the second name) is an input."""
+    spec = _read_json(root / folders.PROMPTS / "shots.json")
+    if not isinstance(spec, dict):
+        return None
+    defaults = spec.get("defaults") if isinstance(spec.get("defaults"), dict) else {}
+    for raw in spec.get("shots") or []:
+        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+            continue
+        shot = {**defaults, **raw}
+        names = shot.get("frames")
+        if shot.get("route") == "blender" or not isinstance(names, list):
+            continue
+        chained = bool(shot.get("chain"))
+        for i, n in enumerate(names[:2]):
+            if n == name and not (chained and i == 0):
+                return raw["id"], "first" if i == 0 else "last"
+    return None
+
+
+def render_for(root: Path, name: str) -> "Path | None":
+    """The clay still (`clay <shot> --stills`) that the frame `name` was made to match: the first still for a
+    shot's start frame, the last for its end frame. None when no shot lists the frame, or its stills are not
+    rendered (a location with no blockout for that camera has none). Any frames shot has this, still camera or
+    moving."""
+    from story_shorts import clay
+    slot = frame_slot(root, name)
+    if slot is None:
+        return None
+    sid, which = slot
+    s = clay.stills_paths(root, sid)
+    path = s.first if which == "first" else s.last
+    return path if s.json.is_file() and path.is_file() else None
+
+
 def resolve_frame(root: Path, frame: str) -> tuple[str, Path]:
     """(name, image path) for a job id of 04_frames/frames.json or an image path inside the film."""
     jobs = _frame_jobs(root)
@@ -299,8 +336,8 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | 
     names = [b["name"].lower() for b in parsed]
     if len(set(names)) != len(names):
         raise ProjectError("two boxes have the same name: give each --box its own NAME")
-    name, path = resolve_frame(root, frame)
-    name = _slug(name)
+    frame_name, path = resolve_frame(root, frame)
+    name = _slug(frame_name)
     cfg = load_config(root)
     try:
         with Image.open(path) as im:
@@ -327,13 +364,26 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | 
         draw_grid(path, out)
         result["grid"] = out.relative_to(root).as_posix()
         notes.append(f"grid: {result['grid']} (a labelled line every 10% of the width and height, short ticks on the edges every 2%)")
+    render = None
     if over:
         _, other = resolve_frame(root, over)
+    else:
+        slot = frame_slot(root, frame_name)
+        render = render_for(root, frame_name)
+        if render is not None:
+            other = render
+            notes.append(f"render: {render.relative_to(root).as_posix()} (found for shot {slot[0]}, "
+                         f"{slot[1]} frame); the overlay below is laid over it")
+        elif slot is not None:
+            notes.append("no render to measure this frame against: the location has no blockout for this shot's "
+                         "camera; layout can build a single-camera blockout (free) and `story-shorts clay "
+                         f"{slot[0]} --stills` renders the stills, so the frame can be checked")
+    if over or render is not None:
         out = root / OUT / f"{name}_over.png"
         try:
             same = draw_overlay(path, other, out)
         except OSError:
-            raise ProjectError(f"{over} is not an image") from None
+            raise ProjectError(f"{over or other.name} is not an image") from None
         result["overlay"] = out.relative_to(root).as_posix()
         notes.append(f"overlay: {result['overlay']} (the frame, the image it was made from, and a 50/50 blend; "
                      "a set piece in a different place or drawn differently shows double)")
