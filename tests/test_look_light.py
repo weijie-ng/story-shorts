@@ -366,6 +366,29 @@ def test_a_plan_with_only_unreadable_rows_is_not_called_empty(project):
     assert out == ["warn  S01: colour script row s01: From is not a shot id such as S06"]
 
 
+def test_a_plan_row_with_a_shot_id_and_too_few_cells_says_so(project):
+    _mood_project(project, rows=ROWS + [("S02", "", "", "")])
+    path = project / ll.COLOUR_SCRIPT
+    path.write_text(path.read_text(encoding="utf-8").replace("| S02 |  |  |  |", "| S02 |"), encoding="utf-8")
+    out = _warn(project, _moods())
+    assert "warn  S01: colour script row S02: the row needs From, Key and Move cells" in out
+    assert not any("From is not a shot id" in m for m in out)
+    assert ll.load(project).short == ("S02",)
+
+
+def test_a_plan_row_with_a_blank_key_says_so_and_no_empty_key_is_named(project):
+    _mood_project(project, rows=ROWS + [("S02", "", "change", "turn")])
+    out = _warn(project, _moods())
+    assert "warn  S01: colour script row S02: the Key cell is blank" in out
+    assert not any('""' in m for m in out)
+
+
+def test_a_plan_key_that_is_not_a_key_name_is_named(project):
+    _mood_project(project, rows=[("S01", "Cold Night", "start", "")] + ROWS[1:])
+    out = _warn(project, _moods())
+    assert any(m.startswith('warn  S01: colour script row S01: key "Cold Night" is not a key name') for m in out)
+
+
 def test_a_row_naming_no_shot(project):
     _mood_project(project, rows=ROWS + [("S77", "warm-attic", "change", "turn")])
     assert "warn  S01: colour script row S77: S77 is not a shot in shots.json" in _warn(project, _moods())

@@ -52,6 +52,7 @@ class ColourScript:
     rows: tuple  # of Row, in file order
     keys: tuple  # key names under "## Keys" (the "### name" headings), in file order
     unread: tuple = ()  # the From cells of Plan table rows that were skipped because they are not a shot id
+    short: tuple = ()  # the From cells of Plan table rows that have a shot id but too few cells to be a row
 
 
 def _cells(line: str) -> list:
@@ -66,7 +67,7 @@ def _heading(line: str) -> tuple:
 
 def load(root) -> "ColourScript | None":
     """None when 02_references/style/colour-script.md does not exist. Never raises for a bad table: a row
-    with too few cells, or a From that is not a shot id, is skipped (its From cell goes to `unread`). Raises ProjectError only when the file exists but cannot be read."""
+    with a From that is not a shot id is skipped (its From cell goes to `unread`), and one with a shot id but too few cells is skipped (its From cell goes to `short`). Raises ProjectError only when the file exists but cannot be read."""
     path = Path(root) / COLOUR_SCRIPT
     if not path.is_file():
         return None
@@ -74,7 +75,7 @@ def load(root) -> "ColourScript | None":
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as e:
         raise ProjectError(f"{COLOUR_SCRIPT} cannot be read: {e}") from None
-    rows, keys, unread, section, head = [], [], [], "", None
+    rows, keys, unread, short, section, head = [], [], [], [], "", None
     for line in lines:
         level, text = _heading(line)
         if level:
@@ -90,6 +91,9 @@ def load(root) -> "ColourScript | None":
         if cells[0].lower() == "from":
             head = [c.lower() for c in cells]
             continue
+        if len(cells) < 2 and re.fullmatch(SHOT_ID, cells[0]):
+            short.append(cells[0])
+            continue
         if len(cells) < 2 or not re.fullmatch(SHOT_ID, cells[0]):
             if cells[0] and not re.fullmatch(r"[-:\s]*", cells[0]):  # not a blank or a |---| divider row
                 unread.append(cells[0])
@@ -97,7 +101,7 @@ def load(root) -> "ColourScript | None":
         cols = dict(zip(head or ["from", "key", "move", "reason"], cells))
         rows.append(Row(cols.get("from", cells[0]), cols.get("key", ""), cols.get("move", "").lower(),
                         cols.get("reason", "").lower()))
-    return ColourScript(COLOUR_SCRIPT, tuple(rows), tuple(keys), tuple(unread))
+    return ColourScript(COLOUR_SCRIPT, tuple(rows), tuple(keys), tuple(unread), tuple(short))
 
 
 def key_text(root, key: str) -> str:
@@ -445,7 +449,7 @@ class Rules:
         try:
             self.cs = load(self.root)
             self.refs = _variable_refs(self.root, spec)
-            self.keys = list(dict.fromkeys(r.key for r in self.cs.rows)) if self.cs else []
+            self.keys = list(dict.fromkeys(r.key for r in self.cs.rows if KEY_NAME.fullmatch(r.key))) if self.cs else []
             self.film_wide = self._film()
         except (ProjectError, OSError, ValueError) as e:
             self.failed = str(e)
@@ -463,6 +467,7 @@ class Rules:
                            f"(copy {folders.STYLE}/_template/colour-script.md)")
             return out
         out += [f"colour script row {cell}: From is not a shot id such as S06" for cell in self.cs.unread]
+        out += [f"colour script row {cell}: the row needs From, Key and Move cells" for cell in self.cs.short]
         if not self.cs.rows:
             return out or ["colour script has no plan rows: fill in its ## Plan table"]
         index = {s: i for i, s in enumerate(self.order)}
@@ -478,6 +483,9 @@ class Rules:
             if row.from_shot not in index:
                 out.append(f"{where}: {row.from_shot} is not a shot in shots.json")
                 continue
+            if not KEY_NAME.fullmatch(row.key):
+                out.append(f'{where}: ' + ("the Key cell is blank" if not row.key else
+                           f'key "{row.key}" is not a key name (lower case letters, digits and hyphens)'))
             if row.move == "start" and row is not first:
                 out.append(f"{where}: marked start but it is not the first row; a later row is hold or change")
             if row.move not in MOVES:
@@ -529,7 +537,7 @@ class Rules:
             return [f'mood "{mood}" is not a key of the colour script {listed}']
         out, mismatch = [], False
         plan = planned_row(self.cs, self.spec, sid)
-        if plan is not None and plan.key != mood:
+        if plan is not None and plan.key in self.keys and plan.key != mood:
             mismatch = True
             out.append(f'mood "{mood}" but the colour script plans "{plan.key}" here (row from {plan.from_shot})')
         text = re.sub(r"\s+", " ", key_text(self.root, mood))

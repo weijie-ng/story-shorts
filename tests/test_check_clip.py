@@ -2878,6 +2878,15 @@ def test_the_paragraph_with_a_mood_and_a_colour_key_holds_them():
     assert 'This shot\'s state is "Dusk"' in text
 
 
+def test_a_shot_that_changes_light_state_names_every_state_in_order():
+    from story_shorts.check_clip import look_light_text
+
+    look = _look(None, states=["Dusk", "Night"], state_order=["Dusk", "Night", "Dawn"], colour_key="x/color-keys.png")
+    text = look_light_text(look)
+    assert 'changes light state, in this order: "Dusk", then "Night"' in text
+    assert "This shot's state is" not in text
+
+
 def test_the_colour_keys_sentences_need_an_image_and_a_state():
     from story_shorts.check_clip import look_light_text
 
