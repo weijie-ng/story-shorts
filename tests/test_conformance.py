@@ -198,3 +198,12 @@ def test_the_size_miss_advice_names_the_probe_of_the_route_and_says_do_not_retry
             assert conformance.retry_note(task, prop)
     assert "do not retry" in conformance.retry_note("image", "size")
     assert conformance.probe_command("image") in conformance.retry_note("image", "size")
+
+
+def test_only_a_refused_property_the_request_cannot_set_is_retried():
+    for task in conformance.TASKS:
+        for prop in conformance.PROPS:
+            expect = task in ("restyle", "edit") and prop == "shape"
+            assert conformance.can_retry(task, prop) is expect, (task, prop)
+    assert "--retry-shape" in conformance.retry_note("restyle")
+    assert "do not retry" in conformance.retry_refusal("frames")

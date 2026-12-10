@@ -19,7 +19,8 @@ One rule for what happens next:
   so a miss means the request changed: do not retry, run the doctor probe of the route the call took
   (`probe_command`). A request that cannot set it
   (an edit task refuses `aspect_ratio` and `duration`) misses by chance: one rerun is worth paying for, and the
-  estimate budgets it. See the camera skill.
+  estimate budgets it. `can_retry` says which, from SETTABLE; `--retry-shape N` on `shot` and `edit` makes the rerun
+  inside the budget the dry run quotes. See the camera skill.
 """
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -102,10 +103,11 @@ def settable(task: str, prop: str, model=None) -> bool:
 
 
 _CHANCE = "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind."
+_RERUN = " Rerun it with --retry-shape N (the dry run quotes the worst case)."
 _CHANGED = "The request sets the shape, so a miss means it changed: do not retry; run {command}, which {what}."
 _SHAPE_RETRY = {
-    "restyle": _CHANCE,
-    "edit": _CHANCE,
+    "restyle": _CHANCE + _RERUN,
+    "edit": _CHANCE + _RERUN,
     "frames": _CHANGED.format(command=probe_command("frames"),
                               what="sends the film's video model one short clip from a first frame"),
     "image": _CHANGED.format(command=probe_command("image"), what="makes one small image with the film's image model"),
@@ -115,6 +117,18 @@ _SHAPE_RETRY = {
 def applies(task: str, prop: str) -> bool:
     """Whether `prop` is asked of a result of `task` at all."""
     return SETTABLE[task][prop] is not None
+
+
+def can_retry(task: str, prop: str = "shape") -> bool:
+    """Whether a miss on `prop` in a result of `task` is worth an automatic rerun: only a property that is refused
+    and that the request cannot set (so the miss is by chance). Anything else is recorded, or means the request
+    changed."""
+    return PROPS[prop].refuse and not settable(task, prop)
+
+
+def retry_refusal(task: str, prop: str = "shape") -> str:
+    """Why a rerun of `task` is refused: the retry rule's text, for the error that names the flag."""
+    return f"a rerun is only for a call whose request cannot set the {PROPS[prop].label}. " + retry_note(task, prop)
 
 
 def retry_note(task: str, prop: str = "shape") -> str:

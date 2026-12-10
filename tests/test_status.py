@@ -261,7 +261,8 @@ def _log(root, *entries):
 
 
 M = "gemini-omni-1.2-flash"
-RETRY = ("The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.")
+RETRY = ("The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind "
+         "and rerun with --retry-shape 1.")
 
 
 def _row(item, wrong, sentence=None, task="restyle", model=M, length=False, **kw):
@@ -473,3 +474,10 @@ def test_status_reads_image_lines_written_before_the_size_check(film):
     _log(film, {"command": "refs", "item": "a", "detail": "m", "task": "image", "model": "m", "res": "2K",
                 "asked": {"aspect": "9:16"}, "got": {"size": "90x160"}, "off": []})
     assert spec_lines(film) == ["Off spec, image on m at 2K: none in 1 call."]
+
+
+def test_status_prints_no_paid_video_lines_for_a_film_that_paid_for_none(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Paid videos" not in out and "Earlier versions" not in out

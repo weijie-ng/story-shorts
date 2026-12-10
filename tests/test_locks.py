@@ -131,26 +131,37 @@ def test_a_lock_that_cannot_be_had_says_so(tmp_path, monkeypatch):
 
 # (file, function): the write is not a record, or is held by a lock the writer takes on its own.
 OTHER_OUTPUTS = {
-    ("backends/gflow.py", "*"): "a downloaded clip or log, never read-modified",
-    ("backends/omni_api.py", "*"): "a downloaded clip",
-    ("backends/openrouter.py", "*"): "a downloaded clip",
-    ("check_clip.py", "*"): "downloaded frames",
+    ("backends/gflow.py", "generate"): "a downloaded clip or log, never read-modified",
+    ("backends/gflow.py", "stage"): "a staged input copy",
+    ("backends/omni_api.py", "_write_video"): "a downloaded clip",
+    ("backends/openrouter.py", "_download"): "a downloaded clip",
+    ("check_clip.py", "_write_snap_crops"): "downloaded frames",
     ("clay.py", "_write_measure_spec"): "rewritten whole at each render, read by no writer",
     ("clay.py", "run_clay"): "the clay clip, swapped in whole",
     ("clay_check.py", "write_report"): "the .md next to the report; the .json goes through records",
-    ("cut.py", "*"): "cut output: audio, video and the edl, rewritten whole",
-    ("export.py", "*"): "export output",
-    ("init.py", "*"): "a new film's files",
-    ("jobs.py", "*"): "a drawing made from a job",
+    ("cut.py", "build_smooth"): "cut output: audio, video and the edl, rewritten whole",
+    ("cut.py", "build_plain"): "cut output, rewritten whole",
+    ("cut.py", "build_cut"): "cut output, rewritten whole",
+    ("export.py", "mix_music"): "export output",
+    ("export.py", "run_export"): "export output",
+    ("init.py", "_write"): "a new film's files",
+    ("init.py", "_copy_tree"): "a new film's files",
+    ("jobs.py", "_build_local"): "a drawing made from a job",
+    ("lineup.py", "save_atomic"): "a drawing",
+    ("media.py", "encode_images"): "frames and clips",
+    ("migrate.py", "_write"): "the one-off rewrite of an old film, run alone",
+    ("migrate.py", "_rename_all"): "the one-off rewrite of an old film, run alone",
+    ("migrate.py", "run_migrate"): "the one-off rewrite of an old film, run alone",
     ("model_docs.py", "main"): "the plugin's own docs, rewritten from the model table; no film file",
-    ("lineup.py", "*"): "a drawing",
-    ("media.py", "*"): "frames and clips",
-    ("migrate.py", "*"): "the one-off rewrite of an old film, run alone",
-    ("review.py", "*"): "review reports, rewritten whole",
-    ("spend.py", "*"): "the spend log and reservations, under spend.lock",
-    ("timing.py", "*"): "timing.json, derived and rewritten whole",
-    ("versions.py", "*"): "moves a file to _old/",
+    ("review.py", "write_report"): "review reports, rewritten whole",
+    ("spend.py", "_write_reservations"): "the spend log and reservations, under spend.lock",
+    ("timing.py", "run_timing"): "timing.json, derived and rewritten whole",
+    ("versions.py", "move_aside"): "moves a file to _old/",
+    ("versions.py", "place"): "moves a file to _old/",
 }
+
+# Declare each writing function, not a whole file: a record writer added to a file that holds other outputs has to
+# go through records or join the table with its reason.
 
 WRITERS = {"write_text", "write_bytes", "os.replace", "os.rename", "shutil.copy2", "shutil.copyfile",
            "shutil.move", "shutil.copy"}
@@ -196,7 +207,7 @@ def test_every_writer_of_a_film_file_is_locked_or_declared():
         if rel in ("records.py", "locks.py") or rel.startswith("blender_scripts/"):
             continue
         for func, line, locked in _writes(ast.parse(py.read_text(encoding="utf-8"))):
-            if locked or func.endswith("_locked") or (rel, "*") in OTHER_OUTPUTS or (rel, func) in OTHER_OUTPUTS:
+            if locked or func.endswith("_locked") or (rel, func) in OTHER_OUTPUTS:
                 continue
             unknown.append(f"{rel}:{line} in {func or '<module>'}")
     assert not unknown, (
@@ -207,4 +218,4 @@ def test_every_writer_of_a_film_file_is_locked_or_declared():
 def test_the_declared_outputs_still_exist():
     for rel, func in OTHER_OUTPUTS:
         text = (SRC / rel).read_text(encoding="utf-8")
-        assert func == "*" or f"def {func}(" in text, f"{rel} has no {func}: drop it from OTHER_OUTPUTS"
+        assert f"def {func}(" in text, f"{rel} has no {func}: drop it from OTHER_OUTPUTS"
