@@ -372,12 +372,18 @@ def _alone_sends_group_refs(root, shot) -> bool:
     return shot.mode == "r2v" and not shot.chain_from and shotfile.parse_group(root, shot.group).mode == "r2v"
 
 
+def _alone_has_own_start(shot) -> bool:
+    """Does a lone retake of this member of a group start from the member's own start frame? Yes when its call is a
+    frames call with no chain: a shot that is not chained and sends no references has frames to start from."""
+    return shot.mode == "i2v" and not shot.chain_from
+
+
 def _alone_in_group(root, shot, with_refs: bool) -> str:
     """Prepare a lone retake of a shot of a group (changes `shot` in place); returns the note for its row.
 
     A member whose call would send references, in a group whose call sends references, sends the group's references
-    and map (as with `with_refs`). Any other member starts from the chain frame of the piece before it, and the first
-    member of a group that starts from a frame runs as a normal shot. `with_refs` asks for the references anyway."""
+    and map (as with `with_refs`). A member with its own start frame runs as a normal shot from it. Any other member
+    starts from the chain frame of the piece before it. `with_refs` asks for the references anyway."""
     from story_shorts import grouping, shotfile
 
     gid, sid = shot.group, shot.id
@@ -387,7 +393,7 @@ def _alone_in_group(root, shot, with_refs: bool) -> str:
         return f", retake of group {gid} with references"
     ids = [m.id for m in shotfile.parse_group(root, gid).members]
     i = ids.index(sid)
-    if i and shot.chain_from != ids[i - 1]:
+    if i and shot.chain_from != ids[i - 1] and not _alone_has_own_start(shot):
         raise ProjectError(f'{sid} is in group {gid} but is not chained from {ids[i - 1]}: set "chain": true on it in '
                            f"{folders.PROMPTS}/shots.json (a group call ignores it; a lone retake starts from the "
                            "piece before it), run story-shorts prompts, or use --with-refs")

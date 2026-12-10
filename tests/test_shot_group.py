@@ -453,6 +453,25 @@ def test_alone_without_a_chain_is_refused_in_a_frame_group(film):
         run_shot(film, "S02", alone=True, video=FakeVideo())
 
 
+def test_a_later_member_with_its_own_start_frame_is_retaken_alone_from_it_as_the_menu_says(film):
+    """Every way the refusal menu offers to retake a shot alone can be run."""
+    build_group_film(film, mode="F2V")
+    from story_shorts.prompts import build_prompts
+    from test_shot import _png
+
+    _png(film / "04_frames" / "S02_start.png")
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    del spec["shots"][1]["chain"]
+    spec["shots"][1].update(mode="F2V", frames=["S02_start"])
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    build_prompts(film)
+    with pytest.raises(ProjectError, match="story-shorts shot S02 --alone.*its own start frame"):
+        run_shot(film, "S02", video=FakeVideo())
+    fake = FakeVideo()
+    assert run_shot(film, "S02", alone=True, video=fake, check=False) == ["T01"]
+    assert fake.calls[0]["images"] == [film / "04_frames" / "S02_start.png"]
+
+
 def test_alone_with_refs_sends_the_group_of_one_prompt_and_the_references(gfilm):
     fake = FakeVideo()
     assert run_shot(gfilm, "S02", alone=True, with_refs=True, video=fake, check=False) == ["T01"]
