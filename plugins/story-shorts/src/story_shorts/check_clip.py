@@ -992,12 +992,50 @@ def intended_images(root: Path, shot, limit: int = 6) -> list:
     return [p for p in paths if p.is_file()][:limit]
 
 
-def intended_label(piece) -> str:
-    """The label of a shot's own start/end frame or ingredient image. A shot after the first in a group was not sent
-    them: the call started from the first shot's frame or the group's references, so they are only its plan."""
-    if piece is not None and piece.index > 1:
-        return "DESIGNED for this shot, not sent to the model (the group call did not send it)"
-    return "REFERENCES this shot was generated from"
+class GroupInputs(NamedTuple):
+    """What a group call sent the clip's piece, read from the group's file."""
+    sent: frozenset  # the image paths (as the shot file writes them) the call sent for this piece
+    start: str  # how the call started: "chain", "frame" or "" (a take from references or the first shot is not one)
+    head: bool  # the call starts from a frame or a chain and this is the first piece
+    tail: bool  # the call sent an end frame and this is the last piece
+    refs: bool  # the call sent the group's references
+
+
+def group_inputs(root, piece) -> "GroupInputs | None":
+    """What the group call sent that bears on `piece` (a shotfile.GroupPiece), from `05_prompts/<group>.md`: the first
+    piece's start frame or chain frame, the last piece's end frame, and the references of a reference group. A shot's own
+    image that is not among them was not sent. None when the group file cannot be read."""
+    try:
+        g = shotfile.parse_group(root, piece.group)
+    except ProjectError:
+        return None
+    first, last = piece.index == 1, piece.index == piece.of
+    frame_group = g.mode == "i2v"
+    end = g.chain_end if g.chain_from else (g.frames[1] if len(g.frames) > 1 else None)
+    sent = []
+    if frame_group and first and not g.chain_from:
+        sent += g.frames[:1]
+    if frame_group and last and end:
+        sent.append(end)
+    if not frame_group:
+        sent += g.attach
+    start = ("chain" if g.chain_from else "frame") if frame_group and first else ""
+    return GroupInputs(frozenset(sent), start, frame_group and first, bool(end) and last, not frame_group and bool(g.attach))
+
+
+def intended_label(piece, name: str = "", inputs: "GroupInputs | None" = None) -> str:
+    """The label of a shot's own start/end frame or ingredient image. In a group, only the images the call sent for this
+    piece are what it was generated from; the others are the shot's plan, and the review is told so."""
+    if piece is None:
+        return "REFERENCES this shot was generated from"
+    sent = inputs.sent if inputs else None
+    if sent is None:  # the group file is gone: only the first piece is taken to have been sent its own images
+        sent_here = piece.index == 1
+    else:
+        sent_here = name in sent
+    if sent_here:
+        return "REFERENCES this shot was generated from"
+    return "DESIGNED for this shot, not sent to the model (the group call did not send it)"
 
 
 def resolution_text(res: str, size: str) -> str:
@@ -1468,18 +1506,37 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
     return written
 
 
-def group_note_text(piece, gid: str) -> str:
+def _sent_text(inputs: GroupInputs) -> str:
+    parts = []
+    if inputs.start == "chain":
+        parts.append("the last frame of the shot before the group")
+    elif inputs.start == "frame":
+        parts.append("the first shot's start frame")
+    if inputs.tail:
+        parts.append("the last shot's end frame")
+    if inputs.refs:
+        parts.append("the group's references")
+    return " and ".join(parts) if parts else "no image"
+
+
+def group_note_text(piece, gid: str, inputs: "GroupInputs | None" = None) -> str:
     """The review prompt's paragraph for a clip that is one piece of a grouped take: `piece` is a shotfile.GroupPiece
-    (index is the clip's place in the group, of is how many shots the group holds)."""
-    return (f"This clip is shot {piece.index} of {piece.of} cut from one take of {piece.of} shots (group {gid}). A video "
+    (index is the clip's place in the group, of is how many shots the group holds) and `inputs` is what the call sent
+    for it (`group_inputs`)."""
+    text = (f"This clip is shot {piece.index} of {piece.of} cut from one take of {piece.of} shots (group {gid}). A video "
             "model drifts most late in a long take and after a cut, so check every character against its model sheet "
             "as strictly as for the first shot, and report a changed face, costume or proportions even when the "
-            "previous shot shows the same change."
-            + ("" if piece.index == 1 else
-               " The group call sent the group prompt and only the first shot's start frame or the group's references. "
-               "So the prompt below and any image labelled DESIGNED are this shot's own plan, not what the call was "
-               "given: do not report a departure from a start frame or wording the model never received, and judge the "
-               "shot against the continuity line and the group's references."))
+            "previous shot shows the same change.")
+    if inputs is None:
+        if piece.index == 1:
+            return text
+        return text + (" The group call sent the group prompt and images that belong to the group, not to this shot. "
+                       "So the prompt below and any image labelled DESIGNED are this shot's own plan, not what the call was "
+                       "given: do not report a departure from a start frame or wording the model never received.")
+    return text + (f" The group call sent the group prompt and {_sent_text(inputs)}. So the prompt below and any image "
+                   "labelled DESIGNED are this shot's own plan, not what the call was given: do not report a departure "
+                   "from a start frame or wording the model never received, and judge the shot against the continuity "
+                   "line and what the call did send.")
 
 
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
@@ -1492,7 +1549,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
 
     row = next((t for t in takes(root, sid) if t.take == take), None)
     planned_s, trimmed = planned_length(root, shot, row)
-    hold_head, hold_tail = planned_holds(shot)
+    piece = row.group if row else None  # a piece of a grouped take is checked as a take of its shot, with a paragraph more
+    inputs = group_inputs(root, piece) if piece else None
+    hold_head, hold_tail = planned_holds(shot) if inputs is None else (inputs.head, inputs.tail)
     clay_mp4 = clay.clay_paths(root, sid).mp4 if shot.route == "blender" else None
     if clay_mp4 and clay_mp4.is_file():  # the clay is measured like the take: where it is still, a hold is planned
         hold_head, hold_tail = clay_holds(clay_mp4, planned_s)
@@ -1500,7 +1559,6 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                                   hold_tail=hold_tail)
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
-    piece = row.group if row else None  # a piece of a grouped take is checked as a take of its shot, with a paragraph more
     if piece:
         extra["group"] = {"group": piece.group, "run": piece.run, "piece": piece.index, "of": piece.of}
         notes.append(f"piece {piece.index} of {piece.of} of group {piece.group} {piece.run}")
@@ -1566,7 +1624,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             layout.append(previous_label(previous))
         for r in intended_images(root, shot):
             images.append(jpeg(r, 512))
-            layout.append(f"{intended_label(piece)}: {r.name}")
+            layout.append(f"{intended_label(piece, r.relative_to(Path(root)).as_posix(), inputs)}: {r.name}")
         try:
             look = look_light.shot_look(root, spec, sid)
         except ProjectError as e:
@@ -1613,7 +1671,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
-                              prop_texts, look, group_note_text(piece, piece.group) if piece else "")
+                              prop_texts, look, group_note_text(piece, piece.group, inputs) if piece else "")
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:
