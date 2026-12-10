@@ -103,7 +103,7 @@ def test_happywan_record_can_cut_omni_cannot():
 
 def test_new_fields_have_safe_defaults():
     m = vm.VideoModel("X", 1, 2, 2, 3, ("a",), "a", "a", True, "", False, None, "", "")
-    assert m.cuts_in_take is False and m.group_max_shots == 0
+    assert m.cuts_in_take is False and m.group_max_shots == 0 and m.group_max_s == 0
 
 
 def test_prime_inherits_group_fields():

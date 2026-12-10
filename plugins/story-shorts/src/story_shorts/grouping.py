@@ -294,6 +294,11 @@ def soft_warnings(root, spec: dict, caps) -> list:
             out.append(f"warn  {gid}: {len(members)} shots in one call; this model's record caps a group at "
                        f"{caps.group_max_shots} shots, and the cap is provisional (until the live test in "
                        "tests/live/test_group_takes.py sets it)")
+        total = sum(w.dur for w in windows.values())
+        if caps.group_max_s and total > caps.group_max_s:  # W1b
+            out.append(f"warn  {gid}: {total} s in one call; this model's record has identity holding in the last shot "
+                       f"of a group only up to {caps.group_max_s} s, and the length is provisional (until the live test in "
+                       "tests/live/test_group_takes.py sets it)")
         for m in members:
             s = windows[m["id"]].dur
             if s < caps.group_min_shot_s:  # W2

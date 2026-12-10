@@ -403,3 +403,15 @@ def test_w11_says_nothing_when_the_group_sends_every_reference_a_member_names(pr
     spec["shots"][1]["attach"] = ["characters/mira/character-sheet", "lantern"]
     del spec["groups"]["G01"]["attach"]  # no explicit list: the group sends the union
     assert _w11(project, spec) == []
+
+
+def test_w1b_a_group_longer_than_the_records_group_length_warns_and_a_record_without_one_does_not(project):
+    import dataclasses
+    spec = _clean(project)
+    total = sum(m.dur for m in grouping.plan(spec, "G01"))
+    assert not any("s in one call" in w for w in _warns(project, spec))
+    assert HW.group_max_s == 0
+    capped = dataclasses.replace(HW, group_max_s=total - 1)
+    got = [w for w in _warns(project, spec, capped) if "s in one call" in w]
+    assert len(got) == 1 and got[0].startswith(f"warn  G01: {total} s in one call") and f"up to {total - 1} s" in got[0]
+    assert not any("s in one call" in w for w in _warns(project, spec, dataclasses.replace(HW, group_max_s=total)))

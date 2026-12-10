@@ -44,6 +44,7 @@ Several shots can be one call when a model's record says it can cut within a tak
 | `cuts_in_take` | true for both HappyWan models, false for Omni | `video_models.py` |
 | `group_max_shots` | 4, provisional (`PROVISIONAL_GROUP_SHOTS`): more shots warn | `video_models.py` |
 | `group_min_shot_s` | 3, provisional (`PROVISIONAL_GROUP_MIN_SHOT_S`): a shorter shot warns | `video_models.py` |
+| `group_max_s` | 0 until the live test sets it: a longer group warns | `video_models.py` |
 | `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `video_models.py` |
 | `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `video_models.py` |
 | the cut finder | `PROVISIONAL_CUT_MIN_STEP` (8.0 grey levels) and `PROVISIONAL_CUT_RATIO` (3.0): the smallest frame change that counts as a cut, and its ratio to the change around it | `group_take.py` |
