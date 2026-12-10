@@ -119,10 +119,13 @@ def test_every_check_declares_scope_and_source():
 
 
 def test_a_check_id_is_declared_once():
-    from story_shorts import happywan_checks, image_checks, look_light, omni_checks, tts_checks, wording_checks
+    import importlib
+    import pkgutil
 
-    ids = [c.id for m in (wording_checks, omni_checks, happywan_checks, look_light, image_checks, tts_checks)
-           for c in m.CHECKS]
+    import story_shorts
+
+    modules = [importlib.import_module(f"story_shorts.{m.name}") for m in pkgutil.iter_modules(story_shorts.__path__) if not m.name.startswith("__")]
+    ids = [c.id for m in modules for c in getattr(m, "CHECKS", []) if hasattr(c, "trip")]  # a module with a CHECKS joins DECLARED
     assert len(ids) == len(set(ids)) == len(prompt_checks.DECLARED)
 
 
@@ -172,3 +175,18 @@ def test_every_declared_check_fires_on_its_own_sample(project, check_id):
     finally:
         prompt_checks._declared = orig
     assert check_id in {m.check for m in messages}
+
+
+@pytest.mark.parametrize("model", ["google/gemini-omni", "alibaba/happywan"])
+def test_an_attach_of_an_image_made_for_review_is_warned_on_every_model(project, model):
+    """V1 reads a shot's attach, a group's own attach and a member's attach, whatever the model."""
+    (project / "story-shorts.toml").write_text(f'title = "T"\n[models]\nvideo = "{model}"\n', encoding="utf-8")
+    key = "style/colour-script/cold-night"
+    spec = _spec(project, [_shot("S01", attach=["characters/a/sheet", key], group="G01"), _shot("S02", group="G01")])
+    spec["groups"] = {"G01": {"attach": ["locations/attic/color-keys"]}}
+    out = [line for line in prompt_checks.warnings(project, spec) if line.startswith("warn  S01:") and "attach lists" in line]
+    assert len(out) == 1 and f"attach lists {key}, a colour-script key image" in out[0]
+    assert "`story-shorts shot` leaves it out" in out[0] and "STYLE and LIGHTING" in out[0]
+    (group,) = [m for m in prompt_checks.group_warnings(project, spec, {"G01": "A prompt."}) if "attach lists" in m]
+    assert "locations/attic/color-keys, a location's colour keys" in group
+    assert not [m for m in prompt_checks.warnings(project, spec) if "attach lists" in m and "S02" in m]

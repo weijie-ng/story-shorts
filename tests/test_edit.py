@@ -257,6 +257,19 @@ def test_ref_refusals(kept):
         assert v.calls == [] and spend_lines(kept) == []
 
 
+@pytest.mark.parametrize("ref", ["style/colour-script/cold-night", "locations/attic/color-keys", "style/style-guide"])
+def test_a_ref_made_for_review_is_refused_with_its_reason(kept, ref):
+    _png(kept / "02_references" / f"{ref}.png")
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="made for the reviewer|made for people"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, refs=[ref])
+    assert v.calls == [] and spend_lines(kept) == []
+    p = kept / "qc" / "clips" / "x.png"
+    _png(p)
+    with pytest.raises(ProjectError, match="QC render"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, refs=[str(p)])
+
+
 def test_missing_src_file(kept):
     with pytest.raises(ProjectError, match="no clip"):
         run_edit(kept, "S01", "B01", instruction="x", video=FakeVideo(), src=kept / "nope.mp4")

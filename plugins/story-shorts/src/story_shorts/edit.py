@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, spend, video_models
+from story_shorts import conformance, folders, media, spend, video_inputs, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -56,9 +56,11 @@ def _resolve_refs(root: Path, refs) -> list:
             p = base / (r if r.endswith(".png") else r + ".png")
         if not p.is_file():
             raise ProjectError(f"no reference image {r!r}: give a path or a name under {folders.REFERENCES}/ without .png")
-        rp = p.resolve()
-        if rp.is_relative_to(base) and rp.relative_to(base).parts[0] == folders.LOCATIONS_DIR:
+        found = video_inputs.classify_path(root, p)
+        if found and found[0] == "set":
             raise ProjectError(f"{r}: a set reference makes Omni drift; send characters and props, not {folders.LOCATIONS_DIR}/")
+        if found:
+            raise ProjectError(f"{r} is {found[1]}; send characters and props to a video model, not an image made for review")
         out.append(p)
     return out
 

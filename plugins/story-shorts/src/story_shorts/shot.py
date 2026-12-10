@@ -10,7 +10,8 @@ import re
 import shutil
 from pathlib import Path
 
-from story_shorts import approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_models
+from story_shorts import (approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_inputs,
+                          video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -19,10 +20,6 @@ from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, nex
 
 RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
-
-
-def _is_set_ref(name: str) -> bool:
-    return f"/{folders.LOCATIONS_DIR}/" in "/" + name.replace("\\", "/")
 
 
 def _rel(root: Path, path: Path) -> str:
@@ -49,8 +46,10 @@ def _plan(root: Path, shot, caps):
     elif shot.mode == "i2v":
         files = list(shot.frames)
     else:
-        files = list(shot.attach)
-        sets = [n for n in files if _is_set_ref(n)]
+        files, _, review = video_inputs.split(shot.attach, keep_sets=True)  # review-only images are never sent
+        if review:
+            print(video_inputs.review_note(sid, review))
+        sets = [n for n in files if video_inputs.is_set(n)]
         if sets and caps.set_ref_refusal:
             raise ProjectError(f"{sid}: {', '.join(sets)} is a set reference, {caps.set_ref_refusal}; take it out of the shot's "
                                f"\"attach\" in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
@@ -111,10 +110,11 @@ def _frame_refs(root: Path, shot, n_frames: int, caps) -> tuple:
     These are its Attach images, characters first. Set (location) references are left out: the frames already
     fix the set, and a set reference makes Omni drift or dissolve toward its view. The frames count toward the
     cap of caps.max_images images. A missing file stops the shot, like a missing frame."""
-    sets = [n for n in shot.attach if _is_set_ref(n)]
+    names, sets, review = video_inputs.split(shot.attach)
     if sets:
         print(f"note: {shot.id} never sends a set reference, so these are left out: " + ", ".join(sets))
-    names = [n for n in shot.attach if not _is_set_ref(n)]
+    if review:
+        print(video_inputs.review_note(shot.id, review))
     names.sort(key=lambda n: "/characters/" not in "/" + n.replace("\\", "/"))  # stable: characters first
     paths = [Path(root) / n for n in names]
     for p, n in zip(paths, names):
@@ -324,6 +324,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
               flush=True)
         with spend.reserve(root, cfg, est / count, item):  # one take's share of the estimate
+            video_inputs.guard(root, ref_paths)
             cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
             if cost is None:
                 record_billed_failure(root, "shot", item, video)
@@ -529,6 +530,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
         # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
         with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
+            video_inputs.guard(root, images)
             cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
             if cost is None:
                 record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)

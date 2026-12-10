@@ -4,7 +4,7 @@ A model steers differently from the next one: Omni draws what a negative names, 
 opposite. So each model family has its own rule set, and a shot is read by the rule set of the model that will
 receive it. A family with no rule set gets no model checks; Omni's rules are never applied to another model.
 The common rule set (COMMON) holds the checks that do not depend on the model: control tags and an empty SOUND
-(wording_checks), then look and light (look_light). Every shot, every group prompt and every edit instruction is
+(wording_checks), an attach that lists an image made for review only (video_inputs), then look and light (look_light). Every shot, every group prompt and every edit instruction is
 read by it, whatever its family, after the family's own messages.
 
 Image prompts and narration have their own runners (`image_warnings`, `tts_warnings`) and rule-set tables
@@ -22,8 +22,8 @@ writing its rule set and one line in RULE_SETS. Advice only: they never change t
 import re
 from pathlib import Path
 
-from story_shorts import (happywan_checks, image_checks, look_light, omni_checks, tts_checks, video_models,
-                          wording_checks)
+from story_shorts import (happywan_checks, image_checks, look_light, omni_checks, tts_checks, video_inputs,
+                          video_models, wording_checks)
 from story_shorts.project import ProjectError, load_config
 from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.variables import expand
@@ -31,18 +31,19 @@ from story_shorts.variables import expand
 RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set
 IMAGE_RULE_SETS = {"Gemini": image_checks.Rules, "OpenRouter": image_checks.Rules}  # image prompts: refs.json and frames.json jobs
 TTS_RULE_SETS = {"Gemini": tts_checks.Rules}  # narration lines and the locked voice
-DECLARED = {c.id: c for module in (wording_checks, omni_checks, happywan_checks, look_light, image_checks, tts_checks)
+DECLARED = {c.id: c for module in (wording_checks, video_inputs, omni_checks, happywan_checks, look_light, image_checks,
+                                   tts_checks)
             for c in module.CHECKS}
 EDIT_FAMILY = "Omni"  # `story-shorts edit` sends an edit instruction to Omni, whatever the film's model for new takes
 STRICT = False  # the tests set it: a message that is not a Finding of a declared check is then an error
 
 
 class CommonRules:
-    """The checks that fit every model, run in this order: the wording checks, then look and light. Each part has
+    """The checks that fit every model, run in this order: the wording checks, the review-only attach check, then look and light. Each part has
     `shot`; `group` and `instruction` run on the parts that have them."""
 
     def __init__(self, root: Path, spec: dict):
-        self.parts = [wording_checks.Rules(root, spec), look_light.Rules(root, spec)]
+        self.parts = [wording_checks.Rules(root, spec), video_inputs.Rules(root, spec), look_light.Rules(root, spec)]
 
     def shot(self, raw: dict, shot: dict, texts: dict, route: str) -> list:
         return [m for part in self.parts for m in part.shot(raw, shot, texts, route)]
