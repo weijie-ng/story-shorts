@@ -108,19 +108,22 @@ def test_group_common_runs_for_a_family_with_no_rule_set(project, monkeypatch):
 
 
 def test_every_check_declares_scope_and_source():
-    families = set(prompt_checks.RULE_SETS) | {"any"}
+    families = {"video": set(prompt_checks.RULE_SETS), "image": set(prompt_checks.IMAGE_RULE_SETS),
+                "tts": set(prompt_checks.TTS_RULE_SETS)}
     assert prompt_checks.DECLARED
+    assert {c.kind for c in prompt_checks.DECLARED.values()} == set(prompt_check_types.KINDS)
     for check in prompt_checks.DECLARED.values():
         assert check.kind in prompt_check_types.KINDS and check.evidence in prompt_check_types.EVIDENCE, check.id
-        assert check.scope in families, check.id
+        assert check.scope in families[check.kind] | {"any"}, check.id
         assert check.source.strip() and check.trip, check.id
 
 
 def test_a_check_id_is_declared_once():
-    from story_shorts import happywan_checks, look_light, omni_checks, wording_checks
+    from story_shorts import happywan_checks, image_checks, look_light, omni_checks, tts_checks, wording_checks
 
-    ids = [c.id for m in (wording_checks, omni_checks, happywan_checks, look_light) for c in m.CHECKS]
-    assert len(ids) == len(set(ids))
+    ids = [c.id for m in (wording_checks, omni_checks, happywan_checks, look_light, image_checks, tts_checks)
+           for c in m.CHECKS]
+    assert len(ids) == len(set(ids)) == len(prompt_checks.DECLARED)
 
 
 def test_a_message_with_no_declared_check_is_refused_under_strict(project, monkeypatch):
@@ -154,7 +157,7 @@ def test_edit_instructions_are_read_by_omnis_wording_checks_and_the_common_ones(
     assert not any('"ok"' in line for line in out)
 
 
-@pytest.mark.parametrize("check_id", sorted(c.id for c in prompt_checks.DECLARED.values() if not c.fixture))
+@pytest.mark.parametrize("check_id", sorted(c.id for c in prompt_checks.DECLARED.values() if c.kind == "video" and not c.fixture))
 def test_every_declared_check_fires_on_its_own_sample(project, check_id):
     """The sample a check declares trips it, on a film whose model is in the check's family."""
     check = prompt_checks.DECLARED[check_id]

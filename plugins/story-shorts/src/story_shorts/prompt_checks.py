@@ -7,6 +7,10 @@ The common rule set (COMMON) holds the checks that do not depend on the model: c
 (wording_checks), then look and light (look_light). Every shot, every group prompt and every edit instruction is
 read by it, whatever its family, after the family's own messages.
 
+Image prompts and narration have their own runners (`image_warnings`, `tts_warnings`) and rule-set tables
+(IMAGE_RULE_SETS, TTS_RULE_SETS), keyed by the family of the model that receives them; `image_family` and
+`tts_family` are the only places a model name becomes a family.
+
 Every check is declared once, in the CHECKS of its module, with its scope ("any" or one family) and its source;
 DECLARED gathers them. A message is a `Finding` that carries its check's id. A new check joins its module's CHECKS,
 and the tests fail when a message has no declared check or a declared check has no source or no sample that trips it.
@@ -18,13 +22,17 @@ writing its rule set and one line in RULE_SETS. Advice only: they never change t
 import re
 from pathlib import Path
 
-from story_shorts import happywan_checks, look_light, omni_checks, video_models, wording_checks
+from story_shorts import (happywan_checks, image_checks, look_light, omni_checks, tts_checks, video_models,
+                          wording_checks)
 from story_shorts.project import ProjectError, load_config
 from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.variables import expand
 
 RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set
-DECLARED = {c.id: c for module in (wording_checks, omni_checks, happywan_checks, look_light) for c in module.CHECKS}
+IMAGE_RULE_SETS = {"Gemini": image_checks.Rules, "OpenRouter": image_checks.Rules}  # image prompts: refs.json and frames.json jobs
+TTS_RULE_SETS = {"Gemini": tts_checks.Rules}  # narration lines and the locked voice
+DECLARED = {c.id: c for module in (wording_checks, omni_checks, happywan_checks, look_light, image_checks, tts_checks)
+            for c in module.CHECKS}
 EDIT_FAMILY = "Omni"  # `story-shorts edit` sends an edit instruction to Omni, whatever the film's model for new takes
 STRICT = False  # the tests set it: a message that is not a Finding of a declared check is then an error
 
@@ -115,4 +123,54 @@ def instruction_warnings(root: Path, spec: dict) -> list[str]:
     for sid, name, text in edits:
         messages = rules.instruction(sid, name, text) if hasattr(rules, "instruction") else []
         out += [f"warn  {sid}: {m}" for m in _declared(list(messages) + common.instruction(sid, name, text))]
+    return out
+
+
+def image_family(model: str) -> str:
+    """The family of an image model by its name: a "vendor/name" id runs on OpenRouter, any other is a Gemini model."""
+    return "OpenRouter" if "/" in model else "Gemini"
+
+
+def tts_family(model: str) -> str:
+    """The family of a TTS model by its name. Every TTS model the plugin sends to is a Gemini one."""
+    return "Gemini"
+
+
+def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str, force: bool = False) -> list[str]:
+    """The `warn  <job id>: <message>` lines for image jobs, each read as the model will be sent it (the expanded
+    prompt and the locked style where the engine appends it, see jobs.final_prompt) by the rule set of the family of
+    the job's model. `spec` is a loaded jobs spec. A local job, a job with no prompt and a job whose image exists
+    (without `force`) are not read: no call will be made for them. Advice only."""
+    from story_shorts import jobs as jobs_mod  # lazily: jobs imports this module
+
+    root = Path(root)
+    rules, out = {}, []
+    for job in jobs:
+        if any(k in job for k in jobs_mod.LOCAL_KEYS) or not isinstance(job.get("prompt"), str):
+            continue
+        if (root / job["out"]).exists() and not force:
+            continue
+        name = image_family(job.get("model", default_model))
+        if name not in IMAGE_RULE_SETS:
+            continue
+        if name not in rules:
+            rules[name] = IMAGE_RULE_SETS[name](root, spec)
+        try:
+            prompt, edit = jobs_mod.final_prompt(job, spec.get("variables", {}), spec.get("style_suffix", ""))
+        except ProjectError:
+            continue  # an unknown variable is the run's own error, not advice
+        out += [f"warn  {job['id']}: {m}" for m in _declared(rules[name].job(job, prompt, edit))]
+    return out
+
+
+def tts_warnings(root: Path, lines: list[dict], style: str, model: str = "") -> list[str]:
+    """The `warn  <line id>: <message>` lines for narration lines, and `warn  voice: ...` for the locked voice paragraph
+    (`style`, "" when it cannot be read). Advice only: no network call, and no change to what is recorded."""
+    name = tts_family(model)
+    if name not in TTS_RULE_SETS:
+        return []
+    rules = TTS_RULE_SETS[name](root, style)
+    out = [f"warn  voice: {m}" for m in _declared(rules.voice())]
+    for x in lines:
+        out += [f"warn  {x['id']}: {m}" for m in _declared(rules.line(x))]
     return out

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from story_shorts import clay, clay_check, folders, frame_sentence, grouping, look_light, prompt_checks, video_models
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
-from story_shorts.jobs import resolve_spec
+from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, named_props, prop_locked
 from story_shorts.shotfile import CLAY_MODE, GROUP_ID, RUNS_HEADER, SHOT_ID, TAKES_HEADER
@@ -207,6 +207,19 @@ def _feasibility_warnings(root: Path, spec: dict) -> list[str]:
     return clay_check.feasibility_warnings(root, {**spec, "shots": blender})
 
 
+def _frame_job_warnings(root: Path) -> list[str]:
+    """The image-prompt advice for the jobs of 04_frames/frames.json that have no image yet, so a camera sees it before
+    `story-shorts frames`. Nothing when the file is missing or cannot be read: this is advice, never an error."""
+    from story_shorts.frames_cmd import JOBS_FILE
+
+    try:
+        spec = load_spec(root, Path(JOBS_FILE))
+        default_model = spec.get("model") or load_config(root).models["image"]
+        return prompt_checks.image_warnings(root, spec, spec.get("jobs", []), default_model)
+    except ProjectError:
+        return []
+
+
 def _clay_checks_warnings(root: Path, spec: dict) -> list[str]:
     """A shot's `clay_checks` that cannot work: on a "frames" route shot (it has no clay), or naming a character
     that is not one of the shot's characters. Advice only."""
@@ -384,7 +397,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
                  + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines
-                 + prompt_checks.instruction_warnings(root, spec)):
+                 + prompt_checks.instruction_warnings(root, spec) + _frame_job_warnings(root)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

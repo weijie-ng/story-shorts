@@ -181,6 +181,7 @@ Once layout has given a set its colours and greys in `03_blender/clay-values.jso
 ## The `refs` commands
 
 - `story-shorts refs --dry-run` lists every job it would run and the estimate. It makes only images that don't exist yet.
+- Before any call, `refs` and `frames` (dry run or real) print `warn  <job id>: ...` advice for each job that will run, read as the model is sent it, style paragraph included: panel names or labels in CAPITALS, a job that reads as an edit but does not run as one, an edit that never says what stays, a feature the plugin does not send (see below), and a character or prop image that never asks for a plain light-grey background. Advice only: it never stops the run or changes the exit code. Fix the prompt first, since the call is billed. They fire only on failures this plugin has documented or measured; the positive-wording rule stays for video prompts.
 - `story-shorts refs --only portrait --dry-run` limits the run to job ids that contain "portrait".
 - `story-shorts refs --only prop_compass --force` remakes matching images, and costs money again.
 - `story-shorts refs --model <vendor>/<model>` runs on OpenRouter; a `vendor/name` id needs `OPENROUTER_API_KEY` in `.env`. Use it only when the user asks for another image model.
