@@ -217,15 +217,16 @@ def _feasibility_warnings(root: Path, spec: dict) -> list[str]:
 
 
 def _frame_job_warnings(root: Path) -> list[str]:
-    """The image-prompt advice for the jobs of 04_frames/frames.json that have no image yet, so a camera sees it before
-    `story-shorts frames`. Nothing when the file is missing or cannot be read: this is advice, never an error."""
+    """The image-prompt advice for the jobs of 04_frames/frames.json so a camera sees it before
+    `story-shorts frames` (the wording rules skip a job whose image exists; the mood key and light state rules do not).
+    Nothing when the file is missing or cannot be read: this is advice, never an error."""
     from story_shorts.frames_cmd import JOBS_FILE
 
     try:
         spec = load_spec(root, Path(JOBS_FILE))
         default_model = spec.get("model") or load_config(root).models["image"]
         return prompt_checks.image_warnings(root, spec, spec.get("jobs", []), default_model, command="frames")
-    except ProjectError:
+    except (ProjectError, OSError, ValueError):  # ValueError covers a file that is not UTF-8
         return []
 
 

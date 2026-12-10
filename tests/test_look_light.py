@@ -646,6 +646,29 @@ def test_image_job_without_the_key_or_the_state_warns(project):
     assert any("S01_end" in m and '"Night"' in m and "{NIGHT}" in m for m in out)
 
 
+def test_a_frame_made_before_the_key_or_state_still_warns_and_says_to_remake_it(project):
+    spec = _image_film(project, [_keyed()], [_job("S01_start", prompt="Room. {DUSK}"), _job("S01_end")])
+    for name in ("S01_start", "S01_end"):
+        (project / "04_frames" / f"{name}.png").write_bytes(b"png")
+    out = _frames(project, spec)
+    assert len(out) == 3
+    assert all("remake it with `frames --only" in m and "--force" in m for m in out)
+    assert any("S01_start" in m and 'mood "warm-attic"' in m for m in out)
+    # the wording rules still skip a made image: a capitals warning is not printed for it
+    spec["jobs"][0]["prompt"] = "FRONT VIEW labels. {DUSK} {MOOD_WARM_ATTIC}"
+    assert _frames(project, spec) == [m for m in out if "S01_end" in m]
+
+
+def test_only_reads_the_same_shot_and_role_for_an_edit_as_a_full_run(project):
+    edit = _job("fix-lamp", out="04_frames/fix-lamp.png", refs=["04_frames/S01_end.png"],
+                prompt="Edit of the first attached image: change only the lamp. Keep everything else the same. {DUSK}")
+    spec = _image_film(project, [_keyed()], [_job("S01_start"), _job("S01_end"), edit])
+    full = [m for m in _frames(project, spec) if m.startswith("warn  fix-lamp")]
+    only = prompt_checks.image_warnings(project, spec, [edit], "gemini-3-pro-image-preview", command="frames")
+    assert any("ends in" in m for m in full)
+    assert only == full
+
+
 def test_image_job_with_the_key_and_the_state_is_quiet(project):
     spec = _image_film(project, [_keyed()], [_job("S01_start", prompt="Room. {DUSK} {MOOD_WARM_ATTIC}"),
                                               _job("S01_end", prompt="Room. {NIGHT} {MOOD_WARM_ATTIC}")])

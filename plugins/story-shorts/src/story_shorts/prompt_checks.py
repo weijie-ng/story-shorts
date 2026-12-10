@@ -169,31 +169,35 @@ def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str,
                    command: str = "refs") -> list[str]:
     """The `warn  <job id>: <message>` lines for image jobs, each read as the model will be sent it (the expanded
     prompt and the locked style where the engine appends it, see jobs.final_prompt) by the rule set of the family of
-    the job's model. `spec` is a loaded jobs spec. A local job, a job with no prompt and a job whose image exists
-    (without `force`) are not read: no call will be made for them. For `frames` (and `prompts`, which reads the frame
-    jobs) every job built for a shot is also read by look_light.ImageRules: it must paste the shot's mood key and the
-    light state of its role. Advice only."""
+    the job's model. `spec` is a loaded jobs spec. A local job and a job with no prompt are not read. The wording rules
+    skip a job whose image exists (without `force`): no call will be made for it. For `frames` (and `prompts`, which
+    reads the frame jobs) every job built for a shot, made or not, is also read by look_light.ImageRules: it must
+    paste the shot's mood key and the light state of its role, and a frame made without them says to remake it. The
+    job-to-shot mapping reads every job of the spec, so `--only` gives the same answer as a full run. Advice only."""
     from story_shorts import jobs as jobs_mod  # lazily: jobs imports this module
 
     root = Path(root)
     rules, out = {}, []
-    shot_rules = look_light.ImageRules(root, jobs) if command == "frames" else None
+    shot_rules = look_light.ImageRules(root, spec.get("jobs") or jobs) if command == "frames" else None
     for job in jobs:
         if any(k in job for k in jobs_mod.LOCAL_KEYS) or not isinstance(job.get("prompt"), str):
             continue
-        if (root / job["out"]).exists() and not force:
-            continue
+        made = (root / job["out"]).exists() and not force
         model = job.get("model", default_model)
         name = image_family(model)
-        if name not in IMAGE_RULE_SETS:
+        if (made or name not in IMAGE_RULE_SETS) and not shot_rules:
             continue
-        if name not in rules:
-            rules[name] = IMAGE_RULE_SETS[name](root, spec)
         try:
             prompt, edit = jobs_mod.final_prompt(job, spec.get("variables", {}), spec.get("style_suffix", ""))
         except ProjectError:
             continue  # an unknown variable is the run's own error, not advice
-        messages = rules[name].job(job, prompt, edit, model) + (shot_rules.job(job, prompt, edit) if shot_rules else [])
+        messages = []
+        if not made and name in IMAGE_RULE_SETS:
+            if name not in rules:
+                rules[name] = IMAGE_RULE_SETS[name](root, spec)
+            messages += rules[name].job(job, prompt, edit, model)
+        if shot_rules:
+            messages += shot_rules.job(job, prompt, edit, made)
         out += [f"warn  {job['id']}: {m}" for m in _declared(messages)]
     return out
 

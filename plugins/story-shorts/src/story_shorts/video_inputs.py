@@ -15,7 +15,7 @@ import posixpath
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import folders
+from story_shorts import folders, look_light
 from story_shorts.project import ProjectError
 from story_shorts.prompt_check_types import Check
 
@@ -29,9 +29,9 @@ class Row(NamedTuple):
 
 
 REVIEW_ONLY = (
-    Row(f"{folders.STYLE}/colour-script/*", "a colour-script key image, made for the reviewer",
+    Row(f"{look_light.COLOUR_KEY_DIR}/*", "a colour-script key image, made for the reviewer",
         "style/colour-script/cold-night"),
-    Row(f"{folders.LOCATIONS}/*/color-keys", "a location's colour keys, made for the reviewer",
+    Row(f"{folders.LOCATIONS}/*/{Path(look_light.COLOUR_KEYS_IMAGE).stem}", "a location's colour keys, made for the reviewer",
         f"{folders.LOCATIONS_DIR}/attic/color-keys"),
     Row(f"{folders.STYLE}/style-guide", "the style guide, a palette and material sheet made for people",
         "style/style-guide"),

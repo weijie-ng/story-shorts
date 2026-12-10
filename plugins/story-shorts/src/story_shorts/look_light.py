@@ -661,7 +661,8 @@ def frame_job_shots(root, shots_spec: dict, jobs: list) -> dict:
 class ImageRules:
     """The look and light rules for the image jobs of one run: every job `frame_job_shots` ties to a shot must paste
     that shot's mood key paragraph and the light state of its role, as the shot's own prompt does for STYLE and
-    LIGHTING. `job(job, prompt, edit)` takes the prompt the model is sent. Advice only; never raises."""
+    LIGHTING. `job(job, prompt, edit, made)` takes the prompt the model is sent; `made` says the job's image already
+    exists, so the advice is to remake it. Advice only; never raises."""
 
     def __init__(self, root, jobs: list):
         self.root = Path(root)
@@ -677,17 +678,19 @@ class ImageRules:
                 out.append((folder, heading))
         return out
 
-    def job(self, job: dict, prompt: str, edit: bool) -> list:
+    def job(self, job: dict, prompt: str, edit: bool, made: bool = False) -> list:
         if job.get("id") not in self.shots:
             return []
         sid, role = self.shots[job["id"]]
         text = re.sub(r"\s+", " ", prompt)
         out = []
+        remake = f"this frame was made without it: remake it with `frames --only {job['id']} --force` after fixing the prompt"
         mood = merged(self.spec, sid).get("mood")
         if isinstance(mood, str) and KEY_NAME.fullmatch(mood):
             key = re.sub(r"\s+", " ", key_text(self.root, mood))
             if key and key not in text:
                 fix = f'write {{{mood_variable(mood)}}} after the locked style' + (' (an edit job sets "use_style": true)' if edit else "")
+                fix = f"{remake}; {fix}" if made else fix
                 out.append(Finding(f'{sid} has mood "{mood}" but this image job leaves out the key\'s paragraph; the take '
                                    f"opens on this frame, so it opens in the base grade: {fix}", "L4"))
         uses = self._uses(sid)
@@ -709,6 +712,7 @@ class ImageRules:
                 shown = ", ".join(f'"{h}"' for _f, h in wanted[0])
                 fix = ("write " + " or ".join(f"{{{n}}}" for n in names)) if names else \
                     "no variable in refs.json points at it yet: ask the art designer to add one"
+                fix = f"{remake}; {fix}" if made else fix
                 out.append(Finding(f"{sid}'s image job leaves out {what} ({shown}); the take opens on this frame, "
                                    f"so it opens in another light: {fix}", "L5"))
         return out

@@ -56,7 +56,7 @@ class VideoModel:
 class ImageModel:
     backend: str            # the id of the backend that runs it
     key_env: str            # the .env key that backend needs
-    family: str             # the word in messages and the key for the prompt rules
+    family: str             # the word in messages (the prompt rules are keyed by `backend`, see prompt_checks.image_family)
     max_refs: int           # reference images one call takes; 0 when unknown (nothing is refused)
     aspects: tuple          # the aspects the model accepts; () when unknown (nothing is refused)
     sizes: dict = field(default_factory=dict)  # size label -> US$ per image; {} when unknown (the flat [prices] image is used)

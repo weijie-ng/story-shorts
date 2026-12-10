@@ -108,6 +108,14 @@ def test_a_feature_the_plugin_does_not_send_is_named(project, ask):
     assert len(out) == 1 and "does not send" in out[0]
 
 
+def test_the_size_hint_is_only_for_an_upscaling_ask(project):
+    up = _lines(project, [_job(prompt="A lamp, upscale to 8K.")], model="gemini-nano-banana-3")
+    assert "size field" in up[0]
+    for ask in ("a transparent background", "Use Google Search for the look"):
+        out = _lines(project, [_job(prompt=f"A lamp with {ask}.")], model="gemini-nano-banana-3")
+        assert len(out) == 1 and "does not send" in out[0] and "size" not in out[0]
+
+
 def test_a_character_or_prop_image_needs_a_light_grey_background(project):
     sheet = _job(out="02_references/props/hat/hero.png", prompt="A hat on a table.")
     assert len(_lines(project, [sheet])) == 1
@@ -182,6 +190,9 @@ def test_prompts_prints_frame_job_advice_and_nothing_without_a_readable_file(pro
     (project / "04_frames").mkdir()
     (project / "04_frames" / "frames.json").write_text("{ not json", encoding="utf-8")
     build_prompts(project)
+    assert "warn  J:" not in capsys.readouterr().out
+    (project / "04_frames" / "frames.json").write_bytes(b'{"jobs": [], "note": "caf\xe9"}')
+    build_prompts(project)  # not UTF-8: advice never stops the command
     assert "warn  J:" not in capsys.readouterr().out
     _write(project, [_job(prompt="A sheet with FRONT VIEW labels.")])
     build_prompts(project)
