@@ -1,10 +1,11 @@
 """Shot prompt files (05_prompts/<id>.md): the prompt, the frames and the Takes table."""
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import folders
+from story_shorts import folders, records
 from story_shorts.project import ProjectError
 
 SHOT_ID = r"S\d+[a-z0-9]*"
@@ -104,6 +105,19 @@ def parse_shot(root: Path, sid: str) -> ShotFile:
     )
 
 
+def wants_audio(root: Path, *sids: str) -> bool:
+    """Whether a video call for these shots should carry sound: wanted unless every one is muted in
+    05_prompts/shots.json ("audio": {"mute": true}, the key `cut` reads). A grouped call passes all its shots. A
+    missing or unreadable shots.json asks for sound: `cut` is the command that refuses a bad file."""
+    try:
+        spec = json.loads((Path(root) / folders.PROMPTS / "shots.json").read_text(encoding="utf-8"))
+        rows = {r["id"]: r for r in spec["shots"] if isinstance(r, dict) and "id" in r}
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return any(not (isinstance(rows.get(sid, {}).get("audio"), dict) and rows[sid]["audio"].get("mute") is True)
+               for sid in sids)
+
+
 def takes(root: Path, sid: str) -> list:
     f = shot_path(root, sid)
     if not f.exists():
@@ -153,7 +167,13 @@ def next_take_id(root: Path, sid: str) -> str:
 
 
 def _append_row(f: Path, heading: str, header: str, row: str) -> None:
-    """Add `row` at the end of the table under `## heading` (creating the section from `header` if the file has none)."""
+    """Add `row` at the end of the table under `## heading` (creating the section from `header` if the file has none).
+    The file is locked from the read to the write, so rows added by parallel runs all stay."""
+    with records.locked(f):
+        _append_row_locked(f, heading, header, row)
+
+
+def _append_row_locked(f: Path, heading: str, header: str, row: str) -> None:
     lines = f.read_text(encoding="utf-8").splitlines()
     start = next((i for i, ln in enumerate(lines) if re.match(rf"##\s+{heading}\s*$", ln)), None)
     if start is None:

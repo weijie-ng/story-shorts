@@ -1,9 +1,7 @@
 """Spend log (append-only JSONL) and cost estimates."""
 import contextlib
-import errno
 import json
 import os
-import sys
 import threading
 import time
 import uuid
@@ -11,6 +9,7 @@ from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
+from story_shorts import locks, model_table
 from story_shorts.project import Config, ProjectError
 
 _LOCK = threading.Lock()
@@ -18,42 +17,10 @@ LOCK_TIMEOUT_S = 60
 LOCK_FILE = Path(".story-shorts") / "spend.lock"
 
 
-@contextlib.contextmanager
 def _file_lock(path: Path):
     """Exclusive cross-process lock on a sidecar file, held only inside the with block."""
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
-    try:
-        if sys.platform == "win32":
-            import msvcrt
+    return locks.hold(path, timeout=LOCK_TIMEOUT_S, label=".story-shorts/spend.lock")
 
-            deadline = time.monotonic() + LOCK_TIMEOUT_S
-            while True:  # LK_LOCK gives up after ~10 s with EDEADLOCK; keep waiting up to the deadline
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                    break
-                except OSError as e:
-                    if e.errno != errno.EDEADLOCK:
-                        raise
-                    if time.monotonic() >= deadline:
-                        raise ProjectError(
-                            "could not lock .story-shorts/spend.lock for 60 s; "
-                            "is another story-shorts command stuck?"
-                        ) from None
-            try:
-                yield
-            finally:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 LOG = Path(".story-shorts") / "spend.jsonl"
 RESERVATIONS = Path(".story-shorts") / "reservations.json"
@@ -200,11 +167,32 @@ def cap_note(root: Path, cfg: Config, usd: float) -> str | None:
     return f"Budget cap US${cfg.cap_usd:.2f}: US${spent:.2f} spent, {verdict}"
 
 
-def _check_res(res: str, model=None) -> None:
-    """Refuse a resolution the video model (Omni when not given) does not make."""
-    from story_shorts import video_models
+def fits(root: Path, cfg: Config, usd: float) -> bool:
+    """Whether `usd` more fits under `[budget] cap_usd` now (always, with no cap)."""
+    if cfg.cap_usd is None:
+        return True
+    (Path(root) / LOG).parent.mkdir(parents=True, exist_ok=True)
+    with _LOCK, _file_lock(Path(root) / LOCK_FILE):
+        return _outlook(root, cfg, usd)[2]
 
-    model = model or video_models.OMNI
+
+def check_worst_case(root: Path, cfg: Config, worst_usd: float, reruns: int) -> None:
+    """Refuse, before any call, a run with `reruns` allowed whose worst case (every rerun happening) would pass the
+    cap. Without reruns the per-call reservation is the only guard, as before."""
+    if reruns and not fits(root, cfg, worst_usd):
+        raise ProjectError(
+            f"the budget cap is US${cfg.cap_usd:.2f} and the worst case of this run, with every rerun paid for, is "
+            f"US${worst_usd:.2f}, which would pass it. Nothing was paid. Raise [budget] cap_usd in "
+            "story-shorts.toml, or lower --retry-shape.")
+
+
+def retry_line(label: str, one_call_usd: float, calls: int) -> tuple:
+    """The dry run's estimate line for `calls` possible reruns of one call each, priced at `one_call_usd`."""
+    return (f"{label} retry of a wrong shape, only if it happens x{calls}", one_call_usd * calls)
+
+
+def _check_res(res: str, model) -> None:
+    """Refuse a resolution the video model's record does not list."""
     if res not in model.resolutions:
         raise ProjectError(f"Unsupported resolution {res!r}. {model.res_message}")
 
@@ -215,7 +203,7 @@ def estimate_video(cfg: Config, seconds: float, res: str) -> float:
 
     model = video_models.video_model(cfg.models["video"])
     _check_res(res, model)
-    return seconds * cfg.prices[f"video_{model.price_slug}{res}_per_s"]
+    return seconds * cfg.prices[model_table.video_price_key(model, res)]
 
 
 class GroupEstimate(NamedTuple):
@@ -248,15 +236,25 @@ def retake_text(est: GroupEstimate, gid: str, durations: dict, res: str) -> str:
     return f"If a shot needs a retake: {alone}; the whole group again US${est.group_usd:.2f} ({est.seconds} s)."
 
 
-def estimate_edit(cfg: Config, seconds: float, res: str) -> float:
-    """An Omni edit (a blender take's clay restyle, or `story-shorts edit`): seconds at [prices] edit_<res>_per_s.
-    Always Omni's price, also on a film whose video model is HappyWan."""
-    _check_res(res)
-    return seconds * cfg.prices[f"edit_{res}_per_s"]
+def estimate_edit(cfg: Config, seconds: float, res: str, model=None) -> float:
+    """A restyle (a blender take's clay restyle, or `story-shorts edit`): seconds at the edit price of the restyle
+    model's record (`video_models.restyle_record`, or `model`); a film's [prices] edit key overrides it. The restyle
+    model's price also on a film whose video model cannot restyle."""
+    from story_shorts import video_models
+
+    model = model or video_models.restyle_record(cfg)
+    _check_res(res, model)
+    key = model_table.video_price_key(model, res, edit=True)
+    return seconds * cfg.prices.get(key, model.edit_prices[res])
 
 
-def estimate_images(cfg: Config, n: int) -> float:
-    return n * cfg.prices["image"]
+def estimate_image(cfg: Config, model: str, size: str) -> float:
+    """One image of `model` at `size`: the price in the model's record (see `model_table.image_price`)."""
+    return model_table.image_price(model, size, cfg.prices["image"])
+
+
+def estimate_images(cfg: Config, n: int, model: str = "", size: str = "") -> float:
+    return n * estimate_image(cfg, model or cfg.models["image"], size or cfg.image_size)
 
 
 def format_estimate(lines: list[tuple[str, float]], root: Path | None = None, cfg: Config | None = None) -> str:

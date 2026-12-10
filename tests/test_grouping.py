@@ -337,6 +337,15 @@ def test_single_in_group_leaves_set_references_out(project):
     assert prompt.startswith("ONE TAKE: 4 s, one shot.")
 
 
+def test_single_in_group_leaves_review_only_images_out(project):
+    _clean(project)
+    _shots(project, [_g("S01", attach=["characters/mira/character-sheet", "style/colour-script/k", "locations/a/color-keys",
+                                       "../qc/x"]), _g("S02", dur="4s"), _g("S03")], groups={"G01": {"map": MAP}})
+    _, attach = grouping.single_in_group(project, "G01", "S02")
+    assert attach == ["02_references/characters/mira/character-sheet.png"]
+    assert grouping.group_attach(grouping.load_spec(project), "G01")[0:1] == ["characters/mira/character-sheet"]  # the read stays whole
+
+
 def test_group_of(project):
     _clean(project)
     assert grouping.group_of(project, "S02") == "G01"

@@ -267,3 +267,35 @@ def test_the_cap_counts_the_whole_group(project):
             pass
     with spend.reserve(project, cfg, est.alone_usd["S02"], "S02"):  # one shot alone fits
         pass
+
+
+def test_estimate_edit_reads_the_restyle_records_prices_and_a_toml_override_wins(project, monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", resolutions=("540p",), test_res="540p", keeper_res="540p",
+                              price_slug="zed_", edit_prices={"540p": 0.7})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    (project / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/zed"\n', encoding="utf-8")
+    cfg = load_config(project)
+    assert estimate_edit(cfg, 5, "540p") == pytest.approx(3.5)
+    with pytest.raises(ProjectError, match="Unsupported resolution '360p'"):
+        estimate_edit(cfg, 5, "360p")
+    (project / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/zed"\n[prices]\nedit_zed_540p_per_s = 1.0\n',
+                                               encoding="utf-8")
+    assert estimate_edit(load_config(project), 5, "540p") == pytest.approx(5.0)
+
+
+def test_fits_and_the_worst_case_check_follow_the_cap(project):
+    import dataclasses
+
+    tmp_path = project
+    cfg = dataclasses.replace(load_config(project), cap_usd=1.0)
+    spend.record(tmp_path, "shot", "S01_T01_360p", 0.6)
+    assert spend.fits(tmp_path, cfg, 0.4) and not spend.fits(tmp_path, cfg, 0.5)
+    spend.check_worst_case(tmp_path, cfg, 0.4, 1)
+    with pytest.raises(ProjectError, match="worst case.*US\\$0.50.*Nothing was paid"):
+        spend.check_worst_case(tmp_path, cfg, 0.5, 1)
+    spend.check_worst_case(tmp_path, cfg, 0.5, 0)  # no reruns: the per-call reservation guards it
+    assert spend.fits(tmp_path, dataclasses.replace(cfg, cap_usd=None), 99)

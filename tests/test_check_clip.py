@@ -3806,3 +3806,40 @@ def test_a_piece_plans_a_hold_only_where_the_group_call_started_from_a_frame_or_
     assert (last.head, last.tail) == (False, False)  # this group has no end frame
     build_group_film(film)
     assert not any(group_inputs(film, GroupPiece("G01", "R01", i, 3)).head for i in (1, 2, 3))
+
+
+@pytest.mark.ffmpeg
+def test_a_clip_off_the_films_frame_rate_raises_an_fps_flag_and_one_at_it_does_not(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    slow, _ = local_checks(make_clip(tmp_path / "s.mp4", seconds=4.0, fps=12), 4.0)
+    (flag,) = [f for f in slow if f.category == "fps"]
+    assert flag.severity == "medium" and "12.00 fps" in flag.text and "24 fps" in flag.text
+    ok, _ = local_checks(make_clip(tmp_path / "o.mp4", seconds=4.0), 4.0)
+    assert [f for f in ok if f.category == "fps"] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_muted_shot_is_not_flagged_for_missing_sound_and_an_unmuted_one_is(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    silent = make_clip(tmp_path / "s.mp4", seconds=4.0, audio=False)
+    assert [f for f in local_checks(silent, 4.0)[0] if f.category == "audio"][0].text == "no audio track"
+    assert [f for f in local_checks(silent, 4.0, audio_wanted=False)[0] if f.category == "audio"] == []
+
+
+@pytest.mark.ffmpeg
+def test_check_clip_reads_the_shots_mute_flag(film_with_shots):
+    _take(film_with_shots, seconds=6.0)
+    clip = film_with_shots / "06_generations" / "S01_T01_360p.mp4"
+    make_clip(clip, seconds=6.0, audio=False)
+    cats = lambda: [f["category"] if isinstance(f, dict) else f.category
+                    for f in json.loads(next((film_with_shots / "qc" / "clips").glob("S01_T01.json")).read_text(encoding="utf-8"))["flags"]]
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "audio" in cats()
+    f = film_with_shots / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec["shots"][0]["audio"] = {"mute": True}
+    f.write_text(json.dumps(spec), encoding="utf-8")
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "audio" not in cats()

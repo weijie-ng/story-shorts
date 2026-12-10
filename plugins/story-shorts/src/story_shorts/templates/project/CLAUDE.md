@@ -6,15 +6,15 @@ Claude loads this file in every session in this folder. It says where each file 
 |---|---|---|---|---|
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
-| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model served through OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
-| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
+| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
+| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/`, one lock file per record file, so parallel runs do not lose each other's updates (safe to ignore) | the cost gate, the cap and the record writers; never delete the log, never edit these files by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
 | `02_references/` | 2, 6, 7 | art designer | `style/` (with `colour-script.md`: the colour plan and its keys), `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
 | `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `stills/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
 | `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json` | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve` |
-| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for | `check-clip`, `cut` |
+| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for | `check-clip`, `cut` |
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
@@ -32,7 +32,7 @@ Claude loads this file in every session in this folder. It says where each file 
 ## Looks unused, is needed
 
 - `01_story/brief.md`: `check-cuts` reads its first paragraph.
-- `.story-shorts/`: the spend log, and the budget cap's reservations while a paid command runs. Neither file is edited by hand.
+- `.story-shorts/`: the spend log, and the budget cap's reservations while a paid command runs, and the record writers' lock files. None of these is edited by hand.
 - `08_exports/` and `qc/cuts/`: empty until stages 12 and 13 write into them.
 - `_template` folders in `02_references/`: copy one to start a character, prop, location, style or voice. Every command skips them.
 - `.gitignore`: keeps `.env`, the spend log's lock file and the cap's reservation files out of git. Everything else is yours to commit or ignore.

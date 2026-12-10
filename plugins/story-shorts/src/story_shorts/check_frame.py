@@ -60,6 +60,24 @@ def has_shape(size: tuple[int, int], aspect: str) -> bool:
     return abs(size[0] * ah / (size[1] * aw) - 1) <= SHAPE_TOLERANCE
 
 
+SIZE_NOTE = "note: pixel size:"  # starts the advisory line, so `run` can print it
+
+
+def size_advisory(root: Path, name: str) -> str:
+    """One line when the latest paid image job `name` was recorded as off in pixel size (the backend returned a size
+    its model record does not list); "" otherwise. Advice only: it is not a flag and changes no verdict."""
+    from story_shorts import spend
+
+    lines = [e for e in spend.entries(root) if e.get("task") == "image" and e.get("item") == name]
+    off = lines[-1] if lines and "size" in (lines[-1].get("off") or []) else None
+    if off is None:
+        return ""
+    expected = " or ".join((off.get("asked") or {}).get("expected_px") or ["?"])
+    return (f"{SIZE_NOTE} the job's spend line says this image came back {(off.get('got') or {}).get('size', '?')} at "
+            f"{(off.get('asked') or {}).get('size', 'its size')}, where {off.get('model', 'its model')} is listed "
+            f"at {expected}: the backend may have changed its sizes; run story-shorts doctor --live --route image")
+
+
 def letterbox_band(size: tuple[int, int]) -> tuple[float, float]:
     """(top, bottom) of the 2.39 picture band as percentages of the frame height."""
     w, h = size
@@ -468,6 +486,9 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | 
     if not shape_ok:
         flags.append(Flag("shape", "medium", f"the frame is {size[0]} x {size[1]}, not {cfg.aspect}: "
                                              "remake it in the film's shape"))
+    advisory = size_advisory(root, name)
+    if advisory:
+        notes.append(advisory)
     band = None
     if cfg.letterbox:
         band = letterbox_band(size)
@@ -592,6 +613,9 @@ def run(args) -> int:
     data = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
     print(f"{args.frame}: {data['size'][0]} x {data['size'][1]}, "
           f"{'has' if data['shape_ok'] else 'does NOT have'} the film's shape ({data['aspect']})")
+    for note in data.get("notes", []):
+        if note.startswith(SIZE_NOTE):
+            print(f"  {note}")
     if data.get("letterbox_band"):
         print(f"  2.39 picture band: {data['letterbox_band'][0]:.1f}% to {data['letterbox_band'][1]:.1f}% of the height")
     for m in data["boxes"]:

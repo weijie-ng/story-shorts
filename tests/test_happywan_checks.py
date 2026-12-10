@@ -113,17 +113,19 @@ def test_an_omni_film_gets_no_happywan_line(project, capsys):
     assert "HappyWan" not in out and 'camera field does not say "One continuous shot' in out
 
 
-def test_deprecated_tag_warning_is_off_for_happywan_frames_shots_only(project, capsys):
+def test_a_control_tag_warns_on_a_happywan_frames_shot_and_the_at_image_name_form_does_not(project, capsys):
     _refs(project)
     _hw(project)
-    _shots(project, [_shot("S01", attach=["a", "b"], action="@Image1 is Mira, @Image2 is Tom."),
+    _shots(project, [_shot("S01", attach=["a", "b"], action="@Image1 is Mira, @Image2 is Tom.", location="A <FIRST_FRAME> room."),
                      _clay_shot("S04", action="@Image1 walks.")])
     for n in "ab":
         (project / "02_references" / f"{n}.png").write_bytes(b"x")
     build_prompts(project)
     out = capsys.readouterr().out
-    tags = [l for l in out.splitlines() if "deprecates" in l]
-    assert len(tags) == 1 and tags[0].startswith("warn  S04:")
+    control = [l for l in out.splitlines() if "has a control tag" in l]
+    assert len(control) == 1 and control[0].startswith("warn  S01: location has a control tag (<FIRST_FRAME>)")
+    names = [l for l in out.splitlines() if "a name form that only third-party sites use" in l]
+    assert len(names) == 1 and names[0].startswith("warn  S04:")  # an Omni check: off for HappyWan's frames shot
 
 
 # --- grouped shots ---

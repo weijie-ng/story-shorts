@@ -869,7 +869,63 @@ def test_image_spend_line_records_the_shape_asked_and_got(project):
     jobs = write_jobs(project, [img_job("a"), {**img_job("b"), "aspect": "16:9"}])
     run_jobs(project, jobs, backend=FakeImages())
     a, b = spend_lines(project)
-    assert a["task"] == "image" and a["asked"] == {"aspect": "9:16"} and a["got"] == {"size": "90x160"}
+    assert a["task"] == "image" and a["asked"]["aspect"] == "9:16" and a["got"]["size"] == "90x160"
     assert a["off"] == [] and a["model"] and a["res"]
-    assert b["off"] == ["shape"] and b["asked"] == {"aspect": "16:9"}  # recorded; the image is still saved
+    assert b["off"] == ["shape"] and b["asked"]["aspect"] == "16:9"  # recorded; the image is still saved
     assert (project / "out/b.png").exists()
+
+
+def test_an_image_of_an_unlisted_size_is_saved_and_its_spend_line_says_off_size(project, monkeypatch, capsys):
+    from dataclasses import replace
+
+    from story_shorts import model_table
+    rec = model_table.image_model("gemini-nano-banana-3")
+    monkeypatch.setitem(model_table.IMAGE_MODELS, "gemini-nano-banana-3",
+                        replace(rec, sizes_px={"2K": {"9:16": ((1536, 2752),)}}, px_source="measured on 3 images"))
+    run_jobs(project, write_jobs(project, [img_job("a")]), backend=FakeImages())
+    (line,) = spend_lines(project)
+    assert line["off"] == ["size"] and line["asked"]["expected_px"] == ["1536x2752"] and line["got"]["size"] == "90x160"
+    assert (project / "out/a.png").exists()  # recorded, never refused
+    assert "(expected 1536x2752)" in capsys.readouterr().out
+
+
+def test_a_job_for_a_model_whose_record_says_openrouter_builds_that_backend(project, monkeypatch):
+    from story_shorts import model_table
+    rec = model_table.image_model("gemini-nano-banana-3")
+    monkeypatch.setattr(model_table, "IMAGE_MODELS", {**model_table.IMAGE_MODELS, "plain-img": __import__("dataclasses").replace(
+        rec, backend="openrouter-images", key_env="OPENROUTER_API_KEY")})
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    assert isinstance(image_backend_for("plain-img", project), OpenRouterImages)
+    built = []
+    monkeypatch.setattr("story_shorts.jobs.image_backend_for", lambda model, root: built.append(model) or FakeImages())
+    jobs = write_jobs(project, [img_job("a", model="plain-img"), img_job("b", model="gemini-nano-banana-3")])
+    run_jobs(project, jobs)
+    assert sorted(built) == ["gemini-nano-banana-3", "plain-img"]  # one backend per backend id
+
+
+def test_a_size_or_aspect_the_record_does_not_list_is_refused_before_a_call(project):
+    fake = FakeImages()
+    jobs = write_jobs(project, [img_job("a", model="gemini-nano-banana-3", size="4k"),
+                                img_job("b", model="gemini-nano-banana-3", aspect="7:5"),
+                                img_job("c", model="gemini-nano-banana-3", aspect="1:1", size="4K")])
+    r = run_jobs(project, jobs, backend=fake)
+    assert [x.status for x in r] == ["fail", "fail", "saved"]
+    assert "'4k'" in r[0].note and "1K, 2K, 4K, 8K" in r[0].note
+    assert "'7:5'" in r[1].note and "9:16" in r[1].note
+    assert len(fake.calls) == 1
+
+
+def test_a_film_size_the_record_does_not_list_refuses_every_job(project):
+    jobs = write_jobs(project, [img_job("a")], image_size="2k")
+    assert [x.status for x in run_jobs(project, jobs, backend=FakeImages())] == ["fail"]
+
+
+def test_the_dry_run_and_the_reservation_use_the_size_price(project, monkeypatch, capsys):
+    jobs = write_jobs(project, [img_job("a", size="4K")])
+    run_jobs(project, jobs, dry_run=True)
+    assert "US$0.13" in capsys.readouterr().out
+    held = []
+    real = spend.reserve
+    monkeypatch.setattr(spend, "reserve", lambda root, cfg, usd, label="": held.append(usd) or real(root, cfg, usd, label))
+    run_jobs(project, jobs, backend=FakeImages())
+    assert held == [pytest.approx(0.1326)]
