@@ -8,12 +8,15 @@ from the variables file (default 02_references/refs.json) plus shots.json's own 
 
 A shot's "route" is "blender" (the default: Omni restyles the shot's approved clay, so it needs no "mode")
 or "frames" (start frames or ingredients, with a "mode").
+
+A shot may name its colour-script key in "mood" (see look_light.py): a key name such as "warm-attic". The prompt file
+shows it as a **Mood:** line; the key's grade reaches the prompt through its variable in the shot's "style".
 """
 import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, prompt_checks
+from story_shorts import clay, clay_check, folders, frame_sentence, look_light, prompt_checks
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -90,6 +93,9 @@ def _check(spec, name: str) -> None:
         route = shot.get("route", DEFAULT_ROUTE)
         if route not in ROUTES:
             raise ProjectError(f'{name}: {sid} has "route" {route!r}; expected "blender" or "frames"')
+        if "mood" in shot and not (isinstance(shot["mood"], str) and look_light.KEY_NAME.fullmatch(shot["mood"])):
+            raise ProjectError(f'{name}: {sid} has "mood" {shot["mood"]!r}; expected a colour-script key such as '
+                               '"warm-attic"')
         chain = bool(shot.get("chain"))
         if route == "blender":  # anything that would be sent on the Frames route must not be silently dropped
             if chain or shot.get("frames"):
@@ -357,6 +363,8 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             head.append("**Attach:** " + " · ".join(f"`{folders.REFERENCES}/{p}.png`" for p in shot["attach"]))
         if shot.get("state"):
             head.append(f"**Continuity:** {shot['state']}")
+        if shot.get("mood"):
+            head.append(f"**Mood:** {shot['mood']}")
         if shot.get("notes"):
             head.append(f"**Check:** {shot['notes']}")
         words = len(prompt.split())

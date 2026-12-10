@@ -13,7 +13,7 @@ The look of the Mira example. `02_references/refs.json` reads the locked style b
 - **Accent style:** none
 
 ## Locked style
-> Rendering style: stylized 3D animated feature-film look, soft global illumination, gentle subsurface shading on skin, clean appealing shapes, rich warm palette with teal accents, high detail. No text, no watermark, no logos.
+> Rendering style: stylized 3D animated feature-film look, soft global illumination, gentle subsurface shading on skin, clean appealing shapes, rich warm palette with teal accents, high detail. Base grade: soft contrast, lifted warm blacks, gentle saturation, fine film grain, no filter. No text, no watermark, no logos.
 
 ## Motion feel
 > Smooth, appealing feature-animation motion with soft follow-through on hair and raincoat.

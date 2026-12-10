@@ -9,6 +9,7 @@ Make a short AI film by talking to Claude Code. The plugin adds:
   (`blender-core`, `blender-animation`, `blender-character-rigging`, `blender-simulation`, `blender-rendering`,
   `blender-asset-qa`, `blender-scene-setup`, `blender-environment-kits`, `blender-geometry-nodes`);
 - agents: `art-designer`, `camera`, `layout`, `editor`, `reviewer`;
+- checks of look and light: the colour script (`02_references/style/colour-script.md`) and each shot's `mood` key, which `story-shorts prompts` warns about and `check-clip` and `check-cuts` read; the limits of the cut flags are provisional;
 - a SessionStart hook that, in a film folder, tells Claude to load the director and run `story-shorts status`;
 - the `story-shorts` command, put on PATH through `bin/`.
 

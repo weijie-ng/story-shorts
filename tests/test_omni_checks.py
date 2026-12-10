@@ -787,7 +787,8 @@ def test_the_camera_skills_s04_example_has_the_word_count_omni_prompting_states(
     refs = json.loads(refs_path.read_text(encoding="utf-8"))
     style = "@02_references/style/example_style.md"
     refs["variables"].update({"STYLE": f"{style}#Locked style", "MOTION": f"{style}#Motion feel",
-                              "RESTYLE": f"{style}#Restyle sentence"})
+                              "RESTYLE": f"{style}#Restyle sentence",
+                              "MOOD_WARM_ATTIC": "@02_references/style/example_colour-script.md#warm-attic"})
     refs_path.write_text(json.dumps(refs), encoding="utf-8")
     text = (SKILLS / "camera" / "SKILL.md").read_text(encoding="utf-8")
     block = re.search(r"^```\n(SHOT & CAMERA: <\{RESTYLE\}>.*?)\n```", text, re.S | re.M).group(1)
@@ -807,3 +808,41 @@ def test_the_camera_skills_s04_example_has_the_word_count_omni_prompting_states(
     assert stated == built and built < 1000
     spec = prompts._load(project, Path(prompts.SHOTS_FILE))
     assert [x for x in prompt_checks.warnings(project, spec) if any(MARK[n] in x for n in (9, 10, 11))] == []
+
+
+# --- the colour-script keys and the light states are pasted variables: check 9 reads them (#78) ---
+
+MOOD_REF = "02_references/style/colour-script.md"
+STATE_REF = "02_references/locations/attic/location.md"
+
+
+def test_check_9_reads_a_mood_key_paragraph_and_names_its_variable_and_ref(project):
+    _write_ref(project, MOOD_REF, "cold-night", "Cold blue grade, not warm, deep blacks.")
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", style="{STYLE} {MOOD_COLD_NIGHT}")],
+                          refs_vars={"STYLE": "Soft clay.", "MOOD_COLD_NIGHT": f"@{MOOD_REF}#cold-night"})
+    (line,) = _neg(lines)
+    assert "style has a negative in {MOOD_COLD_NIGHT}" in line and f"{MOOD_REF}#cold-night" in line
+    assert "ask the art designer to reword it there" in line
+
+
+def test_check_9_reads_a_light_state_with_weather(project):
+    _write_ref(project, STATE_REF, "Rainy dusk", "Orange window light, no rain on the glass.")
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DUSK}")],
+                          refs_vars={"DUSK": f"@{STATE_REF}#Rainy dusk"})
+    (line,) = _neg(lines)
+    assert "lighting has a negative in {DUSK}" in line and f"{STATE_REF}#Rainy dusk" in line
+
+
+def test_check_9_is_quiet_on_positive_mood_and_light_paragraphs(project):
+    _write_ref(project, MOOD_REF, "cold-night", "Cold blue grade, deep blacks.")
+    _write_ref(project, STATE_REF, "Rainy dusk", "Orange window light; rain streaks the glass.")
+    lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", style="{STYLE} {MOOD_COLD_NIGHT}",
+                                               lighting="{DUSK}")],
+                          refs_vars={"STYLE": "Soft clay.", "MOOD_COLD_NIGHT": f"@{MOOD_REF}#cold-night",
+                                     "DUSK": f"@{STATE_REF}#Rainy dusk"})
+    assert _neg(lines) == []
+
+
+def test_mood_and_light_state_paragraphs_are_not_exempt():
+    assert not ({"cold-night", "dusk", "rainy dusk"} & omni_checks.EXEMPT_HEADINGS)
+    assert not {n for n in omni_checks.EXEMPT_NAMES if n.startswith("MOOD_")}

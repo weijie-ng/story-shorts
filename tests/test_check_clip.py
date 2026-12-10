@@ -2812,3 +2812,228 @@ def test_a_hard_cut_is_a_jump_and_not_a_tone_flag(tmp_path):
     frames = [_view(a, i, 4) for i in range(60)] + [_view(b, i, 4) for i in range(60, 120)]
     tones, flags, _ = _tone_flags(_encode_colour(tmp_path / "x.mp4", [np.stack([f] * 3, axis=2) for f in frames]))
     assert tones == [] and any(f.category == "jump" for f in flags)
+
+
+# ---- look and light: the review reads the base look, the mood key and the light state ----
+
+def _look(root, **kw):
+    from story_shorts import look_light
+
+    base = dict(sid="S01", mood=None, planned=None, mood_text="", mood_image=None, style_image=None, location=None,
+                states=[], state_order=[], colour_key=None)
+    base.update(kw)
+    return look_light.ShotLook(**base)
+
+
+def _png(path, color=(40, 40, 40)):
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (60, 60), color).save(path)
+    return path
+
+
+def _shot_prompt():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(id="S01", prompt="a prompt")
+
+
+def test_look_and_light_are_categories_and_in_the_schema_and_answer_line():
+    from story_shorts import check_clip as cc
+
+    assert cc.CATEGORIES.index("look") == cc.CATEGORIES.index("set_continuity") + 1
+    assert cc.CATEGORIES.index("light") == cc.CATEGORIES.index("look") + 1
+    enum = cc.SCHEMA["properties"]["issues"]["items"]["properties"]["category"]["enum"]
+    assert "look" in enum and "light" in enum
+    prompt = cc.build_prompt(_shot_prompt(), {"shots": []}, None, False, [])
+    assert str(cc.CATEGORIES) in prompt
+
+
+def test_look_and_light_are_not_sparse_wrong():
+    from story_shorts import check_clip as cc
+
+    assert "look" not in cc.SPARSE_WRONG and "light" not in cc.SPARSE_WRONG
+
+
+def test_the_paragraph_without_a_look_has_no_mood_key_and_no_colour_keys_sentences():
+    from story_shorts.check_clip import look_light_text
+
+    text = look_light_text(None)
+    assert text.startswith("LOOK AND LIGHT.") and "base look" in text and "STYLE line" in text
+    assert "The shot's MOOD KEY" not in text and "COLOUR KEYS image" not in text and "This shot's state is" not in text
+    assert "High: a viewer sees another place, time, weather or mood" in text
+    assert look_light_text(_look(None)) == text and look_light_text(_look(None, mood="x")) == text
+
+
+def test_the_paragraph_counts_and_names_only_the_texts_and_images_the_review_has(tmp_path):
+    from story_shorts.check_clip import look_light_text
+
+    none = look_light_text(_look(None))
+    assert none.startswith("LOOK AND LIGHT. Two texts") and "Three" not in none
+    assert "mood key" not in none and "MOOD KEY" not in none and "STYLE FRAME" not in none
+    assert "departs from the STYLE line, or drifts during the clip." in none
+    style = _png(tmp_path / "style-frame.png")
+    only_style = look_light_text(_look(None, style_image=style))
+    assert "differs from the images labelled STYLE FRAME." in only_style and "MOOD KEY" not in only_style
+    mood = look_light_text(_look(None, mood="k", mood_text="blue", style_image=style,
+                                 mood_image=_png(tmp_path / "k.png")))
+    assert mood.startswith("LOOK AND LIGHT. Three texts") and "the STYLE line or the mood key" in mood
+    assert "images labelled STYLE FRAME or MOOD KEY." in mood
+    assert "STYLE FRAME" not in look_light_text(_look(None, style_image=tmp_path / "missing.png"))
+
+
+def test_the_paragraph_with_a_mood_and_a_colour_key_holds_them():
+    from story_shorts.check_clip import look_light_text
+
+    look = _look(None, mood="cold-night", mood_text="blue shadows, lifted blacks", states=["Dusk"],
+                 state_order=["Noon", "Dusk", "Night"], colour_key="x/color-keys.png")
+    text = look_light_text(look)
+    assert 'MOOD KEY is its grade on top of the base look: "blue shadows, lifted blacks"' in text
+    assert 'the key "cold-night" of the film\'s colour script' in text
+    assert "panels left to right in this order: Noon, Dusk, Night" in text
+    assert 'This shot\'s state is "Dusk"' in text
+
+
+def test_a_shot_that_changes_light_state_names_every_state_in_order():
+    from story_shorts.check_clip import look_light_text
+
+    look = _look(None, states=["Dusk", "Night"], state_order=["Dusk", "Night", "Dawn"], colour_key="x/color-keys.png")
+    text = look_light_text(look)
+    assert 'changes light state, in this order: "Dusk", then "Night"' in text
+    assert "This shot's state is" not in text
+
+
+def test_the_colour_keys_sentences_need_an_image_and_a_state():
+    from story_shorts.check_clip import look_light_text
+
+    assert "COLOUR KEYS image" not in look_light_text(_look(None, states=["Dusk"], state_order=["Dusk"]))
+    assert "COLOUR KEYS image" not in look_light_text(_look(None, colour_key="k.png", state_order=["Dusk"]))
+
+
+def test_build_prompt_holds_the_paragraph_and_the_new_sentence_in_every_call():
+    from story_shorts.check_clip import build_prompt, look_light_text
+
+    shot = _shot_prompt()
+    for look in (None, _look(None, mood="m", mood_text="warm")):
+        prompt = build_prompt(shot, {"shots": []}, None, False, [], look=look)
+        assert look_light_text(look) in prompt
+        assert "Do not report the intended art style itself as a flaw" not in prompt
+        assert ("The STYLE line of the prompt and the shot's mood key are the intended look: report a departure from "
+                "them, not the style itself.") in prompt
+        assert prompt.index("REFERENCES are what") < prompt.index("LOOK AND LIGHT.") < prompt.index("This is a take")
+
+
+def _look_project(root, mood="cold-night"):
+    ref = root / "02_references"
+    return dict(mood=mood, planned=mood, mood_text="blue shadows", mood_image=_png(ref / "style" / "colour-script" / "cold-night.png", (0, 255, 0)),
+                style_image=_png(ref / "style" / "style-frame.png", (255, 0, 0)), states=["Dusk"], state_order=["Noon", "Dusk"],
+                location=ref / "locations" / "attic", colour_key=_png(ref / "locations" / "attic" / "color-keys.png", (0, 0, 255)))
+
+
+def test_the_review_gets_the_look_images_in_order_with_their_labels(film_with_shots, monkeypatch):
+    from story_shorts import look_light
+
+    _take(film_with_shots, seconds=2.0)
+    look = _look(film_with_shots, **_look_project(film_with_shots))
+    monkeypatch.setattr(look_light, "shot_look", lambda root, spec, sid: look)
+    base = FakeReviewer(REPLY)
+    monkeypatch.setattr(look_light, "shot_look", lambda root, spec, sid: _look(film_with_shots))
+    check_clip(film_with_shots, "S01", reviewer=base)
+    monkeypatch.setattr(look_light, "shot_look", lambda root, spec, sid: look)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    (images, prompt), (plain_images, _) = rev.calls[0], base.calls[0]
+    assert len(images) == len(plain_images) + 3
+    legend = [ln.split(". ", 1)[1] for ln in prompt.splitlines() if ln[:1].isdigit() and ". " in ln[:4]]
+    tail = legend[len(plain_images):]
+    assert tail == ["STYLE FRAME (the film's base look, no characters): style-frame.png",
+                    "MOOD KEY image (cold-night): cold-night.png",
+                    "LOCATION COLOUR KEYS (the same view in each light state, left to right: Noon, Dusk): "
+                    "attic/color-keys.png"]
+    from io import BytesIO
+
+    from PIL import Image
+
+    def main_channel(data):  # 0 red, 1 green, 2 blue: which colour the image is
+        return max(range(3), key=Image.open(BytesIO(data)).convert("RGB").resize((1, 1)).getpixel((0, 0)).__getitem__)
+
+    assert [main_channel(d) for d in images[len(plain_images):]] == [0, 1, 2]  # each image sits under its label
+    data = _report(film_with_shots, "S01_T01")
+    assert data["look"] == {"mood": "cold-night", "planned": "cold-night", "states": ["Dusk"],
+                            "images": ["02_references/style/style-frame.png",
+                                       "02_references/style/colour-script/cold-night.png",
+                                       "02_references/locations/attic/color-keys.png"]}
+    assert "look and light: mood cold-night; light state Dusk; images shown: 3" in data["notes"]
+
+
+def test_the_colour_keys_image_is_left_out_when_the_text_that_explains_it_is(film_with_shots, monkeypatch):
+    from story_shorts import look_light
+
+    _take(film_with_shots, seconds=2.0)
+    for override in ({"state_order": []}, {"states": []}):
+        look = _look(film_with_shots, **{**_look_project(film_with_shots), **override})
+        monkeypatch.setattr(look_light, "shot_look", lambda root, spec, sid, look=look: look)
+        rev = FakeReviewer(REPLY)
+        check_clip(film_with_shots, "S01", reviewer=rev)
+        assert "LOCATION COLOUR KEYS" not in rev.calls[0][1] and "COLOUR KEYS image" not in rev.calls[0][1]
+        assert "02_references/locations/attic/color-keys.png" not in _report(film_with_shots, "S01_T01")["look"]["images"]
+
+
+def test_a_project_with_no_look_files_sends_no_look_images(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    prompt = rev.calls[0][1]
+    assert "STYLE FRAME (" not in prompt and "MOOD KEY image" not in prompt and "LOCATION COLOUR KEYS" not in prompt
+    data = _report(film_with_shots, "S01_T01")
+    assert data["look"]["images"] == [] and data["look"]["mood"] is None
+    assert "look and light: mood none; light state none; images shown: 0" in data["notes"]
+
+
+def test_a_mood_the_colour_script_lacks_is_noted(film_with_shots, monkeypatch):
+    from story_shorts import look_light
+
+    _take(film_with_shots, seconds=2.0)
+    monkeypatch.setattr(look_light, "shot_look", lambda root, spec, sid: _look(film_with_shots, mood="ghost"))
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert 'mood "ghost" is not in the colour script: only the STYLE and LIGHTING lines were compared' in \
+        _report(film_with_shots, "S01_T01")["notes"]
+    assert "The shot's MOOD KEY" not in rev.calls[0][1]
+
+
+def test_a_look_that_cannot_be_read_leaves_the_review_running(film_with_shots, monkeypatch):
+    from story_shorts import look_light
+
+    _take(film_with_shots, seconds=2.0)
+
+    def boom(root, spec, sid):
+        raise ProjectError("colour-script.md is broken")
+
+    monkeypatch.setattr(look_light, "shot_look", boom)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert len(rev.calls) >= 1
+    data = _report(film_with_shots, "S01_T01")
+    assert "look and light context not read: colour-script.md is broken" in data["notes"]
+    assert "look" not in data
+
+
+def test_look_and_light_answers_stay_flags_and_are_not_confirmed(film_with_shots):
+    _take(film_with_shots, seconds=2.0)
+    reply = {"verdict": "fix", "score": 5, "summary": "s", "issues": [
+        {"t": 1.0, "category": "look", "severity": "high", "what": "the grade turns warm"},
+        {"t": 1.5, "category": "light", "severity": "medium", "what": "rain stops"}]}
+    rev = FakeReviewer(reply)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert len(rev.calls) == 1  # a high look issue needs no second call
+    flags = _flags(film_with_shots)
+    assert [(f["category"], f["severity"]) for f in flags if f["category"] in ("look", "light", "other")] == \
+        [("look", "high"), ("light", "medium")]
+
+
+def test_an_old_style_project_gets_the_same_flags_as_before(film_with_shots):
+    _take(film_with_shots, seconds=6.0)
+    check_clip(film_with_shots, "S01", reviewer=FakeReviewer(REPLY))
+    assert [(f["category"], f["severity"]) for f in _flags(film_with_shots)] == [("identity", "high"), ("scale", "low")]

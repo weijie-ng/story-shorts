@@ -101,7 +101,7 @@ Most source stories, such as a page of prose in `raw/`, hold far more than 60 se
 - **Keep screen direction.** If the journey goes left to right, every travelling shot does. Don't cross the line between two characters facing each other (the 180° rule).
 - **Emotion in close-ups, action in wides.** A reaction shot after every big event tells the viewer how to feel.
 - **Every shot changes something.** If nothing changes, cut it.
-- **Plan colour per beat** (a colour script): for example warm, then cold and dark at the low point, then warm again. A restricted palette with one accent colour is a recurring award-winner device (*Paperman*, *If Anything Happens I Love You*).
+- **Plan colour in a colour script** (stage 5). One key for each beat or scene, for example warm, then cold and dark at the low point, then warm again. A change of key says that the story changed, so give each one a reason. The director skill has the format. A restricted palette with one accent colour is a recurring award-winner device (*Paperman*, *If Anything Happens I Love You*).
 - **Repeat key framings.** It helps continuity, and repeated images let time pass without words (*Father and Daughter*).
 
 ## Retention and finishing

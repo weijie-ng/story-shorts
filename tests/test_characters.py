@@ -130,3 +130,9 @@ def test_the_cap_never_drops_a_sheet_silently(project, capsys):
     sheets = shot_model_sheets(project, spec, "S01", limit=4)
     assert [p.parent.name for p in sheets] == ["c6", "c5", "c4", "c3"]  # in mention order, not alphabetical
     assert "left out: c2, c1" in capsys.readouterr().out
+
+
+def test_a_mood_key_is_not_text_about_the_shot(project):
+    make_character(project, "attic", md=None)
+    spec = _spec({"id": "S01", "action": "Rain falls.", "mood": "attic"})
+    assert shot_characters(project, spec, "S01") == []  # a key named like a character does not name her

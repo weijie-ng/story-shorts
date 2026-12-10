@@ -2,7 +2,8 @@
 builds): where a shot's prompt goes against Google's guidance for Omni (the camera skill's
 references/omni-prompting.md), or against the colours of its clay. These rules fit Omni only: another model's rule
 set lives in its own module. Advice only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
-that runs long."""
+that runs long. Check 9 also reads the colour-script keys (a `MOOD_*` variable) and the light states a shot
+pastes, so a negative there is named with its variable and file."""
 import contextlib
 import io
 import json

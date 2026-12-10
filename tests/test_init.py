@@ -183,3 +183,9 @@ def test_init_dot_names_a_file_that_clashes_with_a_template_folder(tmp_path, mon
     assert main(["init", "."]) == 2
     assert "qc" in capsys.readouterr().err
     assert (f / "qc").read_text(encoding="utf-8") == "a file, not a folder"
+
+
+def test_init_copies_the_colour_script_template(tmp_path):
+    init_project(tmp_path / "film")
+    text = (tmp_path / "film/02_references/style/_template/colour-script.md").read_text(encoding="utf-8")
+    assert "## Plan" in text and "## Keys" in text and "| From | Key | Move | Reason |" in text

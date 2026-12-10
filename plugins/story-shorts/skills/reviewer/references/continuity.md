@@ -2,7 +2,7 @@
 
 `check-clip` and `check-cuts` catch sudden changes. A set piece that slides during a pan, a floor that widens a little each half second, or a door that opens the other way in another shot raises no flag, so the reviewer compares the set with itself. Do it for every take and every cut, flags or none.
 
-Contents: [Every take](#every-take-stage-11) · [A camera move](#a-camera-move) · [A blender take beside its clay](#a-blender-take-beside-its-clay) · [Every scene in a cut](#every-scene-in-a-cut-stages-12-and-13) · [Doors, windows and furniture](#doors-windows-and-furniture) · [Reporting](#reporting)
+Contents: [Every take](#every-take-stage-11) · [A camera move](#a-camera-move) · [A blender take beside its clay](#a-blender-take-beside-its-clay) · [Every scene in a cut](#every-scene-in-a-cut-stages-12-and-13) · [Look and light across a scene](#look-and-light-across-a-scene) · [Doors, windows and furniture](#doors-windows-and-furniture) · [Reporting](#reporting)
 
 ## Every take (stage 11)
 
@@ -52,6 +52,15 @@ In each row compare the position, size and order of every set piece (not the cha
 `check-cuts` writes no sheets for an export (it has no edit list). At stage 13, read the sheets of the rough cut the export was built from, `qc/cuts/roughcut_vN/scene_<scene>.png`; if a shot was retaken or re-cut since, run `story-shorts cut` and `check-cuts` on the new rough cut first.
 
 A sheet whose report says shots were dropped to keep it a sane size is read for the shots it shows; read the dropped shots' ends images.
+
+## Look and light across a scene
+
+Read the same scene sheets for the look and the light. For each row, compare the grade, the light state and the weather with the other rows and with the establishing tile.
+
+1. The base look and the key are the same in every shot of the scene, unless the colour script plans a change at a shot of it.
+2. The light state and the weather are as the location's `location.md` states them for each shot's `lighting`.
+3. Read the `look` and `light` flags of `check-cuts`. A flag is a jump inside a scene that no colour-script change or light change plans. The cut's `report.json` gives a planned change as `planned_change`. The limits are provisional: a flag is a reason to look, not a verdict.
+4. Write one `Look and light <scene> (<shots>):` line per sheet (see Reporting).
 
 ## Doors, windows and furniture
 

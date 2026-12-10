@@ -13,12 +13,13 @@ pytestmark = pytest.mark.ffmpeg
 BRIEF = "Mira finds an old brass compass in the attic.\nIt is raining.\n\n## Beats\n\n1. Not part of the summary.\n"
 
 
-def _build(root, shots=(("S01", "A"), ("S02", "B")), colors=None):
+def _build(root, shots=(("S01", "A"), ("S02", "B")), colors=None, fields=None):
     from story_shorts.cut import build_cut
 
     (root / "05_prompts").mkdir(exist_ok=True)
-    (root / "05_prompts" / "shots.json").write_text(
-        json.dumps({"shots": [{"id": s, "scene": sc} for s, sc in shots]}), encoding="utf-8")
+    (root / "05_prompts" / "shots.json").write_text(  # `fields` adds keys to a shot ({"S02": {"lighting": "..."}})
+        json.dumps({"shots": [{"id": s, "scene": sc, **(fields or {}).get(s, {})} for s, sc in shots]}),
+        encoding="utf-8")
     for sid, _ in shots:
         (root / "05_prompts" / f"{sid}.md").write_text(
             f"# {sid} · 1s · x\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ | |\n",
@@ -906,3 +907,131 @@ def test_sheet_works_for_a_landscape_cut_and_odd_scene_names(film):
     path = film / data["scene_sheets"][0]["image"]
     assert path.is_file() and path.parent == folder
     assert _sheet(folder, "the_attic") is not None
+
+
+# ---- look and light at a cut inside one scene ----
+
+def _cut_report(film, shots, colors, **kw):
+    from story_shorts.check_cuts import check_cuts
+
+    out = _build(film, shots, colors, **kw)
+    folder = check_cuts(film, out)
+    return json.loads((folder / "report.json").read_text(encoding="utf-8"))
+
+
+def _look_flags(data):
+    return [f for f in data["flags"] if f["category"] in ("look", "light")]
+
+
+SAME = (("S01", "A"), ("S02", "A"))
+
+
+def test_a_brightness_jump_inside_a_scene_is_a_light_flag_at_the_cut(film):
+    data = _cut_report(film, SAME, {"S01": "0x202020", "S02": "0xe0e0e0"})
+    flags = _look_flags(data)
+    assert [(f["category"], f["severity"]) for f in flags if f["category"] == "light"] == [("light", "medium")]
+    light = next(f for f in flags if f["category"] == "light")
+    assert light["at"] == data["cuts"][0]["time"] and "at the cut S01>S02" in light["text"]
+    assert "provisional limit" in light["text"]
+
+
+def test_a_colour_jump_at_equal_brightness_is_a_look_flag(film):
+    data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x907070"})
+    cut = data["cuts"][0]
+    assert abs(cut["dL"]) < 12 and (cut["da"] ** 2 + cut["db"] ** 2) ** 0.5 >= 10
+    assert [f["category"] for f in _look_flags(data)] == ["look"]
+    assert _look_flags(data)[0]["severity"] == "medium"
+
+
+def test_a_cut_between_two_scenes_is_never_flagged(film):
+    data = _cut_report(film, (("S01", "A"), ("S02", "B")), {"S01": "0x202020", "S02": "0xe0e0e0"})
+    assert _look_flags(data) == [] and "planned_change" not in data["cuts"][0]
+
+
+def test_a_jump_under_both_limits_is_not_flagged(film):
+    data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x858585"})
+    assert _look_flags(data) == [] and data["cuts"][0]["planned_change"] is None
+
+
+def _colour_script(film, reason="turn"):
+    path = film / "02_references" / "style" / "colour-script.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# Colour script: t\n\n## Plan\n\n| From | Key | Move | Reason |\n|---|---|---|---|\n"
+                    f"| S01 | warm | start | |\n| S02 | cold | change | {reason} |\n\n## Keys\n\n"
+                    "### warm\n> warm light\n\n### cold\n> cold light\n", encoding="utf-8")
+
+
+def test_a_planned_colour_script_change_gives_no_flag_and_a_note(film):
+    _colour_script(film)
+    data = _cut_report(film, SAME, {"S01": "0x202020", "S02": "0xe0e0e0"})
+    assert _look_flags(data) == []
+    planned = data["cuts"][0]["planned_change"]
+    assert planned == "colour script: turn change at S02"
+    assert any("S01>S02" in n and "is planned: " + planned in n for n in data["notes"])
+
+
+def test_a_planned_light_change_gives_no_flag(film):
+    ref = film / "02_references"
+    (ref / "refs.json").write_text(json.dumps({"variables": {"LIGHT_DAY": "@02_references/locations/a/location.md#Day",
+                                                "LIGHT_DUSK": "@02_references/locations/a/location.md#Dusk"}}),
+                                   encoding="utf-8")
+    data = _cut_report(film, SAME, {"S01": "0x202020", "S02": "0xe0e0e0"},
+                       fields={"S01": {"lighting": "{LIGHT_DAY}"}, "S02": {"lighting": "{LIGHT_DUSK}"}})
+    assert _look_flags(data) == []
+    assert data["cuts"][0]["planned_change"] == "light: Day to Dusk"
+
+
+def test_the_report_gives_the_provisional_limits(film):
+    from story_shorts import look_light
+
+    data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x808080"})
+    assert data["look_limits"] == {"light_dl": look_light.PROVISIONAL_LIGHT_DL,
+                                   "look_chroma": look_light.PROVISIONAL_LOOK_CHROMA, "provisional": True}
+
+
+def test_a_film_with_no_shots_json_still_gets_its_cut_checked_and_flagged(film):
+    from story_shorts.check_cuts import check_cuts
+
+    out = _build(film, SAME, {"S01": "0x202020", "S02": "0xe0e0e0"})
+    (film / "05_prompts" / "shots.json").unlink()
+    folder = check_cuts(film, out)
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert [f["category"] for f in _look_flags(data)] == ["light"] and data["cuts"][0]["planned_change"] is None
+
+
+def test_look_flags_are_kept_with_the_listen_flags(film):
+    from story_shorts.check_cuts import check_cuts
+
+    reply = {"shots": [{"id": "S01", "heard": "wind", "music": True, "voices": "none", "matches_intent": "yes",
+                        "cut_in": "smooth", "problems": []}], "overall": "ok"}
+    out = _build(film, SAME, {"S01": "0x202020", "S02": "0xe0e0e0"})
+    folder = check_cuts(film, out, listen=True, reviewer=FakeReviewer(reply))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    cats = {f["category"] for f in data["flags"]}
+    assert "light" in cats and "sound" in cats
+
+
+def test_establishing_image_still_finds_a_folder_by_a_looser_name(film):
+    from story_shorts.check_cuts import establishing_image
+
+    d = film / "02_references" / "locations" / "Old Attic"
+    d.mkdir(parents=True)
+    (d / "establishing.png").write_bytes(b"x")
+    (film / "02_references" / "locations" / "_template").mkdir(exist_ok=True)
+    assert establishing_image(film, "old-attic") == d / "establishing.png"
+    assert establishing_image(film, "kitchen") is None and establishing_image(film, "") is None
+
+
+def test_a_shot_that_comes_back_to_a_scene_is_compared_with_its_earlier_shot(film):
+    shots = (("S01", "A"), ("S02", "B"), ("S03", "A"))
+    data = _cut_report(film, shots, {"S01": "0x808080", "S02": "0x808080", "S03": "0xe0e0e0"})
+    (back,) = data["returns"]
+    assert (back["from"], back["to"]) == ("S01", "S03") and abs(back["dL"]) >= 12
+    assert [f["category"] for f in _look_flags(data)] == ["light"] and "S01 and the start of S03" in _look_flags(data)[0]["text"]
+    quiet = _cut_report(film, shots, {"S01": "0x808080", "S02": "0xe0e0e0", "S03": "0x808080"})
+    assert _look_flags(quiet) == [] and len(quiet["returns"]) == 1
+
+
+def test_neighbours_in_one_scene_are_not_listed_as_returns(film):
+    data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x808080"})
+    assert data["returns"] == []

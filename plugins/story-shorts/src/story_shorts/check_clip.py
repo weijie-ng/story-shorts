@@ -13,7 +13,7 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import clay, folders, media, spend
+from story_shorts import clay, folders, look_light, media, spend
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -24,8 +24,8 @@ from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times
 from story_shorts.shotfile import SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
-CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "logic_physics",
-              "anatomy", "prompt", "rules", "prop_design", "other"]
+CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "look", "light",
+              "logic_physics", "anatomy", "prompt", "rules", "prop_design", "other"]
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -1031,8 +1031,57 @@ def previous_context(prev_id, have_prev: bool, prev_kind: str, prev_take: str, s
                "is wearing and the state of the props."))
 
 
+def _states_sentence(states: list) -> str:
+    """Which panels the clip's light is compared with: one state for the whole clip, or each state in turn."""
+    if len(states) == 1:
+        return f'This shot\'s state is "{states[0]}"; compare the clip\'s light with that panel.'
+    named = ", then ".join(f'"{s}"' for s in states)
+    return (f"This shot changes light state, in this order: {named}. Compare the clip's light with the first panel "
+            "before the stated change and with each later panel after its time, and report the change itself only "
+            "when it does not happen as the LIGHTING line states.")
+
+
+def look_light_text(look: "look_light.ShotLook | None") -> str:
+    """The review prompt's LOOK AND LIGHT paragraph. Never empty: the MOOD KEY sentences are left out when the
+    shot has no mood key text, and the COLOUR KEYS sentences when it has no colour key image or no light state."""
+    mood = look.mood if look is not None else None
+    mood_text = look.mood_text if look is not None else ""
+    mood_part = (f' The shot\'s MOOD KEY is its grade on top of the base look: "{mood_text}". It is the key "{mood}" '
+                 "of the film's colour script." if mood and mood_text else "")
+    keys_part = ""
+    if look is not None and look.colour_key and look.states and look.state_order:
+        keys_part = (" The location's COLOUR KEYS image shows the same view in each light state, panels left to right "
+                     f"in this order: {', '.join(look.state_order)}. {_states_sentence(look.states)}")
+
+    def shown(path) -> bool:  # the same test the review's image list uses
+        return path is not None and Path(path).is_file()
+
+    style_img = look is not None and shown(look.style_image)
+    mood_img = look is not None and shown(look.mood_image)
+    n_texts = "Three" if mood_part else "Two"
+    look_of = "the STYLE line or the mood key" if mood_part else "the STYLE line"
+    labels = " or ".join(x for x, on in (("STYLE FRAME", style_img), ("MOOD KEY", mood_img)) if on)
+    image_clause = f", or differs from the images labelled {labels}" if labels else ""
+    return (f"LOOK AND LIGHT. {n_texts} texts say how this shot must look, and each holds through the whole clip "
+            "unless a change is stated with its time. The STYLE line of the prompt is the base look: its rendering and "
+            "its base grade (contrast, black level, saturation, grain, filter)."
+            + mood_part +
+            " The LIGHTING line says where the light comes from, its colour and strength, and the weather and "
+            "atmosphere (rain, snow, fog, wet ground, dust, smoke, time of day); a change that starts \"From N s\" "
+            "must happen at N s, not earlier and not later. Report as `look` a clip whose rendering or grade departs "
+            f"from {look_of}, or drifts during the clip{image_clause}. Report as `light` a clip whose light comes "
+            "from another source, colour or strength than "
+            "LIGHTING states, whose weather differs from it, whose stated change does not happen at its time, or that "
+            "changes without a stated reason. Compare the FIRST still with the LAST still for a slow drift."
+            + keys_part +
+            " The images are made by the same pipeline as the clip and can be wrong themselves: judge only the clip "
+            "stills. High: a viewer sees another place, time, weather or mood than the one stated. Medium: noticeable "
+            "on a second look. Low: a nitpick.")
+
+
 def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
-                 prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None) -> str:
+                 prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None,
+                 look: "look_light.ShotLook | None" = None) -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
@@ -1076,9 +1125,11 @@ Check: object permanence (anything appearing, vanishing, duplicating or changing
 
 The images labelled REFERENCES are what this shot was generated from (its start and end frames, or its ingredient images): they show the intended look, set and sizes. They are made by the same pipeline as the clip and can be wrong themselves, so a pose, proportion or action that breaks a character's model sheet or one of the film's rules is a flaw even when a reference shows it. Judge only the clip stills; never report something seen only in a reference.{sheets}{prop_text}
 
+{look_light_text(look)}
+
 This is {resolution} take watched on a phone. Ignore details too small to read at that size unless they are clearly wrong. Severity: "high" = a viewer notices it on the first watch and it breaks the story or the world (a character or object vanishes, appears or changes, the place changes, a wrong size that is obvious, a broken rule); "medium" = noticeable on a second look; "low" = a nitpick.
 
-Report only real problems you can see, each with the time in seconds. Do not report the intended art style itself as a flaw. Answer as JSON only:
+Report only real problems you can see, each with the time in seconds. The STYLE line of the prompt and the shot's mood key are the intended look: report a departure from them, not the style itself. Answer as JSON only:
 {{"verdict": "keep" | "fix" | "reject", "score": 0-10, "summary": "one sentence", "issues": [{{"t": seconds, "category": one of {CATEGORIES}, "severity": "high" | "medium" | "low", "what": "the problem"}}]}}
 Verdict: "keep" only when no issue is high. "fix" when a trim or an edit would remove every high issue. "reject" when a high issue runs through the clip, so no trim or edit saves it. Most usable takes have small flaws: medium and low issues alone never make a take "fix" or "reject", and "reject" is for takes that cannot be rescued."""
 
@@ -1487,11 +1538,37 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for r in intended_images(root, shot):
             images.append(jpeg(r, 512))
             layout.append(f"REFERENCES this shot was generated from: {r.name}")
+        try:
+            look = look_light.shot_look(root, spec, sid)
+        except ProjectError as e:
+            look = None
+            extra["notes"].append(f"look and light context not read: {_one_line(e)}")
         sheets = shot_model_sheets(root, spec, sid, shot.prompt)
         extra["model_sheets"] = [Path(r).relative_to(root).as_posix() for r in sheets]  # what the review was shown
         for r in sheets:
             images.append(jpeg(r, 768))
             layout.append(f"CHARACTER MODEL SHEETS (each character's true design): {r.parent.name}/{r.name}")
+        if look is not None:
+            shown_look = []
+            keys_image = look.colour_key if look.states and look.state_order else None  # as look_light_text explains it
+            for path, size, text in (
+                    (look.style_image, 512, "STYLE FRAME (the film's base look, no characters): style-frame.png"),
+                    (look.mood_image, 512, f"MOOD KEY image ({look.mood}): {look.mood_image.name if look.mood_image else ''}"),
+                    (keys_image, 768, "LOCATION COLOUR KEYS (the same view in each light state, left to right: "
+                     f"{', '.join(look.state_order)}): {keys_image.parent.name if keys_image else ''}/"
+                     f"{look_light.COLOUR_KEYS_IMAGE}")):
+                if path is not None and Path(path).is_file():
+                    images.append(jpeg(path, size))
+                    layout.append(text)
+                    shown_look.append(Path(path).relative_to(root).as_posix())
+            extra["look"] = {"mood": look.mood, "planned": look.planned, "states": list(look.states),
+                             "images": shown_look}
+            extra["notes"].append(f"look and light: mood {look.mood or 'none'}; light state "
+                                  f"{' then '.join(look.states) if look.states else 'none'}; images shown: {len(shown_look)}")
+            extra["notes"].extend(look.notes)
+            if look.mood and not look.mood_text:
+                extra["notes"].append(f'mood "{look.mood}" is not in the colour script: only the STYLE and LIGHTING '
+                                      "lines were compared")
         named = shot_props(root, shot)
         shown = {Path(r).resolve() for r in intended_images(root, shot)}
         heroes = [d for d in named if (d / HERO).is_file() and (d / HERO).resolve() not in shown]
@@ -1507,7 +1584,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
-                              prop_texts)
+                              prop_texts, look)
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:

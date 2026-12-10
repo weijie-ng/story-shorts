@@ -29,14 +29,16 @@ Each step is generated *from* the approved image of the step before it.
 | | Prop design sheet | Orthographic front/side/back/top, ¾ hero, details, in a hand for scale | `prop-sheet.png` | 16:9 |
 | **Location** | Establishing / key art | Master camera view, no people: the look layout matches in Blender | `locations/<name>/establishing.png` | the film's |
 | | Floor plan (**required**) | Exact plan in cm: walls, openings, furniture, a camera wedge for every view. Drawn by the script from data, never by the image model | `floor-plan.json` → `floor-plan.svg` (annotated, for people) + `floor-plan.png` (no text, for image jobs) | any |
-| | Light states (text) | One quoted paragraph per lighting state (source, colour, where the light and shadow fall) and per light change inside a shot, pasted into LIGHTING | `location.md`, under `## Lighting states used` | – |
+| | Light states (text) | One quoted paragraph per lighting state (source, colour, where the light and shadow fall, and the weather and atmosphere) and per light change inside a shot, pasted into LIGHTING | `location.md`, under `## Lighting states used` | – |
 | | Clay materials (text) | What each set grey and each coloured set prop in the clay is, by its shade or colour and place, pasted into LOCATION; written once the set's colours and greys exist | `location.md`, `## Clay materials` | – |
 | | Reverse angle | Looking back the other way: left and right swap | `reverse-angle.png` | the film's |
 | | Scale view | Establishing angle with the character standing in it | `scale-view.png` | the film's |
 | | Location sheet | The four above, assembled by the script | `location-sheet.png` | wide |
-| | Color keys | Same view under each lighting state | `color-keys.png` | 16:9 |
+| | Color keys | Same view under each lighting state, with its weather, panels left to right in the order of the states in `location.md` | `color-keys.png` | 16:9 |
 | **All** | Scale line-up / size comparison | Characters and key props at true size on one floor line | `02_references/scale-lineup.png` | wide |
-| **Style** | Style lock (text) | Rendering description appended to every prompt | `style/style.md` | – |
+| **Style** | Style lock (text) | Rendering description and the base grade (contrast, black level, saturation, grain, filter), appended to every prompt | `style/style.md` | – |
+| | Colour script keys (text) | One quoted paragraph per mood key: its grade on top of the base look, in positive wording; pasted after the locked style as `MOOD_<KEY>` | `style/colour-script.md`, under `## Keys` | – |
+| | Key images | Each key's grade on the style frame, no characters; for the reviewer, never for Omni | `style/colour-script/<key>.png` | the film's |
 | | Restyle sentence (text) | The tested opening of every clay restyle prompt, with the style family's short name. It names the clay's colour scheme (colour-coded clay, or grey clay in a grey film); that grey is the clay's, and the sheets' backgrounds stay plain light grey in both | `style/style.md`, `## Restyle sentence` | – |
 | | Style frame | The film's look, no characters | `style/style-frame.png` | the film's |
 | | Style guide / art bible | Palette, materials, lighting | `style/style-guide.png` | 16:9 |
@@ -62,7 +64,7 @@ A character's `character.md` records its measured proportions as numbers (head t
 3. **No text or labels.** Text on a reference can show up in the video. The one exception is text that is part of a prop, such as a name engraved on a compass lid. Don't write panel names in CAPITALS in a prompt either, or the model prints them.
 4. **Locations: the floor plan is the master, and the written layout matches it wall by wall.** Every location prompt copies the layout and names its camera on the plan. A view without a named camera invents its own layout: a start frame put the hatch in the middle of the room until its prompt named its camera on the plan. For a reverse angle, say what's on the left and right of the frame and what's behind the camera.
 5. **Fewer, consistent references beat many mixed ones.**
-6. **These rules hold in every style.** Pencil, felt, clay or photoreal: character and prop sheets still get a plain light-grey background and flat light. The style lock describes how things are rendered. Lighting and mood come from locations and color keys.
+6. **These rules hold in every style.** Pencil, felt, clay or photoreal: character and prop sheets still get a plain light-grey background and flat light. The style lock describes how things are rendered. Lighting and mood come from locations, color keys and the colour script.
 
 ## Reference sets per framing
 

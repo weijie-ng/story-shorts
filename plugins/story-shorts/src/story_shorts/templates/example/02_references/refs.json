@@ -8,7 +8,8 @@
     "ATTIC_CLAY": "@02_references/locations/example_attic/location.md#Clay materials",
     "ATTIC_DUSK": "@02_references/locations/example_attic/location.md#Dusk",
     "ATTIC_NIGHT": "@02_references/locations/example_attic/location.md#Night",
-    "ATTIC_TO_GLOW": "@02_references/locations/example_attic/location.md#To glow"
+    "ATTIC_TO_GLOW": "@02_references/locations/example_attic/location.md#To glow",
+    "MOOD_WARM_ATTIC": "@02_references/style/example_colour-script.md#warm-attic"
   },
   "style_suffix": "@02_references/style/example_style.md#Locked style",
   "jobs": [

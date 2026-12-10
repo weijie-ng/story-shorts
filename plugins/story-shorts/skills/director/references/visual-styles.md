@@ -32,9 +32,10 @@ The worked example is `02_references/style/example_style.md`, in a project made 
 | Palette | warm reds and creams with muted forest greens |
 | Surface and texture | fuzzy wool fibres · visible paper grain · thumbprints in clay |
 | Detail level | simple, few details · high detail |
+| Base grade | soft contrast, lifted blacks, muted saturation · fine film grain · no filter |
 | Negatives | not photorealistic · no 3D shading · no gradients |
 
-**Leave out** lighting, time of day, weather, mood and camera. Those change from location to location and shot to shot, and character sheets need flat, even light (`STANDARDS.md` in the art-designer skill). The lock says *how* things are drawn, not *what the scene feels like*.
+**Leave out** lighting, time of day, weather, mood changes and camera. Those change from location to location and shot to shot, and character sheets need flat, even light (`STANDARDS.md` in the art-designer skill). The lock says *how* things are drawn, not *what the scene feels like*. **Give the base grade:** contrast, black level, saturation, grain and any filter. It is the one grade that never changes. Each mood key of the colour script changes it, and the style frame shows it.
 
 **Motion feel** is separate because still images have no motion: smooth · animated on twos · stop-motion stutter · handheld wobble.
 

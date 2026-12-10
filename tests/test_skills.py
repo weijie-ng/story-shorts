@@ -1587,7 +1587,7 @@ def test_art_designer_restyle_step_points_to_the_reference():
 
 def test_reviewer_checks_the_prompt_before_blaming_the_take():
     text = skill_md("reviewer")
-    assert "check these five, each a must-fix" in text
+    assert "check these six, each a must-fix" in text
     para = _paragraph(text, "**Check the prompt before the take.**")
     assert REFERENCE_LINK in para
     assert "05_prompts/<shot>.md" in para
@@ -1951,3 +1951,144 @@ def test_reviewer_names_the_tone_flag_and_its_limits():
     takes = section(skill_md("reviewer"), "Takes (stage 11)")
     assert "`tone` (\"the exposure or colour of the whole frame jumps in one frame\")" in takes
     assert "step through every frame around it at full frame rate" in takes and "misses a slow ramp" in takes
+
+
+# ---- look and light (#78) ----
+
+PROJECT_TEMPLATE = PLUGIN / "src" / "story_shorts" / "templates" / "project"
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_director_plans_the_colour_script_at_stage_5():
+    text = skill_md("director")
+    stage5 = section(text, "5 Shot list, routes and transitions")
+    flat = _flat(stage5)
+    assert "02_references/style/colour-script.md" in flat and "`## Plan` table" in flat
+    assert "From, Key, Move and Reason" in flat
+    assert "`start`, `hold` or `change`" in flat
+    assert "place, time, weather, turn, reality or inner" in flat
+    assert "Changes fall only at scene or beat boundaries" in flat
+    assert "Inside a scene a change is a light change" in flat and "written as a light state" in flat
+    assert "names each shot's key in `mood`" in flat
+    assert "the colour script, `01_story/timing.json`" in flat  # the hand-off to the camera
+    assert "02_references/style/colour-script.md" in text.split("## The crew")[1]  # the director's own row
+
+
+def test_director_stage_2_asks_for_the_base_grade_and_stage_7_for_keys():
+    text = skill_md("director")
+    assert "also gives the base grade: contrast, black level, saturation, grain and any filter" in _flat(
+        section(text, "2 Look and voice lock"))
+    stage7 = _flat(section(text, "7 Locations"))
+    assert "words each key of the colour script as one paragraph and makes the key's image" in stage7
+    assert "Each light state also gives its weather" in stage7
+    assert "approves the look, the keys of the colour script, the light states with their weather" in stage7
+    stage10 = _flat(section(text, "10 Prompts"))
+    assert "warns when a shot names no key" in stage10 and "LIGHTING uses none of its location's light states" in stage10
+    assert "Look and light:" in section(text, "11 Takes")
+
+
+def test_story_structure_points_to_the_colour_script_instead_of_a_one_line_tip():
+    text = (SKILLS / "director" / "references" / "story-structure.md").read_text(encoding="utf-8")
+    assert "Plan colour in a colour script" in text and "Plan colour per beat" not in text
+    visual = _flat((SKILLS / "director" / "references" / "visual-styles.md").read_text(encoding="utf-8"))
+    assert "Leave out** lighting, time of day, weather, mood changes and camera" in visual
+    assert "Give the base grade:" in visual
+
+
+def test_art_designer_owns_the_base_grade_the_keys_and_the_weather():
+    text = _flat(skill_md("art-designer"))
+    assert "Give the base grade: contrast, black level, saturation, grain and any filter" in text
+    assert "Leave lighting, time of day, weather, mood changes and camera out" in text
+    assert "`MOOD_COLD_NIGHT`" in text and "`### <key>` in `style/colour-script.md`" in text
+    assert "`02_references/style/colour-script/<key>.png`" in text
+    assert "an edit job on `02_references/style/style-frame.png` that changes only the grade" in text
+    assert "`MOOD_<KEY>` variable to `refs.json` only when the paragraph is filled and approved" in text
+    assert "Use positive wording" in text
+    assert "rain streaks the round window; the floorboards by the door are wet" in text
+    assert "The panels run left to right in the order of the `### <State>` headings" in text
+    assert "The key images and `color-keys.png` go to the reviewer only, never to the video model" in text
+    standards = _flat((SKILLS / "art-designer" / "references" / "STANDARDS.md").read_text(encoding="utf-8"))
+    assert "Colour script keys" in standards and "`style/colour-script/<key>.png`" in standards
+    assert "the base grade" in standards and "weather and atmosphere" in standards
+
+
+def test_camera_has_the_mood_field_and_pastes_it_after_the_style():
+    text = skill_md("camera")
+    row = next(line for line in text.splitlines() if line.startswith("| `mood` |"))
+    assert '"{STYLE} {MOOD_WARM_ATTIC} {MOTION}"' in row
+    for warning in ("names no key", "names an unknown key", "names one the colour script does not plan there",
+                    "leaves the key's paragraph out of STYLE", "changes key inside a scene with no change planned"):
+        assert warning in row, warning
+    assert '"mood": "warm-attic"' in text and '"MOOD_WARM_ATTIC": "@02_references/style/colour-script.md#warm-attic"' in text
+    flat = _flat(text)
+    assert "STYLE is the base look, then the shot's mood key, then the motion feel, each pasted unchanged" in flat
+    assert "STYLE: <{STYLE}> <{MOOD_WARM_ATTIC}> <{MOTION}>" in text
+    assert "Paste the base look, the key and the light unchanged" in flat
+    assert "warns when LIGHTING uses none of the location's states" in flat
+    assert "STYLE and LIGHTING follow the same rule as a restyle" in flat  # the frames prompts
+    for name in ("omni-prompting.md", "happywan-prompting.md"):
+        assert "mood key" in _flat((SKILLS / "camera" / "references" / name).read_text(encoding="utf-8")), name
+
+
+def test_layout_blocks_weather_only_where_it_changes_shapes():
+    text = _flat(section(skill_md("layout"), "Light changes"))
+    assert "Block weather only where it changes shapes the restyle must keep (snow cover, puddles)" in text
+    assert "Rain in the air, fog, dust and smoke come from the LIGHTING words, not from the clay" in text
+    assert "read the location's weather in `location.md`" in text
+
+
+def test_reviewer_fills_the_look_and_light_lines():
+    text = skill_md("reviewer")
+    flat = _flat(text)
+    assert "set continuity, look, light, logic and physics" in flat
+    assert "`look` is the base look and the key's grade; `light` is the light and the weather" in flat
+    assert "In the stills, also check these six" in text
+    assert "**Look and light (REQUIRED for every take, flags or none):**" in text
+    assert "the STYLE line, the mood key's paragraph and image, the LIGHTING line and the location's colour key" in flat
+    take = _paragraph(text, "VERDICT S04 T02: fix")
+    assert "\nLook and light: stills every 0.5 s read against STYLE, key warm-attic (02_references/style/colour-script/warm-attic.png)" in take
+    assert "**Look and light across shots (REQUIRED for every scene sheet):**" in text
+    assert "`Look and light <scene> (<shots>):`" in flat and "Look and light attic (S03,S05,S09):" in text
+    assert "`look` or `light` flag, `medium`" in flat and "limits of these flags are provisional" in flat
+    assert "not yet measured; calibration on real takes sets it" in flat
+    continuity = _flat((SKILLS / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8"))
+    assert "## Look and light across a scene" in continuity or "Look and light across a scene" in continuity
+    assert "`planned_change`" in continuity
+
+
+def test_editor_explains_a_look_or_light_jump_by_the_plan():
+    text = _flat(skill_md("editor"))
+    assert "a look or light jump (the `look` and `light` flags of `check-cuts`" in text
+    assert "a jump that the colour script or a light change plans is not flagged" in text
+    assert "limits are provisional" in text
+    assert "Do not hide a look or light change that the colour script and the light states do not plan" in text
+
+
+def test_templates_ask_for_the_base_grade_the_weather_and_the_mood():
+    style = _flat((PROJECT_TEMPLATE / "02_references" / "style" / "_template" / "style.md").read_text(encoding="utf-8"))
+    assert "base grade" in style and "colour-script.md" in style and "Keep lighting, weather and mood out" in style
+    location = _flat((PROJECT_TEMPLATE / "02_references" / "locations" / "_template" / "location.md")
+                     .read_text(encoding="utf-8"))
+    assert "weather and atmosphere" in location and "in the order of the states below" in location
+    prompt = (PROJECT_TEMPLATE / "05_prompts" / "prompt-template.md").read_text(encoding="utf-8")
+    assert "{STYLE} {MOOD_<KEY>} {MOTION}" in prompt and "`mood`" in prompt
+    assert "`mood`" in (PROJECT_TEMPLATE / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_local_only_recheck_does_not_read_look_and_light():
+    for name, heading in (("reviewer", None), ("camera", None)):
+        text = " ".join(skill_md(name).split())
+        assert "--local-only" in text and "does not" in text
+    assert "no look and light text" in " ".join(skill_md("reviewer").split())
+    assert "re-measure does not" in " ".join(skill_md("camera").split())
+
+
+def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
+    camera, reviewer = skill_md("camera"), skill_md("reviewer")
+    assert "A frame job for a shot with a mood key pastes the key's `{MOOD_<KEY>}` variable" in camera
+    assert "No video model gets them" in camera
+    assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
+    assert "colour key panel for each light state the shot pastes, in order" in reviewer
