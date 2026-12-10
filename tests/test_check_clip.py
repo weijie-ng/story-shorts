@@ -40,6 +40,14 @@ def test_wrong_shape_flag(film_with_shots):
     assert [(f["category"], f["severity"]) for f in _flags(film_with_shots) if f["category"] == "shape"] == [("shape", "high")]
 
 
+def test_flags_and_the_report_carry_the_suggested_fix(film_with_shots):
+    _take(film_with_shots, size=(320, 180), seconds=6.0)
+    check_clip(film_with_shots, "S01", local_only=True)
+    report = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    shape = next(f for f in report["flags"] if f["category"] == "shape")
+    assert shape["fix"] == "retake" and report["suggested_fix"] == "retake"
+
+
 def test_gemini_review_report(film_with_shots):
     _take(film_with_shots, seconds=6.0)
     rev = FakeReviewer(REPLY)
@@ -313,6 +321,16 @@ def test_short_trimmed_take_is_a_high_length_flag(tmp_path):
     assert [f for f in loose if f.category == "length"] == []
     whole, _ = local_checks(make_clip(tmp_path / "w.mp4", seconds=4.5), 4.5, trimmed=True)
     assert [f for f in whole if f.category == "length"] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_medium_length_flag_gives_a_time_only_when_the_take_runs_long(tmp_path):
+    """The time is the planned end: the stretch after it can be trimmed off. A short take has nothing to trim."""
+    from story_shorts.check_clip import local_checks
+
+    for seconds, at in ((6.0, 5), (3.9, None)):
+        flags, _ = local_checks(make_clip(tmp_path / f"{seconds}.mp4", seconds=seconds), 5)
+        assert [(f.severity, f.at) for f in flags if f.category == "length"] == [("medium", at)], seconds
 
 
 @pytest.mark.ffmpeg

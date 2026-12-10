@@ -2,6 +2,7 @@
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from story_shorts import conformance, folders, media, model_table, prompt_checks, spend, video_inputs, video_models
 from story_shorts.backends import video_backend_for
@@ -68,6 +69,36 @@ def _ref_name(root: Path, p: Path) -> str:
     return rp.with_suffix("").relative_to(base).as_posix() if rp.is_relative_to(base) else p.name
 
 
+class EditPlan(NamedTuple):
+    res: str            # the resolution the edit is made at
+    usd: "float | None"  # the estimate; None when `problem` says why there is none
+    note: str           # a note to print (the resolution was changed), else ""
+    problem: str        # why the edit cannot be made as asked, else ""
+
+
+def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
+    """The resolution and the estimated price of a restyle-model edit of a clip `seconds` long. The dry run, the real
+    call and the Known flaws block all read it, so the numbers cannot differ. The model, its resolutions, clip window
+    and prices come from the restyle model's record (`video_models.restyle_record`). `res` is what was asked for;
+    `row_res` is the source take's resolution (None for a clip given with --src). Free: nothing is read or sent.
+
+    The resolution is `res`, else the source take's, else the record's cheap one; a take the restyle model has no
+    resolution for (another model's) is edited at the record's cheap one. `problem` is set, not raised, when the clip
+    is not whole seconds or lies outside the model's window."""
+    rec, note = video_models.restyle_record(cfg), ""
+    if res is None and row_res is not None and row_res not in rec.resolutions:
+        note = (f"note: {rec.family} has no {row_res}, so the edit is made at {rec.test_res}; "
+                f"pass --res {rec.keeper_res} for a keeper")
+        res = rec.test_res
+    res = res or row_res or rec.test_res
+    if abs(seconds - round(seconds)) > 0.1:
+        return EditPlan(res, None, note, f"the clip is {seconds:.2f} s; a {rec.family} edit takes whole seconds: cut it to whole seconds first")
+    if not rec.min_s <= round(seconds) <= rec.max_s:  # a take of another model can run longer
+        return EditPlan(res, None, note, f"the clip is {seconds:g} s, but a {rec.family} edit takes a clip of "
+                                         f"{rec.min_s}-{rec.max_s} s: edit a whole-second cut of it with --src, or make a retake")
+    return EditPlan(res, spend.estimate_edit(cfg, seconds, res), note, "")
+
+
 def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, video=None,
              src=None, refs=(), res=None, retry_shape=0) -> str:
     """Edit take `take` of shot `sid`; returns the new take id ('' for a dry run).
@@ -85,13 +116,12 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if res is not None and res not in rec.resolutions:
         raise ProjectError(f"--res must be {' or '.join(rec.resolutions)}, not {res!r}")
     ref_paths = _resolve_refs(root, refs, rec)
-    row = None
+    row, row_res = None, None
     if src is not None:
         src = Path(src)
         src = src if src.is_absolute() else root / src
         if not src.is_file():
             raise ProjectError(f"no clip {src}")
-        res = res or rec.test_res
     else:
         row = next((t for t in takes(root, sid) if t.take == take), None)
         if row is None:
@@ -99,11 +129,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         src = root / folders.GENERATIONS / f"{sid}_{take}_{row.res}.mp4"
         if not src.is_file():
             raise ProjectError(f"the clip for {sid} {take} is missing: expected {folders.GENERATIONS}/{src.name}")
-        if res is None and row.res not in rec.resolutions:  # a take of a model with other resolutions
-            print(f"note: {rec.family} has no {row.res}, so the edit is made at {rec.test_res}; "
-                  f"pass --res {rec.keeper_res} for a keeper")
-            res = rec.test_res
-        res = res or row.res
+        row_res = row.res
     text = (_named(root, sid, named) if named else instruction).strip()
     if not text:
         raise ProjectError("the edit instruction is empty")
@@ -120,10 +146,12 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
             raise ProjectError(f"{family}'s clip is not a whole number of seconds; {rec.family} edits need that") from None
         raise
     seconds = media.clip_frames(src) / media.FPS
-    if not rec.min_s <= round(seconds) <= rec.max_s:  # a take of another model can run longer
-        raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but a {rec.family} edit takes a clip of "
-                           f"{rec.min_s}-{rec.max_s} s: edit a whole-second cut of it with --src, or make a retake")
-    est = spend.estimate_edit(cfg, seconds, res)
+    plan = edit_plan(cfg, seconds, res, row_res)
+    if plan.problem:
+        raise ProjectError(f"{sid} {take}: {src.name}: {plan.problem}")
+    res, est = plan.res, plan.usd
+    if plan.note:
+        print(plan.note)
     for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
         print(line)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.restyle_model(cfg)}: {text}")

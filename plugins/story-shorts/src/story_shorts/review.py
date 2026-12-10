@@ -21,6 +21,7 @@ class Flag:
     severity: str  # "high", "medium" or "low"
     text: str
     at: "float | None" = None
+    fix: "str | None" = None  # the fix the kind suggests (flaw_fixes); written into reports of takes and groups only
 
 
 class Reviewer(Protocol):
@@ -238,13 +239,47 @@ def _keep_paid(folder: Path, item: str, data: dict) -> None:
             versions.move_aside(f)
 
 
-def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
+def kept_issue_flags(old) -> list:
+    """The flags of the paid review a stored report holds (its review's issues), for a free re-measure that keeps
+    that review: the new report's own flags are only the free measures, so the take's suggested fix must also see
+    these. A flag the report lowered (a withdrawn issue) keeps its stored severity. [] for a report with no review."""
+    review = old.get("review") if isinstance(old, dict) else None
+    issues = review.get("issues") if isinstance(review, dict) and isinstance(review.get("issues"), list) else []
+    stored = [f for f in (old.get("flags") if isinstance(old.get("flags"), list) else []) if isinstance(f, dict)]
+    out = []
+    for i in issues:
+        if not isinstance(i, dict):
+            continue
+        at = i.get("t") if isinstance(i.get("t"), (int, float)) and not isinstance(i.get("t"), bool) else None
+        flag = Flag(str(i.get("category", "other")), str(i.get("severity", "low")), str(i.get("what", "")), at)
+        same = next((f for f in stored if f.get("category") == flag.category and f.get("at") == at), None)
+        if same and same.get("severity") in SEVERITIES:
+            flag.severity = same["severity"]
+        out.append(flag)
+    return out
+
+
+def write_report(root, kind: str, item: str, flags: list, extra: dict, kept_flags=()) -> Path:
     """Write qc/<kind>/<item>.json and .md; returns the .md path.
 
-    `extra` is merged into the JSON; its "notes" (list of str) and "summary" (str) also show in the .md."""
+    `extra` is merged into the JSON; its "notes" (list of str) and "summary" (str) also show in the .md.
+    A report of a take or a group (`kind` in flaw_fixes.TAKE_REPORT_KINDS) also gives each flag its suggested `fix` and
+    the take's `suggested_fix`; other reports are unchanged. `kept_flags` are the flags of a paid review the report
+    carries over from an earlier run (kept_issue_flags): they count towards `suggested_fix` but are not written as flags."""
+    from story_shorts import flaw_fixes
+
+    suggested = None
+    if kind in flaw_fixes.TAKE_REPORT_KINDS:
+        video_s = flaw_fixes.video_s(extra)
+        for f in flags:
+            if f.fix is None:
+                f.fix = flaw_fixes.suggest_fix(f, video_s)
+        suggested = flaw_fixes.suggest_for_flags([*flags, *kept_flags], video_s)
     folder = Path(root) / "qc" / kind
     folder.mkdir(parents=True, exist_ok=True)
     data = {"item": item, **extra, "flags": [asdict(f) for f in flags]}
+    if kind in flaw_fixes.TAKE_REPORT_KINDS:
+        data["suggested_fix"] = suggested
     _keep_paid(folder, item, data)
     (folder / f"{item}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     lines = [f"# {item}", ""]
@@ -258,7 +293,10 @@ def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
         lines.append("No flags.")
     for f in sorted(flags, key=lambda x: SEVERITIES.index(x.severity) if x.severity in SEVERITIES else 3):
         when = f" at {f.at:g}s" if f.at is not None else ""
-        lines.append(f"- **{f.severity.upper()}** [{f.category}]{when}: {f.text}")
+        fix = f" (suggested fix: {f.fix})" if f.fix else ""
+        lines.append(f"- **{f.severity.upper()}** [{f.category}]{when}: {f.text}{fix}")
+    if suggested:
+        lines += ["", f"Suggested fix for the take: {suggested} (a starting point; the user decides)."]
     md = folder / f"{item}.md"
     md.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return md

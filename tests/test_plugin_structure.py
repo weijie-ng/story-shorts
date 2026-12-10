@@ -303,3 +303,15 @@ def test_no_personal_words_in_the_tests():
         text = path.read_text(encoding="utf-8", errors="ignore").lower()
         hits += [(path.name, i) for i, w in enumerate(words) if w in text]  # the index, never the word
     assert hits == []
+
+
+def test_python_sources_are_stored_with_lf():
+    """A checkout with autocrlf once wrote a source file with CRLF and stray CRs, which made git treat it as binary:
+    .gitattributes keeps every .py file LF, and no source file in the index may hold a CR."""
+    import subprocess
+
+    root = PLUGIN.parents[1]
+    assert "*.py text eol=lf" in (root / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    got = subprocess.run(["git", "ls-files", "--eol", "--", "*.py"], cwd=root, capture_output=True, text=True)
+    if got.returncode == 0 and got.stdout:  # skipped outside a git checkout
+        assert [ln for ln in got.stdout.splitlines() if not ln.split()[0] in ("i/lf", "i/none")] == []

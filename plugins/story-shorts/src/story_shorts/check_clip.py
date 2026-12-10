@@ -20,7 +20,7 @@ from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
-                                 print_dry_run, stills, stills_at, video_seconds, write_report)
+                                 kept_issue_flags, print_dry_run, stills, stills_at, video_seconds, write_report)
 from story_shorts import records, shotfile
 from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk, wants_audio
 
@@ -1288,7 +1288,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("length", "high", f"length {video_s:.2f}s, short of the {planned_s:g}s it was trimmed to "
                           "(the clay's length): the restyle came back short"))
     elif abs(dur - planned_s) > 0.6:
-        flags.append(Flag("length", "medium", f"length {dur:.1f}s, planned {planned_s}s"))
+        # a take that runs long has the flaw after the planned end (`at`, so it can be trimmed off); a short one has no time
+        flags.append(Flag("length", "medium", f"length {dur:.1f}s, planned {planned_s}s", planned_s if dur > planned_s else None))
     if not media.aspect_ok(v["width"], v["height"], aspect):
         flags.append(Flag("shape", "high", f"not {aspect} ({v['width']}x{v['height']})"))
     try:
@@ -2179,6 +2180,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             extra["adjusted_verdict"], extra["verdict_change_reason"] = verdict, why
             extra["summary"] = f"{verdict} {review.get('score', '?')}/10 - {review.get('summary', '')}"
             qc_note = f"{verdict} {review.get('score', '?')}/10, {len(flags)} issues ({high} high)"
+    kept = ()  # the flags of a paid review kept by a free re-measure: they count towards the suggested fix
     if local_only:  # a free re-measure keeps the verdict a paid review gave this take (cut and export list it)
         try:
             old = json.loads((qc / f"{sid}_{take}.json").read_text(encoding="utf-8"))
@@ -2188,8 +2190,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             for key in ("review", "adjusted_verdict", "verdict_change_reason", "confirmation", "summary"):
                 if key in old:
                     extra[key] = old[key]
+            kept = kept_issue_flags(old)
             extra["notes"].append("the stored review verdict is kept; only the free measures were redone")
-    md = write_report(root, KIND, f"{sid}_{take}", flags, extra)
+    md = write_report(root, KIND, f"{sid}_{take}", flags, extra, kept)
     prev_text = f"{extra['previous']}, {extra['previous_kind']}" if extra["previous"] else "none"
     print(f"{clip.name}  (previous: {prev_text})")
     if extra.get("summary"):

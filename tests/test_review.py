@@ -146,3 +146,16 @@ def test_a_report_with_no_paid_result_or_the_same_one_keeps_nothing(tmp_path):
     write_report(tmp_path, "clips", "b", [], {"review": {"verdict": "ok"}})
     write_report(tmp_path, "clips", "b", [], {"review": {"verdict": "ok"}, "notes": ["re-measured"]})
     assert not (tmp_path / "qc" / "frames" / "_old").exists() and not (tmp_path / "qc" / "clips" / "_old").exists()
+
+
+def test_clip_and_group_reports_carry_the_suggested_fix_and_others_do_not(tmp_path):
+    flags = [Flag("jump", "high", "sudden jump at 0.2s", 0.2), Flag("look", "medium", "x")]
+    md = write_report(tmp_path, "clips", "S01_T01", flags, {"metrics": {"video_s": 5.0}})
+    data = json.loads((tmp_path / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    assert [f["fix"] for f in data["flags"]] == ["trim", "edit"] and data["suggested_fix"] == "trim"
+    assert "(suggested fix: trim)" in md.read_text(encoding="utf-8")
+    write_report(tmp_path, "groups", "G01_R01", [Flag("identity", "high", "x")], {})
+    assert json.loads((tmp_path / "qc" / "groups" / "G01_R01.json").read_text(encoding="utf-8"))["suggested_fix"] == "edit"
+    write_report(tmp_path, "frames", "S01", [Flag("shape", "medium", "x")], {})
+    other = json.loads((tmp_path / "qc" / "frames" / "S01.json").read_text(encoding="utf-8"))
+    assert "suggested_fix" not in other and other["flags"][0]["fix"] is None

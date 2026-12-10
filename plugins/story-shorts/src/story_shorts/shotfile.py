@@ -221,6 +221,20 @@ def piece_of(notes: str) -> "GroupPiece | None":
     return GroupPiece(m.group(1), m.group(2), int(m.group(3)), int(m.group(4))) if m else None
 
 
+PIECE_SPAN = re.compile(r"\bfrom (\d+(?:\.\d+)?)s to (\d+(?:\.\d+)?)s of the group take")
+
+
+def recorded_seconds(notes: str) -> "float | None":
+    """The length of the clip a Takes row's notes record for the generation itself: a Blender take's "trim to X s"
+    (TRIMMED_TO) or a group piece's "from A s to B s of the group take" (piece_note). None when the notes hold neither:
+    a "trim at X s" is a cut point of the cut, not the clip's length."""
+    m = TRIMMED_TO.search(notes or "")
+    if m:
+        return float(m.group(1))
+    m = PIECE_SPAN.search(notes or "") if piece_of(notes) else None
+    return float(m.group(2)) - float(m.group(1)) if m and float(m.group(2)) > float(m.group(1)) else None
+
+
 def piece_note(group: str, run: str, index: int, of: int, from_s: float, to_s: float,
                planned_from: float, planned_to: float) -> str:
     """The marker text of a piece's notes, up to and including the plan:

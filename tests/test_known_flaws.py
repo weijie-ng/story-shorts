@@ -89,7 +89,7 @@ def test_logged_flaws_join_the_rejects_and_format(tmp_path):
     lines = format_known_flaws(items)
     assert "story-shorts flaw --answer N" in lines[0]
     assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats [open]" in lines
-    assert "  S01 T01 hidden by a hand fix #2 at 4.20s: trimmed over a pop [answered: keep it]" in lines
+    assert "  S01 T01 hidden by a hand fix #2 at 4.20s: trimmed over a pop (fix: hand fix, suggested, free, no paid call) [answered: keep it]" in lines
     assert any(ln.startswith("  S01 T01 reject 3/10 at 4.20s") for ln in lines)
 
 
@@ -202,8 +202,8 @@ def test_normalize_fix_accepts_the_five_types_and_spellings():
 def test_a_logged_fix_is_shown_before_the_state(tmp_path):
     _logged(tmp_path, _entry(fix="edit"), _entry(2, fix="retake", answer="x"))
     lines = format_known_flaws(known_flaws(tmp_path, _rows()))
-    assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats (fix: edit) [open]" in lines
-    assert "  S01 T01 must-fix #2 at 4.20s: the trunk lid floats (fix: retake) [answered: x]" in lines
+    assert any(ln.startswith("  S01 T01 must-fix #1 at 4.20s: the trunk lid floats (fix: edit, ") and ln.endswith(") [open]") for ln in lines)
+    assert "  S01 T01 must-fix #2 at 4.20s: the trunk lid floats (fix: retake, cost not worked out" in lines[2] and lines[2].endswith(") [answered: x]")
 
 
 def test_old_and_bad_fix_values_show_no_fix(tmp_path):
@@ -284,7 +284,7 @@ def test_fix_survives_in_the_cut_block(tmp_path):
     cut = tmp_path / "07_edit" / "roughcut_v1.mp4"
     cut.parent.mkdir()
     cut.with_suffix(".edl.json").write_text(json.dumps({"shots": _rows()}), encoding="utf-8")
-    assert any("(fix: edit) [open]" in ln for ln in cut_flaw_lines(tmp_path, cut))
+    assert any("(fix: edit, " in ln and ") [open]" in ln for ln in cut_flaw_lines(tmp_path, cut))
 
 
 def test_flaw_usage_line_names_the_fix_flag(film, monkeypatch, capsys):
@@ -388,3 +388,126 @@ def test_a_group_keep_or_a_missing_group_report_lists_nothing(tmp_path):
     assert known_flaws(tmp_path, _group_rows()[:1]) == []
     _group_report(tmp_path, adjusted_verdict="keep", review={"verdict": "reject"})
     assert known_flaws(tmp_path, _group_rows()[:1]) == []
+
+
+# --- a suggested fix from the flags that raised the flaw ---
+
+def _flag(category, severity="high", at=None):
+    return {"category": category, "severity": severity, "text": f"a {category} flaw", "at": at}
+
+
+def test_a_kept_reject_shows_its_stored_suggested_fix(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="edit",
+            flags=[_flag("motion")])
+    (item,) = known_flaws(tmp_path, _rows())
+    assert item["fix"] == "edit" and item["fix_source"] == "suggested"
+    assert "a motion flaw (fix: edit, suggested, " in format_known_flaws([item])[1]
+
+
+def test_an_old_report_has_its_suggestion_worked_out_and_a_bad_stored_one_is_ignored(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, flags=[_flag("motion")])
+    assert known_flaws(tmp_path, _rows())[0]["fix"] == "retake"
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="bogus",
+            flags=[_flag("jump", at=0.1)], metrics={"video_s": 4.0})
+    assert known_flaws(tmp_path, _rows())[0]["fix"] == "trim"
+
+
+def test_a_logged_entry_with_no_fix_takes_the_suggestion_and_a_typed_fix_wins(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="keep", flags=[_flag("look", at=3.0)])
+    _logged(tmp_path, _entry(text="the trunk lid floats at 3.2s"), _entry(2, fix="accept"))
+    lines = format_known_flaws(known_flaws(tmp_path, _rows()))
+    assert "(fix: edit, suggested, " in lines[1] and lines[1].endswith(") [open]")
+    assert lines[2].endswith("(fix: accept, free, no paid call) [open]")
+    assert "advice and a starting point, not a decision" in lines[0]
+
+
+def test_a_group_reject_takes_the_fix_of_the_flag_that_touches_the_shot(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3}, flags=[
+        {"severity": "high", "text": "(between S01/S02) the cup jumps left", "category": "identity"},
+        {"severity": "high", "text": "(between S02/S03) she reverses direction", "category": "screen_direction"}])
+    fixes = {x["id"]: x["fix"] for x in known_flaws(tmp_path, _group_rows())}
+    assert fixes == {"S01": "edit", "S02": "retake", "S03": "retake"}
+
+
+def test_flaw_command_prints_the_suggestion_but_stores_none(film, monkeypatch, capsys):
+    _report(film, "S04_T02", adjusted_verdict="reject", review={"score": 3}, flags=[_flag("look", at=2.0)])
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04", "T02", "the face drifts at 2.1s"]) == 0
+    assert "suggested fix: edit" in capsys.readouterr().out
+    assert json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))[0]["fix"] is None
+    assert main(["flaw", "S04", "T02", "again", "--fix", "retake"]) == 0
+    assert "suggested fix" not in capsys.readouterr().out
+
+
+def test_a_line_carries_its_cost_and_a_failed_cost_leaves_the_block_intact(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="trim",
+            flags=[_flag("jump")])
+    (item,) = known_flaws(tmp_path, _rows())
+    assert item["cost"] == "free, no paid call"
+    assert "(fix: trim, suggested, free, no paid call)" in format_known_flaws([item])[1]
+    _report(tmp_path, "S01_T02", adjusted_verdict="reject", review={"score": 3}, suggested_fix="edit", flags=[_flag("look")])
+    items = known_flaws(tmp_path, _rows() + _rows("T02", start=9.0))  # no config in this folder: the cost fails
+    assert items[1]["cost"].startswith("cost not worked out")
+    lines = format_known_flaws(items)
+    assert len(lines) == 3 and "(fix: trim, suggested, free, no paid call)" in lines[1]
+    assert "(fix: edit, suggested, cost not worked out" in lines[2]
+
+
+def test_the_header_no_longer_tells_the_director_to_quote_by_hand(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="edit", flags=[_flag("look")])
+    header = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
+    assert "show its cost beside it" not in header
+    assert "estimated cost" in header and "--dry-run is the quote" in header
+
+
+def test_a_hand_fix_entry_keeps_its_hand_fix_whatever_the_take_suggests(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="keep", flags=[_flag("look")], suggested_fix="retake")
+    _logged(tmp_path, _entry(kind="hidden by an edit"))
+    line = format_known_flaws(known_flaws(tmp_path, _rows()))[1]
+    assert "(fix: hand fix, suggested, free, no paid call)" in line
+    assert "retake" not in line
+
+
+# --- a typed fix attaches to a logged line, replaces a reject's suggestion, and a must-fix keeps to its own flags ---------
+
+def test_set_fix_attaches_a_fix_to_a_logged_entry_and_logs_nothing_new(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    _report(film, "S04_T02", adjusted_verdict="reject", review={"score": 3}, flags=[_flag("look", at=2.0)])
+    assert main(["flaw", "S04", "T02", "the face drifts at 2.1s"]) == 0
+    assert "--set-fix 1 TYPE" in capsys.readouterr().out
+    assert main(["flaw", "--set-fix", "1", "Hand-Fix"]) == 0
+    out = capsys.readouterr().out
+    assert "fix is now hand fix" in out and "next:" in out
+    (entry,) = json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))
+    assert entry["fix"] == "hand fix" and entry["n"] == 1
+
+
+def test_set_fix_refuses_an_unknown_entry_a_bad_type_and_company(film, monkeypatch):
+    monkeypatch.chdir(film)
+    main(["flaw", "S04", "T02", "x"])
+    for argv in (["flaw", "--set-fix", "9", "retake"], ["flaw", "--set-fix", "1", "nope"], ["flaw", "--set-fix", "one", "retake"],
+                 ["flaw", "--set-fix", "1", "retake", "--fix", "edit"], ["flaw", "--set-fix", "1", "retake", "S04"]):
+        assert main(argv) != 0, argv  # main reports a ProjectError and exits non-zero
+    assert json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))[0]["fix"] is None
+
+
+def test_a_typed_fix_of_a_logged_flaw_replaces_the_kept_rejects_suggestion(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, flags=[_flag("motion")])
+    _logged(tmp_path, _entry(fix="edit"))
+    reject, entry = [x for x in known_flaws(tmp_path, _rows()) if x["kind"] == "reject" or x.get("n")]
+    assert (reject["fix"], reject["fix_source"]) == ("edit", "typed") and entry["fix"] == "edit"
+    _logged(tmp_path, _entry(fix="edit", answer="accepted by the user"))  # an answered entry no longer decides
+    assert [x["fix"] for x in known_flaws(tmp_path, _rows()) if x["kind"] == "reject"] == ["retake"]
+
+
+def test_a_must_fix_takes_only_the_suggestion_of_the_flags_that_touch_it(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="keep", flags=[_flag("look", "low", at=3.0), _flag("jump", "high", at=8.0)])
+    _logged(tmp_path, _entry(text="the cup vanishes at 3.1s"))  # only a low flag lies near: no fix, never accept
+    (item,) = known_flaws(tmp_path, _rows())
+    assert item["fix"] is None and "(fix:" not in format_known_flaws([item])[1]
+    _logged(tmp_path, _entry(text="the arm bends at 7.6s"))  # the high jump flag is near
+    assert known_flaws(tmp_path, _rows())[0]["fix"] == "retake"
+    _logged(tmp_path, _entry(text="the arm bends"))  # no time named: no flag can be said to touch it
+    assert known_flaws(tmp_path, _rows())[0]["fix"] is None

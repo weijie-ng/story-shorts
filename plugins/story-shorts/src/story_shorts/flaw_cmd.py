@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import date
 
 from story_shorts import records
-from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix
+from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, entry_default_fix, latest_cut, next_step, normalize_fix, suggested_for_entry, take_report
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -102,6 +102,25 @@ def answer_flaw(root, n: int, answer: str) -> dict:
     return found[0]
 
 
+def set_fix(root, n: int, fix: str) -> dict:
+    """Set the typed fix of logged entry `n`: the way a choice attaches to a line that is already logged, so it is
+    never logged twice. A typed fix also replaces the suggestion of the kept reject line of the same take."""
+    path = root / FLAWS_FILE
+    _read(path)
+    found = []
+
+    def put(entries):
+        for e in entries:
+            if isinstance(e, dict) and e.get("n") == n:
+                e["fix"] = fix
+                found.append(e)
+                return
+        raise ProjectError(f"no logged flaw number {n} (story-shorts flaw lists them)")  # nothing is written
+
+    _update(path, put)
+    return found[0]
+
+
 def register(sub) -> None:
     p = sub.add_parser("flaw", help="Log a known flaw of a kept take, or the user's answer to one; no arguments lists them.")
     p.add_argument("shot", nargs="?", help="shot id, e.g. S04")
@@ -109,12 +128,24 @@ def register(sub) -> None:
     p.add_argument("text", nargs="?", help="what the flaw is, with its time")
     p.add_argument("--hand-fix", "--edit", dest="hand_fix", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
     p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand-fix or accept")
+    p.add_argument("--set-fix", nargs=2, metavar=("N", "TYPE"), help="set the fix of logged entry N (edit, retake, trim, hand-fix or accept), "
+                   "instead of logging it again")
     p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
     p.add_argument("--list", action="store_true", help="print every logged flaw")
 
 
 def run(args) -> int:
     root = find_root()
+    if args.set_fix:
+        number, chosen = args.set_fix
+        if not number.isdigit() or normalize_fix(chosen) is None:
+            raise ProjectError(f"--set-fix takes an entry number and one of {', '.join(FIX_TYPES)}, not {number!r} {chosen!r}")
+        if args.fix is not None or args.answer is not None or args.list or args.shot or args.take or args.text:
+            raise ProjectError("--set-fix N TYPE takes nothing else")
+        e = set_fix(root, int(number), normalize_fix(chosen))
+        print(f"#{e['n']} {e['shot']} {e['take']}: fix is now {e['fix']}")
+        print(next_step(e["fix"], e["shot"], e["take"]))
+        return 0
     fix = None
     if args.fix is not None:
         fix = normalize_fix(args.fix)
@@ -145,6 +176,24 @@ def run(args) -> int:
     note = not_in_latest_cut(root, e["shot"], e["take"])
     if note:
         print(note)
+    shown = fix
+    if not fix:
+        shown = entry_default_fix(e["kind"])
+        if shown:
+            print(f"suggested fix: {shown} (this kind of flaw is covered by it; advice only, nothing is stored; "
+                  f"store your choice with --set-fix {e['n']} TYPE)")
+        else:
+            shown = suggested_for_entry(root, e)
+            if shown:
+                print(f"suggested fix: {shown} (from the take's check-clip flags that touch this time; advice only, nothing is stored; "
+                      f"store your choice with --set-fix {e['n']} TYPE)")
+    from story_shorts.flaw_fixes import cost_of_fix, option_costs
+
+    report = take_report(root, e["shot"], e["take"])
+    if shown:
+        print(f"cost of a {shown}: {cost_of_fix(root, None, shown, e['shot'], e['take'], report)} (estimate; --dry-run is the quote)")
+    for line in option_costs(root, None, shown, e["shot"], e["take"], report):
+        print(f"cost of a {line}")
     if fix:
         from story_shorts import grouping
 
