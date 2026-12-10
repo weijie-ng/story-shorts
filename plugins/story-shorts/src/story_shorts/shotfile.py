@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import folders
+from story_shorts import folders, records
 from story_shorts.project import ProjectError
 
 SHOT_ID = r"S\d+[a-z0-9]*"
@@ -153,7 +153,13 @@ def next_take_id(root: Path, sid: str) -> str:
 
 
 def _append_row(f: Path, heading: str, header: str, row: str) -> None:
-    """Add `row` at the end of the table under `## heading` (creating the section from `header` if the file has none)."""
+    """Add `row` at the end of the table under `## heading` (creating the section from `header` if the file has none).
+    The file is locked from the read to the write, so rows added by parallel runs all stay."""
+    with records.locked(f):
+        _append_row_locked(f, heading, header, row)
+
+
+def _append_row_locked(f: Path, heading: str, header: str, row: str) -> None:
     lines = f.read_text(encoding="utf-8").splitlines()
     start = next((i for i, ln in enumerate(lines) if re.match(rf"##\s+{heading}\s*$", ln)), None)
     if start is None:

@@ -334,6 +334,7 @@ A crew agent reports back with what it made or checked, the paths, the money spe
 - Test at 360p (480p for a HappyWan `frames` shot), make the keeper at 720p and chain from the 720p keeper. Never plan an upscale or a re-render pass.
 - The API key stays in `.env`.
 - Shot order comes from `05_prompts/shots.json`.
+- **Agents may run in parallel.** Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is locked while a command changes it, so two runs never lose each other's entries. A command that says `could not lock <file> for 60 s` waits on another story-shorts command that is stuck: find it and stop it. Parallel runs of paid commands still each cost money, so each goes through the cost gate.
 
 ## Older films
 

@@ -1,0 +1,209 @@
+"""The lock every read-change-write of a film file holds, so agents may run in parallel."""
+import ast
+import json
+import multiprocessing
+import re
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from story_shorts import locks, records, shotfile
+from story_shorts.project import ProjectError
+
+import helpers_locks
+
+SRC = Path(__file__).resolve().parent.parent / "plugins" / "story-shorts" / "src" / "story_shorts"
+
+
+def _spawn(target, *args):
+    return multiprocessing.get_context("spawn").Process(target=target, args=args)
+
+
+def _run_all(procs):
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(120)
+        assert p.exitcode == 0
+
+
+def test_the_lock_is_reentrant_in_one_thread(tmp_path):
+    f = tmp_path / "r.json"
+    with locks.file_lock(f):
+        with locks.file_lock(f):
+            records.write_json(f, {"a": 1})  # a writer inside a held lock takes no second one
+        records.update_json(f, lambda d: d.update(b=2), default={}, kind=dict)
+    assert json.loads(f.read_text()) == {"a": 1, "b": 2}
+
+
+def test_the_lock_is_free_again_after_the_block_and_after_an_error(tmp_path):
+    f = tmp_path / "r.json"
+    with pytest.raises(RuntimeError):
+        with locks.file_lock(f):
+            raise RuntimeError
+    got = []
+    t = threading.Thread(target=lambda: got.append(locks.file_lock(f, timeout=3).__enter__()))
+    t.start()
+    t.join(5)
+    assert got and not t.is_alive()
+
+
+def test_two_threads_exclude_each_other(tmp_path):
+    f = tmp_path / "r.json"
+    inside, worst = [0], [0]
+
+    def work():
+        for _ in range(20):
+            with locks.file_lock(f):
+                inside[0] += 1
+                worst[0] = max(worst[0], inside[0])
+                time.sleep(0.001)
+                inside[0] -= 1
+
+    ts = [threading.Thread(target=work) for _ in range(4)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(60)
+    assert worst[0] == 1
+
+
+def test_lock_files_live_under_the_film_not_beside_the_content(tmp_path):
+    (tmp_path / "story-shorts.toml").write_text("")
+    f = tmp_path / "05_prompts" / "S01.md"
+    lock = locks.lock_file_for(f)
+    assert lock.parent == (tmp_path / ".story-shorts" / "locks").resolve()
+    assert lock != locks.lock_file_for(tmp_path / "05_prompts" / "S02.md")
+    assert locks.lock_file_for(f) == lock
+
+
+def test_parallel_processes_lose_no_update_of_a_json_record(tmp_path):
+    f = tmp_path / "takes.json"
+    _run_all([_spawn(helpers_locks.bump, str(f), 25) for _ in range(6)])
+    assert json.loads(f.read_text())["n"] == 150
+
+
+def test_parallel_processes_lose_no_take_row(tmp_path):
+    (tmp_path / "story-shorts.toml").write_text("")
+    prompts = tmp_path / "05_prompts"
+    prompts.mkdir()
+    (prompts / "S01.md").write_text("# S01\n\n" + shotfile.TAKES_HEADER, encoding="utf-8")
+    _run_all([_spawn(helpers_locks.add_takes, str(tmp_path), "S01", 1 + 25 * k, 25) for k in range(6)])
+    rows = [ln for ln in (prompts / "S01.md").read_text(encoding="utf-8").splitlines() if re.match(r"\| T\d+ ", ln)]
+    assert len(rows) == 150 and len(set(rows)) == 150 and all(r.endswith("|") for r in rows)
+
+
+def test_a_killed_process_leaves_no_lock(tmp_path):
+    f, ready = tmp_path / "r.json", tmp_path / "ready"
+    p = _spawn(helpers_locks.hold, str(f), str(ready))
+    p.start()
+    deadline = time.monotonic() + 30
+    while not ready.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert ready.exists()
+    p.terminate()
+    p.join(10)
+    t0 = time.monotonic()
+    with locks.file_lock(f, timeout=5):
+        pass
+    assert time.monotonic() - t0 < 5
+
+
+def test_a_lock_that_cannot_be_had_says_so(tmp_path, monkeypatch):
+    f, ready = tmp_path / "r.json", tmp_path / "ready"
+    p = _spawn(helpers_locks.hold, str(f), str(ready))
+    p.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with pytest.raises(ProjectError, match="could not lock r.json for 60 s"):
+            with locks.file_lock(f, timeout=0.5):
+                pass
+    finally:
+        p.terminate()
+        p.join(10)
+
+
+# ---- every writer of a film file goes through the lock, or declares why it need not
+
+# (file, function): the write is not a record, or is held by a lock the writer takes on its own.
+OTHER_OUTPUTS = {
+    ("backends/gflow.py", "*"): "a downloaded clip or log, never read-modified",
+    ("backends/omni_api.py", "*"): "a downloaded clip",
+    ("backends/openrouter.py", "*"): "a downloaded clip",
+    ("check_clip.py", "*"): "downloaded frames",
+    ("clay.py", "_write_measure_spec"): "rewritten whole at each render, read by no writer",
+    ("clay.py", "run_clay"): "the clay clip, swapped in whole",
+    ("clay_check.py", "write_report"): "the .md next to the report; the .json goes through records",
+    ("cut.py", "*"): "cut output: audio, video and the edl, rewritten whole",
+    ("export.py", "*"): "export output",
+    ("init.py", "*"): "a new film's files",
+    ("jobs.py", "*"): "a drawing made from a job",
+    ("lineup.py", "*"): "a drawing",
+    ("media.py", "*"): "frames and clips",
+    ("migrate.py", "*"): "the one-off rewrite of an old film, run alone",
+    ("review.py", "*"): "review reports, rewritten whole",
+    ("spend.py", "*"): "the spend log and reservations, under spend.lock",
+    ("timing.py", "*"): "timing.json, derived and rewritten whole",
+    ("versions.py", "*"): "moves a file to _old/",
+}
+
+WRITERS = {"write_text", "write_bytes", "os.replace", "os.rename", "shutil.copy2", "shutil.copyfile",
+           "shutil.move", "shutil.copy"}
+
+
+def _writes(tree):
+    # A function named `*_locked` is only called with the lock held (see shotfile._append_row).
+    """(function name, line, locked) of each file write in the module. `locked` is True inside a `with` on a
+    records.locked(...) or locks.file_lock(...) block."""
+    out = []
+
+    def walk(node, func, locked):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            func = node.name
+        if isinstance(node, ast.With):
+            for item in node.items:
+                text = ast.unparse(item.context_expr)
+                if "locked(" in text or "file_lock(" in text:
+                    locked = True
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = ast.unparse(f)
+            if name.endswith((".write_text", ".write_bytes")):
+                name = name.rsplit(".", 1)[1]
+            elif name.endswith(".rename"):  # Path.rename moves a file as os.rename does
+                name = "os.rename"
+            is_open_w = name == "open" and any(
+                isinstance(a, ast.Constant) and isinstance(a.value, str) and set(a.value) & set("wa")
+                and len(a.value) <= 3 for a in [*node.args[1:2], *[k.value for k in node.keywords if k.arg == "mode"]])
+            if name in WRITERS or is_open_w:
+                out.append((func, node.lineno, locked))
+        for child in ast.iter_child_nodes(node):
+            walk(child, func, locked)
+
+    walk(tree, "", False)
+    return out
+
+
+def test_every_writer_of_a_film_file_is_locked_or_declared():
+    unknown = []
+    for py in sorted(SRC.rglob("*.py")):
+        rel = py.relative_to(SRC).as_posix()
+        if rel in ("records.py", "locks.py") or rel.startswith("blender_scripts/"):
+            continue
+        for func, line, locked in _writes(ast.parse(py.read_text(encoding="utf-8"))):
+            if locked or func.endswith("_locked") or (rel, "*") in OTHER_OUTPUTS or (rel, func) in OTHER_OUTPUTS:
+                continue
+            unknown.append(f"{rel}:{line} in {func or '<module>'}")
+    assert not unknown, (
+        "these write a file without records.write_json / records.update_json / records.locked; a record file must "
+        "go through them, and any other output joins OTHER_OUTPUTS with its reason: " + ", ".join(unknown))
+
+
+def test_the_declared_outputs_still_exist():
+    for rel, func in OTHER_OUTPUTS:
+        text = (SRC / rel).read_text(encoding="utf-8")
+        assert func == "*" or f"def {func}(" in text, f"{rel} has no {func}: drop it from OTHER_OUTPUTS"

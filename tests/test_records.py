@@ -47,3 +47,29 @@ def test_update_json_starts_from_the_default_when_missing_or_wrong_kind(tmp_path
     assert records.update_json(p, lambda d: d.append(2), default=[], kind=list) == [2]
     p.write_text("not json")
     assert records.update_json(p, lambda d: {**d, "k": 1}, default={}, kind=dict) == {"k": 1}
+
+
+def test_a_writer_inside_update_json_takes_no_second_lock(tmp_path):
+    p = tmp_path / "r.json"
+    other = tmp_path / "o.json"
+
+    def change(d):
+        records.write_json(other, {"seen": True})
+        d["x"] = 1
+
+    records.update_json(p, change, default={}, kind=dict)
+    assert json.loads(p.read_text()) == {"x": 1} and json.loads(other.read_text()) == {"seen": True}
+
+
+def test_a_failing_change_leaves_the_file_alone_and_frees_the_lock(tmp_path):
+    p = tmp_path / "r.json"
+    p.write_text('{"a": 1}')
+
+    def boom(d):
+        d["a"] = 2
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError):
+        records.update_json(p, boom, default={}, kind=dict)
+    assert json.loads(p.read_text()) == {"a": 1}
+    assert records.update_json(p, lambda d: d.update(b=1), default={}, kind=dict) == {"a": 1, "b": 1}

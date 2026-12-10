@@ -21,7 +21,7 @@ from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, video_seconds, write_report)
-from story_shorts import shotfile
+from story_shorts import records, shotfile
 from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
@@ -1190,17 +1190,18 @@ def note_take(root: Path, sid: str, take: str, text: str) -> None:
     f = Path(root) / folders.PROMPTS / f"{sid}.md"
     if not f.is_file():
         raise ProjectError(f"no prompt file for {sid}: expected {folders.PROMPTS}/{sid}.md")
-    lines = f.read_text(encoding="utf-8").splitlines()
-    for i, line in enumerate(lines):
-        if re.match(rf"\|\s*{take}\s*\|", line):
-            cells = line.split("|")
-            if len(cells) < 5:
-                continue
-            notes = QC_PHRASE.sub("", cells[4]).strip()  # only the QC phrase: the user's trim/head notes stay
-            cells[4] = f" {notes} QC: {text} "
-            lines[i] = "|".join(cells)
-    with open(f, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("\n".join(lines) + "\n")
+    with records.locked(f):  # read and write under one lock: a row another run added meanwhile stays
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if re.match(rf"\|\s*{take}\s*\|", line):
+                cells = line.split("|")
+                if len(cells) < 5:
+                    continue
+                notes = QC_PHRASE.sub("", cells[4]).strip()  # only the QC phrase: the user's trim/head notes stay
+                cells[4] = f" {notes} QC: {text} "
+                lines[i] = "|".join(cells)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(lines) + "\n")
 
 
 def adjusted_verdict(verdict, local_high: int, review_high: int) -> tuple:
