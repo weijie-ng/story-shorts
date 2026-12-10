@@ -39,8 +39,11 @@ def test_every_tts_check_fires_on_its_sample(check_id):
     assert check_id in found
 
 
-def test_the_family_helper_names_gemini():
-    assert prompt_checks.tts_family("gemini-3-flash-tts") == "Gemini"
+def test_the_family_helper_names_the_tts_backend():
+    from story_shorts import model_table
+
+    assert prompt_checks.tts_family("gemini-3-flash-tts") == model_table.TTS_BACKEND
+    assert model_table.TTS_BACKEND in prompt_checks.TTS_RULE_SETS
 
 
 def test_a_short_delivery_with_an_audio_tag_is_quiet():

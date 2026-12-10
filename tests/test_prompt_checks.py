@@ -190,3 +190,21 @@ def test_an_attach_of_an_image_made_for_review_is_warned_on_every_model(project,
     (group,) = [m for m in prompt_checks.group_warnings(project, spec, {"G01": "A prompt."}) if "attach lists" in m]
     assert "locations/attic/color-keys, a location's colour keys" in group
     assert not [m for m in prompt_checks.warnings(project, spec) if "attach lists" in m and "S02" in m]
+
+
+def test_an_edit_instruction_is_read_by_the_rule_set_of_the_restyle_models_family(project, monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    spec = _spec(project, [_shot("S01")])
+    spec["shots"][0]["edits"] = {"fix": "Never show the door."}
+    assert prompt_checks.edit_family(project) == "Omni"
+    assert "has a negative" in "\n".join(prompt_checks.instruction_warnings(project, spec))
+    rec = dataclasses.replace(model_table.OMNI, family="Zed")
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    (project / "story-shorts.toml").write_text('title = "Test Film"\n[models]\nvideo = "acme/zed"\n', encoding="utf-8")
+    assert prompt_checks.edit_family(project) == "Zed"  # a family with no rule set: no model checks, the common ones still run
+    assert "has a negative" not in "\n".join(prompt_checks.instruction_warnings(project, spec))
+    spec["shots"][0]["edits"] = {"fix": "Remove the <IMAGE_REF_1> lamp."}
+    assert "control tag" in "\n".join(prompt_checks.instruction_warnings(project, spec))

@@ -60,9 +60,23 @@ def test_every_image_check_fires_on_its_sample_for_each_family(project, model, c
     assert check_id in found and out
 
 
-def test_image_family_is_decided_by_the_slash():
-    assert prompt_checks.image_family("vendor/name") == "OpenRouter"
-    assert prompt_checks.image_family("gemini-3-pro-image-preview") == "Gemini"
+def test_image_family_is_the_backend_of_the_models_record():
+    from story_shorts import model_table
+
+    assert prompt_checks.image_family("gemini-nano-banana-3") == model_table.IMAGE_MODELS["gemini-nano-banana-3"].backend
+    assert prompt_checks.image_family("vendor/name") == "openrouter-images"  # a name with no record: the legacy fallback
+    assert prompt_checks.image_family("gemini-3-pro-image-preview") == "gemini-images"
+    assert set(prompt_checks.IMAGE_RULE_SETS) >= {r.backend for r in model_table.IMAGE_MODELS.values()}
+
+
+def test_a_record_with_another_backend_is_read_by_that_backends_rules(monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.IMAGE_MODELS["gemini-nano-banana-3"], backend="openrouter-images")
+    monkeypatch.setitem(model_table.IMAGE_MODELS, "acme-image", rec)  # no "/" in the name: only the record says where it runs
+    assert prompt_checks.image_family("acme-image") == "openrouter-images"
 
 
 def test_capitals_are_named_but_a_variable_or_quoted_text_is_not(project):

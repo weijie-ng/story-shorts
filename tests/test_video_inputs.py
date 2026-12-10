@@ -149,3 +149,27 @@ def test_the_cap_is_judged_after_review_only_images_are_left_out(film):
         _png(film / "02_references" / f"{n}.png")
     build_prompts(film)
     assert run_shot(film, "S01", video=FakeVideo(), dry_run=True) == []
+
+
+def test_every_video_call_site_runs_the_guard_just_before_the_call():
+    """A new route that calls a video backend must guard the images it sends, or declare why it sends none."""
+    import re
+    from pathlib import Path
+
+    import story_shorts
+
+    NO_IMAGES = {("doctor.py", "restyle probe")}  # the probe's only input is a synthetic clip
+    call = re.compile(r"\bvideo\.(generate|edit)\(")
+    src = Path(story_shorts.__file__).parent
+    seen = 0
+    for path in sorted(src.glob("*.py")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if call.search(line) and "def " not in line:
+                seen += 1
+                before = "\n".join(lines[max(0, i - 3):i])
+                if "synthetic" in line or "Restyle as a flat paper cut-out" in line:
+                    assert (path.name, "restyle probe") in NO_IMAGES
+                    continue
+                assert "video_inputs.guard(" in before, f"{path.name}:{i + 1} sends images to a video model with no guard"
+    assert seen >= 6

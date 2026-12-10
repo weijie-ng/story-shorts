@@ -144,7 +144,7 @@ class Rules:
                                             self.spec.get("variable_files", {}))
 
     def instruction(self, sid: str, name: str, text: str) -> list[Finding]:
-        """The wording checks that read an edit instruction (`story-shorts edit --named`, which sends it to Omni as
+        """The wording checks that read an edit instruction (`story-shorts edit --named`, which sends it to the restyle model, Omni here, as
         written): a negative (9) and a length over the limit (11)."""
         out = []
         if found := _phrases(text):

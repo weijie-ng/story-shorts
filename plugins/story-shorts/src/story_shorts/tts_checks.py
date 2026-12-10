@@ -9,6 +9,7 @@ reads an audio tag as a fault: Gemini 3.x TTS takes tags such as [whispers] as a
 the exit code, and they make no network call."""
 import re
 
+from story_shorts import model_table
 from story_shorts.prompt_check_types import Check, Finding
 
 LONG_DELIVERY = 35  # words. An unvalidated ceiling: just above the longest delivery (32) on a calibration film that was not read aloud
@@ -16,16 +17,16 @@ QUOTED = re.compile(r'"[^"\n]+\s[^"\n]+"|“[^”\n]+\s[^”\n]+”')  # a quote
 SAYS = re.compile(r"\b(?:says?|saying|reads?|read aloud|speaks?)\s*:", re.I)
 
 CHECKS = [
-    Check("T1", "tts", "Gemini",
+    Check("T1", "tts", model_table.TTS_BACKEND,
           "narrate.duration_warning: a delivery that is long enough can be read aloud as words (the take is then closer "
           "to the delivery's length than to the line's); on 19 lines of one film the longest delivery that was not read "
           "aloud was 32 words, and the two that were read aloud were short, so 35 is a ceiling chosen only to stay silent on that film, not a measured read-aloud length, and this is advice", "advice",
           {"id": "N01", "text": "A short line.", "delivery": " ".join(["gentle"] * 36)}),
-    Check("T2", "tts", "Gemini",
+    Check("T2", "tts", model_table.TTS_BACKEND,
           "art-designer skill: never put words to be spoken in the locked voice paragraph; it is sent with every line "
           "and the model may speak them", "documented",
           {"id": "N01", "text": "A short line.", "style": 'A warm narrator who says: "once upon a time" before every line.'}),
-    Check("T3", "tts", "Gemini",
+    Check("T3", "tts", model_table.TTS_BACKEND,
           "narrate: a line with no words has nothing to speak; the call is billed and the take is empty", "documented",
           {"id": "N01", "text": "   "}),
 ]

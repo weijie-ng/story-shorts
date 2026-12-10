@@ -148,6 +148,14 @@ def listed_px(rec, label: str, aspect: str) -> tuple:
     return tuple(rec.sizes_px.get(label, {}).get(aspect, ()))
 
 
+TTS_BACKEND = "gemini-tts"  # the one backend narration runs on; a TTS model has no record yet
+
+
+def tts_backend(model: str) -> str:
+    """The backend id of a TTS model. Every TTS model the plugin sends to runs on the Gemini API."""
+    return TTS_BACKEND
+
+
 def has_video_record(name: str) -> bool:
     return name in VIDEO_MODELS
 

@@ -353,6 +353,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if line:
             print(line)
 
+    for line in prompt_checks.image_warnings(root, spec, jobs, default_model, force, command):  # advice first, before any refusal or call
+        print(line)
+
     if not dry_run and backend is None:  # preflight: a missing key stops the run before any work or spend
         for job in jobs:
             if any(k in job for k in LOCAL_KEYS) or "prompt" not in job:
@@ -365,8 +368,6 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
 
     viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model, size) if dry_run else (set(), {})
     made_by = {root / j["out"]: j["id"] for j in jobs}
-    for line in prompt_checks.image_warnings(root, spec, jobs, default_model, force, command):
-        print(line)
 
     for at, job in enumerate(jobs):
         out = root / job["out"]

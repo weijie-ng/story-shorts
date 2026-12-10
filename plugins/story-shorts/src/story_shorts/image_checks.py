@@ -13,6 +13,7 @@ A size given as a percentage of the frame (camera skill: never from memory) is n
 `Rules.job(job, prompt, edit)` returns the messages for one image job. Advice only: they never change the exit code."""
 import re
 
+from story_shorts import model_table
 from story_shorts.folders import CHARACTERS, FRAMES, PROPS
 from story_shorts.prompt_check_types import Check, Finding
 
@@ -22,7 +23,7 @@ VARIABLE = re.compile(r"\{[A-Z0-9_]+\}")  # a variable the job has not expanded
 EDIT_WORDS = re.compile(r"keep everything else|change only|only change|everything else (?:the same|unchanged|stays)", re.I)
 NOT_SENT = re.compile(
     r"transparent (?:background|png)|alpha channel|layered (?:svg|psd|file|image)|separate layers|layer decomposition|"
-    r"\binpaint|mask(?:ed)? edit|\bupscal\w* (?:it )?to 8K|\b8K upscal|(?:google|image) search|search grounding", re.I)
+    r"\binpaint|mask(?:ed)? edit|\bupscal\w*|(?:google|image) search|search grounding", re.I)
 # any grey ground in the prompt's own words: "plain grey background", "pale gray backdrop", "light-grey ground", or
 # a background sentence that names grey ("a background of plain grey"). A grey subject elsewhere ("a grey cat") is not one.
 GREY_BACKGROUND = re.compile(
@@ -45,7 +46,7 @@ CHECKS = [
           "documented", {"id": "J3", "out": f"{FRAMES}/J3.png", "refs": [f"{FRAMES}/a.png"],
                          "prompt": "Edit of the first attached image: make it brighter."}),
     Check("I4", "image", "any",
-          "art-designer skill, Do not use yet: transparent backgrounds, layers, mask editing, upscaling to 8K and "
+          "art-designer skill, Do not use yet: transparent backgrounds, layers, mask editing, upscaling and "
           "search grounding are not sent by the plugin", "documented",
           {"id": "J4", "out": f"{FRAMES}/J4.png", "prompt": "A lamp on a transparent background."}),
     Check("I5", "image", "any",
@@ -69,8 +70,9 @@ class Rules:
     def __init__(self, root, spec: dict):
         self.root, self.spec = root, spec
 
-    def job(self, job: dict, prompt: str, edit: bool) -> list[Finding]:
-        """`prompt` is what the model is sent, `edit` whether the engine runs the job as an edit."""
+    def job(self, job: dict, prompt: str, edit: bool, model: str = "") -> list[Finding]:
+        """`prompt` is what the model is sent, `edit` whether the engine runs the job as an edit, `model` the image
+        model it goes to (its record says which sizes the job's own `size` field can ask for)."""
         out = []
         if (m := CAPS.search(_plain(prompt))):
             out.append(Finding(f'the prompt writes "{m.group()}" in capitals; the model prints panel names and '
@@ -83,7 +85,9 @@ class Rules:
             out.append(Finding('an edit job that never says what stays or what changes ("change only ...", "Keep '
                                'everything else the same."); an edit with no change comes back unchanged and is billed', "I3"))
         if (m := NOT_SENT.search(prompt)):
-            out.append(Finding(f'the prompt asks for "{m.group()}", which the plugin does not send to the image model',
+            sizes = list(model_table.image_model(model).sizes) if model else []
+            how = f"; the output size is the job's size field ({', '.join(sizes)})" if sizes else ""
+            out.append(Finding(f'the prompt asks for "{m.group()}", which the plugin does not send to the image model{how}',
                                "I4"))
         if _sheet_out(job) and not edit and not GREY_BACKGROUND.search(prompt):
             out.append(Finding("a character or prop image whose prompt never asks for a plain light-grey background", "I5"))

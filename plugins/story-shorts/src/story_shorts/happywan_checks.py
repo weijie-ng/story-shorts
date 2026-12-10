@@ -1,5 +1,5 @@
 """HappyWan's rule set for the advisory prompt checks (prompt_checks runs it for the shots the film's HappyWan model
-receives, which are its Frames shots; a Blender shot is an Omni restyle and is read by Omni's rules). Advice only:
+receives, which are its Frames shots; a Blender shot is read by the rules of the film's restyle model). Advice only:
 they never change the exit code. The limits and the family name come from the film's video-model record. CHECKS
 declares each check here with its scope; the checks that fit every model (control tags, an empty SOUND) are in
 wording_checks."""

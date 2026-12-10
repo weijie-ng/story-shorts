@@ -22,19 +22,19 @@ writing its rule set and one line in RULE_SETS. Advice only: they never change t
 import re
 from pathlib import Path
 
-from story_shorts import (happywan_checks, image_checks, look_light, omni_checks, tts_checks, video_inputs,
-                          video_models, wording_checks)
+from story_shorts import (happywan_checks, image_checks, look_light, model_table, omni_checks, tts_checks,
+                          video_inputs, video_models, wording_checks)
 from story_shorts.project import ProjectError, load_config
 from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.variables import expand
 
 RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set
-IMAGE_RULE_SETS = {"Gemini": image_checks.Rules, "OpenRouter": image_checks.Rules}  # image prompts: refs.json and frames.json jobs
-TTS_RULE_SETS = {"Gemini": tts_checks.Rules}  # narration lines and the locked voice
+# image prompts (refs.json and frames.json jobs) and narration lines, keyed by the backend id of the model's record
+IMAGE_RULE_SETS = {"gemini-images": image_checks.Rules, "openrouter-images": image_checks.Rules}
+TTS_RULE_SETS = {model_table.TTS_BACKEND: tts_checks.Rules}
 DECLARED = {c.id: c for module in (wording_checks, video_inputs, omni_checks, happywan_checks, look_light, image_checks,
                                    tts_checks)
             for c in module.CHECKS}
-EDIT_FAMILY = "Omni"  # `story-shorts edit` sends an edit instruction to Omni, whatever the film's model for new takes
 STRICT = False  # the tests set it: a message that is not a Finding of a declared check is then an error
 
 
@@ -69,11 +69,26 @@ def _declared(messages: list) -> list:
 
 def family(root: Path, route: str) -> str:
     """The family of the model that receives a shot on `route`, from the film's video-model record. A Blender shot is
-    always an Omni restyle. A film with no readable story-shorts.toml is read as Omni."""
+    read by the restyle model's family. A film with no readable story-shorts.toml is read as Omni."""
     try:
         return video_models.video_model_for(load_config(root), route).family
     except ProjectError:
         return "Omni"
+
+
+def edit_family(root: Path) -> str:
+    """The family of the model that receives an edit instruction: the film's restyle model (see
+    video_models.restyle_record), Omni when the film's config cannot be read."""
+    try:
+        return video_models.restyle_record(load_config(root)).family
+    except ProjectError:
+        return "Omni"
+
+
+def edit_rules(root: Path, spec: dict):
+    """The rule set of the model an edit instruction goes to; None for a family with no rule set."""
+    name = edit_family(root)
+    return RULE_SETS[name](root, spec) if name in RULE_SETS else None
 
 
 def warnings(root: Path, spec: dict) -> list[str]:
@@ -113,13 +128,13 @@ def group_warnings(root: Path, spec: dict, prompts_by_gid: dict) -> list[str]:
 
 def instruction_warnings(root: Path, spec: dict) -> list[str]:
     """The `warn  <SID>: <message>` lines for each named edit instruction in a shot's "edits". An edit is a prompt sent
-    to Omni, so Omni's rule set reads it (if it reads instructions) and then the common rules. `story-shorts edit`
+    to the restyle model, so that model's rule set reads it (if it reads instructions) and then the common rules. `story-shorts edit`
     reads the one it sends with `edit_text_warnings`."""
     edits = [(raw["id"], name, text) for raw in spec["shots"] if isinstance(raw.get("edits"), dict)
              for name, text in raw["edits"].items() if isinstance(text, str)]
     if not edits:
         return []
-    rules, common = RULE_SETS[EDIT_FAMILY](root, spec), COMMON(root, spec)
+    rules, common = edit_rules(root, spec), COMMON(root, spec)
     out = []
     for sid, name, text in edits:
         out += _instruction_lines(rules, common, sid, name, text)
@@ -127,7 +142,7 @@ def instruction_warnings(root: Path, spec: dict) -> list[str]:
 
 
 def _instruction_lines(rules, common, sid: str, name: str, text: str) -> list[str]:
-    messages = rules.instruction(sid, name, text) if hasattr(rules, "instruction") else []
+    messages = rules.instruction(sid, name, text) if rules is not None and hasattr(rules, "instruction") else []
     return [f"warn  {sid}: {m}" for m in _declared(list(messages) + common.instruction(sid, name, text))]
 
 
@@ -136,17 +151,18 @@ def edit_text_warnings(root: Path, sid: str, text: str, name: str = "") -> list[
     shots.json or typed on the command line: the same rules `instruction_warnings` applies to the named ones. It reads
     only the text, so it needs no shots.json."""
     spec = {"shots": [], "variables": {}}
-    return _instruction_lines(RULE_SETS[EDIT_FAMILY](Path(root), spec), COMMON(Path(root), spec), sid, name, text)
+    return _instruction_lines(edit_rules(Path(root), spec), COMMON(Path(root), spec), sid, name, text)
 
 
 def image_family(model: str) -> str:
-    """The family of an image model by its name: a "vendor/name" id runs on OpenRouter, any other is a Gemini model."""
-    return "OpenRouter" if "/" in model else "Gemini"
+    """The key of an image model's rule set: the backend id of its record (a model with no record: see
+    `model_table.image_model`)."""
+    return model_table.image_model(model).backend
 
 
 def tts_family(model: str) -> str:
-    """The family of a TTS model by its name. Every TTS model the plugin sends to is a Gemini one."""
-    return "Gemini"
+    """The key of a TTS model's rule set: its backend id (every TTS model the plugin sends to runs on one backend)."""
+    return model_table.tts_backend(model)
 
 
 def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str, force: bool = False,
@@ -167,7 +183,8 @@ def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str,
             continue
         if (root / job["out"]).exists() and not force:
             continue
-        name = image_family(job.get("model", default_model))
+        model = job.get("model", default_model)
+        name = image_family(model)
         if name not in IMAGE_RULE_SETS:
             continue
         if name not in rules:
@@ -176,7 +193,7 @@ def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str,
             prompt, edit = jobs_mod.final_prompt(job, spec.get("variables", {}), spec.get("style_suffix", ""))
         except ProjectError:
             continue  # an unknown variable is the run's own error, not advice
-        messages = rules[name].job(job, prompt, edit) + (shot_rules.job(job, prompt, edit) if shot_rules else [])
+        messages = rules[name].job(job, prompt, edit, model) + (shot_rules.job(job, prompt, edit) if shot_rules else [])
         out += [f"warn  {job['id']}: {m}" for m in _declared(messages)]
     return out
 
