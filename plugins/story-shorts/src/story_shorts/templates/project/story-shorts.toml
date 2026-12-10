@@ -13,7 +13,7 @@ backend = "api"
 
 [models]
 # models:begin toml-image-models
-# Model that paints stills and frames. Known: "gemini-nano-banana-3" (the model table lists each model's sizes, prices and limits).
+# Model that paints stills and frames. Known: "gemini-nano-banana-3", "gemini-nano-banana-2.1" (the model table lists each model's sizes, prices and limits).
 # models:end toml-image-models
 image = "gemini-nano-banana-3"
 # Resolution of generated stills: 1K, 2K, 4K or 8K (8K is about 67 MP and slow). Use capital K.

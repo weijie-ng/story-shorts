@@ -186,3 +186,32 @@ def test_clip_fps_audio_only_is_project_error(tmp_path):
 
 def test_a_rate_that_cannot_be_read_is_zero():
     assert media._rate("24/1") == 24 and media._rate("0/0") == 0.0 and media._rate("N/A") == 0.0
+
+
+def test_clip_fps_reads_the_average_of_a_variable_rate_clip(tmp_path):
+    out = tmp_path / "vfr.mp4"
+    src = make_clip(tmp_path / "src.mp4", seconds=3.0, fps=30, audio=False)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf",
+                    "select='lt(mod(n,5),3)'", "-fps_mode", "vfr", "-c:v", "libx264",
+                    str(out)], check=True)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=avg_frame_rate,r_frame_rate", "-of", "default=nw=1", str(out)],
+                           capture_output=True, text=True, check=True).stdout
+    fields = dict(line.split("=") for line in probe.split())
+    if fields["avg_frame_rate"] == fields["r_frame_rate"]:
+        pytest.skip("this ffmpeg wrote a constant rate")
+    assert media.clip_fps(out) == pytest.approx(media._rate(fields["avg_frame_rate"]))
+    assert media.clip_fps(out) != pytest.approx(media._rate(fields["r_frame_rate"]))
+
+
+def test_a_restyle_model_that_needs_whole_seconds_names_itself_and_one_that_does_not_measures_to_the_second(tmp_path):
+    import dataclasses
+
+    from story_shorts import model_table, video_models
+
+    clip = make_clip(tmp_path / "odd.mp4", seconds=3.5, size=(64, 64))
+    zed = dataclasses.replace(model_table.OMNI, family="Zed", whole_seconds_in=True)
+    with pytest.raises(ProjectError, match="Zed takes whole seconds only"):
+        video_models.input_seconds(zed, clip)
+    assert video_models.input_seconds(dataclasses.replace(zed, whole_seconds_in=False), clip) in (3, 4)
+    assert video_models.input_seconds(model_table.OMNI, make_clip(tmp_path / "w.mp4", seconds=3.0, size=(64, 64))) == 3

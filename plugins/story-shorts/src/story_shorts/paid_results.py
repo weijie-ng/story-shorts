@@ -26,6 +26,7 @@ _ITEM = re.compile(rf"^({SHOT_ID}|{GROUP_ID})_([TR]\d+)_(\S+)$")
 _ITEM_COMMANDS = ("shot", "edit")  # the commands whose spend lines are videos (others: checks, narration, doctor)
 _RECOVERED = re.compile(r"recovered from (\S+?)(?=[,\s|]|$)")
 _INTERACTION = re.compile(r"interaction (?!id\b)([^\s,;]+)")  # "no interaction id" holds none
+_NO_VIDEO = re.compile(r"; (?:interaction |no interaction id)")  # shot.record_billed_failure's detail, for a line written before it marked itself
 _STAMP = re.compile(r"^(.*)-\d{8}-\d{6}(?:-\d+)?(\.[^.]*)?$")  # versions.stamped
 
 
@@ -36,6 +37,7 @@ class PaidVideo:
     usd: float
     path: "str | None"  # relative to the film, "/" separated; None for a billed call with no video
     note: str = ""  # the interaction id of a billed call, or what is known about a missing file
+    recoverable: bool = True  # a billed call the backend said no command can recover is False
 
 
 @dataclass
@@ -69,6 +71,8 @@ def _refused(v):
 def _billed(v):
     if not v.note:
         return f"{v.item}{_usd(v)}: billed, no video, and no interaction id was recorded, so it cannot be recovered."
+    if not v.recoverable:
+        return f"{v.item}{_usd(v)}: billed, no video, and the backend said it cannot be recovered (interaction {v.note})."
     return f"{v.item}{_usd(v)}: billed, no video. Recover it, with no new spend: {_recover_command(v)}"
 
 
@@ -176,9 +180,9 @@ def ledger(root) -> Ledger:
         usd = _float(e.get("usd"))
         if usd <= 0:
             continue
-        if isinstance(detail, str) and detail.startswith("billed"):
-            m = _INTERACTION.search(detail)
-            billed.append((item, usd, m.group(1) if m else ""))
+        if e.get("no_video") or (isinstance(detail, str) and _NO_VIDEO.search(detail)):
+            m = _INTERACTION.search(detail) if isinstance(detail, str) else None
+            billed.append((item, usd, m.group(1) if m else "", e.get("recoverable") is not False))
         else:
             spent[item] = spent.get(item, 0.0) + usd
     text = _prompt_text(root)
@@ -208,9 +212,9 @@ def ledger(root) -> Ledger:
     for item, usd in spent.items():
         if item not in seen:
             videos.append(PaidVideo(item, "missing", usd, None))
-    for item, usd, iid in billed:
+    for item, usd, iid, recoverable in billed:
         if iid not in recovered_ids or not iid:
-            videos.append(PaidVideo(item, "billed, no video", usd, None, iid))
+            videos.append(PaidVideo(item, "billed, no video", usd, None, iid, recoverable))
     return Ledger(videos, _old_folders(root), sum(spent.values()) + sum(b[1] for b in billed))
 
 

@@ -27,7 +27,7 @@ except ModuleNotFoundError:  # Python 3.10
 CONFIG_NAME = "story-shorts.toml"
 
 DEFAULT_MODELS = {
-    "image": "gemini-nano-banana-3",
+    "image": model_table.DEFAULT_IMAGE_MODEL,
     "video": "gemini-omni-1.2-flash",
     "review": "gemini-4-hydrogen",
     "tts": "gemini-3.8-flash-tts",
