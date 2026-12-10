@@ -142,6 +142,7 @@ OTHER_OUTPUTS = {
     ("export.py", "*"): "export output",
     ("init.py", "*"): "a new film's files",
     ("jobs.py", "*"): "a drawing made from a job",
+    ("model_docs.py", "main"): "the plugin's own docs, rewritten from the model table; no film file",
     ("lineup.py", "*"): "a drawing",
     ("media.py", "*"): "frames and clips",
     ("migrate.py", "*"): "the one-off rewrite of an old film, run alone",

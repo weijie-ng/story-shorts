@@ -333,7 +333,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
             result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
-                                             model=video_models.OMNI)  # the raw restyle, before the trim
+                                             model=rec)  # the raw restyle, before the trim
             size = result.refused
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,

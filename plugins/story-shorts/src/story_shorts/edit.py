@@ -139,7 +139,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         if cost is None:
             record_billed_failure(root, "edit", item, video)
             raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
-        result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit", model=video_models.OMNI)
+        result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit", model=rec)
         size = result.refused
         spend.record(root, "edit", item, cost,  # money before the row
                      result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
