@@ -2326,3 +2326,15 @@ def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_mod
             assert figure not in text, (where, figure)
     assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
     assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]
+
+
+def test_the_docs_send_a_wrong_shape_take_to_the_probe_of_its_own_route():
+    """The camera skill names the probe of a take's route, and the director's stage 0 says doctor probes each route the
+    film uses; the routes named are the ones `doctor --live --route` takes."""
+    from story_shorts import doctor
+
+    camera, director = skill_md("camera"), skill_md("director")
+    assert "`story-shorts doctor --live --route frames`" in camera and "`--route image`" in camera
+    assert "probes each route the film uses" in director
+    for route in doctor.PROBES:
+        assert f"`{route}`" in director, f"the director's stage 0 does not name the {route} probe"

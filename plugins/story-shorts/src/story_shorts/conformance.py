@@ -13,7 +13,8 @@ One rule for what happens next:
 - A property that is only off (a length, a frame rate, missing sound, an image's shape) is recorded and left to
   check-clip or check-frame, which rate it. The result is still usable, so it is never refused or retried.
 - Retry: a request that can set the property (a frames take or an image job carries the aspect ratio) did set it,
-  so a miss means the request changed: do not retry, run `story-shorts doctor --live`. A request that cannot set it
+  so a miss means the request changed: do not retry, run the doctor probe of the route the call took
+  (`probe_command`). A request that cannot set it
   (an edit task refuses `aspect_ratio` and `duration`) misses by chance: one rerun is worth paying for, and the
   estimate budgets it. See the camera skill.
 """
@@ -27,6 +28,14 @@ from story_shorts.project import ProjectError
 SECONDS_TOL = 0.5  # a video this much longer or shorter than asked is off in length
 FPS_TOL = 0.5  # a frame rate this far from the film's is off (a variable-rate take of 23.8 fps average is not)
 TASKS = ("restyle", "edit", "frames", "image")  # what a spend line's `task` can say
+# The paid route each task runs on, which is the name of its `doctor --live --route` probe (doctor.PROBES). A new task
+# joins here, and tests/test_conformance.py fails until it does and until its route has a probe.
+TASK_ROUTE = {"restyle": "restyle", "edit": "restyle", "frames": "frames", "image": "image"}
+
+
+def probe_command(task: str) -> str:
+    """The command that probes the route `task` ran on, for the advice after a miss the request should not make."""
+    return f"story-shorts doctor --live --route {TASK_ROUTE[task]}"
 
 
 @dataclass(frozen=True)
@@ -83,11 +92,14 @@ def settable(task: str, prop: str, model=None) -> bool:
     return bool(getattr(model, "sets_audio", False)) if can == MODEL else bool(can)
 
 
+_CHANCE = "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind."
+_CHANGED = "The request sets the shape, so a miss means it changed: do not retry; run {command}, which {what}."
 _SHAPE_RETRY = {
-    "restyle": "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.",
-    "edit": "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.",
-    "frames": "The request sets the shape, so a miss means it changed: do not retry; run story-shorts doctor --live.",
-    "image": "The job sets the shape, so a miss means it changed: do not retry; check the job's aspect and model.",
+    "restyle": _CHANCE,
+    "edit": _CHANCE,
+    "frames": _CHANGED.format(command=probe_command("frames"),
+                              what="sends the film's video model one short clip from a first frame"),
+    "image": _CHANGED.format(command=probe_command("image"), what="makes one small image with the film's image model"),
 }
 
 

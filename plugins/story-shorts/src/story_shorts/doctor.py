@@ -4,8 +4,9 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
-from story_shorts import __version__, model_table, video_models
+from story_shorts import __version__, model_table, spend, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -116,6 +117,7 @@ def run_checks(root: Path | None) -> list[Check]:
 
 PROBE_LINE = "Ready."
 PROBE_TTS_SECONDS = 12  # a guess at how long the short line runs, for the estimate only
+IMAGE_PROBE_PROMPT = "A small orange square on a plain dark ground. No text."
 GEN_PROBE_PROMPT = "A small orange square slides slowly to the right on a plain dark ground. No speech."
 _CHANGED = "the request the API accepts may have changed; check for a story-shorts update"
 
@@ -123,6 +125,17 @@ _CHANGED = "the request the API accepts may have changed; check for a story-shor
 def restyle_probe(rec) -> tuple:
     """(seconds, resolution) of the restyle probe: the restyle model's shortest clip at its cheap resolution."""
     return rec.min_s, rec.test_res
+
+
+def frames_probe(rec) -> tuple:
+    """(seconds, resolution) of the frames probe: the film's video model's shortest clip at its cheap resolution."""
+    return rec.min_s, rec.test_res
+
+
+def image_probe_size(model: str) -> str:
+    """The size of the image probe: the cheapest size the image model's record prices ("1K" for a model with none)."""
+    sizes = model_table.image_model(model).sizes
+    return min(sizes, key=sizes.get) if sizes else "1K"
 
 
 def _probe_clip(aspect: str, out: Path, seconds: int, res: str) -> Path:
@@ -154,6 +167,8 @@ def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
     from story_shorts import conformance, shot, spend
     from story_shorts.backends import video_backend_for
 
+    if cfg.backend != "api":
+        return _not_applicable("restyle", cfg)
     rec = video_models.restyle_record(cfg)
     seconds, res = restyle_probe(rec)
     family = rec.family.lower()
@@ -199,18 +214,21 @@ def _probe_size(aspect: str, res: str) -> tuple:
     return (short, long) if aspect == "9:16" else (long, short)
 
 
-def _generation_probe(root: Path, cfg, video, tmp: Path) -> Check:
-    """One shortest, cheapest clip from the film's video model (not Omni) from a first frame, as a Frames shot sends it (so the frame_images form is proved
-    too). Its spend line is written first, before anything that can fail, since the call is paid either way."""
+def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
+    """One shortest, cheapest clip from the film's video model (Omni or another) from a first frame, as a Frames shot sends it
+    (so the frame_images form is proved too). Its spend line is written first, before anything that can fail, since the call is paid either way."""
     from story_shorts import conformance, shot, spend
     from story_shorts.backends import ROLES_ONE, video_backend_for
 
     try:
         caps = video_models.video_model_for(cfg, "frames")
-    except ProjectError as e:  # backend = "gflow" runs Omni only: no call, no spend
-        return Check("video probe", False, str(e))
-    seconds, res, family = caps.min_s, caps.test_res, caps.family.lower()
-    name = f"{family} ({cfg.models['video']}, {seconds} s at {res})"
+    except ProjectError as e:  # backend = "gflow" with a model that is not Omni: no call, no spend
+        return Check("frames probe", False, str(e))
+    if cfg.backend != "api":
+        return _not_applicable("frames", cfg)
+    seconds, res = frames_probe(caps)
+    family = caps.family.lower()
+    name = f"{family} frames ({cfg.models['video']}, {seconds} s at {res})"
     item = f"{family}-probe_{res}"
     try:
         video = video or video_backend_for(cfg, root)
@@ -244,6 +262,45 @@ def _generation_probe(root: Path, cfg, video, tmp: Path) -> Check:
     return Check(name, True, "")
 
 
+def _image_probe(root: Path, cfg, images, tmp: Path) -> Check:
+    """One cheapest-size image from the film's image model, as an image job sends it. Its spend line is written first,
+    before the image is read, since the call is paid either way. A shape that is not the film's fails the line: the job
+    sets the shape, so a miss means the request changed."""
+    import io
+
+    from story_shorts import conformance
+    from story_shorts.backends import image_backend_for
+
+    model = cfg.models["image"]
+    size = image_probe_size(model)
+    name = f"image ({model}, {size})"
+    try:
+        images = images or image_backend_for(model, root)
+    except Exception as e:
+        return Check(name, False, f"{e}; {_CHANGED}")
+    try:
+        with spend.reserve(root, cfg, spend.estimate_image(cfg, model, size), "image-probe"):
+            try:
+                data, usd = images.generate(model, [], IMAGE_PROBE_PROMPT, cfg.aspect, size)
+            except Exception as e:  # nothing came back, so nothing is known to be billed
+                return Check(name, False, f"{e}; {_CHANGED}")
+            try:
+                from PIL import Image
+
+                with Image.open(io.BytesIO(data)) as img:
+                    w, h = img.size
+            except Exception as e:  # billed, and not an image
+                spend.record(root, "doctor", "image-probe", usd, f"{model}, probe; billed, the result was not an image")
+                return Check(name, False, f"the result was not a readable image ({type(e).__name__}); {_CHANGED}")
+            spend.record(root, "doctor", "image-probe", usd, f"{model}, probe, {w}x{h}")
+    except ProjectError as e:  # the cap refused the call: nothing was paid
+        return Check(name, False, str(e))
+    if conformance.check_image(w, h, cfg.aspect).off:
+        return Check(name, False, f"the image came back {w}x{h}, not {cfg.aspect}; the job sets the shape, so the "
+                                  f"request may have changed; check for a story-shorts update")
+    return Check(name, True, "")
+
+
 def _tts_probe(root: Path, cfg, tts, tmp: Path) -> Check:
     """One short line spoken in the film's TTS model and default voice."""
     from story_shorts import spend
@@ -268,47 +325,112 @@ def _tts_probe(root: Path, cfg, tts, tmp: Path) -> Check:
     return Check(name, True, "")
 
 
-def live_probes(root: Path, *, video=None, tts=None, happywan=None) -> list[Check]:
-    """The paid probes: an Omni edit and a TTS line, each a Check; a film whose video model is not Omni adds its shortest clip
-    first (`video` is the Omni backend, `happywan` the HappyWan one). Backends are injectable so tests reach no API.
-    Files go in a temporary folder that is removed afterwards."""
+def _not_applicable(route: str, cfg) -> Check:
+    """The line of a route whose probe does not run on this backend (Google Flow takes no API call)."""
+    return Check(f"{route} probe does not apply to the {cfg.backend} backend", True, "")
+
+
+@dataclass(frozen=True)
+class Probe:
+    """One paid route's probe. `run(root, cfg, backend, tmp)` makes the call and returns its Check; `estimate(cfg)` is
+    the dry run's (label, US$), or None when the probe does not run on this backend. The dry run and the real run
+    read the same table, so they cannot list different calls."""
+    run: Callable
+    estimate: Callable
+    what: str  # what it sends, for the --route help
+
+
+def _restyle_estimate(cfg):
+    if cfg.backend != "api":
+        return None
+    rec = video_models.restyle_record(cfg)
+    seconds, res = restyle_probe(rec)
+    return (f"{rec.family.lower()} edit probe, {seconds} s at {res} ({video_models.restyle_model(cfg)})",
+            spend.estimate_edit(cfg, seconds, res))
+
+
+def _frames_estimate(cfg):
+    if cfg.backend != "api":
+        return None
+    caps = video_models.video_model(cfg.models["video"])
+    seconds, res = frames_probe(caps)
+    return (f"{caps.family.lower()} frames probe, {seconds} s at {res} ({cfg.models['video']})",
+            spend.estimate_video(cfg, seconds, res))
+
+
+def _image_estimate(cfg):
+    model, size = cfg.models["image"], image_probe_size(cfg.models["image"])
+    return f"image probe, one {size} image ({model})", spend.estimate_image(cfg, model, size)
+
+
+def _tts_estimate(cfg):
+    return f"tts probe, one short line ({cfg.models['tts']})", PROBE_TTS_SECONDS * cfg.prices["tts_per_s"]
+
+
+# The paid routes a film can use, each with its one probe. conformance.TASK_ROUTE names a route for every task, and
+# tests/test_conformance.py fails when a route has no probe here: a new paid route joins in one row.
+PROBES = {
+    "restyle": Probe(_restyle_probe, _restyle_estimate, "an edit of a short synthetic clip, as a clay restyle sends it"),
+    "frames": Probe(_frames_probe, _frames_estimate, "the shortest clip of the film's video model from a first frame"),
+    "image": Probe(_image_probe, _image_estimate, "one image at the cheapest size of the film's image model"),
+    "tts": Probe(_tts_probe, _tts_estimate, "one short line in the film's TTS model"),
+}
+
+
+def film_routes(root: Path) -> list:
+    """The routes of PROBES the film uses, in PROBES order: a shot's route (`blender` restyles, `frames` makes a clip from
+    frames, and so does a grouped shot) from 05_prompts/shots.json, and always the image and TTS routes. A film with no
+    shots yet, or a shots.json that cannot be read, could use any route, so every route is listed."""
+    from story_shorts import look_light
+
+    spec = look_light.read_spec(root)
+    shots = [look_light.merged(spec, s["id"]) for s in spec["shots"] if isinstance(s.get("id"), str)]
+    if not shots:
+        return list(PROBES)
+    used = {"image", "tts"}
+    for shot in shots:
+        route = "frames" if shot.get("group") else shot.get("route", "blender")
+        if route in video_models.ROUTE_ROLE:  # a route no table names is the prompts check's to refuse
+            used.add(video_models.ROUTE_ROLE[route])
+    return [r for r in PROBES if r in used]
+
+
+def _routes(root: Path, route: "str | None") -> list:
+    if route is None:
+        return film_routes(root)
+    if route not in PROBES:
+        raise ProjectError(f"--route {route!r} is not a route; use one of {', '.join(PROBES)}")
+    return [route]
+
+
+def live_probes(root: Path, *, restyle=None, frames=None, image=None, tts=None, route: "str | None" = None) -> list[Check]:
+    """The paid probes of the routes the film uses (`route` names one instead), each a Check. A backend is injectable
+    per route so tests reach no API. Files go in a temporary folder that is removed afterwards."""
     import tempfile
 
     cfg = load_config(root)
+    backends = {"restyle": restyle, "frames": frames, "image": image, "tts": tts}
     with tempfile.TemporaryDirectory(prefix="story-shorts-doctor-") as d:
-        tmp = Path(d)
-        probes = [_generation_probe(root, cfg, happywan, tmp)] if not video_models.restyles(cfg.models["video"]) else []
-        if cfg.backend == "api":
-            probes.append(_restyle_probe(root, cfg, video, tmp))
-        else:
-            probes.append(Check(f"restyle probe does not apply to the {cfg.backend} backend", True, ""))
-        return probes + [_tts_probe(root, cfg, tts, tmp)]
+        return [PROBES[r].run(root, cfg, backends[r], Path(d)) for r in _routes(root, route)]
 
 
-def live_estimate(root: Path) -> str:
-    """The cost gate's text for `doctor --live --dry-run`."""
+def live_estimate(root: Path, route: "str | None" = None) -> str:
+    """The cost gate's text for `doctor --live --dry-run`: the same routes, from the same table, as `live_probes`."""
     from story_shorts import spend
 
     cfg = load_config(root)
-    lines = []
-    if cfg.backend == "api":
-        if not video_models.restyles(cfg.models["video"]):
-            caps = video_models.video_model(cfg.models["video"])
-            lines.append((f"{caps.family.lower()} probe, {caps.min_s} s at {caps.test_res} ({cfg.models['video']})",
-                          spend.estimate_video(cfg, caps.min_s, caps.test_res)))
-        rec = video_models.restyle_record(cfg)
-        seconds, res = restyle_probe(rec)
-        lines.append((f"{rec.family.lower()} edit probe, {seconds} s at {res} ({video_models.restyle_model(cfg)})",
-                      spend.estimate_edit(cfg, seconds, res)))
-    lines.append((f"tts probe, one short line ({cfg.models['tts']})", PROBE_TTS_SECONDS * cfg.prices["tts_per_s"]))
+    lines = [e for e in (PROBES[r].estimate(cfg) for r in _routes(root, route)) if e is not None]
     return spend.format_estimate(lines, root, cfg)
 
 
 def register(sub) -> None:
     p = sub.add_parser("doctor", help="Check uv, ffmpeg, Blender, Python packages, API key and project files.")
     p.add_argument("--live", action="store_true",
-                   help="also make small paid calls (an Omni edit, one TTS line, and the shortest clip of the film's video "
-                        "model when it is not Omni) to check the requests still work")
+                   help="also make small paid calls to check the requests still work: one for each route the film uses "
+                        f"({', '.join(PROBES)}); see --route")
+    p.add_argument("--route", choices=list(PROBES),
+                   help="with --live: probe only this route. restyle: " + PROBES["restyle"].what + "; frames: "
+                        + PROBES["frames"].what + "; image: " + PROBES["image"].what + "; tts: " + PROBES["tts"].what)
     p.add_argument("--dry-run", action="store_true", help="with --live: print the planned calls and the estimate; send nothing")
 
 
@@ -325,8 +447,11 @@ def _skip_reason(root: Path | None, checks: list[Check], basics: bool = True) ->
 
 def run(args) -> int:
     live, dry = getattr(args, "live", False), getattr(args, "dry_run", False)
-    if dry and not live:
-        raise ProjectError("--dry-run belongs to the paid probes; use `story-shorts doctor --live --dry-run`")
+    route = getattr(args, "route", None)
+    if (dry or route) and not live:
+        flag = "--dry-run" if dry else "--route"
+        raise ProjectError(f"{flag} belongs to the paid probes; use `story-shorts doctor --live {flag}"
+                           f"{' ' + route if route else ''}`")
     try:
         root = find_root(layout=False)
     except ProjectError:
@@ -339,10 +464,10 @@ def run(args) -> int:
             print(f"live checks skipped: {why}")
             skipped = True  # no probe ran, so it is not a pass; the check lines below are still printed
         elif dry:
-            print(live_estimate(root))
+            print(live_estimate(root, route))
             print("dry run: nothing sent")
         else:
-            checks += live_probes(root)
+            checks += live_probes(root, route=route)
     for c in checks:
         print(f"✓ {c.name}" if c.ok else f"✗ {c.name}: {c.fix}")
     return 0 if not skipped and all(c.ok for c in checks) else 1

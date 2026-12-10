@@ -163,13 +163,19 @@ def film_doubled(_: str) -> str:
 
 
 def _doctor_probes() -> tuple:
+    """(US$ of the probes of a film on the default models, the records that send their own clip in place of Omni's).
+    Every route the default film can use: an edit and a clip of the restyle model, one image, one TTS line."""
     from story_shorts import doctor
 
     rec = _restyle()
     seconds, res = doctor.restyle_probe(rec)
-    edit = seconds * rec.edit_prices[res]
+    clip_s, clip_res = doctor.frames_probe(model_table.VIDEO_MODELS[DEFAULT_MODELS["video"]])
+    video = model_table.VIDEO_MODELS[DEFAULT_MODELS["video"]]
+    size = doctor.image_probe_size(DEFAULT_MODELS["image"])
     tts = doctor.PROBE_TTS_SECONDS * model_table.OTHER_PRICES["tts_per_s"][0]
-    return edit + tts, [r for r in model_table.VIDEO_MODELS.values() if "restyle" not in r.roles]
+    total = (seconds * rec.edit_prices[res] + clip_s * video.prices[clip_res]
+             + model_table.IMAGE_MODELS[DEFAULT_MODELS["image"]].sizes[size] + tts)
+    return total, [r for r in model_table.VIDEO_MODELS.values() if r.backend != video.backend]
 
 
 def doctor_live_cost(_: str) -> str:
@@ -177,7 +183,7 @@ def doctor_live_cost(_: str) -> str:
 
 
 def doctor_clip_probe(_: str) -> str:
-    """The extra clip a film on another video model sends: its shortest clip at its test resolution."""
+    """The clip a film on another video model sends in place of Omni's: its shortest clip at its test resolution."""
     recs = _doctor_probes()[1]
     first = recs[0]
     costs = [f"US${r.min_s * r.prices[r.test_res]:.2f}{' on ' + r.label.removeprefix(first.label).strip() if i else ''}"

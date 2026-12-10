@@ -332,8 +332,8 @@ def test_status_rates_each_task_and_model_apart(film):
         f"Off spec, restyle on {M} at 360p", f"Off spec, edit on {M} at 360p",
         "Off spec, frames on happywan at 360p", "Off spec, frames on other at 360p",
         "Off spec, image on nano-banana-3 at 2K"]
-    assert "do not retry; run story-shorts doctor --live" in lines[2]
-    assert "check the job's aspect and model" in lines[4]
+    assert "do not retry; run story-shorts doctor --live --route frames" in lines[2]
+    assert "do not retry; run story-shorts doctor --live --route image" in lines[4]
     assert "none in 1 call" in lines[3]
 
 
