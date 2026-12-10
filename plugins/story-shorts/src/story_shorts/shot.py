@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 from pathlib import Path
+from typing import NamedTuple
 
 from story_shorts import approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_models
 from story_shorts.backends import openrouter
@@ -273,6 +274,39 @@ def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_
                            f"failed, so no take was logged: {e}") from None
 
 
+class RetakeEstimate(NamedTuple):
+    lines: list                 # (label, usd) as the dry run prints them
+    total: float                # their sum: a take's generation (or restyle) and, with `check`, its review
+    alone_usd: "float | None"   # a shot of a group: what it costs alone; else None
+    group_usd: "float | None"   # a shot of a group: what the whole group costs again; else None
+    seconds: float              # the length that is priced
+
+
+def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None) -> RetakeEstimate:
+    """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
+    Known flaws block also quote, so no two numbers differ. A Blender shot is priced as an Omni edit of its approved
+    clay's padded length (`padded_s`, else read from its clay.json); any other shot as a generation of its own length.
+    A shot of a group also gets the group's numbers, from the same function that prints the retake choice.
+    Free: a file read at most. Raises ProjectError for an unsupported resolution or a clay with no usable length."""
+    sid = shot.id
+    if shot.route == "blender":
+        padded_s = padded_s if padded_s is not None else _clay_lengths(root, sid)[1]
+        est, seconds = spend.estimate_edit(cfg, padded_s * count, res), padded_s
+        lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
+    else:
+        est, seconds = spend.estimate_video(cfg, shot.duration * count, res), shot.duration
+        lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
+    if check:  # check-clip reviews every new take
+        lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
+    alone = group = None
+    if shot.group:
+        from story_shorts import group_take
+
+        got = group_take.group_estimate(root, cfg, shot, res)
+        alone, group = got.alone_usd[sid], got.group_usd
+    return RetakeEstimate(lines, sum(usd for _, usd in lines), alone, group, seconds)
+
+
 def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs) -> list:
     """Make `count` takes of a Blender shot: its approved clay restyled by an Omni edit with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
@@ -281,7 +315,8 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     if video_models.on_openrouter(cfg.models["video"]):  # the film's video model is on OpenRouter; a restyle is an Omni edit
         print(f"note: {sid} is a Blender shot: its clay restyle runs on Omni ({video_models.edit_model(cfg)}), "
               f"not on {cfg.models['video']}")
-    est = spend.estimate_edit(cfg, padded_s * count, res)  # Omni gets the padded clay; also rejects an unsupported res
+    estimate = retake_estimate(root, cfg, shot, res, count, check, padded_s)  # Omni gets the padded clay; also rejects an unsupported res
+    est = estimate.lines[0][1]
     ref_paths, dropped = _frame_refs(root, shot, 0, video_models.OMNI) if refs else ([], [])
     if refs and not ref_paths:
         print(f"warning: {sid} sends no reference images, so Omni restyles the clay from the words alone and will "
@@ -301,10 +336,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         print(f"note: {sid}'s prompt has no portrait-frame sentence; run story-shorts prompts --only {sid} to add it "
               "(a 9:16 restyle has come back 640x360)")
     if dry_run:
-        lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
-        if check:  # check-clip reviews every new take
-            lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-        print(spend.format_estimate(lines, root, cfg))
+        print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
         return []
 
@@ -452,7 +484,8 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
                              refs=refs)
-    est = spend.estimate_video(cfg, shot.duration * count, res)  # also rejects an unsupported res
+    estimate = retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
+    est = estimate.lines[0][1]
     chain, files = _plan(root, shot, caps)
     _check_frames_approved(root, sid, files, allow_unapproved)
 
@@ -499,10 +532,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     print(f"{sid}: {shot.mode}, {shot.duration}s, {res}, {count} take(s), {len(shot.prompt.split())}-word prompt, "
           f"inputs: {', '.join(names)}, backend: {cfg.backend}")
     if dry_run:
-        lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
-        if check:  # check-clip reviews every new take
-            lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-        print(spend.format_estimate(lines, root, cfg))
+        print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
         return []
 

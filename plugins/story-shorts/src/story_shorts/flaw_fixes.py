@@ -5,10 +5,14 @@ its default fix (one of known_flaws.FIX_TYPES); NOT_A_TAKE_FLAW names the kinds 
 check's). A check that adds a kind declares it in one of the two: tests/test_flaw_fixes.py fails otherwise.
 
 A suggestion is advisory: it is a starting point for the user, never a decision, and the fix typed with
-`story-shorts flaw --fix` always wins. This module only reads: nothing is sent and nothing is spent."""
+`story-shorts flaw --fix` always wins. Each fix type also declares how its price is derived (FREE_FIXES, PAID_FIXES):
+cost_of_fix prices it with the estimate functions the paid commands quote with, so the block and --dry-run agree.
+This module only reads: nothing is sent and nothing is spent."""
 from dataclasses import dataclass
 
+from story_shorts import shotfile
 from story_shorts.known_flaws import FIX_TYPES
+from story_shorts.project import ProjectError, load_config
 
 EDGE_REACH_S = 0.5  # a flaw this close to a take's head or tail can be trimmed off
 # cheapest first: a dearer fix also covers a cheaper one's flaw
@@ -89,3 +93,65 @@ def table_lines() -> list:
             text += " (edge: `trim` near the head or tail)"
         rows.append(f"| `{kind}` | {text} |")
     return rows
+
+
+# How each fix type is priced: no paid call, or the estimate a paid command quotes (a function below). A new fix type
+# joins one of the two; tests/test_flaw_fixes.py fails when a type is in neither.
+FREE_FIXES = ("trim", "hand fix", "accept")
+FREE_TEXT = "free, no paid call"
+
+
+def _take_seconds(report, row, shot) -> float:
+    """The take's length, read for free: the report's metrics, else the Takes row's trim, else the shot's length."""
+    m = report.get("metrics") if isinstance(report, dict) else None
+    v = m.get("video_s") if isinstance(m, dict) else None
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return float(v)
+    return float(row.trim if row is not None and row.trim else shot.duration)
+
+
+def _edit_cost(root, cfg, shot, row, report) -> str:
+    from story_shorts import edit
+
+    seconds = _take_seconds(report, row, shot)
+    plan = edit.edit_plan(cfg, seconds, None, row.res if row is not None else None)
+    if plan.problem:
+        return f"cost not worked out: {plan.problem}"
+    return f"US${plan.usd:.2f} for {seconds:g} s at {plan.res}"
+
+
+def _retake_cost(root, cfg, shot, row, report) -> str:
+    from story_shorts import shot as shot_mod
+
+    res = row.res if row is not None else None
+    if res is None:
+        raise ProjectError("the take has no row in its shot file")
+    est = shot_mod.retake_estimate(root, cfg, shot, res)
+    if shot.group:
+        return (f"US${est.alone_usd:.2f} for this shot alone ({shot.duration} s at {res}), "
+                f"US${est.group_usd:.2f} for the whole group again")
+    return f"US${est.total:.2f} for {est.seconds:g} s at {res}, with its check-clip review"
+
+
+PAID_FIXES: dict = {"edit": _edit_cost, "retake": _retake_cost}
+
+
+def cost_of_fix(root, cfg, fix, shot_id, take_id, report=None) -> str:
+    """The cost of a fix as one short phrase, worked out for free from the take's length, resolution and group.
+    A free fix says so without reading anything. A cost that cannot be worked out is said with its reason; this
+    never raises, so a missing file or setting cannot stop a cut, an export or a status. `cfg` may be None: it is
+    then loaded, only when the fix is a paid one. Estimates, not quotes: --dry-run is the quote."""
+    if fix in FREE_FIXES:
+        return FREE_TEXT
+    price = PAID_FIXES.get(fix)
+    if price is None:
+        return ""
+    try:
+        from story_shorts import shot as shot_mod
+
+        cfg = cfg or load_config(root)
+        shot = shot_mod.parse_shot(root, shot_id)
+        row = next((t for t in shotfile.takes(root, shot_id) if t.take == take_id), None)
+        return price(root, cfg, shot, row, report)
+    except (ProjectError, OSError, KeyError, ValueError, TypeError, AttributeError) as e:
+        return f"cost not worked out: {' '.join(str(e).split())[:100] or type(e).__name__}"

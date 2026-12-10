@@ -379,13 +379,19 @@ def resplit_group(root, gid, rid, *, res, check=True, dry_run=False) -> "str | N
     return rid
 
 
+def group_estimate(root, cfg, shot, res):
+    """The estimate for retaking a shot of a group, alone or as the whole group again (spend.GroupEstimate)."""
+    g = shotfile.parse_group(Path(root), shot.group)
+    return spend.estimate_group(cfg, {m.id: m.dur for m in g.members}, res)
+
+
 def retake_options(root, cfg, caps, shot, res) -> str:
     """What to say when a shot of a group is asked for on its own: both ways to retake it, each with its cost."""
     root = Path(root)
     gid = shot.group
     g = shotfile.parse_group(root, gid)
     durations = {m.id: m.dur for m in g.members}
-    est = spend.estimate_group(cfg, durations, res)
+    est = group_estimate(root, cfg, shot, res)
     sid = shot.id
     if _alone_sends_group_refs(root, shot):
         how, add = "the group's references and its reference map, as the group sends them", ""

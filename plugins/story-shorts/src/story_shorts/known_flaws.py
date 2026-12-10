@@ -117,13 +117,18 @@ def _suggested(report) -> "str | None":
     return flaw_fixes.suggest_for_flags([f for f in flags if isinstance(f, dict)], _video_s(report))
 
 
-def suggested_for_take(root, shot: str, take: str) -> "str | None":
-    """The fix the take's stored check-clip report suggests; None when it has no report or no suggestion. Read only."""
+def take_report(root, shot: str, take: str) -> "dict | None":
+    """The take's stored check-clip report, or None when it has none or it cannot be read."""
     try:
         report = json.loads((Path(root) / "qc" / "clips" / f"{shot}_{take}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return _suggested(report)
+    return report if isinstance(report, dict) else None
+
+
+def suggested_for_take(root, shot: str, take: str) -> "str | None":
+    """The fix the take's stored check-clip report suggests; None when it has no report or no suggestion. Read only."""
+    return _suggested(take_report(root, shot, take))
 
 
 def _group_reject(root, shot, take, cache: dict) -> "dict | None":
@@ -168,12 +173,35 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     return {**one, "flaw": touching[0][0], "fix": fix}
 
 
+class _Costs:
+    """The cost phrase of each item's fix (flaw_fixes.cost_of_fix), with the config loaded once and only when a paid fix
+    needs it. A cost that cannot be worked out is a phrase saying why, never an exception."""
+
+    def __init__(self, root):
+        self.root, self.cfg = root, None
+
+    def of(self, fix, shot, take, report) -> str:
+        if not fix:
+            return ""
+        from story_shorts import flaw_fixes
+
+        if self.cfg is None and fix in flaw_fixes.PAID_FIXES:
+            try:
+                from story_shorts.project import load_config
+
+                self.cfg = load_config(self.root)
+            except Exception as e:  # a bad config must not stop a cut or an export
+                return f"cost not worked out: {' '.join(str(e).split())[:100]}"
+        return flaw_fixes.cost_of_fix(self.root, self.cfg, fix, shot, take, report)
+
+
 def known_flaws(root, rows) -> list:
     """For each edit-list row whose clip's stored check-clip verdict is reject: id, take, start (s), score, flaw.
     A take cut from a group call also lists the group review's reject when it touches that shot (its `group` key
     names the run). A missing, unreadable or odd report is skipped."""
     found, cache = [], {}
     logged = read_flaws(root)
+    costs = _Costs(root)
     for r in rows:
         if not isinstance(r, dict) or not isinstance(r.get("clip"), str):
             continue
@@ -192,13 +220,15 @@ def known_flaws(root, rows) -> list:
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
                               "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")) or suggested,
                               "fix_source": "typed" if normalize_fix(e.get("fix")) else "suggested",
-                              "answer": e.get("answer") or None})
+                              "answer": e.get("answer") or None,
+                              "cost": costs.of(normalize_fix(e.get("fix")) or suggested, m.group(1), m.group(2), report)})
         g = _group_reject(root, m.group(1), m.group(2), cache)
         if g:
             found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
                           "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"]),
-                          "fix": g["fix"], "fix_source": "suggested"})
+                          "fix": g["fix"], "fix_source": "suggested",
+                          "cost": costs.of(g["fix"], m.group(1), m.group(2), g["report"])})
         got = _reject_of(report)
         if not got:
             continue
@@ -206,15 +236,17 @@ def known_flaws(root, rows) -> list:
         high = next((f.get("text") for f in flags if f.get("severity") == "high" and f.get("text")), None)
         found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                       "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given"),
-                      "fix": suggested, "fix_source": "suggested"})
+                      "fix": suggested, "fix_source": "suggested", "cost": costs.of(suggested, m.group(1), m.group(2), report)})
     return found
 
 
 def _fix_note(x) -> str:
-    """' (fix: edit)' for a typed fix, ' (fix: edit, suggested)' for one the flags suggest, '' for none."""
+    """' (fix: edit, US$0.50 for 4 s at 720p)' for a typed fix, with ', suggested' after the fix for one the flags
+    suggest, '' for none. The cost is an estimate worked out for free (flaw_fixes.cost_of_fix)."""
     if not x.get("fix"):
         return ""
-    return f" (fix: {x['fix']}{', suggested' if x.get('fix_source') == 'suggested' else ''})"
+    cost = f", {x['cost']}" if x.get("cost") else ""
+    return f" (fix: {x['fix']}{', suggested' if x.get('fix_source') == 'suggested' else ''}{cost})"
 
 
 def format_known_flaws(items) -> list:
@@ -227,8 +259,10 @@ def format_known_flaws(items) -> list:
              "reject has no number: write its answer under ## Decisions in production.md (the line is shown again "
              "on every cut and export):"]
     if any(x.get("fix") for x in items):
-        lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the cheapest route: show its cost beside it "
-                                    "(an edit or a retake: the --dry-run estimate). A fix marked suggested comes from "
+        lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the cheapest route and shows its estimated cost, "
+                                    "worked out from the take's length and resolution: tell the user the cost as printed "
+                                    "(story-shorts shot or edit with --dry-run is the quote, before any spend). "
+                                    "A fix marked suggested comes from "
                                     "the flags that raised the flaw: it is advice and a starting point, not a decision "
                                     "and not the user's answer; the fix the user chooses is logged with "
                                     "story-shorts flaw --fix. story-shorts flaw printed the next step when a flaw was logged:")

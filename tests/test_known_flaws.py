@@ -202,8 +202,8 @@ def test_normalize_fix_accepts_the_five_types_and_spellings():
 def test_a_logged_fix_is_shown_before_the_state(tmp_path):
     _logged(tmp_path, _entry(fix="edit"), _entry(2, fix="retake", answer="x"))
     lines = format_known_flaws(known_flaws(tmp_path, _rows()))
-    assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats (fix: edit) [open]" in lines
-    assert "  S01 T01 must-fix #2 at 4.20s: the trunk lid floats (fix: retake) [answered: x]" in lines
+    assert any(ln.startswith("  S01 T01 must-fix #1 at 4.20s: the trunk lid floats (fix: edit, ") and ln.endswith(") [open]") for ln in lines)
+    assert "  S01 T01 must-fix #2 at 4.20s: the trunk lid floats (fix: retake, cost not worked out" in lines[2] and lines[2].endswith(") [answered: x]")
 
 
 def test_old_and_bad_fix_values_show_no_fix(tmp_path):
@@ -284,7 +284,7 @@ def test_fix_survives_in_the_cut_block(tmp_path):
     cut = tmp_path / "07_edit" / "roughcut_v1.mp4"
     cut.parent.mkdir()
     cut.with_suffix(".edl.json").write_text(json.dumps({"shots": _rows()}), encoding="utf-8")
-    assert any("(fix: edit) [open]" in ln for ln in cut_flaw_lines(tmp_path, cut))
+    assert any("(fix: edit, " in ln and ") [open]" in ln for ln in cut_flaw_lines(tmp_path, cut))
 
 
 def test_flaw_usage_line_names_the_fix_flag(film, monkeypatch, capsys):
@@ -401,7 +401,7 @@ def test_a_kept_reject_shows_its_stored_suggested_fix(tmp_path):
             flags=[_flag("motion")])
     (item,) = known_flaws(tmp_path, _rows())
     assert item["fix"] == "edit" and item["fix_source"] == "suggested"
-    assert "a motion flaw (fix: edit, suggested)" in format_known_flaws([item])[1]
+    assert "a motion flaw (fix: edit, suggested, " in format_known_flaws([item])[1]
 
 
 def test_an_old_report_has_its_suggestion_worked_out_and_a_bad_stored_one_is_ignored(tmp_path):
@@ -416,8 +416,8 @@ def test_a_logged_entry_with_no_fix_takes_the_suggestion_and_a_typed_fix_wins(tm
     _report(tmp_path, "S01_T01", adjusted_verdict="keep", flags=[_flag("look")])
     _logged(tmp_path, _entry(), _entry(2, fix="accept"))
     lines = format_known_flaws(known_flaws(tmp_path, _rows()))
-    assert "(fix: edit, suggested) [open]" in lines[1]
-    assert lines[2].endswith("(fix: accept) [open]")
+    assert "(fix: edit, suggested, " in lines[1] and lines[1].endswith(") [open]")
+    assert lines[2].endswith("(fix: accept, free, no paid call) [open]")
     assert "advice and a starting point, not a decision" in lines[0]
 
 
@@ -439,3 +439,24 @@ def test_flaw_command_prints_the_suggestion_but_stores_none(film, monkeypatch, c
     assert json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))[0]["fix"] is None
     assert main(["flaw", "S04", "T02", "again", "--fix", "retake"]) == 0
     assert "suggested fix" not in capsys.readouterr().out
+
+
+def test_a_line_carries_its_cost_and_a_failed_cost_leaves_the_block_intact(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="trim",
+            flags=[_flag("jump")])
+    (item,) = known_flaws(tmp_path, _rows())
+    assert item["cost"] == "free, no paid call"
+    assert "(fix: trim, suggested, free, no paid call)" in format_known_flaws([item])[1]
+    _report(tmp_path, "S01_T02", adjusted_verdict="reject", review={"score": 3}, suggested_fix="edit", flags=[_flag("look")])
+    items = known_flaws(tmp_path, _rows() + _rows("T02", start=9.0))  # no config in this folder: the cost fails
+    assert items[1]["cost"].startswith("cost not worked out")
+    lines = format_known_flaws(items)
+    assert len(lines) == 3 and "(fix: trim, suggested, free, no paid call)" in lines[1]
+    assert "(fix: edit, suggested, cost not worked out" in lines[2]
+
+
+def test_the_header_no_longer_tells_the_director_to_quote_by_hand(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="edit", flags=[_flag("look")])
+    header = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
+    assert "show its cost beside it" not in header
+    assert "estimated cost" in header and "--dry-run is the quote" in header

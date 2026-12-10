@@ -1,5 +1,8 @@
 import ast
+import re
 from pathlib import Path
+
+import pytest
 
 import story_shorts
 from story_shorts import check_clip, check_group, clay_check
@@ -96,3 +99,119 @@ def test_the_reference_table_is_the_code_table():
     text = path.read_text(encoding="utf-8")
     body = text.split("<!-- flaw-fixes:start -->")[1].split("<!-- flaw-fixes:end -->")[0]
     assert [ln for ln in body.splitlines() if ln.strip()] == table_lines()
+
+
+# --- what each fix costs, worked out for free with the estimate functions the paid commands use -------------------
+
+def test_every_fix_type_declares_how_it_is_priced():
+    from story_shorts.flaw_fixes import FREE_FIXES, PAID_FIXES
+
+    assert set(FREE_FIXES) | set(PAID_FIXES) == set(FIX_TYPES)
+    assert not set(FREE_FIXES) & set(PAID_FIXES)
+
+
+def test_a_free_fix_says_so_and_reads_nothing(tmp_path):
+    from story_shorts.flaw_fixes import cost_of_fix
+
+    for fix in ("trim", "hand fix", "accept"):
+        assert cost_of_fix(tmp_path, None, fix, "S01", "T01") == "free, no paid call"  # no config, no shot file
+
+
+def test_a_cost_that_cannot_be_worked_out_says_why_and_never_raises(tmp_path):
+    from story_shorts.flaw_fixes import cost_of_fix
+
+    for fix in ("edit", "retake"):
+        assert cost_of_fix(tmp_path, None, fix, "S01", "T01").startswith("cost not worked out: ")
+
+
+def _price(text):
+    return float(re.search(r"US\$(\d+\.\d+)", text).group(1))
+
+
+@pytest.mark.ffmpeg
+def test_an_edit_costs_what_edit_dry_run_quotes(film, capsys):
+    from story_shorts import spend
+    from story_shorts.edit import run_edit
+    from story_shorts.flaw_fixes import cost_of_fix
+    from story_shorts.project import load_config
+    from test_shot import build_film, keep
+
+    build_film(film)
+    keep(film, "S01", "T04", notes="trim 1.5s")  # a 3 s clip at 360p
+    report = {"metrics": {"video_s": 3.0}}
+    text = cost_of_fix(film, None, "edit", "S01", "T04", report)
+    assert text == f"US${spend.estimate_edit(load_config(film), 3, '360p'):.2f} for 3 s at 360p"
+    run_edit(film, "S01", "T04", instruction="Add rain.", dry_run=True)
+    assert f"Total US${_price(text):.2f}" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_an_edit_of_a_480p_take_is_priced_at_omnis_cheap_resolution(film):
+    from story_shorts.flaw_fixes import cost_of_fix
+    from test_shot import build_film, happywan_film, keep
+
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="480p")
+    assert cost_of_fix(film, None, "edit", "S01", "T01", {"metrics": {"video_s": 3.0}}).endswith("for 3 s at 360p")
+
+
+def test_an_edit_outside_omnis_window_or_not_whole_seconds_gives_no_number(film):
+    from story_shorts.flaw_fixes import cost_of_fix
+    from test_shot import build_film
+
+    build_film(film)
+    (film / "05_prompts" / "S01.md").write_text(
+        (film / "05_prompts" / "S01.md").read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 720p | ✓ |  |\n", encoding="utf-8")
+    long = cost_of_fix(film, None, "edit", "S01", "T01", {"metrics": {"video_s": 20.0}})
+    assert "cost not worked out" in long and "-15 s" in long and "US$" not in long
+    odd = cost_of_fix(film, None, "edit", "S01", "T01", {"metrics": {"video_s": 4.5}})
+    assert "cost not worked out" in odd and "whole seconds" in odd
+
+
+def test_a_retake_costs_what_shot_dry_run_quotes(film, capsys):
+    from story_shorts.flaw_fixes import cost_of_fix
+    from story_shorts.shot import run_shot
+    from test_shot import build_film
+
+    build_film(film)
+    (film / "05_prompts" / "S01.md").write_text(
+        (film / "05_prompts" / "S01.md").read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 360p | ✓ |  |\n", encoding="utf-8")
+    text = cost_of_fix(film, None, "retake", "S01", "T01")
+    run_shot(film, "S01", res="360p", dry_run=True)
+    out = capsys.readouterr().out
+    assert f"Total US${_price(text):.2f}" in out and "6 s at 360p" in text and "review" in text
+
+
+def test_a_retake_of_a_blender_shot_is_priced_as_an_edit_of_its_padded_clay(film, capsys):
+    from story_shorts import spend
+    from story_shorts.flaw_fixes import cost_of_fix
+    from story_shorts.project import load_config
+    from story_shorts.shot import run_shot
+    from test_shot import _blender_film, _fake_clay
+
+    _blender_film(film, attach=[])
+    _fake_clay(film, real_s=4.5, padded_s=5, clip=False)
+    (film / "05_prompts" / "S04.md").write_text(
+        (film / "05_prompts" / "S04.md").read_text(encoding="utf-8").rstrip("\n") + "\n| T01 | 360p | ✓ |  |\n", encoding="utf-8")
+    text = cost_of_fix(film, None, "retake", "S04", "T01")
+    cfg = load_config(film)
+    assert _price(text) == pytest.approx(spend.estimate_edit(cfg, 5, "360p") + cfg.prices["review_call"], abs=0.006)
+    run_shot(film, "S04", res="360p", dry_run=True, refs=False)
+    assert f"Total US${_price(text):.2f}" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_a_shot_of_a_group_shows_alone_and_whole_group_as_the_retake_choice_prints_them(film, capsys):
+    from helpers_group import build_group_film
+    from story_shorts.flaw_fixes import cost_of_fix
+    from story_shorts.shot import run_shot
+    from test_shot import keep
+
+    build_group_film(film)
+    keep(film, "S02", res="480p")
+    text = cost_of_fix(film, None, "retake", "S02", "T01")
+    run_shot(film, "S02", dry_run=True)
+    out = capsys.readouterr().out
+    alone, whole = re.findall(r"US\$(\d+\.\d+)", text)
+    assert f"(US${alone} for 5 s at 480p" in out and f"(US${whole} for 17 s at 480p" in out

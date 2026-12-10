@@ -2,6 +2,7 @@
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from story_shorts import conformance, folders, media, spend, video_models
 from story_shorts.backends import video_backend_for
@@ -69,6 +70,35 @@ def _ref_name(root: Path, p: Path) -> str:
     return rp.with_suffix("").relative_to(base).as_posix() if rp.is_relative_to(base) else p.name
 
 
+class EditPlan(NamedTuple):
+    res: str            # the resolution the edit is made at
+    usd: "float | None"  # the estimate; None when `problem` says why there is none
+    note: str           # a note to print (the resolution was changed), else ""
+    problem: str        # why the edit cannot be made as asked, else ""
+
+
+def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
+    """The resolution and the estimated price of an Omni edit of a clip `seconds` long. The dry run, the real call
+    and the Known flaws block all read it, so the numbers cannot differ. `res` is what was asked for; `row_res` is
+    the source take's resolution (None for a clip given with --src). Free: nothing is read or sent.
+
+    The resolution is `res`, else the source take's, else Omni's cheap one; a take Omni has no resolution for
+    (480p HappyWan) is edited at Omni's cheap one. `problem` is set, not raised, when the clip is not whole seconds
+    or lies outside Omni's window."""
+    omni, note = video_models.OMNI, ""
+    if res is None and row_res is not None and row_res not in omni.resolutions:
+        note = (f"note: Omni has no {row_res}, so the edit is made at {omni.test_res}; "
+                f"pass --res {omni.keeper_res} for a keeper")
+        res = omni.test_res
+    res = res or row_res or omni.test_res
+    if abs(seconds - round(seconds)) > 0.1:
+        return EditPlan(res, None, note, f"the clip is {seconds:.2f} s; an Omni edit takes whole seconds: cut it to whole seconds first")
+    if not omni.min_s <= round(seconds) <= omni.max_s:  # a HappyWan take can run 2 to 45 s
+        return EditPlan(res, None, note, f"the clip is {seconds:g} s, but an Omni edit takes a clip of "
+                                         f"{omni.min_s}-{omni.max_s} s: edit a whole-second cut of it with --src, or make a retake")
+    return EditPlan(res, spend.estimate_edit(cfg, seconds, res), note, "")
+
+
 def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, video=None,
              src=None, refs=(), res=None) -> str:
     """Edit take `take` of shot `sid`; returns the new take id ('' for a dry run).
@@ -83,13 +113,12 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if res is not None and res not in video_models.OMNI.resolutions:
         raise ProjectError(f"--res must be 360p or 720p, not {res!r}")
     ref_paths = _resolve_refs(root, refs)
-    row = None
+    row, row_res = None, None
     if src is not None:
         src = Path(src)
         src = src if src.is_absolute() else root / src
         if not src.is_file():
             raise ProjectError(f"no clip {src}")
-        res = res or "360p"
     else:
         row = next((t for t in takes(root, sid) if t.take == take), None)
         if row is None:
@@ -97,11 +126,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         src = root / folders.GENERATIONS / f"{sid}_{take}_{row.res}.mp4"
         if not src.is_file():
             raise ProjectError(f"the clip for {sid} {take} is missing: expected {folders.GENERATIONS}/{src.name}")
-        if res is None and row.res not in video_models.OMNI.resolutions:  # a 480p HappyWan take
-            print(f"note: Omni has no {row.res}, so the edit is made at {video_models.OMNI.test_res}; "
-                  f"pass --res {video_models.OMNI.keeper_res} for a keeper")
-            res = video_models.OMNI.test_res
-        res = res or row.res
+        row_res = row.res
     text = (_named(root, sid, named) if named else instruction).strip()
     if not text:
         raise ProjectError("the edit instruction is empty")
@@ -117,11 +142,12 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
             raise ProjectError(f"{family}'s clip is not a whole number of seconds; Omni edits need that") from None
         raise
     seconds = media.clip_frames(src) / media.FPS
-    omni = video_models.OMNI
-    if not omni.min_s <= round(seconds) <= omni.max_s:  # a HappyWan take can run 2 to 45 s
-        raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but an Omni edit takes a clip of "
-                           f"{omni.min_s}-{omni.max_s} s: edit a whole-second cut of it with --src, or make a retake")
-    est = spend.estimate_edit(cfg, seconds, res)
+    plan = edit_plan(cfg, seconds, res, row_res)
+    if plan.problem:
+        raise ProjectError(f"{sid} {take}: {src.name}: {plan.problem}")
+    res, est = plan.res, plan.usd
+    if plan.note:
+        print(plan.note)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.edit_model(cfg)}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
