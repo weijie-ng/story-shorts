@@ -324,6 +324,16 @@ def test_short_trimmed_take_is_a_high_length_flag(tmp_path):
 
 
 @pytest.mark.ffmpeg
+def test_a_medium_length_flag_gives_a_time_only_when_the_take_runs_long(tmp_path):
+    """The time is the planned end: the stretch after it can be trimmed off. A short take has nothing to trim."""
+    from story_shorts.check_clip import local_checks
+
+    for seconds, at in ((6.0, 5), (3.9, None)):
+        flags, _ = local_checks(make_clip(tmp_path / f"{seconds}.mp4", seconds=seconds), 5)
+        assert [(f.severity, f.at) for f in flags if f.category == "length"] == [("medium", at)], seconds
+
+
+@pytest.mark.ffmpeg
 def test_blender_take_is_compared_with_its_clay(film):
     """Only a Blender take is measured against its clay: a restyle that kept the layout raises nothing, one that
     redrew it is a high layout flag."""

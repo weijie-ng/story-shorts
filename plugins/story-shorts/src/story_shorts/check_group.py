@@ -15,7 +15,7 @@ from story_shorts import characters, folders, look_light, media, spend, video_mo
 from story_shorts.check_clip import _one_line, adjusted_verdict, look_light_text
 from story_shorts.project import ProjectError, load_config, load_key
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, jpeg, needs_review, print_dry_run,
-                                 stills_at, video_seconds, write_report)
+                                 kept_issue_flags, stills_at, video_seconds, write_report)
 from story_shorts import shotfile
 from story_shorts.shotfile import GROUPS_DIR, parse_group
 
@@ -352,6 +352,7 @@ def check_group(root, gid: str, run: "str | None" = None, *, local_only: bool = 
             verdict, why = adjusted_verdict(review.get("verdict"), local_high, high - local_high)
             extra["adjusted_verdict"], extra["verdict_change_reason"] = verdict, why
             extra["summary"] = f"{verdict} {review.get('score', '?')}/10 - {review.get('summary', '')}"
+    kept = ()  # the flags of a paid review kept by a free re-measure: they count towards the suggested fix
     if local_only:  # a free re-measure keeps the verdict a paid review gave this run
         try:
             old = json.loads((qc / f"{item}.json").read_text(encoding="utf-8"))
@@ -361,8 +362,9 @@ def check_group(root, gid: str, run: "str | None" = None, *, local_only: bool = 
             for key in ("review", "adjusted_verdict", "verdict_change_reason", "summary", "review_tokens"):
                 if key in old:
                     extra[key] = old[key]
+            kept = kept_issue_flags(old)
             notes.append("the stored review verdict is kept; only the free measures were redone")
-    md = write_report(root, KIND, item, flags, extra)
+    md = write_report(root, KIND, item, flags, extra, kept)
     print(f"{item}  ({clip.name}, {len(clips)} pieces, {len(cuts)} cuts)")
     if extra.get("summary"):
         print(f"  {extra['summary']}")
