@@ -48,7 +48,13 @@ def test_every_image_check_fires_on_its_sample_for_each_family(project, model, c
     orig = prompt_checks._declared
     prompt_checks._declared = lambda ms: (found.extend(m.check for m in ms), orig(ms))[1]
     try:
-        out = _lines(project, [check.trip], model)
+        if check.fixture:  # a check on a keyed shot needs its colour script, location and shot
+            from helpers_look import image_film
+            spec = image_film(project, [_shot("S01", mood="warm-attic", lighting="{DUSK} From 3.0 s, {NIGHT}",
+                                              scene="attic", frames=["S01_start", "S01_end"])], [check.trip])
+            out = prompt_checks.image_warnings(project, spec, spec["jobs"], model, command="frames")
+        else:
+            out = _lines(project, [check.trip], model)
     finally:
         prompt_checks._declared = orig
     assert check_id in found and out
@@ -166,3 +172,21 @@ def test_prompts_prints_frame_job_advice_and_nothing_without_a_readable_file(pro
     _write(project, [_job(prompt="A sheet with FRONT VIEW labels.")])
     build_prompts(project)
     assert "warn  J: the prompt writes" in capsys.readouterr().out
+
+
+def test_a_keyed_shots_frame_jobs_are_read_by_frames_and_prompts_and_never_by_refs(project, capsys, monkeypatch):
+    from helpers_look import image_film
+
+    monkeypatch.chdir(project)
+    shot = _shot("S01", mood="warm-attic", lighting="{DUSK} From 3.0 s, {NIGHT}", scene="attic",
+                 frames=["S01_start", "S01_end"])
+    image_film(project, [shot], [_job(id="S01_start", out="04_frames/S01_start.png")])
+    assert main(["frames", "--dry-run"]) == 0  # advice only: the exit code stays 0
+    assert "warn  S01_start: S01 has mood" in capsys.readouterr().out
+    from story_shorts.prompts import build_prompts
+
+    build_prompts(project)
+    assert "warn  S01_start: S01 has mood" in capsys.readouterr().out
+    (project / "02_references/refs.json").write_text((project / "04_frames/frames.json").read_text(), encoding="utf-8")
+    assert main(["refs", "--dry-run"]) == 0
+    assert "S01 has mood" not in capsys.readouterr().out

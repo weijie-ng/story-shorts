@@ -2298,6 +2298,7 @@ def test_group_docs_name_no_model_in_their_rules():
 def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
     camera, reviewer = skill_md("camera"), skill_md("reviewer")
     assert "A frame job for a shot with a mood key pastes the key's `{MOOD_<KEY>}` variable" in camera
+    assert "warn, as advice only, when any image job built for a shot (its start frame, its end frame, or an edit of either)" in camera
     assert "No video model gets them" in camera
     assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
     assert "colour key panel for each light state the shot pastes, in order" in reviewer

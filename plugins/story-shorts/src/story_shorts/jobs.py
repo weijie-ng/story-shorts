@@ -361,7 +361,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
 
     viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model) if dry_run else (set(), {})
     made_by = {root / j["out"]: j["id"] for j in jobs}
-    for line in prompt_checks.image_warnings(root, spec, jobs, default_model, force):
+    for line in prompt_checks.image_warnings(root, spec, jobs, default_model, force, command):
         print(line)
 
     for at, job in enumerate(jobs):

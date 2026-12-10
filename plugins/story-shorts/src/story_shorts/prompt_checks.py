@@ -136,15 +136,19 @@ def tts_family(model: str) -> str:
     return "Gemini"
 
 
-def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str, force: bool = False) -> list[str]:
+def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str, force: bool = False,
+                   command: str = "refs") -> list[str]:
     """The `warn  <job id>: <message>` lines for image jobs, each read as the model will be sent it (the expanded
     prompt and the locked style where the engine appends it, see jobs.final_prompt) by the rule set of the family of
     the job's model. `spec` is a loaded jobs spec. A local job, a job with no prompt and a job whose image exists
-    (without `force`) are not read: no call will be made for them. Advice only."""
+    (without `force`) are not read: no call will be made for them. For `frames` (and `prompts`, which reads the frame
+    jobs) every job built for a shot is also read by look_light.ImageRules: it must paste the shot's mood key and the
+    light state of its role. Advice only."""
     from story_shorts import jobs as jobs_mod  # lazily: jobs imports this module
 
     root = Path(root)
     rules, out = {}, []
+    shot_rules = look_light.ImageRules(root, jobs) if command == "frames" else None
     for job in jobs:
         if any(k in job for k in jobs_mod.LOCAL_KEYS) or not isinstance(job.get("prompt"), str):
             continue
@@ -159,7 +163,8 @@ def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str,
             prompt, edit = jobs_mod.final_prompt(job, spec.get("variables", {}), spec.get("style_suffix", ""))
         except ProjectError:
             continue  # an unknown variable is the run's own error, not advice
-        out += [f"warn  {job['id']}: {m}" for m in _declared(rules[name].job(job, prompt, edit))]
+        messages = rules[name].job(job, prompt, edit) + (shot_rules.job(job, prompt, edit) if shot_rules else [])
+        out += [f"warn  {job['id']}: {m}" for m in _declared(messages)]
     return out
 
 

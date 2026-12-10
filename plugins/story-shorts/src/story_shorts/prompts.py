@@ -215,7 +215,7 @@ def _frame_job_warnings(root: Path) -> list[str]:
     try:
         spec = load_spec(root, Path(JOBS_FILE))
         default_model = spec.get("model") or load_config(root).models["image"]
-        return prompt_checks.image_warnings(root, spec, spec.get("jobs", []), default_model)
+        return prompt_checks.image_warnings(root, spec, spec.get("jobs", []), default_model, command="frames")
     except ProjectError:
         return []
 
