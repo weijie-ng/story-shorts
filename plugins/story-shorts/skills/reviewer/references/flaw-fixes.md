@@ -27,6 +27,7 @@ The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps th
 | `timing` | retake |
 | `motion` | retake |
 | `shape` | retake |
+| `fps` | retake |
 | `length` | trim (`retake` when high) |
 | `frozen` | retake (edge: `trim` near the head or tail) |
 | `jump` | retake (edge: `trim` near the head or tail) |

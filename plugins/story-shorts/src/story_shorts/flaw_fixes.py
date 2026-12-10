@@ -36,7 +36,7 @@ FIX_FOR_KIND: dict = {
     "screen_direction": FixRule("retake"), "other": FixRule(None),
     # what the free measures see
     "layout": FixRule("retake"), "timing": FixRule("retake"), "motion": FixRule("retake"),
-    "shape": FixRule("retake"), "length": FixRule("trim", high="retake"),
+    "shape": FixRule("retake"), "fps": FixRule("retake"), "length": FixRule("trim", high="retake"),
     "frozen": FixRule("retake", edge_trim=True), "jump": FixRule("retake", edge_trim=True),
     "dissolve": FixRule("edit"), "pop": FixRule("edit"), "snap": FixRule("edit"), "tone": FixRule("edit"),
     "audio": FixRule("hand fix"),
@@ -47,7 +47,7 @@ FIX_FOR_KIND: dict = {
 # Kinds that never reach a kept take: every clay check's, and the frame checks'.
 NOT_A_TAKE_FLAW: frozenset = frozenset({
     "size", "facing", "same_grey", "travel", "reveal", "feet",  # clay_check.CHECKS
-    "silhouette", "safe-zone",  # stand-in and frame checks
+    "silhouette", "safe-zone", "shift",  # stand-in and frame checks (a frame is remade, so it is never a kept take)
 })
 
 

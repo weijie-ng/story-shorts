@@ -2011,6 +2011,21 @@ def test_retry_shape_dry_run_quotes_the_worst_case_and_sends_nothing(film, capsy
     assert fake.calls == []
 
 
+def test_the_dry_run_total_with_reruns_is_the_shared_estimates_total(film, capsys):
+    """One estimate path: the retry line is part of retake_estimate, so the dry run and the Known flaws block's
+    estimate cannot disagree."""
+    from story_shorts.project import load_config
+    from story_shorts.shot import parse_shot, retake_estimate
+
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    run_shot(film, "S04", count=2, dry_run=True, retry_shape=1, video=FakeVideo(), check=False)
+    total = float(re.search(r"Total US\$([\d.]+)", capsys.readouterr().out).group(1))
+    got = retake_estimate(film, load_config(film), parse_shot(film, "S04"), "360p", 2, False, retry_shape=1)
+    assert total == pytest.approx(got.total, abs=0.011)
+    assert any("retry of a wrong shape" in label for label, _ in got.lines)
+
+
 @pytest.mark.ffmpeg
 def test_retry_shape_refuses_before_any_call_when_the_worst_case_passes_the_cap(film):
     from test_budget import set_cap
