@@ -1035,7 +1035,7 @@ def test_blender_shot_sends_clay_and_refs(film, capsys):
     (call,) = fake.calls
     r = film / "02_references"
     assert call["clip"] == p.mp4 and call["res"] == "360p"
-    assert set(call) == {"edit", "clip", "res", "out", "refs"}  # one request shape: no task, no duration
+    assert set(call) == {"edit", "clip", "res", "out", "refs", "audio"}  # one request shape: no task, no duration
     assert call["edit"] == parse_shot(film, "S04").prompt  # the prompt file's words, nothing added
     assert call["refs"] == [r / "characters/hero/character-sheet.png", r / "characters/fox/character-sheet.png",
                             r / "props/key/hero.png", r / "props/hat/hero.png", r / "props/cup/hero.png",
@@ -1769,7 +1769,7 @@ def test_restyle_spend_line_records_what_was_asked_and_got(film):
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     (line,) = spend_lines(film)
     assert line["task"] == "restyle" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
-    assert line["asked"] == {"aspect": "9:16", "seconds": 5} and line["got"]["size"] == "180x320"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 5, "fps": 24, "audio": True} and line["got"]["size"] == "180x320"
     assert line["off"] == []
     assert isinstance(line["prompt_words"], int) and line["prompt_words"] > 0
     assert line["detail"] == "api, clay restyle 5s, edit task, uploaded clip"
@@ -1823,3 +1823,52 @@ def test_frame_sentence_flag_follows_the_prompt(film, capsys):
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     assert note in capsys.readouterr().out
     assert spend_lines(film)[-1]["frame_sentence"] is False
+
+
+def _mute(root, sid):
+    f = root / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    next(r for r in spec["shots"] if r["id"] == sid)["audio"] = {"mute": True}
+    f.write_text(json.dumps(spec), encoding="utf-8")
+
+
+@pytest.mark.ffmpeg
+def test_a_frames_take_records_frame_rate_and_sound_from_the_shots_plan(film_with_shots):
+    fake = FakeVideo(seconds=6.0)
+    run_shot(film_with_shots, "S01", video=fake)
+    (line,) = spend_lines(film_with_shots)
+    assert fake.calls[0]["audio"] is True
+    assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is True
+    assert line["got"]["fps"] == 24.0 and line["got"]["audio"] is True and line["off"] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_muted_shot_asks_for_no_sound_and_a_track_that_comes_back_is_off_only_where_the_request_sets_it(film_with_shots):
+    _mute(film_with_shots, "S01")
+    fake = FakeVideo(seconds=6.0)
+    run_shot(film_with_shots, "S01", video=fake)
+    (line,) = spend_lines(film_with_shots)
+    assert fake.calls[0]["audio"] is False and line["asked"]["audio"] is False
+    assert line["off"] == []  # an Omni frames take cannot set sound: a surprise track is harmless (the cut mutes it)
+    happywan_film(film_with_shots)
+    run_shot(film_with_shots, "S01", video=FakeVideo(seconds=6.0), res="480p")
+    assert spend_lines(film_with_shots)[-1]["off"] == ["audio"]  # HappyWan sets it: the track is a miss
+
+
+@pytest.mark.ffmpeg
+def test_a_wanted_track_that_does_not_come_back_and_a_wrong_rate_are_recorded_not_refused(film_with_shots):
+    run_shot(film_with_shots, "S01", video=FakeVideo(seconds=6.0, fps=12, audio=False))
+    (line,) = spend_lines(film_with_shots)
+    assert line["off"] == ["fps", "audio"] and "wrong shape" not in line["detail"]
+    assert len(takes(film_with_shots, "S01")) == 1  # the take is kept in the film, only recorded
+
+
+@pytest.mark.ffmpeg
+def test_a_clay_restyle_records_frame_rate_and_sound(film):
+    _blender_film(film)
+    _fake_clay(film)
+    fake = FakeVideo(seconds=5.0)
+    run_shot(film, "S04", video=fake)
+    (line,) = spend_lines(film)
+    assert fake.calls[0]["audio"] is True
+    assert line["task"] == "restyle" and line["asked"]["fps"] == 24 and line["got"]["audio"] is True

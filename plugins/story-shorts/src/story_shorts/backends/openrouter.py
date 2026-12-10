@@ -174,7 +174,7 @@ class OpenRouterVideo:
 
     # -- public interface -------------------------------------------------------------------
 
-    def generate(self, prompt, images, roles, res, duration, out):
+    def generate(self, prompt, images, roles, res, duration, out, audio=True):
         """One clip: frames (first, and last when `roles` says two) or references, never both. The role text is not
         sent: `roles` only says which of the images are frames. Returns the cost (usage.cost), or None."""
         self._reset()
@@ -182,7 +182,7 @@ class OpenRouterVideo:
         if len(images) > self.caps.max_images:
             raise ProjectError(f"{self.caps.family} takes at most {self.caps.max_images} images, got {len(images)}")
         body = {"model": self.model, "prompt": prompt, "duration": duration, "resolution": res,
-                "aspect_ratio": self.aspect, "generate_audio": True}
+                "aspect_ratio": self.aspect, "generate_audio": audio}
         if roles == ROLES_R2V:
             body["input_references"] = [_image_part(p, REF_MAX_SIDE) for p in images]
             self.last_shape = f"input_references, {len(images)} images"

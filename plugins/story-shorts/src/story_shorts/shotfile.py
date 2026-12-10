@@ -1,4 +1,5 @@
 """Shot prompt files (05_prompts/<id>.md): the prompt, the frames and the Takes table."""
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +103,19 @@ def parse_shot(root: Path, sid: str) -> ShotFile:
         route="blender" if blender else "frames",
         group=group.group(1) if (group := _GROUP_LINE.search(text)) else None,
     )
+
+
+def wants_audio(root: Path, *sids: str) -> bool:
+    """Whether a video call for these shots should carry sound: wanted unless every one is muted in
+    05_prompts/shots.json ("audio": {"mute": true}, the key `cut` reads). A grouped call passes all its shots. A
+    missing or unreadable shots.json asks for sound: `cut` is the command that refuses a bad file."""
+    try:
+        spec = json.loads((Path(root) / folders.PROMPTS / "shots.json").read_text(encoding="utf-8"))
+        rows = {r["id"]: r for r in spec["shots"] if isinstance(r, dict) and "id" in r}
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return any(not (isinstance(rows.get(sid, {}).get("audio"), dict) and rows[sid]["audio"].get("mute") is True)
+               for sid in sids)
 
 
 def takes(root: Path, sid: str) -> list:

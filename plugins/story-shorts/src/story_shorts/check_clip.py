@@ -13,7 +13,7 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import clay, folders, look_light, media, spend
+from story_shorts import clay, conformance, folders, look_light, media, spend
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -22,7 +22,7 @@ from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, video_seconds, write_report)
 from story_shorts import records, shotfile
-from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
+from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk, wants_audio
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "look", "light",
@@ -883,13 +883,15 @@ def _snap_text(r: dict) -> str:
 
 
 def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=False, hold_head=False,
-                 hold_tail=False) -> tuple:
+                 hold_tail=False, audio_wanted=True) -> tuple:
     """Free measurements: (flags, metrics).
 
     `trimmed`: the clip was cut to exactly `planned_s` (a Blender take, cut to its clay's real length), so a video
     more than 0.1 s short of it came back short from the model: a high flag.
     `hold_head`, `hold_tail`: the plan expects the take to hold still at its start or end (see `planned_holds`
-    and `clay_holds`), so that is not flagged as frozen."""
+    and `clay_holds`), so that is not flagged as frozen.
+    `audio_wanted`: False for a shot the plan mutes ("audio": {"mute": true}): a missing or silent track is then
+    not a flaw."""
     import cv2
     import numpy as np
 
@@ -946,9 +948,16 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("length", "medium", f"length {dur:.1f}s, planned {planned_s}s"))
     if not media.aspect_ok(v["width"], v["height"], aspect):
         flags.append(Flag("shape", "high", f"not {aspect} ({v['width']}x{v['height']})"))
-    if not mean:
+    try:
+        rate = media.clip_fps(clip)
+    except ProjectError:
+        rate = media.FPS  # a rate that cannot be read is not a miss
+    if abs(rate - media.FPS) > conformance.FPS_TOL:
+        flags.append(Flag("fps", "medium", f"frame rate {rate:.2f} fps, the film is {media.FPS} fps (cut and the clay "
+                          "assume it)"))
+    if audio_wanted and not mean:
         flags.append(Flag("audio", "medium", "no audio track"))
-    elif float(mean.group(1)) < -55:
+    elif audio_wanted and float(mean.group(1)) < -55:
         flags.append(Flag("audio", "medium", f"audio nearly silent ({mean.group(1)} dB)"))
     flags += frozen_flags(d, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=video_s)
     if len(d) and median < STILL:
@@ -1557,7 +1566,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     if clay_mp4 and clay_mp4.is_file():  # the clay is measured like the take: where it is still, a hold is planned
         hold_head, hold_tail = clay_holds(clay_mp4, planned_s)
     flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
-                                  hold_tail=hold_tail)
+                                  hold_tail=hold_tail, audio_wanted=wants_audio(root, sid))
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
     if piece:

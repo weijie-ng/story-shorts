@@ -129,9 +129,9 @@ def test_interaction_id_in_notes(kept):
     v = FakeVideo()
     orig = v.edit
 
-    def edit(*a):
+    def edit(*a, **k):
         v.last_id = "iid-9"
-        return orig(*a)
+        return orig(*a, **k)
 
     v.edit = edit
     run_edit(kept, "S01", "T04", instruction="x", video=v)
@@ -314,7 +314,7 @@ def test_edit_spend_line_records_what_was_asked_and_got(kept):
     run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo())
     line = spend_lines(kept)[-1]
     assert line["task"] == "edit" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
-    assert line["asked"] == {"aspect": "9:16", "seconds": 3.0} and line["got"]["size"] == "180x320"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 3.0, "fps": 24, "audio": True} and line["got"]["size"] == "180x320"
     assert line["off"] == ["length"]  # the fake clip is 2 s, 3 s asked: recorded, not refused
     assert "frame_sentence" not in line and "prompt_words" not in line
     with pytest.raises(ProjectError):
@@ -401,3 +401,16 @@ def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     assert seen == ["gemini-omni-1.2-flash"]
     assert "with gemini-omni-1.2-flash:" in capsys.readouterr().out
     assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"
+
+
+def test_an_edit_records_frame_rate_and_sound_and_passes_the_shots_plan(kept):
+    f = kept / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec["shots"][0]["audio"] = {"mute": True}
+    f.write_text(json.dumps(spec), encoding="utf-8")
+    v = FakeVideo(fps=12, audio=False)
+    run_edit(kept, "S01", "T04", instruction="x", video=v)
+    line = spend_lines(kept)[-1]
+    assert v.calls[0]["audio"] is False
+    assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is False
+    assert line["got"]["fps"] == 12.0 and line["off"] == ["length", "fps"]  # the fake clip is 2 s, 3 s asked

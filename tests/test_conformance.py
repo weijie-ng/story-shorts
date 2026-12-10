@@ -16,8 +16,8 @@ def test_right_video_is_not_off_and_records_what_was_asked_and_got(tmp_path):
     r = conformance.check_video(clip, "9:16", 2)
     assert r.off == [] and r.refused is None
     assert r.fields("frames", "m", "360p") == {
-        "task": "frames", "model": "m", "res": "360p", "asked": {"aspect": "9:16", "seconds": 2},
-        "got": {"size": "180x320", "seconds": r.got["seconds"]}, "off": []}
+        "task": "frames", "model": "m", "res": "360p", "asked": {"aspect": "9:16", "seconds": 2, "fps": 24},
+        "got": {"size": "180x320", "seconds": r.got["seconds"], "fps": 24.0}, "off": []}
     assert r.detail("base") == "base"
 
 
@@ -56,3 +56,79 @@ def test_image_shape_allows_the_native_sizes_check_frame_accepts():
     for size, aspect in [((572, 1024), "9:16"), ((768, 1376), "9:16"), ((1376, 768), "16:9")]:
         assert conformance.check_image(*size, aspect).off == []
     assert conformance.check_image(1024, 1024, "9:16").off == ["shape"]
+
+
+def test_every_task_declares_every_property():
+    """A new task or property must say whether the request can set it, so it cannot skip being judged."""
+    for task in conformance.TASKS:
+        assert set(conformance.SETTABLE[task]) == set(conformance.PROPS), task
+    assert set(conformance.SETTABLE) == set(conformance.TASKS)
+    for task in conformance.TASKS:
+        for prop in conformance.PROPS:
+            assert isinstance(conformance.settable(task, prop), bool)
+            assert conformance.retry_note(task, prop)
+
+
+def test_only_the_shape_refuses():
+    assert [k for k, p in conformance.PROPS.items() if p.refuse] == ["shape"]
+
+
+def test_frame_rate_off_is_recorded_not_refused(tmp_path):
+    slow = make_clip(tmp_path / "s.mp4", seconds=2.0, fps=12)
+    r = conformance.check_video(slow, "9:16", 2)
+    assert r.off == ["fps"] and r.refused is None and r.got["fps"] == 12.0 and r.asked["fps"] == 24
+    near = make_clip(tmp_path / "n.mp4", seconds=2.0, fps=24)
+    assert conformance.check_video(near, "9:16", 2).off == []
+
+
+def test_frame_rate_tolerance_leaves_a_variable_rate_average_alone(monkeypatch, tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    monkeypatch.setattr(media, "clip_fps", lambda c: 23.82)
+    assert conformance.check_video(clip, "9:16").off == []
+    monkeypatch.setattr(media, "clip_fps", lambda c: 23.4)
+    assert conformance.check_video(clip, "9:16").off == ["fps"]
+
+
+def test_wanted_sound_that_is_missing_is_off_and_never_refused(tmp_path):
+    silent = make_clip(tmp_path / "s.mp4", audio=False)
+    r = conformance.check_video(silent, "9:16", 2, audio=True)
+    assert r.off == ["audio"] and r.refused is None and r.got["audio"] is False and r.asked["audio"] is True
+    assert conformance.check_video(silent, "9:16", 2, audio=False).off == []
+
+
+def test_unwanted_sound_is_off_only_when_the_request_could_set_it(tmp_path):
+    from story_shorts import video_models
+
+    loud = make_clip(tmp_path / "l.mp4")
+    assert conformance.check_video(loud, "9:16", audio=False, task="frames", model=video_models.HAPPYWAN).off == ["audio"]
+    assert conformance.check_video(loud, "9:16", audio=False, task="frames", model=video_models.OMNI).off == []
+    assert conformance.check_video(loud, "9:16", audio=False, task="restyle", model=video_models.OMNI).off == []
+    assert conformance.check_video(loud, "9:16", audio=False).off == []
+
+
+def test_a_call_that_names_no_sound_asks_nothing_about_it(tmp_path):
+    silent = make_clip(tmp_path / "s.mp4", audio=False)
+    r = conformance.check_video(silent, "9:16", 2)
+    assert r.off == [] and "audio" not in r.asked and "audio" not in r.got
+
+
+def test_lenient_asks_neither_frame_rate_nor_sound(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4", fps=12)
+    r = conformance.check_video(clip, "9:16", lenient=True, audio=True)
+    assert r.off == []
+    assert set(r.asked) == {"aspect"}
+
+
+def test_a_probe_that_fails_for_frame_rate_alone_is_not_unreadable(monkeypatch, tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    monkeypatch.setattr(media, "clip_fps", lambda c: (_ for _ in ()).throw(conformance.ProjectError("odd")))
+    r = conformance.check_video(clip, "9:16", 2)
+    assert r.off == [] and "fps" not in r.got and r.refused is None
+
+
+def test_retry_note_follows_the_table():
+    assert "by chance" in conformance.retry_note("edit", "shape")
+    assert "do not retry" in conformance.retry_note("frames", "shape")
+    for task in conformance.TASKS:
+        assert "never refused or retried" in conformance.retry_note(task, "fps")
+        assert "recorded only" in conformance.retry_note(task, "audio")

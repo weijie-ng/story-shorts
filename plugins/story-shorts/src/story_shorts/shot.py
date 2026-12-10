@@ -15,7 +15,7 @@ from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
-from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, next_take_id, parse_shot
+from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, next_take_id, parse_shot, wants_audio
 
 RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
@@ -317,6 +317,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     (dest / RAW).mkdir(parents=True, exist_ok=True)
     ref_note = ", ".join(_ref_name(root, r) for r in ref_paths) or "none"
     made = []
+    audio = wants_audio(root, sid)
     for i in range(count):
         tid = next_free_take(root, sid)
         item = f"{sid}_{tid}_{res}"
@@ -324,12 +325,13 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
               flush=True)
         with spend.reserve(root, cfg, est / count, item):  # one take's share of the estimate
-            cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
+            cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, audio=audio)
             if cost is None:
                 record_billed_failure(root, "shot", item, video)
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
-            result = conformance.check_video(raw, cfg.aspect, padded_s)  # the raw restyle, before the trim
+            result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
+                                             model=video_models.OMNI)  # the raw restyle, before the trim
             size = result.refused
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,
@@ -521,6 +523,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     dest = Path(root) / folders.GENERATIONS
     dest.mkdir(parents=True, exist_ok=True)
     made = []
+    audio = wants_audio(root, sid)
     for i in range(count):
         tid = next_free_take(root, sid)
         target = dest / f"{sid}_{tid}_{res}.mp4"
@@ -529,12 +532,12 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
         # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
         with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
-            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
+            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target, audio=audio)
             if cost is None:
                 record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
-            result = conformance.check_video(target, cfg.aspect, shot.duration)
+            result = conformance.check_video(target, cfg.aspect, shot.duration, audio=audio, task="frames", model=caps)
             size = result.refused
             # money first: the spend line is written before the take row, so a failure after the call never loses it
             cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
