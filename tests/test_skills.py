@@ -1013,11 +1013,11 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     """Issue 47: the set redrawn in one frame during a camera move."""
     takes = section(skill_md("reviewer"), "Takes (stage 11)")
     snap = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `snap`"))
-    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "one measurement"):
+    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "114 real takes of one 9:16 film", "only report"):
         assert need in snap, need
-    assert "motion, pops, set snaps and exposure or colour jumps (medium)" in takes
+    assert "motion, pops and exposure or colour jumps (medium); a set snap is only reported" in takes
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
-    assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
+    assert "step through every such time at full frame rate" in setline and "`snap`" in setline
     assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
     assert "9 bands across" in snap and "8 bands across" not in snap and "does not make up" in snap
     assert "set_moving_steps" in snap and "S04_T02_snap_<t>.jpg" in skill_md("reviewer")

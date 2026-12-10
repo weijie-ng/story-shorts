@@ -232,7 +232,9 @@ POP_ZOOM_MIN = 96  # the zoom crop is at least this wide (and high) on the 180-w
 POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # Set snap check, advisory.
 # The flag is `medium`: a reason to step through every frame around it at full frame rate, never a verdict, and it never
-# turns `keep` into `fix`. Two paths find it, and a snap found by either is one flag.
+# turns `keep` into `fix`. Two paths look for it. Neither is calibrated well enough to raise a flag yet, so both only
+# report (MEASURES["snap"] and MEASURES["snap_aligned"]): the candidates are in the report's `snap_regions` and
+# `aligned_snap_regions`, in a note and in the band's crop, and a take gets no `snap` flag.
 # The band path follows a sideways or vertical camera move (a truck, a pan, a tilt, a pedestal). It finds a row of set
 # pieces that changes layout in one frame: the match of a band of the frame with the frame before, after the move is
 # taken out, falls to 0.90 or less where the frames around it match at 0.90 or better, in two adjacent bands (or by
@@ -260,13 +262,25 @@ POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # It can be raised by a character or prop entering across most of a band, a light change over a band, a nearer piece
 # entering at the edge of a dolly, a figure that fills the frame and moves (the fit follows it), and a one-frame hitch
 # in the camera move that the next frame does not make up.
-# Calibration: the band path comes from one measurement (the match of 0.82 against 0.97 to 1.00 in the issue) and from
-# synthetic clips encoded as H.264, not from real takes. On a synthetic truck at 4 px a frame, 720x1280 scaled to
-# 360x640, H.264 crf 20, keyframes every 12 frames or at the default distance: the match of a smooth move never fell
-# under 0.98 and no step fell more than 0.01 under its neighbours (on a still axis 0.05); one rearranged row fell 0.51
-# in its band. A slow pan of a test pattern with a changing clock fell 0.29 in one band, hence SNAP_DROP_ALONE. At crf
-# 30 and above the low-contrast bands (under 7 grey levels after the high-pass) dip by 0.3 to 0.4 here and there, and
-# one band can be flagged: a poorly compressed take can raise a false snap.
+# Calibration of the band path. It was first set from one measurement (the match of 0.82 against 0.97 to 1.00 in the
+# issue) and from synthetic clips encoded as H.264. On a synthetic truck at 4 px a frame, 720x1280 scaled to 360x640,
+# H.264 crf 20, keyframes every 12 frames or at the default distance: the match of a smooth move never fell under 0.98
+# and no step fell more than 0.01 under its neighbours (on a still axis 0.05); one rearranged row fell 0.51 in its
+# band. A slow pan of a test pattern with a changing clock fell 0.29 in one band, hence SNAP_DROP_ALONE. At crf 30 and
+# above the low-contrast bands (under 7 grey levels after the high-pass) dip by 0.3 to 0.4 here and there, and one
+# band can be flagged: a poorly compressed take can raise a false snap.
+# It was then measured on 114 real takes of one 9:16 film (65 at 360x640 and 48 at 720x1280 on a bit rate of 0.07 to
+# 0.30 bits a pixel a frame, median 0.12 to 0.14: no more compressed than a crf 20 re-encode of the same pictures, so
+# the compression above was not the cause). It judged 52 of them as a moving camera and raised 91 snaps in 35 of those,
+# 18 in 6 of the 8 moving takes that the cuts use or that were kept, every one of them kind `match` but one. Of 24
+# of them looked at frame by frame (before and after crops of the band), all 24 were a character or a prop moving
+# inside the band while the camera moved (a take on twos moves a figure every other frame, so a figure that fills a
+# band is a different picture from one frame to the next); none was a set that redrew. A redraw was injected into 52
+# of the moving takes (one frame, the middle 30% of the frame's height replaced from a frame 6 or 24 steps away, at
+# crf 20 and 28): the band path found 14 to 19 of 52 and raised 76 to 79 other snaps in the same 52 takes. Raising
+# SNAP_DROP and SNAP_DROP_ALONE to 0.3 and 0.6 left 47 to 49 others and 11 to 16 found; to 0.5 and 0.8, 35 to 39 others
+# and 7 to 15 found. No limit separates the two, because what the band path sees (a band that stops matching) is
+# what a figure crossing it does too. So the band path only reports, whatever its limits.
 # The aligned path was set on synthetic clips (a textured set of three depth layers under a dolly, a zoom, a push-in
 # off centre, a crane arc and a pan, at H.264 crf 20 and 28: every redraw found, and nothing found on the same moves
 # with nothing redrawn) and then measured on 114 real takes of one 9:16 film. The fit followed 91% of the steps (12 of
@@ -277,7 +291,9 @@ POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # away (a slow move shows nearly the same picture a few frames on, so that is a small change). That is too few for a
 # flag, so the aligned path is only reported
 # (MEASURES["snap_aligned"]["flags"] is False): its candidates are in the report's `aligned_snap_regions` and in a note,
-# with no Flag, until it has been calibrated on takes with real snaps.
+# with no Flag, until it has been calibrated on takes with real snaps. Neither path has been: the film had no real
+# redraw of the set to measure them on, so what they find in real takes is false alarms and the figures above are all
+# the measure there is.
 SNAP_BAND = 96  # rows (or columns) of a band, on a frame resized to 360x640
 SNAP_BAND_STEP = 64
 SNAP_MAX_SHIFT_FRAC = 0.1  # the largest shift tried: this fraction of the profile
@@ -312,8 +328,20 @@ ALIGN_STEADY_PX = 1.0  # the steps around it must lie within this of their media
 # It misses a slow ramp or fade (every step is small), a jump under TONE_STEP, and a change in one part of the frame.
 # It can be raised by a flash, a light switching on in a lit set, or a change of what fills the frame.
 # Whole-frame means do not move under compression: steady synthetic clips at H.264 crf 20, 30 and 38, still and on a
-# truck, raised none. The thresholds come from synthetic clips, not from real takes.
-TONE_STEP = 6.0
+# truck, raised none. The first limit (6 grey levels) came from synthetic clips; it was then measured on 114 real takes
+# of one 9:16 film (62 judged to have a still camera, 52 a moving one). At 6 grey levels and 4 times the median step it
+# raised nothing in the 114. At 4 and 4 it raised 2, in 2 rejected takes: an exposure step of 4.5 and a red-against-green
+# step of 4.2, both a light that changes in the shot, a real change of light. The next candidates (3 to 3.7) were a
+# figure moving over most of the frame, so a limit under 4 adds noise; the ratio of 4 (or 3) changes nothing here.
+# Steps of 4, 6 and 9 grey levels were added from one frame to the end of 38 real takes, as an exposure step and as a
+# red-only step (red-against-green moves by the same amount), and encoded at H.264 crf 20 and 28. A limit of 6 found 17
+# to 19 of 38 exposure steps of 6 (none of the red ones) and 37 of 38 of 9; a limit of 4 found all the exposure and red
+# steps of 6 (33 to 38 of 38 for red at crf 28), all of 9, and 13 to 15 of 38 exposure steps of 4 (none to one red one).
+# Compression made no difference to a step of 6 or more. So 4 is the least limit that raised nothing false in the
+# takes the cuts use, and it finds what is 6 or more. The real takes' bit rate (0.07 to 0.30 bits a pixel a frame,
+# median 0.12 to 0.14) is no more compressed than a crf 20 re-encode of the same pictures. One film is a small sample:
+# a lamp switching on or a strobe will be flagged, and that is a reason to look.
+TONE_STEP = 4.0
 TONE_RATIO = 4.0
 TONE_WINDOW = 4  # steps either side that make the reference
 TONE_CELLS = 7
@@ -375,7 +403,8 @@ MEASURES = {
             "constants": ["POP_STEP", "POP_RATIO", "POP_WINDOW", "POP_HOT_MAX", "POP_MOVE_BLOCKS", "POP_MIN_CLUSTER",
                           "POP_ISOLATION_S", "MAX_POP_FLAGS"],
             "quoted": ["POP_WINDOW", "POP_MIN_CLUSTER"]},
-    "snap": {"category": "snap", "bullet": "snap", "real": False, "flags": True, "basis": "synthetic clips",
+    "snap": {"category": "snap", "bullet": "snap", "real": True, "flags": False, "reported_in": "snap_regions",
+             "basis": "114 real takes of one 9:16 film",
              "constants": ["SNAP_BAND", "SNAP_BAND_STEP", "SNAP_MAX_SHIFT_FRAC", "SNAP_HIPASS", "SNAP_MIN_STD",
                            "SNAP_SEGMENTS", "SNAP_CLUSTER_TOL", "SNAP_CLUSTER_MIN", "SNAP_MOVE_MIN", "SNAP_REF_MIN",
                            "SNAP_MATCH_MAX", "SNAP_DROP", "SNAP_DROP_ALONE", "SNAP_SHARP", "SNAP_SHIFT_STEP",
@@ -390,7 +419,7 @@ MEASURES = {
                     "constants": ["POP_STEP", "POP_RATIO", "POP_WINDOW", "POP_HOT_MAX", "POP_MOVE_BLOCKS",
                                   "POP_MIN_CLUSTER", "POP_ISOLATION_S", "MAX_POP_FLAGS"],
                     "quoted": [], "basis": "114 real takes of one 9:16 film", "reported_in": "aligned_pop_regions"},
-    "tone": {"category": "tone", "bullet": "tone", "real": False, "flags": True, "basis": "synthetic clips",
+    "tone": {"category": "tone", "bullet": "tone", "real": True, "flags": True, "basis": "114 real takes of one 9:16 film",
              "constants": ["TONE_STEP", "TONE_RATIO", "TONE_WINDOW", "TONE_CELLS", "MAX_TONE_FLAGS"],
              "quoted": ["TONE_STEP", "TONE_RATIO", "TONE_CELLS"]},
 }
@@ -481,30 +510,32 @@ def _pop_size(region) -> int:
     return (r1 - r0) * (c1 - c0)
 
 
-def find_tone_jumps(tones, fps: float, jumps=(), pop_times=()) -> list:
+def find_tone_jumps(tones, fps: float, jumps=(), pop_times=(), *, step: float = TONE_STEP, ratio: float = TONE_RATIO,
+                    window: int = TONE_WINDOW, cells: int = TONE_CELLS) -> list:
     """The exposure or colour jumps of a clip, in time order: [{"t": seconds, "step": i, "kind": "exposure" or
     "colour", "change": grey levels}]. `tones`: for each frame, the mean B, G, R of its 3x3 cells (frames x 3 x 3 x 3).
-    `t` is the first frame that shows the change, as for `find_pop_regions`. See TONE_STEP for the rule."""
+    `t` is the first frame that shows the change, as for `find_pop_regions`. See TONE_STEP for the rule; `step`, `ratio`,
+    `window` and `cells` stand in for TONE_STEP, TONE_RATIO, TONE_WINDOW and TONE_CELLS (a calibration sweeps them)."""
     import numpy as np
 
     tones = np.asarray(tones, dtype=np.float32)
     n = len(tones) - 1
-    if n < 2 * TONE_WINDOW + 1:
+    if n < 2 * window + 1:
         return []
     b, g, r = tones[..., 0], tones[..., 1], tones[..., 2]
     series = {"exposure": 0.114 * b + 0.587 * g + 0.299 * r, "colour red": r - g, "colour blue": b - g}
     found = {}
-    for name, cells in series.items():
-        d = np.diff(cells.reshape(len(tones), 9), axis=0)  # (steps, 9)
+    for name, signal in series.items():
+        d = np.diff(signal.reshape(len(tones), 9), axis=0)  # (steps, 9)
         glob = d.mean(axis=1)
         for i in range(1, n - 1):
-            if abs(glob[i]) < TONE_STEP:
+            if abs(glob[i]) < step:
                 continue
-            around = np.abs(np.concatenate([glob[max(0, i - TONE_WINDOW):i], glob[i + 1:i + 1 + TONE_WINDOW]]))
-            if abs(glob[i]) < TONE_RATIO * max(float(np.median(around)), 0.5):
+            around = np.abs(np.concatenate([glob[max(0, i - window):i], glob[i + 1:i + 1 + window]]))
+            if abs(glob[i]) < ratio * max(float(np.median(around)), 0.5):
                 continue
             same = (np.sign(d[i]) == np.sign(glob[i])) & (np.abs(d[i]) >= abs(glob[i]) / 3)
-            if int(same.sum()) < TONE_CELLS:
+            if int(same.sum()) < cells:
                 continue
             if i not in found or abs(glob[i]) > found[i][1]:
                 found[i] = (name.split()[0], float(abs(glob[i])))
@@ -649,11 +680,22 @@ def _fast_step(profile, i: int) -> bool:
     return bool(abs(shift[0]) > int(p.shape[1] * SNAP_MAX_SHIFT_FRAC))
 
 
-def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
+def _limits(over: dict) -> dict:
+    """The limits of `find_set_snaps`: the module's constants, with those named in `over` replaced."""
+    out = {"drop": SNAP_DROP, "drop_alone": SNAP_DROP_ALONE, "match_max": SNAP_MATCH_MAX, "ref_min": SNAP_REF_MIN,
+           "shift_step": SNAP_SHIFT_STEP, "move_min": SNAP_MOVE_MIN}
+    unknown = set(over) - set(out)
+    if unknown:
+        raise TypeError(f"find_set_snaps: unknown limit {sorted(unknown)[0]}")
+    return {**out, **over}
+
+
+def _axis_snaps(prof, axis: str, fps: float, info: dict, lim: "dict | None" = None) -> list:
     """The snaps along one axis, before the cuts and pops are taken out: `prof` (frames, bands, L). See
     `find_set_snaps`."""
     import numpy as np
 
+    lim = lim or _limits({})
     frames, nb, L = prof.shape
     steps = frames - 1
     shifts, matches, sharps = (np.array(v) for v in zip(*(_band_shifts(prof[:, b]) for b in range(nb))))
@@ -671,7 +713,7 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     lo, hi = np.clip(np.arange(steps) - k, 0, steps), np.clip(np.arange(steps) + k + 1, 0, steps)
     n_valid = count[hi] - count[lo]
     mean = (total[hi] - total[lo]) / np.maximum(n_valid, 1)
-    moving = (n_valid > 0) & (np.abs(mean) >= SNAP_MOVE_MIN)
+    moving = (n_valid > 0) & (np.abs(mean) >= lim["move_min"])
     info["moving_steps"][axis] = int(moving.sum())
     if not moving.any():
         return []
@@ -689,14 +731,14 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
         m, s, sh = matches[b], shifts[b], sharps[b]
         for i in np.flatnonzero(moving):
             i = int(i)
-            if not np.isnan(m[i]) and m[i] <= SNAP_MATCH_MAX:
+            if not np.isnan(m[i]) and m[i] <= lim["match_max"]:
                 ref_all = _around(m, i)
                 ref_all = ref_all[~np.isnan(ref_all)]
                 if len(ref_all) >= 6:
                     ref = float(np.median(ref_all))
                     mad = float(np.median(np.abs(ref_all - ref)))
                     before, after = sh[max(0, i - k):i], sh[i + 2:i + 2 + k]  # a redraw may change the contrast for good
-                    if (ref >= SNAP_REF_MIN and ref - m[i] >= max(SNAP_DROP, 4 * max(mad, 0.02))
+                    if (ref >= lim["ref_min"] and ref - m[i] >= max(lim["drop"], 4 * max(mad, 0.02))
                             and (not len(before) or sh[i] >= SNAP_SHARP * float(np.median(before)))
                             and (not len(after) or sh[i + 1] >= SNAP_SHARP * float(np.median(after)))):
                         cand[(b, i)] = ("match", float(ref - m[i]))
@@ -712,7 +754,7 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
                 continue  # steady: at most one step a side is off by more than 1 px (a hitch next door)
             mid = (ml + mr) / 2
             dev = float(s[i] - mid)
-            if abs(dev) < SNAP_SHIFT_STEP:
+            if abs(dev) < lim["shift_step"]:
                 continue
             nxt = s[i + 1] - mid if i + 1 < steps else np.nan
             prv = s[i - 1] - mid if i > 0 else np.nan
@@ -721,7 +763,7 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     out = []
     for (b, i), (kind, drop) in cand.items():
         partner = any(((b + d, j) in cand) for d in (-1, 1) for j in (i - 1, i, i + 1))
-        if alone or partner or (kind == "match" and drop >= SNAP_DROP_ALONE):
+        if alone or partner or (kind == "match" and drop >= lim["drop_alone"]):
             out.append((b, i, kind, drop))
     regions = []
     for i in sorted({i for _, i, _, _ in out}):
@@ -755,7 +797,7 @@ def _axis_snaps(prof, axis: str, fps: float, info: dict) -> list:
     return found
 
 
-def find_set_snaps(cols, rows, fps: float, jumps=(), pop_times=(), info: "dict | None" = None) -> list:
+def find_set_snaps(cols, rows, fps: float, jumps=(), pop_times=(), info: "dict | None" = None, **limits) -> list:
     """The one-frame changes of the set during a sideways or vertical camera move, in time order:
     [{"t", "step", "axis": "x" | "y", "band": [lo, hi], "bands", "kind": "match" | "shift", "match", "ref", "shift",
     "ref_shift"}]. `cols`: (frames, 9, 360), the column profile of each of 9 horizontal bands of the frame (a sideways
@@ -765,7 +807,9 @@ def find_set_snaps(cols, rows, fps: float, jumps=(), pop_times=(), info: "dict |
     band stops matching the frame before once the move is taken out; kind `shift`: the move steps once.
     A snap within 2 steps of a `jumps` time (a cut) or 0.1 s of a `pop_times` time is left to those measures. At most
     MAX_SNAP_FLAGS are returned: the biggest drops, `match` before `shift`. `info`, when a dict, is filled with
-    {"moving_steps": {"x": n, "y": n}}: how many steps were judged as camera moving. See SNAP_BAND and the comment above it for the rule."""
+    {"moving_steps": {"x": n, "y": n}}: how many steps were judged as camera moving. `limits` (any of `drop`, `drop_alone`,
+    `match_max`, `ref_min`, `shift_step`, `move_min`) stand in for SNAP_DROP, SNAP_DROP_ALONE, SNAP_MATCH_MAX, SNAP_REF_MIN,
+    SNAP_SHIFT_STEP and SNAP_MOVE_MIN (a calibration sweeps them). See SNAP_BAND and the comment above it for the rule."""
     import numpy as np
 
     info = {} if info is None else info
@@ -774,7 +818,7 @@ def find_set_snaps(cols, rows, fps: float, jumps=(), pop_times=(), info: "dict |
     for axis, prof in (("x", cols), ("y", rows)):
         prof = np.asarray(prof, dtype=np.float32)
         if len(prof) > 2 * SNAP_NEIGHBOURS + 1:
-            found += _axis_snaps(prof, axis, fps, info)
+            found += _axis_snaps(prof, axis, fps, info, _limits(limits))
     cuts = [round(t * fps) - 1 for t in jumps]
     found = [r for r in found if not any(abs(r["step"] - c) <= 2 for c in cuts)
              and not any(abs(r["t"] - t) <= 0.1 + 1e-9 for t in pop_times)]
@@ -795,6 +839,11 @@ def _steady(side, centre) -> bool:
     import numpy as np
 
     return sum(float(np.abs(v - centre).max()) > ALIGN_STEADY_PX for v in side) <= 1
+
+
+def _snap_flagged(region: dict) -> bool:
+    """Whether a snap region raises a Flag: its path's measure is calibrated well enough to (see MEASURES)."""
+    return MEASURES["snap_aligned" if region["kind"] in ("aligned", "move") else "snap"]["flags"]
 
 
 def find_aligned_snaps(blocks, fits, fps: float, jumps=(), pop_times=()) -> list:
@@ -1239,7 +1288,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
                           "sharply in one frame): step through the frames around it; entering from a frame edge or "
                           "from behind something along a path is normal", t))
     for r in snap_regions:
-        flags.append(Flag("snap", "medium", _snap_text(r), r["t"]))
+        if _snap_flagged(r):
+            flags.append(Flag("snap", "medium", _snap_text(r), r["t"]))
     for r in tone_jumps:
         flags.append(Flag("tone", "medium", f"the exposure or colour of the whole frame jumps in one frame around "
                           f"{r['t']}s (the {r['kind']} moves {r['change']:g} grey levels at once): step through every "
@@ -1874,9 +1924,10 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     except Exception as e:  # a help for the reviewer; the checks go ahead without it
         extra["notes"].append(f"ends image not written: {_one_line(e)}")
     snap_images = _write_snap_crops(root, clip, sid, take, metrics, extra["notes"])
-    if metrics.get("aligned_snap_regions"):  # reported, not flagged: see MEASURES["snap_aligned"]
+    reported = [r for r in metrics.get("snap_regions", []) if not _snap_flagged(r)] + metrics.get("aligned_snap_regions", [])
+    if reported:  # reported, not flagged: see MEASURES["snap"] and MEASURES["snap_aligned"]
         extra["notes"].append("possible set snap under a camera move, reported only (not flagged): "
-                              + ", ".join(f"{r['t']}s ({r['kind']})" for r in metrics["aligned_snap_regions"])
+                              + ", ".join(f"{r['t']}s ({r['kind']})" for r in reported)
                               + "; step through the frames around it if it matters")
     if metrics.get("aligned_pop_regions") and not MEASURES["pop_aligned"]["flags"]:  # see MEASURES["pop_aligned"]
         extra["notes"].append("possible pop under a camera move, reported only (not flagged): "
@@ -1909,6 +1960,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                 zooms += 1
         if zooms:
             extra["notes"].append(f"pop zoom images: {zooms}")
+        snap_images = [(r, d) for r, d in snap_images if _snap_flagged(r)]  # (a reported one is for the reviewer's eyes)
         for region, data in snap_images:  # a snap's band, before beside after
             images.append(data)
             layout.append(f"CLIP zoom at {region['t']:.2f}s on a possible set snap: left the frame before, right the "

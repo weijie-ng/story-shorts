@@ -2519,12 +2519,41 @@ def _snap_flags(clip):
 
 
 @pytest.mark.ffmpeg
-def test_a_sideways_truck_with_the_set_redrawn_in_one_frame_is_a_snap_flag(tmp_path):
+def test_a_sideways_truck_with_the_set_redrawn_in_one_frame_is_a_snap_flag(tmp_path, monkeypatch):
+    from story_shorts import check_clip as cc
+
+    monkeypatch.setitem(cc.MEASURES["snap"], "flags", True)  # (the measure is report-only until calibrated)
     clip = _encode(tmp_path / "x.mp4", _snap_frames(redraw_from=68))
     snaps, flags, metrics = _snap_flags(clip)
     assert [(f.severity, f.category) for f in snaps] == [("medium", "snap")]
     assert abs(snaps[0].at - 68 / FPS) <= 0.1 and metrics["snaps_s"] == [snaps[0].at]
     assert not any(f.category == "pop" for f in flags)
+
+
+@pytest.mark.ffmpeg
+def test_a_set_snap_the_band_path_finds_is_reported_and_not_flagged_while_the_measure_is_uncalibrated(tmp_path):
+    from story_shorts import check_clip as cc
+
+    clip = _encode(tmp_path / "x.mp4", _snap_frames(redraw_from=68))
+    snaps, flags, metrics = _snap_flags(clip)
+    assert not cc.MEASURES["snap"]["flags"] and snaps == []
+    assert len(metrics["snap_regions"]) == 1 and abs(metrics["snap_regions"][0]["t"] - 68 / FPS) <= 0.1
+    assert not cc._snap_flagged(metrics["snap_regions"][0])
+
+
+def test_the_tone_and_snap_limits_can_be_swept_without_patching_the_module():
+    import numpy as np
+    from story_shorts import check_clip as cc
+
+    tones = np.full((60, 3, 3, 3), 100.0, np.float32)
+    tones[30:] += 4.5  # 4.5 grey levels over the whole frame, in one frame
+    assert len(cc.find_tone_jumps(tones, 24.0)) == (1 if 4.5 >= cc.TONE_STEP else 0)
+    assert cc.find_tone_jumps(tones, 24.0, step=4.0) == cc.find_tone_jumps(tones, 24.0, step=4.0, ratio=4.0)
+    assert len(cc.find_tone_jumps(tones, 24.0, step=4.0)) == 1 and cc.find_tone_jumps(tones, 24.0, step=5.0) == []
+    flat = np.zeros((20, 9, 360), np.float32), np.zeros((20, 5, 320), np.float32)
+    assert cc.find_set_snaps(*flat, 24.0, drop=0.05, drop_alone=0.3, match_max=0.95, ref_min=0.85) == []
+    with pytest.raises(TypeError):
+        cc.find_set_snaps(*flat, 24.0, nonsense=1.0)
 
 
 @pytest.mark.ffmpeg
