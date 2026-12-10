@@ -225,7 +225,7 @@ def spec_lines(root) -> list[str]:
                                                  if without else "Without it: none sent."))
         for note, text in (("unknown", "had no pixel size to be judged against: the model's record lists none for this size and shape"),
                            ("unverified", "came back outside the record's unverified size list (noted, not judged); "
-                                          "run story-shorts doctor --live --route image to measure the sizes")):
+                                          f"run {conformance.probe_command(task)} to measure the sizes")):
             n = sum(c[3] == note for c in read)
             if n:
                 lines.append(f"  {n} result{'' if n == 1 else 's'} {text}.")

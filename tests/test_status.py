@@ -456,6 +456,17 @@ def test_status_says_sizes_with_no_list_or_an_unverified_list_were_not_judged(fi
     assert any("unverified size list" in l for l in lines)
 
 
+def test_status_sends_an_unverified_size_note_to_the_probe_of_its_own_route(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01", False, task="frames", got={"size_unverified": True}),
+         _row("S01", False, task="restyle", got={"size_unverified": True}))
+    lines = spec_lines(film)
+    for route in ("frames", "restyle"):
+        assert any("unverified size list" in l and f"doctor --live --route {route} to measure" in l for l in lines)
+    assert not any("--route image" in l for l in lines)
+
+
 def test_status_reads_image_lines_written_before_the_size_check(film):
     from story_shorts.status import spec_lines
 
