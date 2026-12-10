@@ -497,6 +497,14 @@ def test_a_clay_checks_character_outside_the_shot_is_warned(project, capsys):
     assert "warn  S01: clay_checks names ghost, which is not one of the shot's characters" in out
 
 
+def test_a_contact_mode_naming_a_character_outside_the_shot_warns_and_a_glob_does_not(project, capsys):
+    _checked(project, {"glide": ["nobody", "chaser_foot_*"], "float": ["spook"]})
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert "clay_checks names nobody, which is not one of the shot's characters" in out
+    assert "clay_checks names spook," in out and "chaser_foot" not in out
+
+
 def test_a_frames_route_shot_with_clay_checks_is_warned(project, capsys):
     from cast import write_character
 

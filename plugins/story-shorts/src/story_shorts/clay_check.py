@@ -11,6 +11,7 @@ A drawing is one measured row: every odd frame on twos, every frame with `--ones
 The numbers below come from one film and are not calibrated on labelled data. They are provisional: change a
 constant to tune a check.
 """
+import fnmatch
 import json
 import math
 from dataclasses import asdict, dataclass, field
@@ -85,8 +86,16 @@ _EPS = 1e-9
 
 # ---------------------------------------------------------------- intents
 
-# the keys a shot's clay_checks may carry; later checks add theirs here
-INTENT_KEYS = ("sizes", "exclude", "facing", "depth")
+# How a character's contact with the ground can be unlike walking, one row per mode: the feet checks it turns off.
+# The size, facing and depth measures always keep the character. A new mode is a new row; its key joins INTENT_KEYS.
+CONTACT_MODES = {
+    "glide": ("slide",),                 # skates, a sled, a crawl: the contact parts travel along the surface
+    "float": ("slide", "sink", "lift"),  # a ghost, a hover: no surface to rest on, so no slide, sink or entry lift
+}
+FEET_CHECKS = ("slide", "sink", "lift")  # what a mode may turn off
+
+# the keys a shot's clay_checks may carry; a new kind of intent joins this table
+INTENT_KEYS = ("sizes", "exclude", "facing", "depth") + tuple(CONTACT_MODES)
 
 
 def _bad(where: str, text: str) -> ProjectError:
@@ -108,8 +117,14 @@ def parse_intents(raw, where: str) -> dict:
     facing: {"mira": "profile_right", "chaser": {"face": "profile_right", "tolerance_deg": 30, "from_s": 0, "to_s": 4.5}}
         (a label, a number of degrees, or an object; the window is in shot seconds)
     depth: {"subject": "mira", "travel": true}  (both optional: the character that travels, default the one that
-        moves furthest; travel says the beat is travel or passing, which makes the depth findings must-fix)"""
-    out: dict = {"sizes": [], "exclude": [], "facing": {}, "depth": {"subject": None, "travel": False}}
+        moves furthest; travel says the beat is travel or passing, which makes the depth findings must-fix)
+    glide: ["mira", "chaser_foot_*"]  (a character folder name, meaning all its contact parts, or globs over contact
+        part names, that slide on purpose: skates, a sled, a crawl; turns off the slide flag only)
+    float: ["ghost"]  (the same names, for a character that rests on nothing: a ghost, a hover; turns off the slide,
+        sink and entry-lift flags). The modes are CONTACT_MODES; the size, facing and depth checks keep the character,
+        and, unlike `exclude`, these are read at `check-clay` with no new render."""
+    out: dict = {"sizes": [], "exclude": [], "facing": {}, "depth": {"subject": None, "travel": False},
+                 **{mode: [] for mode in CONTACT_MODES}}
     if raw is None:
         return out
     if not isinstance(raw, dict):
@@ -144,9 +159,40 @@ def parse_intents(raw, where: str) -> dict:
     if not isinstance(exclude, list) or not all(isinstance(g, str) and g.strip() for g in exclude):
         raise _bad(where, '"exclude" must be a list of object-name globs, for example ["mira_cup*"]')
     out["exclude"] = [g.strip() for g in exclude]
+    for mode in CONTACT_MODES:
+        names = raw.get(mode, [])
+        if not isinstance(names, list) or not all(isinstance(g, str) and g.strip() for g in names):
+            raise _bad(where, f'"{mode}" must be a list of character names or contact-part globs, '
+                              f'for example ["mira", "chaser_foot_*"]')
+        out[mode] = [g.strip().lower() for g in names]
     out["facing"] = _parse_facing(raw.get("facing", {}), where)
     out["depth"] = _parse_depth(raw.get("depth", {}), where)
     return out
+
+
+def intent_character_names(intents: dict) -> list:
+    """Every character name the intents name (sizes, facing, depth subject, and the bare names of each contact
+    mode; a glob names no character), lower-case, once each, in order. A new intent that names characters is
+    added here, so the prompts check that they are in the shot comes with it."""
+    named = [n for e in intents.get("sizes", []) for n in (e["bigger"], e["than"])]
+    named += list(intents.get("facing", {}))
+    subject = (intents.get("depth") or {}).get("subject")
+    named += [subject] if isinstance(subject, str) else []
+    for mode in CONTACT_MODES:
+        named += [n for n in intents.get(mode, []) if not any(c in n for c in "*?[")]
+    return list(dict.fromkeys(n.lower() for n in named))
+
+
+def _modes(intents: dict, name: str, part: str) -> list:
+    """The contact modes that name a character's contact part: the mode lists the character, or a glob matches the
+    part's name."""
+    return [mode for mode in CONTACT_MODES
+            if any(g == name.lower() or fnmatch.fnmatchcase(part.lower(), g) for g in intents.get(mode, []))]
+
+
+def _declared(intents: dict, name: str, part: str) -> set:
+    """The feet checks (FEET_CHECKS) that the intents turn off for one contact part of a character."""
+    return {c for mode in _modes(intents, name, part) for c in CONTACT_MODES[mode]}
 
 
 def _parse_depth(raw, where: str) -> dict:
@@ -1173,7 +1219,7 @@ def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
                          "{sid}: {name}'s planted contact parts slide along the surface under them at {t:.1f} s "
                          f"(more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
                          "Hold each of {name}'s planted contact parts still on the surface until it lifts; "
-                         "move the body over it, or mark the part for exclusion if the slide is meant.")
+                         "move the body over it, or declare the slide in the shot's clay_checks (glide) if it is meant.")
 
 
 def check_feet(m: dict, intents: dict, ctx: dict):
@@ -1189,14 +1235,36 @@ def check_feet(m: dict, intents: dict, ctx: dict):
             if isinstance(c, dict) and c.get("feet") and n not in names:
                 names.append(n)
     flags: list = []
+    notes: list = []
+    matched: set = set()
     for name in names:
         parts = _foot_rows(m, name)
         floor = foot_floor(parts)
-        for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx),
-                     _sink_flag(m, name, parts, floor, ctx), _skate_flag(m, name, parts, floor, ctx)):
+        off = {part: _declared(intents, name, part) for part in parts}
+
+        def judged(check):
+            return {part: rows for part, rows in parts.items() if check not in off[part]}
+
+        for part in parts:
+            matched.update((mode, g) for mode in _modes(intents, name, part) for g in intents[mode]
+                           if g == name.lower() or fnmatch.fnmatchcase(part.lower(), g))
+        silenced = sorted(part for part, rows in parts.items() if "slide" in off[part] and _skating(rows))
+        if silenced:
+            used = sorted({mode for p in silenced for mode in _modes(intents, name, p)})
+            notes.append(f"feet: {name}'s {', '.join(_foot_name(name, p) for p in silenced)} slide, declared in "
+                         f"clay_checks ({', '.join(used)}); slide not judged")
+        entry, sink, slide = judged("lift"), judged("sink"), judged("slide")
+        for flag in (_entry_flag(m, name, entry, floor, ctx) if entry else None, _rate_flag(m, name, parts, ctx),
+                     _sink_flag(m, name, sink, floor, ctx) if sink else None,
+                     _skate_flag(m, name, slide, floor, ctx) if slide else None):
             if flag is not None:
                 flags.append(flag)
-    return flags, [], []
+    for mode in CONTACT_MODES if names else ():
+        for g in intents.get(mode, []):
+            if (mode, g) not in matched:
+                notes.append(f"feet: clay_checks {mode} {g!r} matches no contact part of a measured character; "
+                             "check the name")
+    return flags, notes, []
 
 
 # the checks in the order they run: (name, fn(measure, intents, ctx) -> (flags, notes, facts))

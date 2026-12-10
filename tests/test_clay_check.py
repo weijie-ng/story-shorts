@@ -1,4 +1,5 @@
 """clay_check: intents, severity, the size check, the report, state and gate, check-clay (pure, no Blender)."""
+from pathlib import Path
 import hashlib
 import json
 
@@ -71,10 +72,40 @@ def test_parse_intents_empty_and_full():
     {"sizes": [{"bigger": "a", "than": "b", "min_ratio": 1.3, "extra": 1}]},
     {"sizes": [{"bigger": "a", "than": "b", "min_ratio": 1.3, "nearer": "yes"}]},
     {"exclude": "mira_cup*"}, {"exclude": [3]},
+    {"glide": "mira"}, {"glide": [3]}, {"glide": [""]}, {"float": "ghost"}, {"float": [None]},
 ])
 def test_parse_intents_rejects_malformed(raw):
     with pytest.raises(ProjectError, match="S04.*clay_checks"):
         cc.parse_intents(raw, "S04")
+
+
+def test_parse_intents_contact_modes_take_names_and_globs_in_lower_case():
+    out = cc.parse_intents({"glide": ["Mira", " chaser_FOOT_* "], "float": ["Ghost"]}, "w")
+    assert out["glide"] == ["mira", "chaser_foot_*"] and out["float"] == ["ghost"]
+    assert cc.parse_intents(None, "w")["glide"] == [] and cc.parse_intents({}, "w")["float"] == []
+    with pytest.raises(ProjectError, match="glide"):
+        cc.parse_intents({"unknown": 1}, "S04")
+
+
+def test_every_intent_key_is_documented_where_it_is_parsed_and_asked_for():
+    import re
+
+    doc = cc.parse_intents.__doc__
+    camera = Path(cc.__file__).parents[2] / "skills" / "camera" / "SKILL.md"
+    row = next(l for l in camera.read_text(encoding="utf-8").splitlines() if l.startswith("| `clay_checks`"))
+    for key in cc.INTENT_KEYS:
+        assert re.search(rf"\b{key}\b", doc), key
+        assert f'"{key}"' in row, key
+    assert set(cc.CONTACT_MODES) <= set(cc.INTENT_KEYS)
+    for mode, checks in cc.CONTACT_MODES.items():
+        assert checks and set(checks) <= set(cc.FEET_CHECKS), mode
+
+
+def test_intent_character_names_gathers_every_character_an_intent_names():
+    intents = cc.parse_intents({"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": 1.3}],
+                                "facing": {"Bo": "front"}, "depth": {"subject": "mira"},
+                                "glide": ["ned", "chaser_foot_*"], "float": ["ghost"]}, "w")
+    assert cc.intent_character_names(intents) == ["chaser", "mira", "bo", "ned", "ghost"]
 
 
 # ---------------------------------------------------------------- severity
@@ -1560,6 +1591,49 @@ def test_feet_a_planted_part_that_slides_along_its_support_is_skating():
     assert f.id == "S04:feet:skate:mira" and f.severity == cc.MEDIUM
     assert "planted contact parts slide along the surface under them" in f.message and "4 cm" in f.message
     assert "child" not in f.message and "Hold each of mira's planted" in f.fix
+
+
+def _flags_with(m, mode, names, kind=None):
+    intents = cc.parse_intents({mode: names}, "w")
+    flags, notes, _f = cc.evaluate_flags(m, intents, ctx())
+    return [f for f in flags if f.check == "feet" and (kind is None or f.id.split(":")[2] == kind)], notes
+
+
+@pytest.mark.parametrize("names", [["mira"], ["mira_foot_*"], ["MIRA_FOOT_L"]])
+def test_feet_a_declared_glide_silences_the_slide_flag_and_says_so(names):
+    m = feet_measure([_on(0.0, x=0.02 * i) for i in range(10)])
+    flags, notes = _flags_with(m, "glide", names)
+    assert flags == []
+    assert notes == ["feet: mira's foot_L slide, declared in clay_checks (glide); slide not judged"]
+
+
+def test_feet_a_glide_of_another_character_leaves_the_slide_flag_and_notes_the_unmatched_name():
+    m = feet_measure([_on(0.0, x=0.02 * i) for i in range(10)])
+    flags, notes = _flags_with(m, "glide", ["chaser"])
+    assert [f.id for f in flags] == ["S04:feet:skate:mira"]
+    assert any("glide 'chaser' matches no contact part" in n for n in notes)
+
+
+def test_feet_a_glide_judges_the_declared_part_for_entry_lift_and_sink():
+    entry = feet_measure([HIDDEN] * 4 + [0.06] + PLANTED)
+    assert [f.id for f in _flags_with(entry, "glide", ["mira"])[0]] == ["S04:feet:entry:mira"]
+    sunk = feet_measure([_on(-0.03)] * 10)
+    assert [f.id for f in _flags_with(sunk, "glide", ["mira"])[0]] == ["S04:feet:sink:mira"]
+
+
+def test_feet_a_float_turns_off_slide_sink_and_entry_lift_for_the_declared_character():
+    for m in (feet_measure([_on(0.0, x=0.02 * i) for i in range(10)]), feet_measure([_on(-0.03)] * 10),
+              feet_measure([HIDDEN] * 4 + [(0.06, 1.0, 50, 0.0)] + [_on(0.0)] * 10)):
+        assert feet_flags(m)[0] != []
+        assert _flags_with(m, "float", ["mira"])[0] == []
+
+
+def test_feet_a_glide_keeps_the_character_in_the_size_check():
+    rows = [{"mira": char(0.3), "chaser": char(0.31)}] * 10
+    m = measure(rows)
+    plain = cc.evaluate_flags(m, sizes(1.3), ctx())[0]
+    glide = cc.evaluate_flags(m, {**sizes(1.3), "glide": ["mira", "chaser"], "float": ["mira"]}, ctx())[0]
+    assert [f.id for f in glide] == [f.id for f in plain] and plain
 
 
 def test_feet_a_planted_part_that_holds_still_or_shifts_a_little_is_clean():
