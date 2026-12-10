@@ -270,3 +270,27 @@ def test_override_is_for_a_clay_only(film):
     assert json.loads((film / FRAMES).read_text(encoding="utf-8"))["jobs"][0].get("approved_hash") is None
     with pytest.raises(ProjectError, match="S04 has no clay yet"):  # a clay id takes it, and still needs a render
         approve(film, "S04:clay", override="because")
+
+
+def test_file_state_of_each_state_and_of_an_unrelated_file(film):
+    from story_shorts import approvals
+
+    img = _frames(film)
+    assert approvals.file_state(film, "04_frames/S01_start.png").state == "unapproved"
+    approve(film, "S01_start")
+    assert approvals.file_state(film, "04_frames/S01_start.png").state == "ok"
+    Image.new("RGB", (90, 160), (9, 9, 9)).save(img)
+    fs = approvals.file_state(film, "04_frames/S01_start.png")
+    assert (fs.state, fs.id, fs.command) == ("changed", "S01_start", "story-shorts approve S01_start")
+    assert approvals.file_state(film, "04_frames/S02_start.png") is None  # no image yet
+    for resolve in approvals.APPROVABLE:
+        assert resolve(film, "notes/readme.md") is None
+
+
+def test_every_state_has_a_sentence():
+    from story_shorts import approvals
+
+    for state in approvals.STATES:
+        fs = approvals.FileState("k", "X", state, "story-shorts approve X", ("why",))
+        assert "X" in approvals.describe(fs)
+    assert len({approvals.describe(approvals.FileState("k", "X", s, "c")) for s in approvals.STATES}) == len(approvals.STATES)

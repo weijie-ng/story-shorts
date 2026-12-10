@@ -1,7 +1,7 @@
 """`story-shorts restore <file>`: put back an earlier version of a file a re-run replaced (see versions). Free."""
 from pathlib import Path
 
-from story_shorts import folders, paid_results, shotfile, versions
+from story_shorts import approvals, folders, paid_results, shotfile, versions
 from story_shorts.narrate import VO_DIR
 from story_shorts.project import ProjectError, find_root
 
@@ -31,7 +31,24 @@ def restore_file(root: Path, name: str, stamp: "str | None" = None) -> str:
     except OSError as e:
         raise ProjectError(f"could not put the earlier version back ({e}); nothing was changed") from None
     note = f"; the version it replaced is at {aside.relative_to(root.resolve()).as_posix()}" if aside else ""
-    return f"{rel}: put back {back.name}{note}"
+    return f"{rel}: put back {back.name}{note}" + _approval_line(root, path, rel)
+
+
+def _approval_line(root: Path, path: Path, rel: str) -> str:
+    """What the approval of the restored file now says, on the next line; nothing for a file that is not approvable.
+    A version that is not the approved one is traced to the earlier version with the approved hash, if one is kept."""
+    fs = approvals.file_state(root, rel)
+    if fs is None:
+        return ""
+    line = "\n" + approvals.describe(fs)
+    if fs.state in ("changed", "rerender") and fs.approved_hash:
+        try:
+            same = [s for s, f in versions.earlier(path) if approvals._sha256(f) == fs.approved_hash]
+        except OSError:
+            same = []
+        if same:
+            line += f". The approved version is in _old/: story-shorts restore {rel} --take {same[-1]}"
+    return line
 
 
 def register(sub) -> None:
