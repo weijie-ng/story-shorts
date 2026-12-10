@@ -167,6 +167,30 @@ def cap_note(root: Path, cfg: Config, usd: float) -> str | None:
     return f"Budget cap US${cfg.cap_usd:.2f}: US${spent:.2f} spent, {verdict}"
 
 
+def fits(root: Path, cfg: Config, usd: float) -> bool:
+    """Whether `usd` more fits under `[budget] cap_usd` now (always, with no cap)."""
+    if cfg.cap_usd is None:
+        return True
+    (Path(root) / LOG).parent.mkdir(parents=True, exist_ok=True)
+    with _LOCK, _file_lock(Path(root) / LOCK_FILE):
+        return _outlook(root, cfg, usd)[2]
+
+
+def check_worst_case(root: Path, cfg: Config, worst_usd: float, reruns: int) -> None:
+    """Refuse, before any call, a run with `reruns` allowed whose worst case (every rerun happening) would pass the
+    cap. Without reruns the per-call reservation is the only guard, as before."""
+    if reruns and not fits(root, cfg, worst_usd):
+        raise ProjectError(
+            f"the budget cap is US${cfg.cap_usd:.2f} and the worst case of this run, with every rerun paid for, is "
+            f"US${worst_usd:.2f}, which would pass it. Nothing was paid. Raise [budget] cap_usd in "
+            "story-shorts.toml, or lower --retry-shape.")
+
+
+def retry_line(label: str, one_call_usd: float, calls: int) -> tuple:
+    """The dry run's estimate line for `calls` possible reruns of one call each, priced at `one_call_usd`."""
+    return (f"{label} retry of a wrong shape, only if it happens x{calls}", one_call_usd * calls)
+
+
 def _check_res(res: str, model=None) -> None:
     """Refuse a resolution the video model (Omni when not given) does not make."""
     from story_shorts import video_models

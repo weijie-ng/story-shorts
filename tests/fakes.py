@@ -41,9 +41,12 @@ class FakeVideo:
     Every call is recorded in `calls` as a dict, failed ones included. `last_id` mimics OmniAPI's interaction id and
     `last_shape` its request shape. `size` is the (width, height) of every clip it writes: 9:16 by default, so a
     test that wants a wrong-shape take passes another. `fps` is the frame rate of every clip, and `audio` whether it
-    carries a sound track (None: it carries one when the call asked for sound, like a model that sets it)."""
+    carries a sound track (None: it carries one when the call asked for sound, like a model that sets it). `sizes` is
+    a list of sizes, one per clip written in order (the call after the list ends uses `size`)."""
 
-    def __init__(self, fail=False, seconds=2.0, size=(180, 320), fps=24, audio=True):
+    def __init__(self, fail=False, seconds=2.0, size=(180, 320), fps=24, audio=True, sizes=None):
+        self.sizes = list(sizes or [])
+        self.written = 0
         self.fps = fps
         self.audio = audio
         self.fail = fail
@@ -57,7 +60,9 @@ class FakeVideo:
     def _clip(self, out, asked=True):
         from helpers import make_clip
 
-        make_clip(out, seconds=self.seconds, size=self.size, fps=self.fps,
+        size = self.sizes[self.written] if self.written < len(self.sizes) else self.size
+        self.written += 1
+        make_clip(out, seconds=self.seconds, size=size, fps=self.fps,
                   audio=asked if self.audio is None else self.audio)
 
     def generate(self, prompt, images, roles, res, duration, out, audio=True):

@@ -414,3 +414,24 @@ def test_an_edit_records_frame_rate_and_sound_and_passes_the_shots_plan(kept):
     assert v.calls[0]["audio"] is False
     assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is False
     assert line["got"]["fps"] == 12.0 and line["off"] == ["length", "fps"]  # the fake clip is 2 s, 3 s asked
+
+
+def test_edit_retry_shape_reruns_inside_the_quoted_worst_case(kept, capsys):
+    v = FakeVideo(sizes=[(320, 180), (180, 320)])
+    assert run_edit(kept, "S01", "T04", instruction="x", video=v, retry_shape=1) == "T06"
+    assert len(v.calls) == 2
+    assert [l["retry"] for l in spend_lines(kept)[-2:]] == [0, 1]
+    assert [t.take for t in takes(kept, "S01")] == ["T04", "T06"]
+    assert "rerunning (retry 1 of 1)" in capsys.readouterr().out
+
+
+def test_edit_retry_shape_stops_when_the_rerun_misses_too(kept):
+    v = FakeVideo(size=(320, 180))
+    with pytest.raises(ProjectError, match="after 1 rerun"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, retry_shape=1)
+    assert len(v.calls) == 2 and len(takes(kept, "S01")) == 1
+
+
+def test_edit_retry_shape_dry_run_adds_the_worst_case(kept, capsys):
+    run_edit(kept, "S01", "T04", instruction="x", dry_run=True, retry_shape=2)
+    assert "retry of a wrong shape, only if it happens x2" in capsys.readouterr().out

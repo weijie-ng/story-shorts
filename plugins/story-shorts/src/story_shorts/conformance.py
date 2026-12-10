@@ -15,7 +15,8 @@ One rule for what happens next:
 - Retry: a request that can set the property (a frames take or an image job carries the aspect ratio) did set it,
   so a miss means the request changed: do not retry, run `story-shorts doctor --live`. A request that cannot set it
   (an edit task refuses `aspect_ratio` and `duration`) misses by chance: one rerun is worth paying for, and the
-  estimate budgets it. See the camera skill.
+  estimate budgets it. `can_retry` says which, from SETTABLE; `--retry-shape N` on `shot` and `edit` makes the rerun
+  inside the budget the dry run quotes. See the camera skill.
 """
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,8 +85,10 @@ def settable(task: str, prop: str, model=None) -> bool:
 
 
 _SHAPE_RETRY = {
-    "restyle": "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.",
-    "edit": "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.",
+    "restyle": "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind "
+               "and rerun with --retry-shape 1.",
+    "edit": "The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind "
+            "and rerun with --retry-shape 1.",
     "frames": "The request sets the shape, so a miss means it changed: do not retry; run story-shorts doctor --live.",
     "image": "The job sets the shape, so a miss means it changed: do not retry; check the job's aspect and model.",
 }
@@ -94,6 +97,18 @@ _SHAPE_RETRY = {
 def applies(task: str, prop: str) -> bool:
     """Whether `prop` is asked of a result of `task` at all."""
     return SETTABLE[task][prop] is not None
+
+
+def can_retry(task: str, prop: str = "shape") -> bool:
+    """Whether a miss on `prop` in a result of `task` is worth an automatic rerun: only a property that is refused
+    and that the request cannot set (so the miss is by chance). Anything else is recorded, or means the request
+    changed."""
+    return PROPS[prop].refuse and not settable(task, prop)
+
+
+def retry_refusal(task: str, prop: str = "shape") -> str:
+    """Why a rerun of `task` is refused: the retry rule's text, for the error that names the flag."""
+    return f"a rerun is only for a call whose request cannot set the {PROPS[prop].label}. " + retry_note(task, prop)
 
 
 def retry_note(task: str, prop: str = "shape") -> str:

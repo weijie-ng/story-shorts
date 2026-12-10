@@ -407,6 +407,10 @@ def retake_options(root, cfg, caps, shot, res) -> str:
 
 def run(args) -> int:
     gid = args.shot
+    if args.retry_shape:  # a group is one frames call: its request sets the shape
+        from story_shorts import shot as shot_cmd
+
+        shot_cmd.check_retry(args.retry_shape, "frames")
     if args.alone or args.with_refs:
         raise ProjectError(f"--alone and --with-refs are for one shot; {gid} is a group")
     if args.recover:

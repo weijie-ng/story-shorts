@@ -1872,3 +1872,105 @@ def test_a_clay_restyle_records_frame_rate_and_sound(film):
     (line,) = spend_lines(film)
     assert fake.calls[0]["audio"] is True
     assert line["task"] == "restyle" and line["asked"]["fps"] == 24 and line["got"]["audio"] is True
+
+
+# --- --retry-shape: a rerun of a wrong-shape restyle, inside the quoted budget ---------------------------
+
+TALL = (180, 320)
+
+
+def _restyle_film(film):
+    _blender_film(film)
+    _fake_clay(film)
+    return film
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_reruns_a_wrong_shape_and_logs_both_calls(film, capsys):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, sizes=[WIDE, TALL])
+    assert run_shot(film, "S04", video=fake, retry_shape=1, check=False) == ["T02"]
+    assert len(fake.calls) == 2
+    first, second = spend_lines(film)
+    assert "wrong shape" in first["detail"] and first["retry"] == 0 and second["retry"] == 1
+    assert _raw_names(film) == ["S04_T01_360p.mp4", "S04_T02_360p.mp4"]
+    assert [t.take for t in takes(film, "S04")] == ["T02"]  # one row, for the call that came back right
+    assert "wrong shape, rerunning (retry 1 of 1)" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_stops_after_the_last_rerun_misses(film, capsys, monkeypatch):
+    _restyle_film(film)
+    monkeypatch.chdir(film)
+    fake = FakeVideo(seconds=5.0, size=WIDE)
+    monkeypatch.setattr(shot_mod, "video_backend_for", lambda cfg, root: fake)
+    assert main(["shot", "S04", "--retry-shape", "1", "--no-check"]) == 1
+    assert len(fake.calls) == 2 and len(spend_lines(film)) == 2 and takes(film, "S04") == []
+    assert "1 rerun(s) used" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_without_retry_shape_the_first_wrong_shape_stops(film):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, sizes=[WIDE, TALL])
+    assert run_shot(film, "S04", video=fake, check=False) == []
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_does_not_rerun_a_missing_video(film):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, fail=True)
+    assert run_shot(film, "S04", video=fake, retry_shape=2, check=False) == []
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_counts_takes_made_and_retries_each_slot(film):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, sizes=[WIDE, TALL, TALL])
+    assert run_shot(film, "S04", count=2, video=fake, retry_shape=1, check=False) == ["T02", "T03"]
+    assert len(fake.calls) == 3
+
+
+def test_retry_shape_is_refused_where_the_request_sets_the_shape(film_with_shots):
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="--retry-shape.*do not retry.*doctor --live"):
+        run_shot(film_with_shots, "S01", video=fake, retry_shape=1)
+    with pytest.raises(ProjectError, match="--retry-shape is 0 to 2"):
+        run_shot(film_with_shots, "S01", video=fake, retry_shape=3)
+    assert fake.calls == []
+
+
+def test_retry_shape_is_refused_for_a_group_and_a_recovery(film_with_shots, monkeypatch, capsys):
+    monkeypatch.chdir(film_with_shots)
+    assert main(["shot", "G01", "--retry-shape", "1"]) == 2
+    assert "--retry-shape" in capsys.readouterr().err
+    assert main(["shot", "S01", "--retry-shape", "1", "--recover", "abc", "--res", "360p"]) == 2
+    assert "--retry-shape does not go with --recover" in capsys.readouterr().err
+
+
+def test_retry_shape_dry_run_quotes_the_worst_case_and_sends_nothing(film, capsys):
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    fake = FakeVideo()
+    run_shot(film, "S04", count=2, dry_run=True, retry_shape=1, video=fake, check=False)
+    out = capsys.readouterr().out
+    assert "retry of a wrong shape, only if it happens x2" in out
+    base = re.search(r"clay restyle 5s x2: US\$([\d.]+)", out)
+    total = re.search(r"Total US\$([\d.]+)", out)
+    assert float(total.group(1)) == pytest.approx(2 * float(base.group(1)), abs=0.011)
+    assert fake.calls == []
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_refuses_before_any_call_when_the_worst_case_passes_the_cap(film):
+    from test_budget import set_cap
+
+    _restyle_film(film)
+    set_cap(film, 0.25)  # one 5 s restyle is US$0.18, two are US$0.36
+    fake = FakeVideo(seconds=5.0)
+    with pytest.raises(ProjectError, match="worst case.*Nothing was paid"):
+        run_shot(film, "S04", video=fake, retry_shape=1, check=False)
+    assert fake.calls == [] and spend_lines(film) == []
+    assert run_shot(film, "S04", video=fake, check=False) == ["T01"]  # without the rerun it fits

@@ -186,6 +186,41 @@ def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str)
     return keep
 
 
+RETRY_MAX = 2  # reruns of one call that --retry-shape allows
+
+
+@dataclasses.dataclass
+class Attempt:
+    """One paid call of a retry loop: the take id it was made under, what it cost, and `size` (None when the shape
+    is right; else what came back, as `Result.refused` says)."""
+    tid: str
+    cost: float
+    size: "str | None"
+
+
+def check_retry(retries: int, task: str) -> None:
+    """Refuse `--retry-shape` before any call: out of range, or a task whose request sets the shape (so a miss means
+    the request changed and a rerun would only pay again for the same fault). One rule for every command."""
+    if not 0 <= retries <= RETRY_MAX:
+        raise ProjectError(f"--retry-shape is 0 to {RETRY_MAX}, not {retries}")
+    if retries and not conformance.can_retry(task):
+        raise ProjectError(f"--retry-shape: {conformance.retry_refusal(task)}")
+
+
+def retry_shape_loop(retries: int, label: str, call) -> "tuple[Attempt | None, int]":
+    """Run `call(n)` (n = 0 for the first call, 1.. for reruns) until it comes back in the right shape, up to
+    `retries` reruns. `call` does its own spend line and keeps a wrong-shape video; it returns an Attempt, or None
+    when there was no video (stop at once: that is not a shape miss). A video that cannot be read is not a chance
+    miss either (it may be a broken download), so it is not rerun. Returns the last attempt and how many reruns
+    were made. The one implementation of the rule for every command that pays for such a call."""
+    for n in range(retries + 1):
+        attempt = call(n)
+        if attempt is None or not attempt.size or attempt.size == "unreadable" or n == retries:
+            return attempt, n
+        print(f"{label} {attempt.tid}: wrong shape, rerunning (retry {n + 1} of {retries})", flush=True)
+    raise AssertionError("unreachable")
+
+
 def _check_take(root: Path, sid: str, tid: str) -> None:
     """Check a new take (check-clip). The take is paid for and kept: a failed check must not lose it or the rest."""
     try:
@@ -273,7 +308,7 @@ def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_
                            f"failed, so no take was logged: {e}") from None
 
 
-def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs) -> list:
+def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0) -> list:
     """Make `count` takes of a Blender shot: its approved clay restyled by an Omni edit with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
@@ -302,12 +337,15 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
               "(a 9:16 restyle has come back 640x360)")
     if dry_run:
         lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
+        if retry_shape:  # the worst case, shown as part of the total: every take of the run misses, every time
+            lines.append(spend.retry_line(f"{sid} {res} clay restyle {padded_s}s", est / count, count * retry_shape))
         if check:  # check-clip reviews every new take
             lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
         print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return []
 
+    spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     media.require_ffmpeg()  # the length check, the trim and the clip check need it: stop before the paid call
     if media.whole_seconds(p.mp4) != padded_s:  # Omni takes whole seconds only; this also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
@@ -319,29 +357,38 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     made = []
     audio = wants_audio(root, sid)
     for i in range(count):
-        tid = next_free_take(root, sid)
-        item = f"{sid}_{tid}_{res}"
-        raw, target = dest / RAW / f"{item}.mp4", dest / f"{item}.mp4"
-        print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
-              flush=True)
-        with spend.reserve(root, cfg, est / count, item):  # one take's share of the estimate
-            cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, audio=audio)
-            if cost is None:
-                record_billed_failure(root, "shot", item, video)
-                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
-                break
-            result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
-                                             model=video_models.OMNI)  # the raw restyle, before the trim
-            size = result.refused
-            # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
-            spend.record(root, "shot", item, cost,
-                         result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
-                         extra={**result.fields("restyle", video_models.edit_model(cfg), res),
-                                "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
-                                "prompt_words": len(shot.prompt.split())})
+        def call(n, i=i):
+            tid = next_free_take(root, sid)  # a kept wrong-shape raw is counted, so a rerun gets a new id
+            item = f"{sid}_{tid}_{res}"
+            raw = dest / RAW / f"{item}.mp4"
+            print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
+                  flush=True)
+            with spend.reserve(root, cfg, est / count, item):  # one call's share of the estimate
+                cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, audio=audio)
+                if cost is None:
+                    record_billed_failure(root, "shot", item, video)
+                    return None
+                result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
+                                                 model=video_models.OMNI)  # the raw restyle, before the trim
+                # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
+                spend.record(root, "shot", item, cost,
+                             result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
+                             extra={**result.fields("restyle", video_models.edit_model(cfg), res),
+                                    "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
+                                    "prompt_words": len(shot.prompt.split()), "retry": n})
+            if result.refused:
+                keep_wrong_shape(root, f"{sid} {tid}", raw, result.refused, cfg.aspect)
+            return Attempt(tid, cost, result.refused)
+
+        got, used = retry_shape_loop(retry_shape, sid, call)
+        if got is None:
+            print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+            break
+        tid, cost, size = got.tid, got.cost, got.size
+        raw, target = dest / RAW / f"{sid}_{tid}_{res}.mp4", dest / f"{sid}_{tid}_{res}.mp4"
         if size:
-            keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
-            print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
+            used_note = f"; {used} rerun(s) used" if retry_shape else ""
+            print(f"{sid} take {i + 1}: wrong shape{used_note}; stopping ({len(made)} of {count} take(s) made)")
             break
         _trim_to_clay(root, sid, tid, raw, target, real_s)
         notes = (f"{cfg.backend} US${cost:.3f}, {video_models.edit_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
@@ -404,7 +451,7 @@ def _alone_in_group(root, shot, with_refs: bool) -> str:
 
 def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check=True,
              video: "VideoBackend | None" = None, refs=True, allow_unapproved=False, alone=False,
-             with_refs=False) -> list:
+             with_refs=False, retry_shape=0) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
 
     A shot that belongs to a group is refused with both ways to retake it (and its costs) unless `alone` says to
@@ -420,6 +467,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     image); a Blender shot whose clay was approved before an input changed (a rule, a stand-in, the .blend or a
     build script). `allow_unapproved=True` only warns about all of these.
 
+    `retry_shape` reruns a call that came back in the wrong shape, that many times, for a call whose request cannot
+    set the shape (a restyle); refused for any other (see conformance.can_retry). The dry run quotes the worst case.
+
     Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
     root = Path(root)
     if count < 1:
@@ -434,6 +484,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
     retake_note = ""
+    check_retry(retry_shape, "restyle" if shot.route == "blender" else "frames")  # a group member is a frames call too
     if with_refs and not alone:
         raise ProjectError("--with-refs goes with --alone: it sends the group's references in a single-shot retake")
     if alone and not shot.group:
@@ -453,7 +504,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     if shot.route == "blender":
         _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
-                             refs=refs)
+                             refs=refs, retry_shape=retry_shape)
     est = spend.estimate_video(cfg, shot.duration * count, res)  # also rejects an unsupported res
     chain, files = _plan(root, shot, caps)
     _check_frames_approved(root, sid, files, allow_unapproved)
@@ -626,6 +677,9 @@ def register(sub) -> None:
     p.add_argument("--alone", action="store_true", help="retake one shot of a group as a single call")
     p.add_argument("--with-refs", action="store_true",
                    help="with --alone: send the group's references instead of the chain frame")
+    p.add_argument("--retry-shape", type=int, default=0, metavar="N",
+                   help=f"rerun a call that comes back in the wrong shape, up to N times (0 to {RETRY_MAX}), for a call "
+                        "whose request cannot set the shape (a Blender shot's restyle); the dry run quotes the worst case")
     p.add_argument("--skip-test", action="store_true",
                    help="a group: go to the keeper resolution with no test run")
     p.add_argument("--recover", metavar="INTERACTION_ID",
@@ -644,6 +698,8 @@ def run(args) -> int:
     if args.skip_test:
         raise ProjectError(f"--skip-test is for a group; {args.shot} is a shot")
     if args.recover:
+        if args.retry_shape:
+            raise ProjectError("--retry-shape does not go with --recover: a recovery makes no new call to rerun")
         if not args.res:
             raise ProjectError("--recover needs --res: the resolution the lost take was made at")
         if args.count != 1 or args.backend == "gflow":
@@ -652,5 +708,6 @@ def run(args) -> int:
         return 0
     made = run_shot(find_root(), args.shot, res=args.res, count=args.count, backend=args.backend,
                     dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
-                    allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs)
+                    allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs,
+                    retry_shape=args.retry_shape)
     return 1 if not args.dry_run and len(made) < args.count else 0

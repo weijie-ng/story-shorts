@@ -1893,10 +1893,10 @@ def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
     rules = section(camera, "Rules for the take log")
     rule = next(ln for ln in rules.splitlines() if ln.startswith("- A wrong-shape refusal"))
     assert "`frames` take" in rule and "do not retry" in rule
-    assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
+    assert "one retry" in rule and "--retry-shape 1" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
     assert "portrait-frame sentence" in camera
     assert "or `story-shorts edit` the failure" not in rule
-    assert "`story-shorts edit`) is not retried" in rule
+    assert "an edit is not retried" in rule and "story-shorts edit ... --retry-shape 1" in rule
     assert "request can set the shape" in rule
     assert "recorded and left to `story-shorts check-clip`" in rule
 

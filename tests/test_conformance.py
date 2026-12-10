@@ -132,3 +132,12 @@ def test_retry_note_follows_the_table():
     for task in conformance.TASKS:
         assert "never refused or retried" in conformance.retry_note(task, "fps")
         assert "recorded only" in conformance.retry_note(task, "audio")
+
+
+def test_only_a_refused_property_the_request_cannot_set_is_retried():
+    for task in conformance.TASKS:
+        for prop in conformance.PROPS:
+            expect = task in ("restyle", "edit") and prop == "shape"
+            assert conformance.can_retry(task, prop) is expect, (task, prop)
+    assert "--retry-shape" in conformance.retry_note("restyle")
+    assert "do not retry" in conformance.retry_refusal("frames")

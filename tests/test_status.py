@@ -261,7 +261,8 @@ def _log(root, *entries):
 
 
 M = "gemini-omni-1.2-flash"
-RETRY = ("The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind.")
+RETRY = ("The request cannot set the shape, so a miss is by chance: budget one retry for each call of this kind "
+         "and rerun with --retry-shape 1.")
 
 
 def _row(item, wrong, sentence=None, task="restyle", model=M, length=False, **kw):
