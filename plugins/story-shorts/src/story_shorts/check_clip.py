@@ -234,7 +234,8 @@ POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # The flag is `medium`: a reason to step through every frame around it at full frame rate, never a verdict, and it never
 # turns `keep` into `fix`. Two paths look for it. Neither is calibrated well enough to raise a flag yet, so both only
 # report (MEASURES["snap"] and MEASURES["snap_aligned"]): the candidates are in the report's `snap_regions` and
-# `aligned_snap_regions`, in a note and in the band's crop, and a take gets no `snap` flag.
+# `aligned_snap_regions`, in a note and in a before/after crop of the band (`_write_snap_crops` writes one for every
+# candidate of either path), and a take gets no `snap` flag.
 # The band path follows a sideways or vertical camera move (a truck, a pan, a tilt, a pedestal). It finds a row of set
 # pieces that changes layout in one frame: the match of a band of the frame with the frame before, after the move is
 # taken out, falls to 0.90 or less where the frames around it match at 0.90 or better, in two adjacent bands (or by
@@ -244,8 +245,8 @@ POP_ZOOM_WIDTH = 768  # the before/after pair is about this wide
 # shift of each of 6 segments, and the shift that at least 3 segments agree on (so a character, still or moving,
 # covering a few of them cannot pull it). The match is the third best of the 6 segments' correlations at that shift.
 # The aligned path follows any camera move: a dolly, a push-in, a zoom, a crane arc, a roll, a pan with parallax. It
-# fits the move of each step with a general model (an affine matrix of the whole frame, see `alignment.fit_step`; the
-# dominant depth layer wins, so a character is an outlier and parallax is a steady residual) and takes it out of the
+# fits the move of each step with a general model (a similarity of the whole frame: shift, uniform scale and rotation,
+# no shear, see `alignment.fit_step`; the dominant depth layer wins, so a character is an outlier and parallax is a steady residual) and takes it out of the
 # change from one frame to the next. Kind `aligned`: blocks of what is left that change by more than ALIGN_STEP grey
 # levels and by POP_RATIO times that block's own change in the POP_WINDOW steps either side (hot blocks; one redraw
 # is two steps, in and out, read together), joined across ALIGN_JOIN block, form one band that holds ALIGN_MAIN of
@@ -1812,6 +1813,48 @@ def write_ends_image(clip, out: Path) -> Path:
     return Path(out)
 
 
+def _snap_candidates(metrics: dict) -> list:
+    """Every set snap the take reports, flagged or not, once each: the band path's and the aligned path's (a path that
+    flags has its regions in both lists, the same dicts)."""
+    out = []
+    for r in metrics.get("snap_regions", []) + metrics.get("aligned_snap_regions", []):
+        if not any(r is o for o in out):
+            out.append(r)
+    return out
+
+
+def _pop_candidates(metrics: dict) -> list:
+    """Every pop the take reports, flagged or not, once each: the first path's and the moving-camera path's."""
+    out = []
+    for r in metrics.get("pop_regions", []) + metrics.get("aligned_pop_regions", []):
+        if not any(r is o for o in out):
+            out.append(r)
+    return out
+
+
+PORTRAIT_ASPECT = 9 / 16
+MEASURED_SHAPE = "9:16"  # the shape the limits of a measure whose basis says so were measured on (see MEASURES)
+
+
+def _shape_note(metrics: dict) -> "str | None":
+    """A note when a measure whose limits were measured on one 9:16 film (limits in px of a 360x640 frame, every frame
+    resized to it whatever its shape) found something in a clip of another shape (16:9, a letterboxed film): a px
+    limit is then another share of the width, so what it found is a lead to look at, not a measured result."""
+    try:
+        w, h = (int(v) for v in metrics["size"].split("x"))
+    except (KeyError, ValueError):
+        return None
+    if abs(w / h - PORTRAIT_ASPECT) <= 0.05 * PORTRAIT_ASPECT:
+        return None
+    found = [name for name, m in MEASURES.items() if MEASURED_SHAPE in m["basis"] and (
+        (name == "tone" and metrics.get("tones_s")) or (name == "pop_aligned" and metrics.get("aligned_pop_regions"))
+        or (name in ("snap", "snap_aligned") and _snap_candidates(metrics)))]
+    if not found:
+        return None
+    return (f"this clip is {metrics['size']}, not {MEASURED_SHAPE}: the limits of the tone, snap and moving-camera pop "
+            f"measures were measured on {MEASURED_SHAPE} takes only, so treat what they found as a lead to look at")
+
+
 def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list:
     """Free, in both modes: write the before/after crop of each set snap to qc/clips/<sid>_<take>_snap_<t>.jpg (the
     ones of an earlier run of this take are removed first), name it in the region's "image" and in a note. Returns
@@ -1822,7 +1865,7 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
             old.unlink()
         except OSError as e:  # held open elsewhere: the checks go ahead without removing it
             notes.append(f"old snap zoom not removed: {_one_line(e)}")
-    regions, written = metrics.get("snap_regions", [])[:MAX_SNAP_FLAGS], []
+    regions, written = _snap_candidates(metrics)[:MAX_SNAP_FLAGS], []
     if not regions:
         return written
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1924,7 +1967,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     except Exception as e:  # a help for the reviewer; the checks go ahead without it
         extra["notes"].append(f"ends image not written: {_one_line(e)}")
     snap_images = _write_snap_crops(root, clip, sid, take, metrics, extra["notes"])
-    reported = [r for r in metrics.get("snap_regions", []) if not _snap_flagged(r)] + metrics.get("aligned_snap_regions", [])
+    reported = [r for r in _snap_candidates(metrics) if not _snap_flagged(r)]
     if reported:  # reported, not flagged: see MEASURES["snap"] and MEASURES["snap_aligned"]
         extra["notes"].append("possible set snap under a camera move, reported only (not flagged): "
                               + ", ".join(f"{r['t']}s ({r['kind']})" for r in reported)
@@ -1933,6 +1976,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         extra["notes"].append("possible pop under a camera move, reported only (not flagged): "
                               + ", ".join(f"{r['t']}s" for r in metrics["aligned_pop_regions"])
                               + "; step through the frames around it if it matters")
+    shape_note = _shape_note(metrics)
+    if shape_note:
+        extra["notes"].append(shape_note)
     if metrics["first_frame_match_prev"] is not None:
         extra["notes"].append(f"first frame vs previous last frame: {metrics['first_frame_match_prev']}")
 
@@ -1946,7 +1992,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
             layout.append(f"CLIP close-up frame at {t:.2f}s (a few frames apart, around a flagged moment)")
-        zooms, regions = 0, metrics.get("pop_regions", [])[:MAX_POP_FLAGS]
+        zooms, regions = 0, _pop_candidates(metrics)[:MAX_POP_FLAGS]
         clip_fps = fps_of(clip) if regions else 0.0
         for region in regions:  # a pop's patch, before beside after
             try:

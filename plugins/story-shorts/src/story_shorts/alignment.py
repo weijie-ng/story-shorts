@@ -2,9 +2,12 @@
 change once that move is taken out. Free (OpenCV and numpy, imported where used). `check_clip` judges a set snap on
 any camera move with it, and any other measure that needs a move taken out shares it rather than grows its own.
 
-The model is a 2x3 affine matrix per step: a shift, a scale, a rotation and a shear of the whole frame, so a truck, a
-pan, a dolly or push-in (a scale), a zoom, a crane arc or a roll all fit it. Parallax is what it cannot explain: the
-fit keeps the dominant depth layer (RANSAC), so a character or a nearer layer is an outlier and the part of the frame
+The model is a 2x3 similarity matrix per step (cv2.estimateAffinePartial2D): a shift, one uniform scale and a rotation
+of the whole frame, with no shear and no separate scale per axis, so a truck, a pan, a dolly or push-in (a scale), a
+zoom, a crane arc or a roll all fit it. Perspective (a pan that skews the frame, an off-axis dolly) and parallax are
+what it cannot explain, and they stay as a residual (the limits that read the residual were measured with this
+model; a full affine fit would need them measured again). The fit keeps the dominant depth layer
+(RANSAC), so a character or a nearer layer is an outlier and the part of the frame
 that moved differently stays as a steady residual that a rule comparing a step with its neighbours absorbs."""
 import math
 
@@ -58,7 +61,7 @@ def _snap_to_identity(m):
 
 def fit_step(prev, nxt) -> Fit:
     """The move of the picture from `prev` to `nxt`, both grey uint8 frames of GRID. Pre-shifted by phase
-    correlation, corners of `prev` followed into `nxt` by pyramidal Lucas-Kanade (4 levels), an affine fit through
+    correlation, corners of `prev` followed into `nxt` by pyramidal Lucas-Kanade (4 levels), a similarity fit through
     them with RANSAC. A fit with fewer than MIN_INLIERS inliers or an inlier share under MIN_SHARE has no matrix (the
     step is unfit: it is counted, never judged as a move)."""
     import cv2

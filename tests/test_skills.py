@@ -303,9 +303,11 @@ def _scripts_md() -> str:
 
 
 def test_set_template_builds_only_view_cameras():
-    """A frames shot's camera (labelled with its shot id) is a note, so the set template skips it."""
+    """A frames shot's camera (labelled with its shot id) is a note: a full blockout skips it, and a single-camera
+    blockout builds it only when it is listed."""
     build = _scripts_md().split("## Set gate")[0]
-    assert "if not VIEW_CAMERA.match(c[\"label\"])" in build
+    assert "VIEW_CAMERA.match(c[\"label\"])" in build and "c[\"label\"] in ONLY" in build
+    assert "a single-camera blockout builds it when it is listed" in skill_md("layout")
     layout = skill_md("layout")
     assert "each plan camera" not in layout and "Put the plan's cameras in it" not in layout
     assert "plan cameras that" not in layout
@@ -1004,7 +1006,7 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
         assert need in pop, need
     for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
         assert gone not in pop, gone
-    assert "around each `jump`, `dissolve`, `pop`, `snap` or `tone` time, at most 12" in takes
+    assert "around each `jump`, `dissolve`, `pop` or `tone` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
 

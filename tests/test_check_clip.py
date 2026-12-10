@@ -2733,6 +2733,32 @@ def test_a_step_that_snaps_on_both_axes_writes_one_crop_each(tmp_path, monkeypat
     assert [p.name for p in (tmp_path / "qc" / "clips").glob("*.jpg")] == ["S01_T01_snap_2.83.jpg"]
 
 
+def test_a_reported_aligned_snap_gets_its_crop_and_a_flagging_path_does_not_write_it_twice(tmp_path, monkeypatch):
+    from story_shorts import check_clip
+
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: b"crop")
+    aligned = {"t": 1.5, "axis": "x", "band": [0, 96], "bands": 0, "kind": "aligned"}
+    metrics, notes = {"snap_regions": [], "aligned_snap_regions": [aligned]}, []
+    written = check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", metrics, notes)
+    assert aligned["image"] == "qc/clips/S01_T01_snap_1.50.jpg" and len(written) == 1
+    both = {"snap_regions": [aligned], "aligned_snap_regions": [aligned]}  # a path that flags lists it twice
+    assert check_clip._snap_candidates(both) == [aligned]
+    assert check_clip._pop_candidates({"pop_regions": [{"t": 1}], "aligned_pop_regions": [{"t": 2}]}) == [{"t": 1}, {"t": 2}]
+
+
+def test_a_finding_of_a_measure_set_on_9x16_takes_in_a_clip_of_another_shape_says_so():
+    from story_shorts import check_clip
+
+    found = {"snap_regions": [], "aligned_snap_regions": [{"t": 1.0, "axis": "x", "band": [0, 96], "kind": "aligned"}],
+             "tones_s": [], "aligned_pop_regions": []}
+    assert "not 9:16" in check_clip._shape_note({**found, "size": "1280x720"})
+    assert "not 9:16" in check_clip._shape_note({**found, "size": "1920x804"})  # a letterboxed film
+    assert check_clip._shape_note({**found, "size": "720x1280"}) is None
+    nothing = {"snap_regions": [], "aligned_snap_regions": [], "tones_s": [], "aligned_pop_regions": []}
+    assert check_clip._shape_note({**nothing, "size": "1280x720"}) is None  # nothing found: nothing to qualify
+
+
 def test_an_old_snap_crop_that_cannot_be_removed_is_a_note_not_a_crash(tmp_path, monkeypatch):
     from pathlib import Path
 
