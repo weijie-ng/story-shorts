@@ -5,23 +5,26 @@ This script spends no money and calls no API. It reads files only.
   story-shorts-python tests/live/calibrate_cut_tone.py <qc/cuts folder> labels.json
 
 The qc/cuts folder holds one folder per checked cut, each with a report.json. labels.json says, for each cut
-inside one scene, whether a viewer sees a look or light jump that the story did not plan:
+inside one scene, whether a viewer sees a jump the story did not plan, and of which kind:
 
-  {"<cut name>": {"S04>S05": "mistake", "S05>S06": "ok"}}
+  {"<cut name>": {"S04>S05": "light", "S05>S06": "look", "S06>S07": "ok"}}
 
-"mistake" is a jump the story did not plan. "ok" is no jump, or one the story planned. The procedure is in
-tests/live/README.md."""
+"light" is a jump in brightness, "look" a jump in colour and "ok" no jump. Label a cut by what the viewer sees:
+a cut with a jump of one kind is left out of the other measure, so brightness is set from the "light" and "ok"
+cuts and colour from the "look" and "ok" cuts. A cut the report says is planned, or is between two scenes, is
+skipped and listed, because check-cuts never flags it. The procedure is in tests/live/README.md."""
 import json
 import math
 import sys
 from pathlib import Path
 
 
-def _values(rows: list, label: str) -> dict:
-    """The abs(dL) and the chroma of every row with this label, sorted."""
-    picked = [r for r in rows if r.get("label") == label]
-    return {"light_dl": sorted(abs(float(r["dL"])) for r in picked),
-            "look_chroma": sorted(math.hypot(float(r["da"]), float(r["db"])) for r in picked)}
+def _dl(r: dict) -> float:
+    return abs(float(r["dL"]))
+
+
+def _chroma(r: dict) -> float:
+    return math.hypot(float(r["da"]), float(r["db"]))
 
 
 def _one(ok: list, mistake: list) -> dict:
@@ -43,18 +46,24 @@ def _one(ok: list, mistake: list) -> dict:
 
 
 def suggest(rows: list) -> dict:
-    """rows: dicts with "dL", "da", "db" (the report.json numbers) and "label" ("ok" or "mistake"). Returns
-    {"light_dl": {...}, "look_chroma": {...}} with, for each measure (abs(dL), and sqrt(da^2 + db^2)), the sorted
-    values of each label, "max_ok", "min_mistake", the suggested "limit" (the midpoint when the groups separate,
-    else None) and a "text" that says so. Rows with another label are ignored."""
-    ok, mistake = _values(rows, "ok"), _values(rows, "mistake")
-    return {name: _one(ok[name], mistake[name]) for name in ("light_dl", "look_chroma")}
+    """rows: dicts with "dL", "da", "db" (the report.json numbers) and "label" ("ok", "light" or "look"). Returns
+    {"light_dl": {...}, "look_chroma": {...}}. Brightness (abs(dL)) compares the "light" rows with the "ok" rows;
+    colour (sqrt(da^2 + db^2)) compares the "look" rows with the "ok" rows. Each has the sorted values of both
+    groups, "max_ok", "min_mistake", the suggested "limit" (the midpoint when the groups separate, else None) and a
+    "text" that says so. Rows with another label are ignored."""
+    ok = [r for r in rows if r.get("label") == "ok"]
+    out = {}
+    for name, label, measure in (("light_dl", "light", _dl), ("look_chroma", "look", _chroma)):
+        bad = [r for r in rows if r.get("label") == label]
+        out[name] = _one(sorted(measure(r) for r in ok), sorted(measure(r) for r in bad))
+    return out
 
 
 def collect(cuts_folder, labels: dict) -> tuple:
-    """(rows, missing): a row for every labelled cut found in <cuts_folder>/<cut name>/report.json; `missing` lists
-    the labelled cuts that no report holds."""
-    rows, missing = [], []
+    """(rows, missing, skipped): a row for every labelled cut found in <cuts_folder>/<cut name>/report.json;
+    `missing` lists the labelled cuts that no report holds; `skipped` lists the labelled cuts the report calls
+    planned or not inside one scene, which check-cuts never flags, so they say nothing about a limit."""
+    rows, missing, skipped = [], [], []
     for name, marks in labels.items():
         try:
             data = json.loads((Path(cuts_folder) / name / "report.json").read_text(encoding="utf-8"))
@@ -66,9 +75,11 @@ def collect(cuts_folder, labels: dict) -> tuple:
             c = by_cut.get(cut)
             if c is None:
                 missing.append(f"{name}: {cut}")
+            elif c.get("planned_change") or c.get("same_scene") is False:
+                skipped.append(f"{name}: {cut}")
             else:
                 rows.append({"cut": f"{name}: {cut}", "dL": c["dL"], "da": c["da"], "db": c["db"], "label": label})
-    return rows, missing
+    return rows, missing, skipped
 
 
 def main(argv: list) -> int:
@@ -76,14 +87,17 @@ def main(argv: list) -> int:
         print(__doc__)
         return 2
     labels = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
-    rows, missing = collect(argv[0], labels)
+    rows, missing, skipped = collect(argv[0], labels)
     for m in missing:
         print(f"not found in the reports: {m}")
+    for m in skipped:
+        print(f"skipped, planned or between scenes: {m}")
     result = suggest(rows)
     print(f"{len(rows)} labelled cuts")
-    for name, title in (("light_dl", "brightness, abs(dL) in L*"), ("look_chroma", "colour, sqrt(da^2 + db^2)")):
+    for name, title, label in (("light_dl", "brightness, abs(dL) in L*", "light"),
+                               ("look_chroma", "colour, sqrt(da^2 + db^2)", "look")):
         r = result[name]
-        print(f"\n{title}\n  ok:      {r['ok']}\n  mistake: {r['mistake']}\n  {r['text']}")
+        print(f"\n{title}\n  ok:    {r['ok']}\n  {label + ':':<6} {r['mistake']}\n  {r['text']}")
     print("\nNext: put the limits in look_light.py, drop 'provisional', and read the mistakes that no limit finds "
           "(see tests/live/README.md).")
     return 0
