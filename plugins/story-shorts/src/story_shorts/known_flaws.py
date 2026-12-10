@@ -99,7 +99,8 @@ def _reject_of(report) -> "tuple | None":
 
 def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     """The reject of the group run a take is a piece of (qc/groups/<group>_<run>.json), as
-    {group, run, review, flaw, shots}: `shots` is the set of shots it touches, or None for every piece of the run.
+    {group, run, review, flaws}: `flaws` lists (text, shots) for each high flag, where `shots` is the set of shots a flag
+    across a cut names, or None when it touches every piece (no "between", or a "between" that names no shot).
     None when the take is no group piece, or its run's report is missing or not a reject."""
     piece = next((t.group for t in shotfile.takes(root, shot) if t.take == take and t.group), None)
     if piece is None:
@@ -114,15 +115,20 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
         got = _reject_of(report)
         if got:
             review, flags = got
-            high = [f for f in flags if f.get("severity") == "high" and f.get("text")]
-            pairs = [_BETWEEN.match(str(f["text"])) for f in high]
-            shots = None
-            if high and all(pairs):  # every high flag lies across a cut: only the shots it names are affected
-                shots = {sid for m in pairs for sid in re.findall(shotfile.SHOT_ID, m.group(1))}
-            cache[key] = {"group": piece.group, "run": piece.run, "review": review, "shots": shots,
-                          "flaw": (high[0]["text"] if high else None) or review.get("summary") or "no reason given"}
+            flaws = []
+            for f in flags:
+                if f.get("severity") == "high" and f.get("text"):
+                    m = _BETWEEN.match(str(f["text"]))
+                    named = set(re.findall(shotfile.SHOT_ID, m.group(1))) if m else set()
+                    flaws.append((str(f["text"]), named or None))
+            if not flaws:
+                flaws = [(review.get("summary") or "no reason given", None)]
+            cache[key] = {"group": piece.group, "run": piece.run, "review": review, "flaws": flaws}
     one = cache[key]
-    return one if one and (one["shots"] is None or shot in one["shots"]) else None
+    if not one:
+        return None
+    text = next((t for t, shots in one["flaws"] if shots is None or shot in shots), None)
+    return None if text is None else {**one, "flaw": text}
 
 
 def known_flaws(root, rows) -> list:

@@ -360,6 +360,29 @@ def test_a_group_reject_across_one_cut_lists_only_the_shots_it_names(tmp_path):
     assert [x["id"] for x in known_flaws(tmp_path, _group_rows())] == ["S02", "S03"]
 
 
+def test_each_shot_lists_the_group_flaw_that_touches_it(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3}, flags=[
+        {"severity": "high", "text": "(between S01/S02) the cup jumps left"},
+        {"severity": "high", "text": "(between S02/S03) she reverses direction"}])
+    by_id = {}
+    for x in known_flaws(tmp_path, _group_rows()):
+        by_id.setdefault(x["id"], []).append(x["flaw"])
+    assert by_id == {"S01": ["(between S01/S02) the cup jumps left"], "S02": ["(between S01/S02) the cup jumps left"],
+                     "S03": ["(between S02/S03) she reverses direction"]}
+
+
+def test_a_group_flaw_across_a_cut_that_names_no_shot_touches_every_piece(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3},
+                  flags=[{"severity": "high", "text": "(between the second and third shots) she reverses"}])
+    got = known_flaws(tmp_path, _group_rows())
+    assert [x["id"] for x in got] == ["S01", "S02", "S03"]
+    assert format_known_flaws(got)
+
+
 def test_a_group_keep_or_a_missing_group_report_lists_nothing(tmp_path):
     _piece_take(tmp_path, "S01")
     assert known_flaws(tmp_path, _group_rows()[:1]) == []
