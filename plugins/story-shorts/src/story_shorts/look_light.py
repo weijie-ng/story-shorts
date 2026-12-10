@@ -233,12 +233,12 @@ def _variable_refs(root, spec: dict) -> dict:
 
 def _lighting_refs(root, spec: dict, sid: str) -> list:
     """[(variable name, location folder name, state heading)] for each {NAME} in the shot's own `lighting` text whose
-    variable points at a state in a location.md, in order of first use."""
+    variable points at a state in a location.md, in text order, each use kept (a shot can return to a state)."""
     lighting = merged(spec, sid).get("lighting")
     if not isinstance(lighting, str):
         return []
     refs, out = _variable_refs(root, spec), []
-    for name in dict.fromkeys(_VARIABLE.findall(lighting)):
+    for name in _VARIABLE.findall(lighting):
         m = _STATE_REF.fullmatch(refs[name]) if name in refs else None
         if m:
             out.append((name, m.group(1), m.group(2).strip()))
@@ -247,14 +247,15 @@ def _lighting_refs(root, spec: dict, sid: str) -> list:
 
 def light_states(root, spec: dict, sid: str) -> list:
     """The light-state headings, as written in location.md (for example "Dusk"), that the shot's own `lighting`
-    text pastes, in order of first use. Read from the raw text: each {NAME} in merged(spec, sid)["lighting"] whose
+    text pastes, in text order. Read from the raw text: each {NAME} in merged(spec, sid)["lighting"] whose
     variable is defined as "@02_references/locations/<folder>/location.md#<Heading>" gives <Heading>. Variables
     come from refs.json (spec["variables_from"], else 02_references/refs.json) and spec["variables"], unresolved.
-    The first state is the one the shot starts in; the last is the one it ends in."""
-    seen, out = set(), []
+    Only a state repeated straight after itself (compared without case) is collapsed, so a shot that goes back
+    to an earlier state lists it again: Dusk, Lamp on, Dusk. The first is the state the shot starts in and the
+    last is the one it ends in."""
+    out = []
     for _name, _folder, heading in _lighting_refs(root, spec, sid):
-        if heading.lower() not in seen:
-            seen.add(heading.lower())
+        if not out or out[-1].lower() != heading.lower():
             out.append(heading)
     return out
 
