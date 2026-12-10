@@ -348,6 +348,22 @@ def test_check_group_now_says_out_of_date_when_only_the_attach_list_changed(proj
         grouping.check_group_now(project, "G01", HW)
 
 
+def test_check_group_now_says_out_of_date_when_the_shot_a_chained_group_starts_from_changes(project):
+    _clean(project)
+    _shots(project, [_shot("S00", mode="F2V", frames=["a", "b"]),
+                     _shot("S01", group="G01", mode="F2V", chain=True, scene="glade"),
+                     _shot("S02", group="G01", mode="F2V", dur="4s", scene="glade"),
+                     _shot("S03", group="G01", mode="F2V", scene="glade")],
+           groups={"G01": {"map": MAP}})
+    prompts.build_prompts(project)
+    grouping.check_group_now(project, "G01", HW)
+    spec = grouping.load_spec(project)
+    spec["shots"].insert(1, _shot("S00b", mode="F2V", frames=["c", "d"]))  # a new shot between S00 and the group
+    (project / "05_prompts/shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    with pytest.raises(ProjectError, match=r"05_prompts/G01\.md is out of date"):
+        grouping.check_group_now(project, "G01", HW)
+
+
 def test_check_group_now_without_the_file(project):
     _clean(project)
     with pytest.raises(ProjectError, match=r"05_prompts/G01\.md not found: run story-shorts prompts"):

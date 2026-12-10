@@ -230,6 +230,16 @@ def check_group_now(root, gid: str, caps) -> None:
                            "run story-shorts prompts")
 
 
+def _chain_source(spec: dict, first: dict) -> "str | None":
+    """The shot a chained group starts from: the shot before its first member in shots.json (None when not chained).
+    A shot inserted between them changes it, so the group file is then out of date."""
+    if not first.get("chain"):
+        return None
+    ids = [s.get("id") for s in spec["shots"] if isinstance(s, dict)]
+    at = ids.index(first["id"]) if first["id"] in ids else 0
+    return ids[at - 1] if at else None
+
+
 def _inputs_match(spec: dict, gid: str, parsed) -> bool:
     """Does the group file still list what the group sends: its frames, or its references?"""
     members = members_of(spec, gid)
@@ -239,7 +249,7 @@ def _inputs_match(spec: dict, gid: str, parsed) -> bool:
         frames = ([] if first.get("chain") else [f"{folders.FRAMES}/{first['frames'][0]}.png"])
         frames += [f"{folders.FRAMES}/{end}.png"] if end else []
         got = list(parsed.frames) if not first.get("chain") else ([parsed.chain_end] if parsed.chain_end else [])
-        return (parsed.mode == "i2v" and got == frames and bool(parsed.chain_from) == bool(first.get("chain"))
+        return (parsed.mode == "i2v" and got == frames and parsed.chain_from == _chain_source(spec, first)
                 and not parsed.attach)
     attach = [f"{folders.REFERENCES}/{n}.png" for n in group_attach(spec, gid)]
     return parsed.mode == "r2v" and list(parsed.attach) == attach
