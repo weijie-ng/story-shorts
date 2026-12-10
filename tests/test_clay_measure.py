@@ -1112,6 +1112,10 @@ def test_far_and_edge_are_recorded_for_what_a_door_uncovers_and_never_exceed_it(
         for field in ("far", "edge"):
             assert row.get(field, {}).get("set_door", 0) <= unc
         assert set(row.get("far", {})) <= set(row["unc"]) and set(row.get("edge", {})) <= set(row["unc"])
+    rows = [door_still["drawings"][i]["cover"]["set_floor"] for i in range(2, 6)]
+    # the counts are written: the floor the door leaves behind is far from the door, and a new edge shows
+    assert any(r.get("far", {}).get("set_door", 0) > 0 and r.get("edge", {}).get("set_door", 0) > 0 for r in rows)
+    assert any(r["far"]["set_door"] == r["unc"]["set_door"] for r in rows if "far" in r)  # the door has left the frame
     # a door that has not moved uncovers nothing, so it has no far or edge count
     assert all("far" not in d["cover"]["set_floor"] and "edge" not in d["cover"]["set_floor"]
                for d in door_shut["drawings"][:5] if "set_floor" in d.get("cover", {}))
@@ -1670,6 +1674,8 @@ bpy.data.objects["kit_body"].location = (-3.0, 3.0, 0.0)
 plain = box("kit_foot_A", 0.05, x=1.5, y=0.0, w=0.30, coll=kit)  # long along x
 turned = box("kit_foot_B", 0.05, x=-1.5, y=0.0, w=0.30, coll=kit)  # long along x, then turned a quarter to lie along y
 turned.rotation_euler.z = math.radians(90)
+scaled = box("kit_foot_D", 0.05, x=0.0, y=-2.0, w=0.30, coll=kit)  # sized by object scale: local x is longer, world y is
+scaled.scale = (1.0, 30.0, 1.0)
 spun = box("kit_foot_C", 0.05, x=0.0, y=0.0, w=0.30, coll=kit)  # turns with a floor that turns under it
 for fr, a in ((1, 0.0), (3, 60.0)):
     floor.rotation_euler.z = math.radians(a)
@@ -1716,6 +1722,11 @@ def test_a_sole_records_its_two_ends_along_its_own_long_axis(sole_ends_measure):
     b = sorted(_ends(m, "kit_foot_B", 0), key=lambda p: p[1])
     assert b[0][1] == pytest.approx(-0.15, abs=0.02) and b[1][1] == pytest.approx(0.15, abs=0.02)  # its own axis, now along y
     assert b[0][0] == pytest.approx(-1.5, abs=0.02)
+
+
+def test_a_sole_sized_by_object_scale_gets_its_heel_and_toe_not_the_ends_across_it(sole_ends_measure):
+    d = sorted(_ends(sole_ends_measure, "kit_foot_D", 0), key=lambda p: p[1])  # 0.3 wide, 0.6 long, long along world y
+    assert d[0][1] == pytest.approx(-2.3, abs=0.02) and d[1][1] == pytest.approx(-1.7, abs=0.02)
 
 
 def test_the_ends_of_a_sole_on_a_floor_that_turns_with_it_do_not_move(sole_ends_measure):

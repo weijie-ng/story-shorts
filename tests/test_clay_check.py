@@ -651,7 +651,7 @@ def mass(box, depth, behind=False, seen=1.0):
 
 
 def meta(grey=0.5, role="set", kind="mass", **extra):
-    return {"role": role, "grey": grey, "kind": kind, "moved_m": 0.0, **extra}
+    return {"role": role, "grey": grey, "kind": kind, "moved_m": 0.0, "ground": kind == "ground", **extra}
 
 
 LOG = ([0.2, 0.5, 0.8, 0.9], (3.8, 4.2))
@@ -1257,9 +1257,19 @@ def test_reveal_names_what_the_pass_gave_no_id_and_an_old_report_is_silent():
     assert len(notes) == 1 and "doors/leaf has no id in the pass" in notes[0] and "mira_foot_L" not in notes[0]
     assert "inside a collection instance" not in notes[0]
     del m["vis_uncounted"]
-    assert reveal(m)[1] == []  # a report written before the list existed
+    assert reveal(m)[1] == []  # a report that has per-instance ids and no list: nothing is missing
     m["vis_uncounted"] = ["unknown"]
     assert reveal(m)[1] == []
+
+
+def test_a_report_from_before_instanced_objects_had_ids_still_warns_that_the_mover_is_not_measured():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+    for v in m["set_objects"].values():
+        del v["ground"]  # what a 0.16 report has
+    notes = reveal(m)[1]
+    assert len(notes) == 1 and "doors/leaf moves inside a collection instance" in notes[0]
+    m["vis_uncounted"] = ["doors/leaf"]  # the list names it already: one note, not two
+    assert len(reveal(m)[1]) == 1
 
 
 def test_build_report_keeps_cover_vis_size_and_vis_error():
@@ -1679,7 +1689,7 @@ def test_feet_a_declared_glide_silences_the_slide_flag_and_says_so(names):
     m = feet_measure([_on(0.0, x=0.02 * i) for i in range(10)])
     flags, notes = _flags_with(m, "glide", names)
     assert flags == []
-    assert notes == ["feet: mira's foot_L slide, declared in clay_checks (glide); slide not judged"]
+    assert notes == ["feet: mira's slide (foot_L) not judged, declared in clay_checks (glide)"]
 
 
 def test_feet_a_glide_of_another_character_leaves_the_slide_flag_and_notes_the_unmatched_name():
@@ -1701,6 +1711,22 @@ def test_feet_a_float_turns_off_slide_sink_and_entry_lift_for_the_declared_chara
               feet_measure([HIDDEN] * 4 + [(0.06, 1.0, 50, 0.0)] + [_on(0.0)] * 10)):
         assert feet_flags(m)[0] != []
         assert _flags_with(m, "float", ["mira"])[0] == []
+
+
+def test_feet_a_float_notes_each_check_it_turned_off_that_would_have_flagged():
+    entry = feet_measure([HIDDEN] * 4 + [(0.12, 1.0, 50, 0.0)] + [_on(0.0)] * 10)  # a whole foot 12 cm up: must-fix
+    flags, notes = _flags_with(entry, "float", ["mira"])
+    assert flags == [] and notes == ["feet: mira's entry lift (must-fix) not judged, declared in clay_checks (float)"]
+    flags, notes = _flags_with(feet_measure([_on(-0.03)] * 10), "float", ["mira"])
+    assert flags == [] and notes == ["feet: mira's sink not judged, declared in clay_checks (float)"]
+    both = feet_measure([_on(-0.03, x=0.02 * i) for i in range(10)])
+    notes = _flags_with(both, "float", ["mira"])[1]
+    assert notes == ["feet: mira's slide (foot_L) and sink not judged, declared in clay_checks (float)"]
+    assert _flags_with(feet_measure([_on(0.0)] * 10), "float", ["mira"])[1] == []  # nothing to silence, no note
+
+
+def test_every_switchable_feet_check_has_a_flag_row_for_its_note():
+    assert tuple(cc.FEET_FLAGS) == cc.FEET_CHECKS
 
 
 def test_feet_a_glide_keeps_the_character_in_the_size_check():

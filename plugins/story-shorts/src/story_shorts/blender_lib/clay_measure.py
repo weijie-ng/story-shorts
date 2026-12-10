@@ -48,7 +48,7 @@ motion tells them apart. Every drawing then holds `cover`: `{name: {"vis_px": pi
 full pass, "held_px": the same in the held pass, "by": {mover: pixels where the held pass shows the object and the
 full pass shows the mover (it covers them)}, "unc": {mover: pixels where the full pass shows the object and the held
 pass shows the mover (it uncovered them)}, "far": {mover: the part of "unc" more than 2% of the frame's long side from
-every pixel the mover shows in the full pass}, "edge": {mover: the part of "unc" within 2 px of a boundary between two
+every pixel the mover shows in the full pass}, "edge": {mover: the part of "unc" within clay_ids.EDGE_SHARE of the frame's long side (2 px at 640) of a boundary between two
 other objects in the full pass}}}` for each still set piece (a mass or a piece of ground) with a pixel in either pass
 (`far` and `edge` hold only a mover with a non-zero count). The third number of each contact part is its
 visible pixels, and `vis_size` [w, h] is put in measure.json. A failure is recorded as `vis_error` and the rest of
@@ -387,7 +387,9 @@ def _sole_ends(o, dg, sole):
     box = np.array([tuple(c) for c in ev.bound_box], dtype=float)
     span = box.max(axis=0) - box.min(axis=0)
     rot = np.array(ev.matrix_world, dtype=float)[:3, :3]
-    axis = rot[:, 0] if span[0] >= span[1] else rot[:, 1]
+    # the spans are local, before the object's scale: weigh each by how far its axis reaches across the ground
+    long_x = span[0] * np.hypot(*rot[:2, 0]) >= span[1] * np.hypot(*rot[:2, 1])
+    axis = rot[:, 0] if long_x else rot[:, 1]
     axis = np.array([axis[0], axis[1]])
     norm = np.hypot(*axis)
     axis = axis / norm if norm > _EPS else np.array([1.0, 0.0])
@@ -876,6 +878,8 @@ def _visible_areas(ctx) -> None:
             _held_renders(ctx, idscene, views, tmp, path)
         ids = dict(idscene.ids)
         top = max(ids.values(), default=0)
+        piece_ids = {ids.get(_id_key(ctx, n)) for n in pieces} - {None}
+        mover_ids = {ids.get(_id_key(ctx, n)) for n in movers} - {None}
         seen = []  # per drawing: (counts per id in the full pass, the same in the held pass or None, covered, uncovered, {(piece, mover): (far, edge)})
         for i in range(len(ctx.drawings)):
             full = np.load(os.path.join(tmp, f"full_{i}.npy"))
@@ -884,7 +888,8 @@ def _visible_areas(ctx) -> None:
                 uncovered = clay_ids.cover_counts(full, held_img, top)
                 radius = clay_ids.far_radius(full.shape[:2])
                 apart = {pair: (clay_ids.far_counts(full, held_img, *pair, radius),
-                                clay_ids.edge_counts(full, held_img, *pair)) for pair in uncovered}
+                                clay_ids.edge_counts(full, held_img, *pair))
+                         for pair in uncovered if pair[0] in piece_ids and pair[1] in mover_ids}  # only what is read
                 seen.append((clay_ids.id_counts(full, top), clay_ids.id_counts(held_img, top),
                              clay_ids.cover_counts(held_img, full, top), uncovered, apart))
             else:

@@ -939,7 +939,7 @@ def _apart_notes(m: dict, pieces: dict, area: float) -> list:
     says nothing."""
     notes = []
     for name in sorted(pieces):
-        best = None  # (px, drawing's far total, edge total, mover far most)
+        best = None  # (far total, edge total, how many movers, the mover with most) on the drawing where it is most
         for d in m.get("drawings", []):
             row = (d.get("cover") or {}).get(name)
             if not isinstance(row, dict):
@@ -948,10 +948,11 @@ def _apart_notes(m: dict, pieces: dict, area: float) -> list:
             tot = (sum(far.values()), sum(edge.values()))
             if max(tot) >= REVEAL_MIN_SHARE * area - _EPS and (best is None or max(tot) > max(best[:2])):
                 mover = max(far or edge, key=lambda k: ((far or edge)[k], k))
-                best = (*tot, mover)
+                best = (*tot, len(set(far) | set(edge)), mover)
         if best:
-            far_px, edge_px, mover = best
-            notes.append(f"reveal (not calibrated): {mover} uncovers {far_px / area:.1%} of the frame of {name} away "
+            far_px, edge_px, n_movers, mover = best
+            who = f"{mover} uncovers" if n_movers == 1 else f"{n_movers} movers (most: {mover}) uncover"
+            notes.append(f"reveal (not calibrated): {who} {far_px / area:.1%} of the frame of {name} away "
                          f"from itself, {edge_px / area:.1%} along an edge. It is not a flag yet.")
     return notes
 
@@ -1035,6 +1036,15 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
                        and set_objects[n].get("kind") in ("moving", "mass", "ground"))
     notes = [f"reveal: not fully checked; {', '.join(uncounted[:3])} has no id in the pass, so what it covers or "
              "uncovers is not measured. Check it by eye."] if uncounted else []
+    # a report from before the pass gave each instanced object an id has no `ground` key on its set objects; there an
+    # object keyed `<instancer>/<object>` has no id, whatever the report lists
+    if set_objects and not any(isinstance(v, dict) and "ground" in v for v in set_objects.values()):
+        inside = sorted(n for n, v in set_objects.items() if isinstance(v, dict) and "/" in n
+                        and v.get("kind") in ("moving", "mass", "ground") and n not in uncounted)
+        if inside:
+            notes.append(f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance "
+                         "(a report from before the pass measured those), so what it covers or uncovers is not "
+                         "measured. Check it by eye, or run check-clay again.")
     notes += _apart_notes(m, pieces, area)
     return flags + _step_flags(m, pieces, step_s, sid), notes, []
 
@@ -1316,11 +1326,19 @@ def check_feet(m: dict, intents: dict, ctx: dict):
         for part in parts:
             matched.update((mode, g) for mode in _modes(intents, name, part) for g in intents[mode]
                            if g == name.lower() or fnmatch.fnmatchcase(part.lower(), g))
-        silenced = sorted(part for part, rows in parts.items() if "slide" in off[part] and _skating(rows))
+        silenced: dict = {}  # check -> the flag it would have raised on the parts a declaration turns it off for
+        for check, (_label, fn) in FEET_FLAGS.items():
+            declared = {part: rows for part, rows in parts.items() if check in off[part]}
+            flag = fn(m, name, declared, floor, ctx) if declared else None
+            if flag is not None:
+                silenced[check] = (declared, flag)
         if silenced:
-            used = sorted({mode for p in silenced for mode in _modes(intents, name, p)})
-            notes.append(f"feet: {name}'s {', '.join(_foot_name(name, p) for p in silenced)} slide, declared in "
-                         f"clay_checks ({', '.join(used)}); slide not judged")
+            used = sorted({mode for declared, _f in silenced.values() for p in declared
+                           for mode in _modes(intents, name, p)})
+            what = [FEET_FLAGS[c][0] + (" (must-fix)" if f.severity == HIGH else "")
+                    + (f" ({', '.join(_foot_name(name, p) for p in sorted(d) if _skating(d[p]))})" if c == "slide" else "")
+                    for c, (d, f) in silenced.items()]
+            notes.append(f"feet: {name}'s {_join_and(what)} not judged, declared in clay_checks ({', '.join(used)})")
         entry, sink, slide = judged("lift"), judged("sink"), judged("slide")
         for flag in (_entry_flag(m, name, entry, floor, ctx) if entry else None, _rate_flag(m, name, parts, ctx),
                      _sink_flag(m, name, sink, floor, ctx) if sink else None,
@@ -1333,6 +1351,15 @@ def check_feet(m: dict, intents: dict, ctx: dict):
                 notes.append(f"feet: clay_checks {mode} {g!r} matches no contact part of a measured character; "
                              "check the name")
     return flags, notes, []
+
+
+# the flag each switchable feet check raises, as (label in a note, fn(measure, name, parts, floor, ctx)); a mode that
+# turns a check off still runs it, to note what it did not judge. A new FEET_CHECKS entry needs a row.
+FEET_FLAGS = {"slide": ("slide", _skate_flag), "sink": ("sink", _sink_flag), "lift": ("entry lift", _entry_flag)}
+
+
+def _join_and(items: list) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 # the checks in the order they run: (name, fn(measure, intents, ctx) -> (flags, notes, facts))
