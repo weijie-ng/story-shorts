@@ -155,7 +155,8 @@ def record_billed_failure(root, command: str, item: str, video, recover_hint: bo
         iid = getattr(video, "last_id", None)
         what = getattr(video, "billed_note", None) or "billed, no video"  # a backend may say how the sum is known
         spend.record(root, command, item, billed, f"{what}; interaction {iid}{shape_note(video)}" if iid
-                     else f"{what}; no interaction id{shape_note(video)}")
+                     else f"{what}; no interaction id{shape_note(video)}",
+                     extra={"no_video": True, "recoverable": bool(getattr(video, "recoverable", True))})
         if iid and recover_hint and getattr(video, "recoverable", True):
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
