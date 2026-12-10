@@ -17,7 +17,7 @@ import time
 import wave
 from pathlib import Path
 
-from story_shorts import folders, records, spend, versions
+from story_shorts import folders, prompt_checks, records, spend, versions
 from story_shorts.project import ProjectError, find_root, load_config
 
 VOICES = ("Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba "
@@ -133,9 +133,18 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
     def have(x):
         return (vo / f"{x['id']}.wav").exists() and takes.get(x["id"], {}).get("text_sha1") == line_hash(x)
 
+    def advise(style_text):  # advice before any call: the lines about to be recorded and the locked voice
+        fresh = todo if audition else [x for x in todo if force or not have(x)]  # a line kept as it is costs nothing
+        for line in prompt_checks.tts_warnings(root, fresh, style_text, cfg.models["tts"]):
+            print(line)
+
     if dry_run:
         est, ids_out = [], []
         print(f"model {cfg.models['tts']}, voice {voice}")
+        try:
+            advise(read_style(root))
+        except ProjectError:  # the dry run needs no voice file: the lines are still read
+            advise("")
         for x in todo:
             w = len(x["text"].split())
             s = w / WPS
@@ -151,6 +160,7 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
         return ids_out
 
     style = read_style(root)
+    advise(style)
     if tts is None:
         from story_shorts.backends import tts_backend_for
 

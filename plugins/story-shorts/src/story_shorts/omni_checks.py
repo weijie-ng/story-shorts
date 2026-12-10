@@ -1,7 +1,8 @@
 """Omni's rule set for the advisory prompt checks (prompt_checks runs it, and prints before `story-shorts prompts`
 builds): where a shot's prompt goes against Google's guidance for Omni (the camera skill's
 references/omni-prompting.md), or against the colours of its clay. These rules fit Omni only: another model's rule
-set lives in its own module. Advice only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
+set lives in its own module, and a check that fits every model (control tags, an empty SOUND) is in wording_checks.
+CHECKS declares each check here with its scope. Advice only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
 that runs long. Check 9 also reads the colour-script keys (a `MOOD_*` variable) and the light states a shot
 pastes, so a negative there is named with its variable and file."""
 import contextlib
@@ -14,11 +15,13 @@ from pathlib import Path
 from story_shorts import clay, clay_values, folders, frame_sentence
 from story_shorts.characters import _display_name, _words
 from story_shorts.project import ProjectError
+from story_shorts.prompt_check_types import Check, Finding, edit_label
 from story_shorts.props import named_props, prop_display_name
 from story_shorts.variables import expand
 
-# Control strings Omni's guide deprecates, and the tags only third-party sites use. Case-sensitive.
-TAG = re.compile(r"<FIRST_FRAME>|<LAST_FRAME>|<IMAGE_REF_|<VIDEO_REF_|@Image|@Video|\[# Sources")
+# The name forms only third-party sites use for Omni's references. Case-sensitive. HappyWan's guide marks the form
+# "sources disagree", so this check is Omni's alone. (The control strings are wording_checks.CONTROL, for every model.)
+TAG = re.compile(r"@Image|@Video")
 QUOTE = re.compile(r'["“”]')  # straight and curly double quotes; an apostrophe never counts
 # The art designer's restyle sentence, grey or colour. It says "camera move", and the locked style's short name is
 # spliced into it ("an aerial documentary look"), so it is taken out before the camera field is read for a move.
@@ -76,6 +79,31 @@ _VARIABLE = re.compile(r"\{(\w+)\}")
 REWRITE = "ask the art designer to rewrite the sentence (stage 2)"
 
 
+CHECKS = [
+    Check("O1", "video", "Omni", "omni-prompting.md: @Image and @Video are third-party name forms; HappyWan's guide says sources disagree",
+          "documented", {"location": "A room like @Image1.", "route": "frames"}),
+    Check("O2", "video", "Omni", "omni-prompting.md: quoted words in VOICE may appear on screen (untested on other models)",
+          "documented", {"voice": 'Mira says: "Hello."', "route": "frames"}),
+    Check("O4", "video", "Omni", "omni-prompting.md camera word map: a Blender shot's restyle names its move with times",
+          "documented", {"camera": "Medium shot. Slow and steady.", "route": "blender"}),
+    Check("O5", "video", "Omni", "omni-prompting.md: a Frames shot says one continuous shot, no jump cuts",
+          "documented", {"camera": "Slow push in.", "route": "frames"}),
+    Check("O6", "video", "Omni", "omni-prompting.md: two characters, up to three images each",
+          "documented", {"attach": ["characters/a/1.png", "characters/b/1.png", "characters/c/1.png"], "route": "frames"}),
+    Check("O7", "video", "Omni", "the restyle sentence says the same clay kind as the film's clay",
+          "documented", {"camera": "This grey clay video is a restyle of the clay exactly as in this video.", "route": "blender"}, True),
+    Check("O8", "video", "Omni", "a colour film's action ties each coloured shape to its character",
+          "documented", {"action": "She walks.", "route": "blender"}, True),
+    Check("O9", "video", "Omni", "omni-prompting.md: Omni draws what a negative names (the HappyWan guide measured the opposite)",
+          "documented", {"action": "She never opens the door.", "route": "frames"}),
+    Check("O10", "video", "Omni", "Google: overly descriptive prompts can lead to unintended changes (untested elsewhere)",
+          "documented", {"camera": "Mira walks slowly across the wooden floor toward the door.",
+                         "action": "Mira walks slowly across the wooden floor toward the door.", "route": "frames"}),
+    Check("O11", "video", "Omni", "Google: overly descriptive prompts can lead to unintended changes (untested elsewhere)",
+          "documented", {"action": "word " * 1100, "route": "frames"}),
+]
+
+
 def camera_move_gap(camera: str) -> str | None:
     """What a camera field lacks once the restyle sentence is taken out: "names no camera move", or "names a move but
     no time" (a move other than holding still needs its times). None when it lacks neither. Words are read with
@@ -102,7 +130,7 @@ class Rules:
         self.aspect = _film_aspect(root)
 
     def shot(self, raw: dict, shot: dict, texts: dict, route: str) -> list[str]:
-        """Checks 1 to 11 on one shot; `raw` is the shot as written, `shot` has the defaults, `texts` its expanded
+        """Checks 1, 2 and 4 to 11 on one shot; `raw` is the shot as written, `shot` has the defaults, `texts` its expanded
         text fields."""
         variables = self.spec["variables"]
         messages = list(_problems(shot, texts, route))
@@ -114,6 +142,19 @@ class Rules:
             if route == "blender" and "camera" in texts else texts
         return messages + _wording_problems(shot, texts, variables, self.spec.get("variable_refs", {}), built,
                                             self.spec.get("variable_files", {}))
+
+    def instruction(self, sid: str, name: str, text: str) -> list[Finding]:
+        """The wording checks that read an edit instruction (`story-shorts edit --named`, which sends it to the restyle model, Omni here, as
+        written): a negative (9) and a length over the limit (11)."""
+        out = []
+        if found := _phrases(text):
+            shown = ", ".join(f'"{p}"' for p in found[:SHOW]) + (f", and {len(found) - SHOW} more" if len(found) > SHOW else "")
+            out.append(Finding(f'{edit_label(name)} has a negative: {shown}; say the state you want ("the lid is shut") and '
+                               f'reword it{" in shots.json" if name else ""} (Omni draws what a negative names)', "O9"))
+        if (words := len(text.split())) > MAX_WORDS:
+            out.append(Finding(f'{edit_label(name)} is {words:,} words; Google warns that overly descriptive prompts can lead '
+                               "to unintended changes. Say each change once.", "O11"))
+        return out
 
 
 def _clean(text: str) -> str:
@@ -170,8 +211,8 @@ def _negatives(shot: dict, variables: dict, refs: dict, files: dict) -> list[str
                 where, fix = origin, "reword it in shots.json"
             else:
                 where, fix = f"{origin} ({ref[1:]})", "ask the art designer to reword it there"
-            out.append(f'{key} has a negative in {where}: {shown}; say the state you want ("the lid is shut") and '
-                       f"{fix} (Omni draws what a negative names)")
+            out.append(Finding(f'{key} has a negative in {where}: {shown}; say the state you want ("the lid is shut") and '
+                               f"{fix} (Omni draws what a negative names)", "O9"))
     return out
 
 
@@ -212,9 +253,9 @@ def _restated_beats(shot: dict, variables: dict) -> list[str]:
             for field, earlier in seen:
                 shared = len(words & earlier)
                 if shared >= SHARED_MIN and shared >= SHARED_SHARE * min(len(words), len(earlier)):
-                    out.append(f'{key} restates a beat given in {field}: "{sentence}"; say each beat once, in the '
-                               "field it belongs to (Google: overly descriptive prompts can lead to unintended "
-                               "changes)")
+                    out.append(Finding(f'{key} restates a beat given in {field}: "{sentence}"; say each beat once, in the '
+                                       "field it belongs to (Google: overly descriptive prompts can lead to unintended "
+                                       "changes)", "O10"))
                     break
         seen += [(key, words) for _s, words in beats]
     return out[:BEAT_LINES]
@@ -237,32 +278,32 @@ def _length_problem(texts: dict, shot: dict, variables: dict, limit: int) -> lis
     own = total - pasted_words
     head = f"the prompt is {total:,} words (own text {own:,}, pasted {pasted_words:,}"
     if own >= pasted_words:
-        return [f"{head}). Google warns that overly descriptive prompts can lead to unintended changes. "
-                "Say each beat once and drop what the references already show."]
+        return [Finding(f"{head}). Google warns that overly descriptive prompts can lead to unintended changes. "
+                        "Say each beat once and drop what the references already show.", "O11")]
     biggest = ", ".join(f"{{{name}}} {n:,}" for name, n in pasted.most_common(3))
-    return [f"{head}: {biggest}). Ask the art designer to shorten those paragraphs; the camera pastes them as written."]
+    return [Finding(f"{head}: {biggest}). Ask the art designer to shorten those paragraphs; the camera pastes them as written.",
+                    "O11")]
 
 
 def _problems(shot: dict, texts: dict, route: str):
-    """Checks 1 to 6 on one shot (`texts`: its expanded text fields), in number order: each message it earns."""
+    """Checks 1, 2 and 4 to 6 on one shot (`texts`: its expanded text fields), in number order: each message it earns.
+    Check 3 (an empty SOUND) and the control strings fit every model: see wording_checks."""
     for key, text in texts.items():  # 1
         tags = list(dict.fromkeys(TAG.findall(text)))
         if tags:
-            yield (f"{key} has a tag that Omni's guide deprecates or only third-party sites use ({', '.join(tags)}); "
-                   'say it in plain words ("the red figure is Mira")')
+            yield Finding(f"{key} writes {', '.join(tags)}, a name form that only third-party sites use for Omni's references; "
+                          'say it in plain words ("the red figure is Mira")', "O1")
     if QUOTE.search(texts.get("voice", "")):  # 2
-        yield ("VOICE puts quotation marks around speech; write Mira says: <line> "
-               "(Google: quoted words may appear on screen)")
-    if texts.get("sound") == "":  # 3
-        yield 'SOUND is empty; Omni invents sound when it is (ambience, one timed effect, music or "No music.")'
+        yield Finding("VOICE puts quotation marks around speech; write Mira says: <line> "
+                      "(Google: quoted words may appear on screen)", "O2")
     camera = texts.get("camera")
     if camera is not None and route == "blender":  # 4
         gap = camera_move_gap(camera)
         if gap:
-            yield (f'camera field {gap}; name the move with its times ("swings round her between 0.4 s and 2.6 s"), '
-                   "or say it holds still (word map: the camera skill's references/omni-prompting.md)")
+            yield Finding(f'camera field {gap}; name the move with its times ("swings round her between 0.4 s and 2.6 s"), '
+                          "or say it holds still (word map: the camera skill's references/omni-prompting.md)", "O4")
     if camera is not None and route == "frames" and not ONE_SHOT.search(camera):  # 5
-        yield 'camera field does not say "One continuous shot, no jump cuts."'
+        yield Finding('camera field does not say "One continuous shot, no jump cuts."', "O5")
     attach = shot.get("attach")  # 6
     refs = Counter()  # character folder -> its images in "attach"; any other entry is ignored
     for entry in attach if isinstance(attach, list) else []:
@@ -271,9 +312,9 @@ def _problems(shot: dict, texts: dict, route: str):
             refs[m.group(1)] += 1
     if len(refs) > 2 or any(n > 3 for n in refs.values()):
         listed = ", ".join(f"{name}: {n} image{'s' if n != 1 else ''}" for name, n in refs.items())
-        yield (f"references from {len(refs)} character{'s' if len(refs) != 1 else ''} ({listed}); "
-               "Google's guide allows two, up to three images each (the plugin still sends up to 6); "
-               "the camera skill says to keep each character's sheet and pose and take one 360p test first")
+        yield Finding(f"references from {len(refs)} character{'s' if len(refs) != 1 else ''} ({listed}); "
+                      "Google's guide allows two, up to three images each (the plugin still sends up to 6); "
+                      "the camera skill says to keep each character's sheet and pose and take one 360p test first", "O6")
 
 
 def _values(root) -> dict | None:
@@ -321,8 +362,8 @@ def _missing_folders(root, values: dict):
         for key, base in (("character", folders.CHARACTERS), ("prop", folders.PROPS)):
             name = rule.get(key)
             if isinstance(name, str) and name and not (Path(root) / base / name).is_dir():
-                yield (f'clay-values.json rule "{rule.get("match")}" names {key} {name}, '
-                       f"which has no folder {base}/{name}")
+                yield Finding(f'clay-values.json rule "{rule.get("match")}" names {key} {name}, '
+                              f"which has no folder {base}/{name}", "O8")
 
 
 def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None, ties: dict | None) -> list[str]:
@@ -333,12 +374,12 @@ def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None,
     out = []
     kind, whole = _clay_kind(root, sid, values), " ".join(texts.values())
     if kind == "colour" and SAYS_GREY.search(whole):
-        out.append(f"the clay is colour-coded but the restyle sentence says grey clay; {REWRITE}")
+        out.append(Finding(f"the clay is colour-coded but the restyle sentence says grey clay; {REWRITE}", "O7"))
     elif kind == "grey" and SAYS_COLOUR.search(whole):
         # In a colour film the sentence is right and this shot's clay predates the switch: a render records colour.
         fix = (f"the film is colour now, so have layout render the clay again with `story-shorts clay {sid}` "
                "(stage 9) and the user approve it again") if ties is not None else REWRITE
-        out.append(f"the clay is grey but the restyle sentence says colour-coded clay; {fix}")
+        out.append(Finding(f"the clay is grey but the restyle sentence says colour-coded clay; {fix}", "O7"))
     action = texts.get("action")
     if ties is None or action is None or kind == "grey":  # a grey shot: check 7 says to render it again
         return out
@@ -365,10 +406,10 @@ def _clay_problems(root, sid: str, shot: dict, texts: dict, values: dict | None,
             name = heading or re.sub(r"[-_]+", " ", folder)
             found = _tie_line_colours(action, [folder, heading])
             if not found:
-                out.append(f'action has no "The {colour} ... is {name}" tie-line for {name} '
-                           f"({colour} in clay-values.json)")
+                out.append(Finding(f'action has no "The {colour} ... is {name}" tie-line for {name} '
+                                   f"({colour} in clay-values.json)", "O8"))
             elif not any(colour in colours for colours in found):
-                out.append(f"action calls {name}'s shape {found[0][0]}, but clay-values.json makes it {colour}")
+                out.append(Finding(f"action calls {name}'s shape {found[0][0]}, but clay-values.json makes it {colour}", "O8"))
     return out
 
 

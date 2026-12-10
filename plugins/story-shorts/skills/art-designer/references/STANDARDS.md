@@ -38,10 +38,10 @@ Each step is generated *from* the approved image of the step before it.
 | **All** | Scale line-up / size comparison | Characters and key props at true size on one floor line | `02_references/scale-lineup.png` | wide |
 | **Style** | Style lock (text) | Rendering description and the base grade (contrast, black level, saturation, grain, filter), appended to every prompt | `style/style.md` | – |
 | | Colour script keys (text) | One quoted paragraph per mood key: its grade on top of the base look, in positive wording; pasted after the locked style as `MOOD_<KEY>` | `style/colour-script.md`, under `## Keys` | – |
-| | Key images | Each key's grade on the style frame, no characters; for the reviewer, never for Omni | `style/colour-script/<key>.png` | the film's |
+| | Key images | Each key's grade on the style frame, no characters; for the reviewer, never for a video model | `style/colour-script/<key>.png` | the film's |
 | | Restyle sentence (text) | The tested opening of every clay restyle prompt, with the style family's short name. It names the clay's colour scheme (colour-coded clay, or grey clay in a grey film); that grey is the clay's, and the sheets' backgrounds stay plain light grey in both | `style/style.md`, `## Restyle sentence` | – |
 | | Style frame | The film's look, no characters | `style/style-frame.png` | the film's |
-| | Style guide / art bible | Palette, materials, lighting | `style/style-guide.png` | 16:9 |
+| | Style guide / art bible | Palette, materials, lighting; for people, never for a video model | `style/style-guide.png` | 16:9 |
 | | Start / end frames | First and last image of a `frames` shot (the camera's) | `04_frames/S01_start.png` | the film's |
 
 "The film's" is its `aspect` in `story-shorts.toml`: `9:16` or `16:9`. A letterboxed 16:9 film keeps everything that matters inside the 2.39 band.

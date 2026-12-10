@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import __version__, model_table, spend, video_models
+from story_shorts import __version__, model_table, spend, video_inputs, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -245,6 +245,7 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
     try:
         with spend.reserve(root, cfg, spend.estimate_video(cfg, seconds, res), item):
             try:
+                video_inputs.guard(root, [frame])
                 cost = video.generate(GEN_PROBE_PROMPT, [frame], ROLES_ONE, res, seconds, out)
             except Exception as e:  # a call can raise after it was billed
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)

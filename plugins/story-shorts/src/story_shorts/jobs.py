@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import conformance, model_table, spend, versions
+from story_shorts import conformance, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -117,6 +117,16 @@ def is_edit_job(job: dict, prompt: str) -> bool:
     if "edit" in job:
         return bool(job["edit"])
     return bool(job.get("refs")) and re.match(r"\s*edit\b", prompt, re.I) is not None
+
+
+def final_prompt(job: dict, variables: dict, style: str) -> tuple[str, bool]:
+    """(the prompt the model is sent, whether the job runs as an edit) for an image job with a prompt: the expanded
+    prompt, then the locked style where the engine appends it (not on an edit unless `"use_style": true`)."""
+    prompt = expand(job["prompt"], variables)
+    edit = is_edit_job(job, prompt)
+    if style and job.get("use_style", not edit):
+        prompt += " " + style
+    return prompt, edit
 
 
 def _removes(clause: str, pattern: str) -> bool:
@@ -343,6 +353,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if line:
             print(line)
 
+    for line in prompt_checks.image_warnings(root, spec, jobs, default_model, force, command):  # advice first, before any refusal or call
+        print(line)
+
     if not dry_run and backend is None:  # preflight: a missing key stops the run before any work or spend
         for job in jobs:
             if any(k in job for k in LOCAL_KEYS) or "prompt" not in job:
@@ -411,8 +424,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 finish(job, "built", line=f"built  {job['out']}")
             continue
 
-        if style and job.get("use_style", not edit):  # an edit keeps the look of the image it edits
-            prompt += " " + style
+        prompt, _ = final_prompt(job, variables, style)  # an edit keeps the look of the image it edits
         if backend is not None:
             active = backend
         else:

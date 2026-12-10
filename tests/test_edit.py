@@ -257,6 +257,19 @@ def test_ref_refusals(kept):
         assert v.calls == [] and spend_lines(kept) == []
 
 
+@pytest.mark.parametrize("ref", ["style/colour-script/cold-night", "locations/attic/color-keys", "style/style-guide"])
+def test_a_ref_made_for_review_is_refused_with_its_reason(kept, ref):
+    _png(kept / "02_references" / f"{ref}.png")
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="made for the reviewer|made for people"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, refs=[ref])
+    assert v.calls == [] and spend_lines(kept) == []
+    p = kept / "qc" / "clips" / "x.png"
+    _png(p)
+    with pytest.raises(ProjectError, match="QC render"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, refs=[str(p)])
+
+
 def test_missing_src_file(kept):
     with pytest.raises(ProjectError, match="no clip"):
         run_edit(kept, "S01", "B01", instruction="x", video=FakeVideo(), src=kept / "nope.mp4")
@@ -401,6 +414,22 @@ def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     assert seen == ["gemini-omni-1.2-flash"]
     assert "with gemini-omni-1.2-flash:" in capsys.readouterr().out
     assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"
+
+
+def test_a_typed_instruction_is_read_before_the_estimate(kept, capsys):
+    run_edit(kept, "S01", "T04", instruction="Remove the <IMAGE_REF_1> lamp and never show the door.", dry_run=True)
+    out = capsys.readouterr().out
+    assert "warn  S01: the edit instruction has a negative" in out and "reword it (" in out
+    assert "warn  S01: the edit instruction has a control tag" in out
+    assert out.index("warn  S01") < out.index("Estimate")
+
+
+def test_a_named_instruction_is_read_too_and_a_clean_one_is_quiet(kept, capsys):
+    _add_edits(kept, {"fix": "Never show the door.", "ok": "Make the lamp blue."})
+    run_edit(kept, "S01", "T04", named="fix", dry_run=True)
+    assert 'warn  S01: edit "fix" has a negative' in capsys.readouterr().out
+    run_edit(kept, "S01", "T04", named="ok", dry_run=True)
+    assert "warn" not in capsys.readouterr().out
 
 
 def test_edit_reads_resolutions_lengths_and_the_image_cap_from_the_restyle_record(film, monkeypatch):

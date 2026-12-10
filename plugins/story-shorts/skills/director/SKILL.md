@@ -92,7 +92,7 @@ Hand to `story-shorts:art-designer`. It writes `02_references/style/style.md` (L
 
 ### 3 Script
 Write `01_story/script.md` from storycraft's beat sheet: one row per shot, each with a type: `VO`, `DLG`, `THOUGHT`, `SOUND`, `TEXT` or `NONE`. Keep tone and pace outside the quotes.
-- Budget about 2 spoken words per second at storybook pace, up to 3 for storytime (`story-shorts narrate --dry-run` estimates at 2).
+- Budget about 2 spoken words per second at storybook pace, up to 3 for storytime (`story-shorts narrate --dry-run` estimates at 2, and warns about an empty line, a delivery long enough to be read aloud and spoken words in the locked voice).
 - A line must fit one clip of at most <!-- models:begin max-length gemini-omni-1.2-flash -->15 s<!-- models:end max-length gemini-omni-1.2-flash --> (<!-- models:begin max-length alibaba/happywan -->45 s<!-- models:end max-length alibaba/happywan --> for a shot that will be a `frames` shot on a HappyWan film) with a short tail. A longer line means two shots, now.
 - Check each action against the Body column of the brief's Characters table (no mouth, no hands, how many limbs): a row must not ask for what the body cannot do.
 - Run storycraft's setup and payoff audit before you ask for the yes. A fix here is a retyped row.

@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import conformance, folders, grouping, media, records, shotfile, spend, timing, video_models
+from story_shorts import conformance, folders, grouping, media, records, shotfile, spend, timing, video_inputs, video_models
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
@@ -279,6 +279,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
                 "run it in the background" if caps.long_wait else "this can take a few minutes")
         print(f"{gid} run {i + 1}: sending {g.total} s to the {cfg.backend} backend ({wait})", flush=True)
         with spend.reserve(root, cfg, est.group_usd, item):  # one run's price, the whole group against the cap
+            video_inputs.guard(root, images)
             cost = video.generate(g.prompt, images, roles, res, g.total, raw, audio=audio)
             if cost is None:
                 record_billed_failure(root, "shot", item, video)

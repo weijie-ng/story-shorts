@@ -7,7 +7,8 @@ against that same text and image. Base look, mood key, light and weather are fou
 This module holds what `prompts`, `check-clip`, `check-cuts` and the group check share:
 - the colour script (`02_references/style/colour-script.md`): a Plan table and one quoted paragraph for each key;
 - the location folder of a shot and the light states of its `location.md`;
-- `Rules`, the advisory checks that do not depend on the video model (`prompt_checks.COMMON`);
+- `Rules`, the advisory checks that do not depend on the video model (declared in CHECKS, run by `prompt_checks.COMMON`), and `ImageRules`, the same rule for every image job built
+  for a shot (a start frame, an end frame, an edit of either), run by `prompt_checks.image_warnings`;
 - the comparison of look and light between two frames, takes or pieces, with limits that are provisional until
   they are calibrated on real cuts (see tests/live/README.md)."""
 import json
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from story_shorts import folders
 from story_shorts.project import ProjectError
+from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.review import Flag
 from story_shorts.shotfile import SHOT_ID
 from story_shorts.variables import read_md_section, refs_of
@@ -260,6 +262,18 @@ def light_states(root, spec: dict, sid: str) -> list:
     return out
 
 
+def state_variables(refs: dict, folder: str, states) -> list:
+    """The names of the variables in `refs` (name -> "@file.md#Heading") that point at one of `states` (headings, any
+    case) in the location folder `folder`, in the order refs lists them. What a check suggests the camera writes."""
+    wanted = {s.lower() for s in states}
+    names = []
+    for name, ref in refs.items():
+        m = _STATE_REF.fullmatch(ref) if isinstance(ref, str) else None
+        if m and m.group(1) == folder and m.group(2).strip().lower() in wanted:
+            names.append(name)
+    return names
+
+
 def states_of(location_md: str) -> list:
     """Every heading (level 3 or deeper) under '## Lighting states used' that has a quoted paragraph and no
     <placeholder>, in file order."""
@@ -439,6 +453,24 @@ def compare_takes(root, spec: dict, a_id: str, a_clip, b_id: str, b_clip, *, at:
 
 # --- the advisory checks that run for every video model (prompt_checks.COMMON) ---
 
+CHECKS = [
+    Check("L1", "video", "any", "the camera skill's colour script rules: the film's grade across shots is planned once",
+          "documented", {"mood": "warm-attic"}, True),
+    Check("L2", "video", "any", "the camera skill: a shot names its colour-script key in mood and pastes it after STYLE",
+          "documented", {"mood": "no-such-key"}, True),
+    Check("L3", "video", "any", "the camera skill: LIGHTING pastes one of the location's light states",
+          "documented", {"lighting": "Soft."}, True),
+    Check("L4", "image", "any",
+          "the camera skill, look and light on a frame job: an image job built for a shot pastes the shot's mood key; "
+          "the take opens on that frame, so a frame in the base grade makes it drift (issue 82)",
+          "documented", {"id": "S01_start", "out": f"{folders.FRAMES}/S01_start.png", "prompt": "A quiet attic."}, True),
+    Check("L5", "image", "any",
+          "the camera skill, look and light on a frame job: an image job built for a shot pastes the light state "
+          "of its role, the first for a start frame and the last for an end frame (issue 82)",
+          "documented", {"id": "S01_start", "out": f"{folders.FRAMES}/S01_start.png", "prompt": "A quiet attic."}, True),
+]
+
+
 class Rules:
     """The common rule set for one `prompts` run (see prompt_checks): checks on look and light that do not depend on
     the video model. `shot` returns the messages for one shot; the film's own messages come with the first shot."""
@@ -451,7 +483,7 @@ class Rules:
             self.cs = load(self.root)
             self.refs = _variable_refs(self.root, spec)
             self.keys = list(dict.fromkeys(r.key for r in self.cs.rows if KEY_NAME.fullmatch(r.key))) if self.cs else []
-            self.film_wide = self._film()
+            self.film_wide = [Finding(m, "L1") for m in self._film()]
         except (ProjectError, OSError, ValueError) as e:
             self.failed = str(e)
 
@@ -518,11 +550,12 @@ class Rules:
         text fields. Never raises: a read error becomes one message."""
         out, self.film_wide = list(self.film_wide), []
         if self.failed is not None:
-            return out + [f"look and light checks skipped: {self.failed}"] if raw.get("id") == self._first() else []
+            return out + [Finding(f"look and light checks skipped: {self.failed}", "L1")] if raw.get("id") == self._first() else []
         try:
-            return out + self._mood(raw, shot, texts) + self._light(raw, shot)
+            return (out + [Finding(m, "L2") for m in self._mood(raw, shot, texts)]
+                    + [Finding(m, "L3") for m in self._light(raw, shot)])
         except (ProjectError, OSError, ValueError) as e:
-            return out + [f"look and light checks skipped: {e}"]
+            return out + [Finding(f"look and light checks skipped: {e}", "L1")]
 
     def _first(self):
         return self.order[0] if self.order else None
@@ -565,13 +598,121 @@ class Rules:
         if {s.lower() for s in look.states} & {s.lower() for s in look.state_order}:
             return []
         shown = f"{look.location.name}'s light states ({', '.join(look.state_order)})"
-        wanted = {s.lower() for s in look.state_order}
-        names = []
-        for name, ref in self.refs.items():
-            m = _STATE_REF.fullmatch(ref) if isinstance(ref, str) else None
-            if m and m.group(1) == look.location.name and m.group(2).strip().lower() in wanted:
-                names.append(name)
+        names = state_variables(self.refs, look.location.name, look.state_order)
         if names:
             return [f"LIGHTING pastes none of {shown}; write one of " + ", ".join(f"{{{n}}}" for n in names)]
         return [f"LIGHTING pastes none of {shown}; no variable in refs.json points at them yet: ask the art "
                 "designer to add one for each state"]
+
+
+# --- the same rule for every image job built for a shot (prompt_checks.image_warnings, for `frames` and `prompts`) ---
+
+def _norm_path(p) -> str:
+    return str(p).replace("\\", "/").removeprefix("./")
+
+
+def frame_job_shots(root, shots_spec: dict, jobs: list) -> dict:
+    """{job id: (shot id, role)} for each image job built for a shot; role is "start", "end" or None (a job tied to the
+    shot but not to one of its frames). Never raises. This mapping is where a later kind of image job joins the rule.
+    1. A job whose id, or the stem of its `out` under 04_frames/, is listed in a shot's `frames`: the first entry is
+       the start frame and a later one the end frame (a "-" entry is no frame).
+    2. An edit job whose first ref is the `out` of a mapped job takes that job's shot and role, again and again, so an
+       edit of an edit is covered.
+    3. Any other job whose id starts with a shot id and "_" or "-": that shot, role None."""
+    from story_shorts import jobs as jobs_mod
+
+    jobs = [j for j in jobs if isinstance(j, dict) and isinstance(j.get("id"), str)]
+    listed = {}
+    for shot in _shots(shots_spec):
+        frames = merged(shots_spec, shot.get("id")).get("frames") if isinstance(shot.get("id"), str) else None
+        for i, name in enumerate(frames if isinstance(frames, list) else []):
+            if isinstance(name, str) and name != "-":
+                listed.setdefault(name, (shot["id"], "start" if i == 0 else "end"))
+    found = {}
+    for job in jobs:
+        stems = [job["id"]]
+        out = _norm_path(job.get("out", ""))
+        if out.startswith(f"{folders.FRAMES}/"):
+            stems.append(Path(out).stem)
+        hit = next((listed[n] for n in stems if n in listed), None)
+        if hit:
+            found[job["id"]] = hit
+    outs = {_norm_path(j.get("out", "")): j["id"] for j in jobs}
+    grew = True
+    while grew:
+        grew = False
+        for job in jobs:
+            refs = job.get("refs")
+            if job["id"] in found or not refs or not isinstance(job.get("prompt"), str):
+                continue
+            source = outs.get(_norm_path(refs[0]))
+            if source in found and jobs_mod.is_edit_job(job, job["prompt"]):
+                found[job["id"]] = found[source]
+                grew = True
+    ids = sorted(order(shots_spec), key=len, reverse=True)
+    for job in jobs:
+        if job["id"] not in found:
+            sid = next((s for s in ids if job["id"][:len(s) + 1] in (f"{s}_", f"{s}-")), None)
+            if sid:
+                found[job["id"]] = (sid, None)
+    return found
+
+
+class ImageRules:
+    """The look and light rules for the image jobs of one run: every job `frame_job_shots` ties to a shot must paste
+    that shot's mood key paragraph and the light state of its role, as the shot's own prompt does for STYLE and
+    LIGHTING. `job(job, prompt, edit, made)` takes the prompt the model is sent; `made` says the job's image already
+    exists, so the advice is to remake it. Advice only; never raises."""
+
+    def __init__(self, root, jobs: list):
+        self.root = Path(root)
+        self.spec = read_spec(self.root)
+        self.refs = _variable_refs(self.root, self.spec)
+        self.shots = frame_job_shots(self.root, self.spec, jobs)
+
+    def _uses(self, sid: str) -> list:
+        """[(folder, heading)] for each state the shot's LIGHTING pastes, a straight repeat collapsed."""
+        out = []
+        for _name, folder, heading in _lighting_refs(self.root, self.spec, sid):
+            if not out or out[-1][1].lower() != heading.lower():
+                out.append((folder, heading))
+        return out
+
+    def job(self, job: dict, prompt: str, edit: bool, made: bool = False) -> list:
+        if job.get("id") not in self.shots:
+            return []
+        sid, role = self.shots[job["id"]]
+        text = re.sub(r"\s+", " ", prompt)
+        out = []
+        remake = f"this frame was made without it: remake it with `frames --only {job['id']} --force` after fixing the prompt"
+        mood = merged(self.spec, sid).get("mood")
+        if isinstance(mood, str) and KEY_NAME.fullmatch(mood):
+            key = re.sub(r"\s+", " ", key_text(self.root, mood))
+            if key and key not in text:
+                fix = f'write {{{mood_variable(mood)}}} after the locked style' + (' (an edit job sets "use_style": true)' if edit else "")
+                fix = f"{remake}; {fix}" if made else fix
+                out.append(Finding(f'{sid} has mood "{mood}" but this image job leaves out the key\'s paragraph; the take '
+                                   f"opens on this frame, so it opens in the base grade: {fix}", "L4"))
+        uses = self._uses(sid)
+        if uses:
+            texts = []
+            for folder, heading in uses:
+                try:
+                    texts.append(re.sub(r"\s+", " ", read_md_section(
+                        self.root, f"@{folders.LOCATIONS}/{folder}/location.md#{heading}")))
+                except (ProjectError, OSError, UnicodeDecodeError):
+                    texts.append("")
+            if role in ("start", "end"):
+                wanted = [uses[0 if role == "start" else -1]], [texts[0 if role == "start" else -1]]
+                what = f'the light state it {"starts" if role == "start" else "ends"} in'
+            else:
+                wanted, what = (uses, texts), "one of the shot's light states"
+            if all(wanted[1]) and not any(t in text for t in wanted[1]):
+                names = [n for folder, heading in wanted[0] for n in state_variables(self.refs, folder, [heading])]
+                shown = ", ".join(f'"{h}"' for _f, h in wanted[0])
+                fix = ("write " + " or ".join(f"{{{n}}}" for n in names)) if names else \
+                    "no variable in refs.json points at it yet: ask the art designer to add one"
+                fix = f"{remake}; {fix}" if made else fix
+                out.append(Finding(f"{sid}'s image job leaves out {what} ({shown}); the take opens on this frame, "
+                                   f"so it opens in another light: {fix}", "L5"))
+        return out

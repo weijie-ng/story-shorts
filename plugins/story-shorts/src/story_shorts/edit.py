@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, model_table, spend, video_models
+from story_shorts import conformance, folders, media, model_table, prompt_checks, spend, video_inputs, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -53,9 +53,11 @@ def _resolve_refs(root: Path, refs, rec) -> list:
             p = base / (r if r.endswith(".png") else r + ".png")
         if not p.is_file():
             raise ProjectError(f"no reference image {r!r}: give a path or a name under {folders.REFERENCES}/ without .png")
-        rp = p.resolve()
-        if rp.is_relative_to(base) and rp.relative_to(base).parts[0] == folders.LOCATIONS_DIR:
+        found = video_inputs.classify_path(root, p)
+        if found and found[0] == "set":
             raise ProjectError(f"{r}: a set reference makes {rec.family} drift; send characters and props, not {folders.LOCATIONS_DIR}/")
+        if found:
+            raise ProjectError(f"{r} is {found[1]}; send characters and props to a video model, not an image made for review")
         out.append(p)
     return out
 
@@ -122,6 +124,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but a {rec.family} edit takes a clip of "
                            f"{rec.min_s}-{rec.max_s} s: edit a whole-second cut of it with --src, or make a retake")
     est = spend.estimate_edit(cfg, seconds, res)
+    for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
+        print(line)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.restyle_model(cfg)}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
@@ -143,6 +147,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
         item = f"{sid}_{tid}_{res}"
         with spend.reserve(root, cfg, est, item):
+            video_inputs.guard(root, ref_paths)
             cost = video.edit(src, text, res, target, ref_paths, audio=audio)
             if cost is None:
                 record_billed_failure(root, "edit", item, video)

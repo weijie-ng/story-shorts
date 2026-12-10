@@ -239,6 +239,15 @@ def test_camera_checks_cannot_and_attaches_the_line_up():
     assert "height_cm" in stage9 and "size chart only" in stage9 and "last reference" in stage9
 
 
+def test_camera_never_attaches_an_image_made_for_review_only():
+    text = _flat(skill_md("camera"))
+    assert "**Never an image made for review only.**" in text
+    for name in ("`style/colour-script/<key>.png`", "`color-keys.png`", "the style guide", "`qc/`", "`03_blender/`"):
+        assert name in text, name
+    assert "`story-shorts shot` leaves one out of the call, with a note" in text
+    assert "`story-shorts prompts` warns when a shot's or a group's `attach` lists it" in text
+
+
 def test_director_rechecks_the_script_against_cannot():
     text = skill_md("director")
     assert "## Cannot" in section(text, "6 References")
@@ -2012,9 +2021,10 @@ def test_art_designer_owns_the_base_grade_the_keys_and_the_weather():
     assert "Use positive wording" in text
     assert "rain streaks the round window; the floorboards by the door are wet" in text
     assert "The panels run left to right in the order of the `### <State>` headings" in text
-    assert "The key images and `color-keys.png` go to the reviewer only, never to the video model" in text
+    assert "The key images, `color-keys.png` and the style guide go to the reviewer only, never to any video model" in text
     standards = _flat((SKILLS / "art-designer" / "references" / "STANDARDS.md").read_text(encoding="utf-8"))
     assert "Colour script keys" in standards and "`style/colour-script/<key>.png`" in standards
+    assert "for the reviewer, never for a video model" in standards
     assert "the base grade" in standards and "weather and atmosphere" in standards
 
 
@@ -2300,6 +2310,7 @@ def test_group_docs_name_no_model_in_their_rules():
 def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
     camera, reviewer = skill_md("camera"), skill_md("reviewer")
     assert "A frame job for a shot with a mood key pastes the key's `{MOOD_<KEY>}` variable" in camera
+    assert "warn, as advice only, when any image job built for a shot (its start frame, its end frame, or an edit of either)" in camera
     assert "No video model gets them" in camera
     assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
     assert "colour key panel for each light state the shot pastes, in order" in reviewer
