@@ -384,3 +384,22 @@ def test_check_group_now_without_the_file(project):
     _clean(project)
     with pytest.raises(ProjectError, match=r"05_prompts/G01\.md not found: run story-shorts prompts"):
         grouping.check_group_now(project, "G01", HW)
+
+
+def test_w11_a_reference_group_names_a_member_reference_its_attach_list_leaves_out(project):
+    spec = _clean(project)
+    spec["shots"][1]["attach"] = ["characters/mira/character-sheet", "lantern"]
+    got = _w11(project, spec)
+    assert got == ["warn  S02: its reference lantern is not used; a group of references sends only the references in "
+                   "its attach list"]
+    spec["shots"][1]["frames"] = ["c"]
+    got = _w11(project, spec)
+    assert got == ["warn  S02: its start frame (c) and its reference lantern are not used; a group of references "
+                   "sends no frame; a group of references sends only the references in its attach list"]
+
+
+def test_w11_says_nothing_when_the_group_sends_every_reference_a_member_names(project):
+    spec = _clean(project)
+    spec["shots"][1]["attach"] = ["characters/mira/character-sheet", "lantern"]
+    del spec["groups"]["G01"]["attach"]  # no explicit list: the group sends the union
+    assert _w11(project, spec) == []

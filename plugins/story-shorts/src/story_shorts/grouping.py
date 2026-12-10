@@ -339,7 +339,7 @@ def soft_warnings(root, spec: dict, caps) -> list:
             if image_names.NAME.search(_text(spec, m, "action")):  # W10
                 out.append(f"warn  {sid}: its action holds a reference map; put it in groups.{gid}.map, where the group "
                            "prompt writes it once")
-            out += _unused_frames(m, members, frame_group)  # W11
+            out += _unused_inputs(m, members, frame_group, attach)  # W11
     named = set(group_ids(spec))  # W12
     for f in sorted((root / folders.PROMPTS).glob("G*.md")):
         if re.fullmatch(shotfile.GROUP_ID, f.stem) and f.stem not in named:
@@ -347,27 +347,32 @@ def soft_warnings(root, spec: dict, caps) -> list:
     return out
 
 
-def _unused_frames(m: dict, members: list, frame_group: bool) -> list:
-    """W11: the member's own frames that the group call does not send. A frame group sends the first shot's start frame
-    (or the chain) and the last shot's end frame; a reference group sends no frame."""
-    frames = m.get("frames")
-    if not isinstance(frames, list) or not frames:
-        return []
-    first, last = m is members[0], m is members[-1]
+def _unused_inputs(m: dict, members: list, frame_group: bool, sent_refs: list) -> list:
+    """W11: every input the member names that the group call does not send. A frame group sends the first shot's start
+    frame (or the chain) and the last shot's end frame; a reference group sends no frame, and only the references in
+    `sent_refs`. (A frame group sends no reference: the warning for the group says so once.)"""
     unused = []
-    if not frame_group:
-        unused = [("start", frames[0])] + ([("end", frames[1])] if len(frames) >= 2 else [])
-    else:
-        if not first or m.get("chain"):
-            unused.append(("start", frames[0]))
-        if len(frames) >= 2 and not last:
-            unused.append(("end", frames[1]))
+    frames = m.get("frames")
+    if isinstance(frames, list) and frames:
+        first, last = m is members[0], m is members[-1]
+        if not frame_group:
+            unused = [f"its start frame ({frames[0]})"] + ([f"its end frame ({frames[1]})"] if len(frames) >= 2 else [])
+        else:
+            if not first or m.get("chain"):
+                unused.append(f"its start frame ({frames[0]})")
+            if len(frames) >= 2 and not last:
+                unused.append(f"its end frame ({frames[1]})")
+    why = []
+    if unused:
+        why.append("a group that starts from a frame sends only its first shot's start frame and its last shot's end frame"
+                   if frame_group else "a group of references sends no frame")
+    refs = [n for n in (m.get("attach") or []) if isinstance(n, str) and n not in sent_refs] if not frame_group else []
+    if refs:
+        unused += [f"its reference {n}" for n in refs]
+        why.append("a group of references sends only the references in its attach list")
     if not unused:
         return []
-    what = " and ".join(f"its {k} frame ({n})" for k, n in unused)
-    sends = ("a group that starts from a frame sends only its first shot's start frame and its last shot's end frame"
-             if frame_group else "a group of references sends no frame")
-    return [f"warn  {m['id']}: {what} {'is' if len(unused) == 1 else 'are'} not used; {sends}"]
+    return [f"warn  {m['id']}: {' and '.join(unused)} {'is' if len(unused) == 1 else 'are'} not used; {'; '.join(why)}"]
 
 
 def _map_warnings(spec: dict, gid: str, n: int, numbers) -> list:
