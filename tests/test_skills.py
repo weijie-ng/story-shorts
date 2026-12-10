@@ -2136,11 +2136,11 @@ def test_camera_no_longer_puts_time_ranges_in_action_for_a_multi_shot_clip():
     assert "has `story-shorts prompts` build the ranges from `dur`" in camera
 
 
-def test_camera_group_takes_start_at_480p_then_split_and_report_drift():
+def test_camera_group_takes_start_at_the_test_resolution_then_split_and_report_drift():
     block = _paragraph(skill_md("camera"), "**A group**")
     stage = skill_md("camera")[skill_md("camera").index("**A group**"):]
     stage = stage[:stage.index("### `story-shorts shot` refusals")]
-    for need in ("story-shorts shot G01 --dry-run", "480p", "--skip-test", "background", "many minutes",
+    for need in ("story-shorts shot G01 --dry-run", "test_res", "--skip-test", "background", "many minutes",
                  "--recover", "one piece per shot", "cut_search_s", "piece 2 of 3", "_groups/", "cut_tol_s", "`trim`", "`head`",
                  "story-shorts check-clip G01", "check-clip G01 --take R01", "keeper per shot"):
         assert need in stage, need
@@ -2161,7 +2161,7 @@ def test_camera_refusals_and_the_take_log_cover_groups():
     refusals = section(camera, "`story-shorts shot` refusals, and the way out of each")
     for need in ("a grouped shot run without `--alone`", "a group on a model that cannot cut within a take",
                  "members not consecutive", "a group of one shot", "a member that is not a `frames` shot",
-                 "shorter with a start and an end frame", "no 480p run yet", "`G01.md` missing or out of date", "story-shorts prompts"):
+                 "shorter with a start and an end frame", "no run at the test resolution yet", "`G01.md` missing or out of date", "story-shorts prompts"):
         assert need in refusals, need
     log = section(camera, "Rules for the take log")
     assert "A group's pieces are ordinary takes" in log and "one ✓ per shot" in log and "_groups/" in log
@@ -2186,7 +2186,7 @@ def test_director_names_the_group_column_the_group_estimate_and_the_retake_choic
         assert need in groups, need
     stage11 = section(director, "11 Takes")
     group = _bullet_block(stage11, "- **A group**")
-    for need in ("whole call", "story-shorts shot G01 --dry-run", "retake line", "480p", "before a group goes to 720p",
+    for need in ("whole call", "story-shorts shot G01 --dry-run", "retake line", "test_res", "before a group goes to the record's `keeper_res`",
                  "--alone", "story-shorts shot G01", "both costs", "## Decisions", "provisional"):
         assert need in group, need
     gate = section(director, "Cost gate: nothing paid runs without the user's yes to an estimate")
@@ -2248,7 +2248,7 @@ def test_camera_retake_and_recovery_say_what_a_lone_group_call_sends_and_how_to_
     for need in ("first shot of a reference group", "reference map", "no start frame and no chain frame"):
         assert need in retakes, need
     wait = " ".join(_bullet_block(stage, "- Start it in the background").split())
-    for need in ("the split failed", "--recover R01 --res 480p", "no new call and no new spend"):
+    for need in ("the split failed", "--recover R01 --res <test_res>", "no new call and no new spend"):
         assert need in wait, need
 
 
@@ -2301,3 +2301,26 @@ def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
     assert "No video model gets them" in camera
     assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
     assert "colour key panel for each light state the shot pastes, in order" in reviewer
+
+
+def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_models_values():
+    """A model with its own `test_res`, `keeper_res` and caps is told its own values: the text says which record field
+    holds each, and quotes none."""
+    camera = skill_md("camera")
+    steps = section(camera, "Stage 11")
+    steps = steps[steps.index("**A group** (a `frames` shot"):]
+    rows = [ln for ln in camera.splitlines() if ln.startswith("| a group")]
+    neutral = {
+        "camera steps": steps,
+        "camera refusal rows": "\n".join(rows),
+        "director": _bullet_block(section(skill_md("director"), "11 Takes"), "- **A group**"),
+        "camera section": _grouped(),
+        "test procedure": GROUP_TEST.read_text(encoding="utf-8"),
+        "README": next(ln for ln in (PLUGIN / "README.md").read_text(encoding="utf-8").splitlines() if "grouped takes" in ln),
+    }
+    assert len(rows) == 4
+    for where, text in neutral.items():
+        for figure in ("480p", "720p", "4 shots", "3 s a shot"):
+            assert figure not in text, (where, figure)
+    assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
+    assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]

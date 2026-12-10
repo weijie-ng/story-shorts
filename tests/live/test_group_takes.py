@@ -116,7 +116,7 @@ def test_grouped_take_against_the_same_shots_one_by_one():
     assert sidecars, "the group run left no sidecar"
     run = sidecars[-1].name.split("_")[1]
 
-    for sid in ids:  # the first with the group's references and map, the rest chained from the piece before it: today's way
+    for sid in ids:  # the first as the group sends it, the rest chained from the lone take before them: today's way
         alone = _story_shorts(film, "shot", sid, "--alone")
         assert alone.returncode == 0, alone.stdout + alone.stderr
         _keep_newest_take(film, sid)  # the next shot chains from this one, so its take must be kept

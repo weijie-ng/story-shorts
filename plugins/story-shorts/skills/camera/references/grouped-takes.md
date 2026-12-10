@@ -22,7 +22,9 @@ Name each character in each shot. Leave out "one continuous shot" and "no cuts".
 
 ## Retaking one shot of a group
 
-- A member with a chain frame retakes alone from the piece before it (`story-shorts shot S03 --alone`).
+- A member with a chain frame retakes alone from the kept take of the shot before it (`story-shorts shot S03 --alone`).
+- A member with its own start frame and no chain retakes alone from that frame, as a single shot.
 - A member that has no start frame and no chain frame, in a group that sends references, retakes alone with the group's references and its reference map, as the group sent them. That covers the first shot of a reference group.
+- A later member of a frame group that has neither a chain frame nor a start frame is refused: set `"chain": true` on it in `shots.json` and run `story-shorts prompts`, or use `--with-refs`.
 - `--with-refs` asks for the group's references and map for any member.
 - `story-shorts shot S03 --dry-run` prints both costs and says which of these the lone retake would be.

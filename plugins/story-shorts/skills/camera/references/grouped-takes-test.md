@@ -6,10 +6,10 @@ The group prompt it runs is described in [grouped-takes.md](grouped-takes.md). T
 
 ## What it compares
 
-The same 3 to 4 shots made two ways, from the same references and frames:
+The same shots (3 up to the record's `group_max_shots`) made two ways, from the same references and frames:
 
 - **Grouped:** one call, `story-shorts shot G01`.
-- **One by one:** each member alone, in order. The first shot as the group sends it (a reference group's references and map, or a frame group's start frame), the rest chained from the piece before them. This is today's way.
+- **One by one:** each member alone, in order. The first shot as the group sends it (a reference group's references and map, or a frame group's start frame), the rest chained from the lone take before them. This is today's way.
 
 It compares four things. Both ways are counted from the same kind of report: the check-clip report of one take of each shot (the piece, or the first take made alone), so a shot retaken alone counts once and no flag counts twice:
 
@@ -22,7 +22,7 @@ The group check's own flags (its continuity flags, and its identity flags inside
 
 ## Setup
 
-- A film folder with one group of 3 to 4 shots in one scene, a reference group (the cast comes from references), and every reference and frame made.
+- A film folder with one group of 3 shots, or up to `group_max_shots`, in one scene, a reference group (the cast comes from references), and every reference and frame made.
 - The keys: `OPENROUTER_API_KEY` and `GEMINI_API_KEY` in the environment.
 - The budget cap set for the film, and `STORY_SHORTS_LIVE_MAX_USD` set (default 8). The test adds each lone take's review to the lone prices and fails before sending when the estimate is over it.
 - `STORY_SHORTS_LIVE=1` and `STORY_SHORTS_LIVE_FILM` set to the film folder. Without all of these the test is skipped.
@@ -30,12 +30,12 @@ The group check's own flags (its continuity flags, and its identity flags inside
 ## Run order
 
 1. `story-shorts shot G01 --dry-run`. Read the estimate and the retake line.
-2. `story-shorts shot G01`, at 480p. This is the group's test run, R01.
-3. Each member alone, in order: `story-shorts shot S01 --alone`, then `story-shorts shot S02 --alone`, then the rest. In a reference group the first member sends the group's references and its reference map, as the group does, so the two arms start from the same images and words. A later member that is chained starts from the piece before it, so tick the Kept column of each lone take (not the group's piece) before the next; a later member with no chain frame sends the group's references and map. The lone prices come from the group's retake line in step 1, because a lone dry run of a chained shot is refused until then.
+2. `story-shorts shot G01`, at the record's `test_res`. This is the group's test run, R01.
+3. Each member alone, in order: `story-shorts shot S01 --alone`, then `story-shorts shot S02 --alone`, then the rest. In a reference group the first member sends the group's references and its reference map, as the group does, so the two arms start from the same images and words. A later member that is chained starts from the kept take of the shot before it, which is that shot's lone take (the group's piece is not the one ticked), so tick the Kept column of each lone take before the next; a later member with no chain frame sends the group's references and map. The lone prices come from the group's retake line in step 1, because a lone dry run of a chained shot is refused until then.
 4. No separate check: `story-shorts shot` reviews each take it makes, so the pieces, the group and each lone take already have reports. (`check-clip --all` would also review every other pending take in the film.) Check a take with `story-shorts check-clip S01` only when its review failed.
 5. `tests/live/group_compare.py` writes `qc/groups/G01_comparison.md`. The live test calls it. The test asserts only that the run happened and the table exists, never a quality number.
 
-Run it at the 480p test resolution. Repeat for at least 3 groups before changing any cap.
+Run it at the record's test resolution (`test_res`). Repeat for at least 3 groups before changing any cap.
 
 ## Who reads what
 
