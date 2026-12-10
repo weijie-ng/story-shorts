@@ -15,8 +15,10 @@ the scene's unit scale, so metres. A character is `behind` when every vertex is 
 A character with ground-contact parts (`clay_geometry.is_contact`: `<name>_foot_L`, `_paw`, `_hoof`, `_shoe`, `_boot`,
 `_contact`) also has `feet`: `{part: [sole_z_m, seen, vis_px, support_z_m, place_m]}` per part that renders on the
 drawing and is not excluded: the lowest evaluated vertex in world z, the share of the part's own box inside the frame,
-(from `visible_areas`) its visible pixels, the height of the surface under its sole (a ray straight down from just
-above it, passing the character's own parts; null where nothing is under it) and `place_m`, the sole's [x, y] in the
+(from `visible_areas`) its visible pixels, the height of the surface under its sole (a ray straight down from the top
+of the part's own box, at most RAY_REACH_M above the sole and at least RAY_RISE_M, so a sole sunk into a floor still
+finds its top and a sole buried deeper than the part is high does not; the character's own parts are passed and a
+surface drawn through a collection instance counts; null where nothing is under it) and `place_m`, the sole's [x, y] in the
 local space of the object that surface belongs to (so it holds still on a floor that moves; null with no support).
 `characters[name]["feet"]` lists the part names.
 
@@ -68,7 +70,9 @@ from story_shorts.blender_lib import scene as clay_scene
 from story_shorts.media import FPS
 
 SCHEMA = 1
-RAY_RISE_M = 0.02  # a contact part is cast down from this far above its lowest point (so a sink is measured to this depth)
+RAY_RISE_M = 0.02  # the least a contact part is cast from above its lowest point (a sole resting on the floor still finds it)
+RAY_REACH_M = 0.25  # the most: a part is cast down from the top of its own box, but no higher than this above its sole, so a
+# sink is measured to the part's own height (at most this) and a thing far overhead (a table over a crouching character) is not hit
 SOLE_BAND_M = 0.01  # a part's sole is the vertices within this of its lowest point; its place is their centre
 MAX_VERTS = 50_000  # an object with more evaluated vertices is measured by its 8 bound_box corners
 _EPS = 1e-6
@@ -329,15 +333,19 @@ def _add_facing(ctx, name, found, entry) -> None:
     entry["facing_label"] = geo.facing_label(deg)
 
 
-def _support(ctx, point, own):
+def _support(ctx, point, own, top_z=None):
     """`(height, [x, y])` of the first surface under `point` (a world point, the centre of a part's sole), in metres:
-    a ray straight down from RAY_RISE_M above it, tried against each rendered mesh object except `own` (name_fulls,
-    the character's own parts), so a sole resting exactly on the floor still finds the floor. The height is world z;
+    a ray straight down from `top_z` (the top of the part's own box, in scene units), kept between RAY_RISE_M and
+    RAY_REACH_M above the sole, tried against each rendered mesh object except `own` (name_fulls, the character's own
+    parts, instanced copies of them too), so a sole resting on the floor, or sunk into it as deep as the part is
+    high, finds the floor. The height is world z;
     the pair is the point in the space of the object hit with its scale left out, so it is in metres. An object a
     collection instance draws is tried at the instance, as it stands.
     `(None, None)` when nothing is under the point."""
     sc = ctx.unit_scale
-    origin = Vector((point[0], point[1], point[2] + RAY_RISE_M / sc))
+    low, high = RAY_RISE_M / sc, RAY_REACH_M / sc
+    rise = low if top_z is None else min(max(top_z - point[2], low), high)
+    origin = Vector((point[0], point[1], point[2] + rise))
     best = None
     tries = [(o, None) for o in ctx.rendered_list] + [(o, matrix) for _key, o, matrix in ctx.instances]
     for o, placed in tries:
@@ -376,7 +384,7 @@ def _add_feet(ctx, name, found, entry) -> None:
         zmin = pts[:, 2].min()
         sole = pts[pts[:, 2] <= zmin + SOLE_BAND_M / ctx.unit_scale]
         low = (sole[:, 0].mean(), sole[:, 1].mean(), zmin)
-        z, place = _support(ctx, low, own)
+        z, place = _support(ctx, low, own, pts[:, 2].max())
         feet[o.name] = [_r(zmin * ctx.unit_scale), seen, None, z, place]
     if feet:
         entry["feet"] = feet

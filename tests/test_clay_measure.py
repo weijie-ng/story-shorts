@@ -1579,3 +1579,62 @@ def test_the_place_on_a_scaled_support_is_in_metres(tmp_path):
     m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
     first, last = (m["drawings"][i]["chars"]["kit"]["feet"]["kit_foot_L"] for i in (0, -1))
     assert last[4][0] - first[4][0] == pytest.approx(0.10, abs=0.005)  # not 0.10 / 4
+
+
+# ---------------------------------------------------------------- a support is cast from the part's own top (#60)
+
+DEEP_SINK_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+slab = box("set_floor", 0.3, x=0.0, y=0.0, w=6.0)  # a thick slab, 6 m wide, its top at z = 0.3
+slab.location.z = -0.3
+slab.scale.y = 200.0  # 4 m deep
+pl = bpy.data.meshes.new("set_plane")  # a plane at z = 0 for the part sunk past its own height
+pl.from_pydata([(5, -3, 0), (9, -3, 0), (9, 3, 0), (5, 3, 0)], [], [(0, 1, 2, 3)])
+sc.collection.objects.link(bpy.data.objects.new("set_plane", pl))
+character("kit", 0.60)
+kit = bpy.data.collections["kit"]
+bpy.data.objects["kit_body"].location = (-2.0, 1.0, 0.0)
+box("kit_foot_A", 0.30, x=-1.0, y=0.0, w=0.08, coll=kit).location.z = -0.05  # 5 cm into the slab
+box("kit_foot_B", 0.30, x=1.0, y=0.0, w=0.08, coll=kit).location.z = -0.20  # 20 cm into it
+box("kit_foot_C", 0.30, x=6.0, y=0.0, w=0.08, coll=kit).location.z = -0.50  # buried deeper than it is high
+box("kit_foot_D", 0.05, x=12.0, y=0.0, w=0.08, coll=kit).location.z = 0.30  # an instanced copy of the character is under it
+e = bpy.data.objects.new("copy_inst", None)
+e.instance_type = "COLLECTION"
+e.instance_collection = kit
+e.location = (0, 0, -0.1)
+sc.collection.objects.link(e)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (3, -8, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 2
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/deep.blend")
+"""
+
+
+def test_a_part_sunk_into_a_floor_finds_its_top_and_the_character_is_not_its_own_support(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_deep_sink")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, DEEP_SINK_SHOT, "deep.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_floor", "role": "ground", "grey": 0.6},
+        {"match": "set*", "role": "set", "grey": 0.5}]}), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "deep.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    feet = m["drawings"][0]["chars"]["kit"]["feet"]
+    assert feet["kit_foot_A"][0] == pytest.approx(-0.05, abs=0.002)
+    assert feet["kit_foot_A"][3] == pytest.approx(0.0, abs=0.002)  # the slab's top, so the sink is -5 cm
+    assert feet["kit_foot_B"][0] == pytest.approx(-0.20, abs=0.002)
+    assert feet["kit_foot_B"][3] == pytest.approx(0.0, abs=0.002)  # found 20 cm down
+    assert feet["kit_foot_C"][3:] == [None, None]  # buried past its own height: documented limit
+    assert feet["kit_foot_D"][3:] == [None, None]  # the copy of its own character is not a support

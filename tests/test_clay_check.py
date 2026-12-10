@@ -1697,6 +1697,7 @@ def test_feet_a_part_sunk_into_its_support_is_flagged():
     assert f.id == "S04:feet:sink:mira" and f.severity == cc.MEDIUM
     assert "sink into the surface under them" in f.message and "1.5 cm" in f.message
     assert feet_flags(feet_measure([_on(-0.01)] * 10), "sink") == ([], [])
+    assert feet_flags(feet_measure([_on(-0.05)] * 10), "sink")[0][0].id == "S04:feet:sink:mira"  # a deep sink, found from the part's top
     assert feet_flags(feet_measure([_on(0.10, support=0.13)] * 10), "sink")[0][0].id.endswith(":sink:mira")
 
 
