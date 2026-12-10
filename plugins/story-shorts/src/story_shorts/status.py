@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, conformance, migrate, spend
+from story_shorts import __version__, approvals, clay, conformance, migrate, paid_results, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -110,7 +110,7 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
     (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
     something that changed since (clay.review_clay, approvals.frame_review). `spec_lines`: how often the film's paid
-    results were not what was asked for (spec_lines below)."""
+    results were not what was asked for (spec_lines below), then the paid videos the film holds (paid_results)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
@@ -299,7 +299,7 @@ def run(args) -> int:
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
     for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
-                              spec_lines(root)):
+                              spec_lines(root) + paid_results.lines(root)):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

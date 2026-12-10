@@ -36,3 +36,9 @@ def test_restore_refuses_an_old_file_and_a_path_outside_the_film(film, tmp_path_
         restore_file(film, str(film / "04_frames" / "_old" / "a-20260101-120000.png"))
     with pytest.raises(ProjectError, match="not inside"):
         restore_file(film, str(tmp_path_factory.mktemp("x") / "a.png"))
+
+
+def test_restore_refuses_a_paid_video_kept_as_paid_for(film):
+    for folder in ("_raw", "_groups"):
+        with pytest.raises(ProjectError, match="paid video kept as paid for.*story-shorts status"):
+            restore_file(film, str(film / "06_generations" / folder / "S01_T01_720p.mp4"))

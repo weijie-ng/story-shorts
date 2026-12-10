@@ -1,7 +1,7 @@
 """`story-shorts restore <file>`: put back an earlier version of a file a re-run replaced (see versions). Free."""
 from pathlib import Path
 
-from story_shorts import versions
+from story_shorts import folders, paid_results, shotfile, versions
 from story_shorts.narrate import VO_DIR
 from story_shorts.project import ProjectError, find_root
 
@@ -17,6 +17,10 @@ def restore_file(root: Path, name: str, stamp: "str | None" = None) -> str:
         raise ProjectError(f"{name} is not inside the film at {root}") from None
     if "_old" in path.parts:
         raise ProjectError(f"{rel} is an earlier version: name the file it replaced, the one outside _old/")
+    kept = Path(root).resolve() / folders.GENERATIONS
+    if path.parent.parent == kept and path.parent.name in (paid_results.RAW, shotfile.GROUPS_DIR):
+        raise ProjectError(f"{rel} is a paid video kept as paid for, not an earlier version: story-shorts status "
+                           "lists it and says what to do with it")
     if rel.startswith(f"{VO_DIR}/") and path.suffix == ".wav" and "audition" not in path.parts:
         raise ProjectError(f"{rel} is a narration take, and takes.json records its words: use "
                            f"story-shorts narrate --restore {path.stem}")

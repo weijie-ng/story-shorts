@@ -430,3 +430,10 @@ def test_status_says_nothing_of_old_rows_when_every_call_recorded_every_property
 
     _log(film, _row("S01_T01_360p", False, task="frames"), _row("S01_T02_360p", False, task="frames"))
     assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: none in 2 calls."]
+
+
+def test_status_prints_no_paid_video_lines_for_a_film_that_paid_for_none(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Paid videos" not in out and "Earlier versions" not in out
