@@ -1871,7 +1871,7 @@ def test_reviewer_names_a_fix_type():
     for word in ("edit", "retake", "trim", "hand fix", "accept"):
         assert f"`{word}`" in reviewer, word
     assert "--fix <type>" in reviewer and "Each Fix item starts with its type word" in reviewer
-    assert "A kept reject line shows no type" in reviewer
+    assert "A kept reject line shows the fix its flags suggest, marked `suggested`" in reviewer and "references/flaw-fixes.md" in reviewer
     assert "each with an optional fix type (`--fix`)" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
 
 

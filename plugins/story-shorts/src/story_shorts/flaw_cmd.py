@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import date
 
 from story_shorts import records
-from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix
+from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix, suggested_for_take
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -145,6 +145,11 @@ def run(args) -> int:
     note = not_in_latest_cut(root, e["shot"], e["take"])
     if note:
         print(note)
+    if not fix:
+        suggestion = suggested_for_take(root, e["shot"], e["take"])
+        if suggestion:
+            print(f"suggested fix: {suggestion} (from the take's check-clip flags; advice only, nothing is stored; "
+                  f"log your choice with --fix)")
     if fix:
         from story_shorts import grouping
 

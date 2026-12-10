@@ -388,3 +388,54 @@ def test_a_group_keep_or_a_missing_group_report_lists_nothing(tmp_path):
     assert known_flaws(tmp_path, _group_rows()[:1]) == []
     _group_report(tmp_path, adjusted_verdict="keep", review={"verdict": "reject"})
     assert known_flaws(tmp_path, _group_rows()[:1]) == []
+
+
+# --- a suggested fix from the flags that raised the flaw ---
+
+def _flag(category, severity="high", at=None):
+    return {"category": category, "severity": severity, "text": f"a {category} flaw", "at": at}
+
+
+def test_a_kept_reject_shows_its_stored_suggested_fix(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="edit",
+            flags=[_flag("motion")])
+    (item,) = known_flaws(tmp_path, _rows())
+    assert item["fix"] == "edit" and item["fix_source"] == "suggested"
+    assert "a motion flaw (fix: edit, suggested)" in format_known_flaws([item])[1]
+
+
+def test_an_old_report_has_its_suggestion_worked_out_and_a_bad_stored_one_is_ignored(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, flags=[_flag("motion")])
+    assert known_flaws(tmp_path, _rows())[0]["fix"] == "retake"
+    _report(tmp_path, "S01_T01", adjusted_verdict="reject", review={"score": 3}, suggested_fix="bogus",
+            flags=[_flag("jump", at=0.1)], metrics={"video_s": 4.0})
+    assert known_flaws(tmp_path, _rows())[0]["fix"] == "trim"
+
+
+def test_a_logged_entry_with_no_fix_takes_the_suggestion_and_a_typed_fix_wins(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="keep", flags=[_flag("look")])
+    _logged(tmp_path, _entry(), _entry(2, fix="accept"))
+    lines = format_known_flaws(known_flaws(tmp_path, _rows()))
+    assert "(fix: edit, suggested) [open]" in lines[1]
+    assert lines[2].endswith("(fix: accept) [open]")
+    assert "advice and a starting point, not a decision" in lines[0]
+
+
+def test_a_group_reject_takes_the_fix_of_the_flag_that_touches_the_shot(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3}, flags=[
+        {"severity": "high", "text": "(between S01/S02) the cup jumps left", "category": "identity"},
+        {"severity": "high", "text": "(between S02/S03) she reverses direction", "category": "screen_direction"}])
+    fixes = {x["id"]: x["fix"] for x in known_flaws(tmp_path, _group_rows())}
+    assert fixes == {"S01": "edit", "S02": "retake", "S03": "retake"}
+
+
+def test_flaw_command_prints_the_suggestion_but_stores_none(film, monkeypatch, capsys):
+    _report(film, "S04_T02", adjusted_verdict="reject", review={"score": 3}, flags=[_flag("look")])
+    monkeypatch.chdir(film)
+    assert main(["flaw", "S04", "T02", "the face drifts"]) == 0
+    assert "suggested fix: edit" in capsys.readouterr().out
+    assert json.loads((film / "qc" / "flaws.json").read_text(encoding="utf-8"))[0]["fix"] is None
+    assert main(["flaw", "S04", "T02", "again", "--fix", "retake"]) == 0
+    assert "suggested fix" not in capsys.readouterr().out

@@ -97,10 +97,41 @@ def _reject_of(report) -> "tuple | None":
     return review, [f for f in flags if isinstance(f, dict)]
 
 
+def _video_s(report) -> "float | None":
+    m = report.get("metrics") if isinstance(report, dict) else None
+    v = m.get("video_s") if isinstance(m, dict) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _suggested(report) -> "str | None":
+    """The fix a stored check-clip or check-group report suggests for its take: the stored `suggested_fix` when it is
+    one of FIX_TYPES, else worked out from the stored flags (a report made before the field existed)."""
+    if not isinstance(report, dict):
+        return None
+    stored = normalize_fix(report.get("suggested_fix")) if report.get("suggested_fix") else None
+    if stored:
+        return stored
+    from story_shorts import flaw_fixes
+
+    flags = report.get("flags") if isinstance(report.get("flags"), list) else []
+    return flaw_fixes.suggest_for_flags([f for f in flags if isinstance(f, dict)], _video_s(report))
+
+
+def suggested_for_take(root, shot: str, take: str) -> "str | None":
+    """The fix the take's stored check-clip report suggests; None when it has no report or no suggestion. Read only."""
+    try:
+        report = json.loads((Path(root) / "qc" / "clips" / f"{shot}_{take}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return _suggested(report)
+
+
 def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     """The reject of the group run a take is a piece of (qc/groups/<group>_<run>.json), as
-    {group, run, review, flaws}: `flaws` lists (text, shots) for each high flag, where `shots` is the set of shots a flag
-    across a cut names, or None when it touches every piece (no "between", or a "between" that names no shot).
+    {group, run, review, flaws, report}: `flaws` lists (text, shots, flag) for each high flag, where `shots` is the set of
+    shots a flag across a cut names, or None when it touches every piece (no "between", or a "between" that names no shot).
+    The result also has `flaw` (the text of the first flag that touches this shot) and `fix` (the suggested fix of the
+    flags that touch it).
     None when the take is no group piece, or its run's report is missing or not a reject."""
     piece = next((t.group for t in shotfile.takes(root, shot) if t.take == take and t.group), None)
     if piece is None:
@@ -120,15 +151,21 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
                 if f.get("severity") == "high" and f.get("text"):
                     m = _BETWEEN.match(str(f["text"]))
                     named = set(re.findall(shotfile.SHOT_ID, m.group(1))) if m else set()
-                    flaws.append((str(f["text"]), named or None))
+                    flaws.append((str(f["text"]), named or None, f))
             if not flaws:
-                flaws = [(review.get("summary") or "no reason given", None)]
-            cache[key] = {"group": piece.group, "run": piece.run, "review": review, "flaws": flaws}
+                flaws = [(review.get("summary") or "no reason given", None, None)]
+            cache[key] = {"group": piece.group, "run": piece.run, "review": review, "flaws": flaws, "report": report}
     one = cache[key]
     if not one:
         return None
-    text = next((t for t, shots in one["flaws"] if shots is None or shot in shots), None)
-    return None if text is None else {**one, "flaw": text}
+    touching = [(t, f) for t, shots, f in one["flaws"] if shots is None or shot in shots]
+    if not touching:
+        return None
+    from story_shorts import flaw_fixes
+
+    flags = [f for _, f in touching if f is not None]
+    fix = flaw_fixes.suggest_for_flags(flags, _video_s(one["report"])) if flags else _suggested(one["report"])
+    return {**one, "flaw": touching[0][0], "fix": fix}
 
 
 def known_flaws(root, rows) -> list:
@@ -144,28 +181,40 @@ def known_flaws(root, rows) -> list:
         if not m:
             continue
         item = f"{m.group(1)}_{m.group(2)}"
+        try:
+            report = json.loads((Path(root) / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            report = None
+        suggested = _suggested(report)
         for e in logged:
             if e.get("shot") == m.group(1) and e.get("take") == m.group(2):
                 found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
-                              "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")), "answer": e.get("answer") or None})
+                              "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")) or suggested,
+                              "fix_source": "typed" if normalize_fix(e.get("fix")) else "suggested",
+                              "answer": e.get("answer") or None})
         g = _group_reject(root, m.group(1), m.group(2), cache)
         if g:
             found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
-                          "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"])})
-        try:
-            report = json.loads((Path(root) / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
+                          "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"]),
+                          "fix": g["fix"], "fix_source": "suggested"})
         got = _reject_of(report)
         if not got:
             continue
         review, flags = got
         high = next((f.get("text") for f in flags if f.get("severity") == "high" and f.get("text")), None)
         found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
-                      "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given")})
+                      "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given"),
+                      "fix": suggested, "fix_source": "suggested"})
     return found
+
+
+def _fix_note(x) -> str:
+    """' (fix: edit)' for a typed fix, ' (fix: edit, suggested)' for one the flags suggest, '' for none."""
+    if not x.get("fix"):
+        return ""
+    return f" (fix: {x['fix']}{', suggested' if x.get('fix_source') == 'suggested' else ''})"
 
 
 def format_known_flaws(items) -> list:
@@ -179,18 +228,19 @@ def format_known_flaws(items) -> list:
              "on every cut and export):"]
     if any(x.get("fix") for x in items):
         lines[0] = lines[0][:-1] + (". A line's (fix: ...) is the cheapest route: show its cost beside it "
-                                    "(an edit or a retake: the --dry-run estimate). story-shorts flaw printed "
-                                    "its next step when it was logged:")
+                                    "(an edit or a retake: the --dry-run estimate). A fix marked suggested comes from "
+                                    "the flags that raised the flaw: it is advice and a starting point, not a decision "
+                                    "and not the user's answer; the fix the user chooses is logged with "
+                                    "story-shorts flaw --fix. story-shorts flaw printed the next step when a flaw was logged:")
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"
         if x.get("kind", "reject") == "reject" and "n" not in x:  # a check-clip reject (a logged entry has its n)
             of = f" (the group call {x['group']})" if x.get("group") else ""
-            lines.append(f"{head} reject{of} {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}")
+            lines.append(f"{head} reject{of} {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}{_fix_note(x)}")
         else:
             state = f"[answered: {_text(x['answer'], 120)}]" if x.get("answer") else "[open]"
-            fix = f" (fix: {x['fix']})" if x.get("fix") else ""
-            lines.append(f"{head} {display_kind(x['kind'])} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)}{fix} {state}")
+            lines.append(f"{head} {display_kind(x['kind'])} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)}{_fix_note(x)} {state}")
     return lines
 
 

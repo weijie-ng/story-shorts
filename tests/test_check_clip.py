@@ -40,6 +40,14 @@ def test_wrong_shape_flag(film_with_shots):
     assert [(f["category"], f["severity"]) for f in _flags(film_with_shots) if f["category"] == "shape"] == [("shape", "high")]
 
 
+def test_flags_and_the_report_carry_the_suggested_fix(film_with_shots):
+    _take(film_with_shots, size=(320, 180), seconds=6.0)
+    check_clip(film_with_shots, "S01", local_only=True)
+    report = json.loads((film_with_shots / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    shape = next(f for f in report["flags"] if f["category"] == "shape")
+    assert shape["fix"] == "retake" and report["suggested_fix"] == "retake"
+
+
 def test_gemini_review_report(film_with_shots):
     _take(film_with_shots, seconds=6.0)
     rev = FakeReviewer(REPLY)
