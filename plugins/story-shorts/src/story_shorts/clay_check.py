@@ -1067,6 +1067,27 @@ def _place(row):
     return (p[0], p[1]) if ok else None
 
 
+def _ends(row):
+    """The part's two sole ends ((x, y), (x, y)) on the surface under it, heel and toe along the sole's long axis, in
+    that surface's own space, or None (older files and parts with no support have none)."""
+    e = row[5] if len(row) > 5 else None
+    ok = (isinstance(e, (list, tuple)) and len(e) == 2
+          and all(isinstance(p, (list, tuple)) and len(p) == 2
+                  and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p) for p in e))
+    return ((e[0][0], e[0][1]), (e[1][0], e[1][1])) if ok else None
+
+
+def _least_move(a0, b0, a1, b1) -> float:
+    """The least distance any point of a sole segment has moved, from the segment a0-b0 to a1-b1 (the same point of
+    the sole at the same share s of the way along it). A sole that turns about a point inside it leaves that point
+    still, so the least move is 0; one that travels has no point still."""
+    ax, ay = a1[0] - a0[0], a1[1] - a0[1]
+    bx, by = (b1[0] - b0[0]) - ax, (b1[1] - b0[1]) - ay
+    bb = bx * bx + by * by
+    s = 0.0 if bb <= _EPS * _EPS else min(1.0, max(0.0, -(ax * bx + ay * by) / bb))
+    return math.hypot(ax + s * bx, ay + s * by)
+
+
 def foot_floor(parts: dict):
     """The fallback floor of a character, for a part with no support height: the median of the lowest FLOOR_SHARE (at
     least 3) of its sole heights over the shot, so one drawing where a keyed part sinks into the floor does not move
@@ -1201,14 +1222,24 @@ def _sink_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
 def _skating(rows: list) -> list:
     """The drawings in which a part is skating: planted in a run of consecutive drawings (in frame, a support under
     it, landed) that is at least SKATE_MIN_DRAWINGS long and in which it ends up SKATE_M or more from where the run
-    began, measured in the space of the surface under it."""
+    began, measured in the space of the surface under it. A part with its two sole ends recorded is judged on the whole
+    sole: it skates when no point of the sole stays put (SKATE_M or more for the least-moved point), so a foot that
+    turns or pivots on the spot is a stance, not a slide. A part with only a place is judged on that one point."""
     out: list = []
     run: list = []
 
     def close():
         if len(run) >= SKATE_MIN_DRAWINGS:
             x0, y0 = _place(rows[run[0]])
-            if any(math.hypot(_place(rows[j])[0] - x0, _place(rows[j])[1] - y0) >= SKATE_M - _EPS for j in run):
+            first = _ends(rows[run[0]])
+
+            def moved(j):
+                last = _ends(rows[j])
+                if first is not None and last is not None:
+                    return _least_move(*first, *last)
+                return math.hypot(_place(rows[j])[0] - x0, _place(rows[j])[1] - y0)
+
+            if any(moved(j) >= SKATE_M - _EPS for j in run):
                 out.extend(run)
         run.clear()
 
@@ -1226,7 +1257,7 @@ def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
     skating = {i for rows in parts.values() for i in _skating(rows)}
     return _contact_flag(m, name, parts, floor, ctx, "skate", lambda i: i in skating,
                          "{sid}: {name}'s planted contact parts slide along the surface under them at {t:.1f} s "
-                         f"(more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
+                         f"(the whole sole moves more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
                          "Hold each of {name}'s planted contact parts still on the surface until it lifts; "
                          "move the body over it, or declare the slide in the shot's clay_checks (glide) if it is meant.")
 

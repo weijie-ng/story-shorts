@@ -13,13 +13,16 @@ Per drawing and per character: `visible`, `behind`, `box` [left, top, right, bot
 `world` (box centre) and `ext_m` (world extent), `box_source` ("verts" or "bbox"). Lengths are Blender units times
 the scene's unit scale, so metres. A character is `behind` when every vertex is behind the camera; its box is null.
 A character with ground-contact parts (`clay_geometry.is_contact`: `<name>_foot_L`, `_paw`, `_hoof`, `_shoe`, `_boot`,
-`_contact`) also has `feet`: `{part: [sole_z_m, seen, vis_px, support_z_m, place_m]}` per part that renders on the
+`_contact`) also has `feet`: `{part: [sole_z_m, seen, vis_px, support_z_m, place_m, ends_m]}` per part that renders on the
 drawing and is not excluded: the lowest evaluated vertex in world z, the share of the part's own box inside the frame,
 (from `visible_areas`) its visible pixels, the height of the surface under its sole (a ray straight down from the top
 of the part's own box, at most RAY_REACH_M above the sole and at least RAY_RISE_M, so a sole sunk into a floor still
 finds its top and a sole buried deeper than the part is high does not; the character's own parts are passed and a
 surface drawn through a collection instance counts; null where nothing is under it) and `place_m`, the sole's [x, y] in the
-local space of the object that surface belongs to (so it holds still on a floor that moves; null with no support).
+local space of the object that surface belongs to (so it holds still on a floor that moves; null with no support) and
+`ends_m`, the two points of the sole furthest apart along its long axis (the part's own longer horizontal extent), each as
+[x, y] in that same space (null with no support; older files have no sixth element). A foot that turns on the spot keeps
+a point of its sole still, and a slide moves them all.
 `characters[name]["feet"]` lists the part names.
 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
@@ -333,15 +336,16 @@ def _add_facing(ctx, name, found, entry) -> None:
     entry["facing_label"] = geo.facing_label(deg)
 
 
-def _support(ctx, point, own, top_z=None):
-    """`(height, [x, y])` of the first surface under `point` (a world point, the centre of a part's sole), in metres:
+def _support(ctx, point, own, top_z=None, also=()):
+    """`(height, [x, y], [[x, y], ...])` of the first surface under `point` (a world point, the centre of a part's sole), in metres:
     a ray straight down from `top_z` (the top of the part's own box, in scene units), kept between RAY_RISE_M and
     RAY_REACH_M above the sole, tried against each rendered mesh object except `own` (name_fulls, the character's own
     parts, instanced copies of them too), so a sole resting on the floor, or sunk into it as deep as the part is
     high, finds the floor. The height is world z;
     the pair is the point in the space of the object hit with its scale left out, so it is in metres. An object a
-    collection instance draws is tried at the instance, as it stands.
-    `(None, None)` when nothing is under the point."""
+    collection instance draws is tried at the instance, as it stands. The third item is each point of `also` (world
+    points) placed the same way, in the same space; empty when none are given.
+    `(None, None, None)` when nothing is under the point."""
     sc = ctx.unit_scale
     low, high = RAY_RISE_M / sc, RAY_REACH_M / sc
     rise = low if top_z is None else min(max(top_z - point[2], low), high)
@@ -360,14 +364,37 @@ def _support(ctx, point, own, top_z=None):
         world = matrix @ loc
         if best is None or world.z > best[0].z:
             pos, rot, _scale = matrix.decompose()
-            best = (world, Matrix.LocRotScale(pos, rot, None).inverted() @ Vector(point), o)
+            best = (world, Matrix.LocRotScale(pos, rot, None).inverted(), o)
     if best is None:
-        return None, None
-    return _r(best[0].z * sc), [_r(best[1].x * sc), _r(best[1].y * sc)]
+        return None, None, None
+    to_local = best[1]
+
+    def place(p):
+        q = to_local @ Vector(p)
+        return [_r(q.x * sc), _r(q.y * sc)]
+
+    return _r(best[0].z * sc), place(point), [place(p) for p in also]
+
+
+def _sole_ends(o, dg, sole):
+    """The two points of a part's sole (world, Blender units) that are furthest apart along the sole's long axis: the
+    horizontal direction of the part's own longer local x or y extent, so a rotated part still gets its own axis, and
+    any shape of sole (a foot, a paw, a wheel, a pad) has a heel and a toe. A round or point-like sole gives two close
+    points (or one), which is the centre rule again."""
+    ev = o.evaluated_get(dg)
+    box = np.array([tuple(c) for c in ev.bound_box], dtype=float)
+    span = box.max(axis=0) - box.min(axis=0)
+    rot = np.array(ev.matrix_world, dtype=float)[:3, :3]
+    axis = rot[:, 0] if span[0] >= span[1] else rot[:, 1]
+    axis = np.array([axis[0], axis[1]])
+    norm = np.hypot(*axis)
+    axis = axis / norm if norm > _EPS else np.array([1.0, 0.0])
+    along = sole[:, 0] * axis[0] + sole[:, 1] * axis[1]
+    return sole[int(along.argmin())], sole[int(along.argmax())]
 
 
 def _add_feet(ctx, name, found, entry) -> None:
-    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None, support_z_m, place_m]}` for each
+    """Add `feet` to the character's per-drawing sample: `{part: [sole_z_m, seen, None, support_z_m, place_m, ends_m]}` for each
     contact part (`clay_geometry.is_contact`) that renders and matches no exclude glob (the key is left out when there
     is none). The support and the place on it come from `_support` (None where nothing is under the part). The visible pixels are filled in by `visible_areas`."""
     feet: dict = {}
@@ -384,8 +411,9 @@ def _add_feet(ctx, name, found, entry) -> None:
         zmin = pts[:, 2].min()
         sole = pts[pts[:, 2] <= zmin + SOLE_BAND_M / ctx.unit_scale]
         low = (sole[:, 0].mean(), sole[:, 1].mean(), zmin)
-        z, place = _support(ctx, low, own, pts[:, 2].max())
-        feet[o.name] = [_r(zmin * ctx.unit_scale), seen, None, z, place]
+        heel, toe = _sole_ends(o, ctx.dg, sole)
+        z, place, ends = _support(ctx, low, own, pts[:, 2].max(), also=(heel, toe))
+        feet[o.name] = [_r(zmin * ctx.unit_scale), seen, None, z, place, ends]
     if feet:
         entry["feet"] = feet
 

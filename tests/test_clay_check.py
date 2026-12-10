@@ -1,5 +1,6 @@
 """clay_check: intents, severity, the size check, the report, state and gate, check-clay (pure, no Blender)."""
 from pathlib import Path
+import math
 import hashlib
 import json
 
@@ -1690,6 +1691,58 @@ def test_feet_without_a_place_or_a_support_are_not_judged_for_skating():
     assert feet_flags(feet_measure(old), "skate") == ([], [])
     nothing = [(0.0, 1.0, 50, None, None)] * 10
     assert feet_flags(feet_measure(nothing), "skate") == ([], [])
+
+
+def _sole(heel, toe, support=0.0):
+    """A row with a sole of two ends (x, y each) on the surface; its place is their centre."""
+    return (0.0, 1.0, 50, support, [(heel[0] + toe[0]) / 2, (heel[1] + toe[1]) / 2], [list(heel), list(toe)])
+
+
+def _turned(angle_deg, about=(0.0, 0.0), length=0.2, drift=(0.0, 0.0)):
+    """A sole `length` long, centred on (0, 0) at first, turned `angle_deg` about `about`, then moved by `drift`."""
+    a = math.radians(angle_deg)
+    out = []
+    for px in (-length / 2, length / 2):
+        dx, dy = px - about[0], 0.0 - about[1]
+        out.append([about[0] + dx * math.cos(a) - dy * math.sin(a) + drift[0],
+                    about[1] + dx * math.sin(a) + dy * math.cos(a) + drift[1]])
+    return _sole(*out)
+
+
+def _skates(series):
+    return bool(feet_flags(feet_measure(series), "skate")[0])
+
+
+def test_least_move_of_a_sole_is_zero_about_a_point_inside_it_and_clamps_at_a_point_sole():
+    assert cc._least_move((-0.1, 0), (0.1, 0), (0.0, -0.1), (0.0, 0.1)) < 1e-9  # a quarter turn about the centre
+    assert cc._least_move((0, 0), (0.1, 0), (0.05, 0), (0.15, 0)) == 0.05  # a pure translation
+    assert cc._least_move((0, 0), (0, 0), (0.03, 0.04), (0.03, 0.04)) == 0.05  # no length: b is 0, the point's move
+    assert abs(cc._least_move((0, 0), (0.1, 0), (0.0, 0.0), (0.2, 0.0)) - 0.0) < 1e-9  # a toe that slides: the heel is still
+
+
+def test_feet_a_sole_that_travels_is_skating_and_one_that_turns_on_the_spot_is_not():
+    assert _skates([_turned(0, drift=(0.005 * i, 0)) for i in range(10)])  # 4.5 cm by the whole sole
+    assert not _skates([_turned(4 * i) for i in range(10)])  # 36 degrees about its centre
+    assert not _skates([_turned(4 * i, about=(-0.1, 0.0)) for i in range(10)])  # about the heel
+    assert not _skates([_turned(4 * i, about=(0.1, 0.0)) for i in range(10)])  # about the toe
+    # the centre of a sole that turns about its heel moves further than 4 cm, which the old single point called a slide
+    assert math.hypot(*[a - b for a, b in zip(_turned(90, about=(-0.1, 0.0))[4], _turned(0)[4])]) > cc.SKATE_M
+
+
+def test_feet_a_turn_about_a_point_outside_the_sole_that_also_drifts_is_skating():
+    assert _skates([_turned(2 * i, about=(0.11, 0.0), drift=(0.006 * i, 0)) for i in range(10)])
+
+
+def test_feet_a_sole_on_a_turning_support_holds_its_ends_still():
+    # the ends are recorded in the support's own space, so a spinning platform leaves them where they were
+    assert not _skates([_turned(0)] * 10)
+
+
+def test_feet_a_row_without_ends_is_judged_on_its_place_as_before():
+    assert _skates([_on(0.0, x=0.02 * i) for i in range(10)])
+    assert not _skates([_on(0.0, x=0.01 * (i % 3)) for i in range(10)])
+    mixed = [_on(0.0, x=0.02 * i) for i in range(5)] + [_turned(0)] * 5
+    assert isinstance(_skates(mixed), bool)  # a row missing ends on either side falls back without a crash
 
 
 def test_feet_a_part_sunk_into_its_support_is_flagged():

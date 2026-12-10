@@ -1365,11 +1365,11 @@ def test_feet_record_sole_height_and_seen(reveal_measure):
     assert all(sorted(r["feet"]) == ["mira_foot_L", "mira_foot_R"] for r in rows)  # not mira_footstool, nor the body
     for i, r in enumerate(rows):
         frame = m["drawings"][i]["frame"]
-        sole, seen, vis, support, place = r["feet"]["mira_foot_L"]
+        sole, seen, vis, support, place, ends = r["feet"]["mira_foot_L"]
         assert support == pytest.approx(0.0, abs=0.001)  # the floor is under it
         assert sole == pytest.approx(0.05 * (frame - 1) / 11, abs=0.003)  # keyed 0 to 5 cm over frames 1 to 12
         assert seen == pytest.approx(1.0) and vis > 30
-        sole_r, seen_r, vis_r, support_r, _place = r["feet"]["mira_foot_R"]
+        sole_r, seen_r, vis_r, support_r, _place, _ends = r["feet"]["mira_foot_R"]
         assert sole_r == pytest.approx(0.0, abs=0.001) and seen_r == 0.0 and vis_r == 0  # out of the frame
         assert support_r == pytest.approx(0.0, abs=0.001)
     assert m["characters"]["mira"]["feet"] == ["mira_foot_L", "mira_foot_R"]
@@ -1458,7 +1458,7 @@ def test_the_support_is_the_surface_under_each_contact_part(support_measure):
 def test_no_support_is_null_and_a_hit_on_its_own_body_is_passed(support_measure):
     for d in support_measure["drawings"]:
         feet = d["chars"]["kit"]["feet"]
-        assert feet["kit_contact"][3:] == [None, None]  # off the set: the check falls back to the character's floor
+        assert feet["kit_contact"][3:] == [None, None, None]  # off the set: the check falls back to the character's floor
         assert feet["kit_paw"][0] == pytest.approx(0.60, abs=0.002)
         assert feet["kit_paw"][3] == pytest.approx(0.0, abs=0.002)  # the body under it is its own: the floor counts
 
@@ -1636,5 +1636,79 @@ def test_a_part_sunk_into_a_floor_finds_its_top_and_the_character_is_not_its_own
     assert feet["kit_foot_A"][3] == pytest.approx(0.0, abs=0.002)  # the slab's top, so the sink is -5 cm
     assert feet["kit_foot_B"][0] == pytest.approx(-0.20, abs=0.002)
     assert feet["kit_foot_B"][3] == pytest.approx(0.0, abs=0.002)  # found 20 cm down
-    assert feet["kit_foot_C"][3:] == [None, None]  # buried past its own height: documented limit
-    assert feet["kit_foot_D"][3:] == [None, None]  # the copy of its own character is not a support
+    assert feet["kit_foot_C"][3:] == [None, None, None]  # buried past its own height: documented limit
+    assert feet["kit_foot_D"][3:] == [None, None, None]  # the copy of its own character is not a support
+
+
+# ---------------------------------------------------------------- a sole is tracked by its two ends (#61)
+
+SOLE_ENDS_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-4, -4, 0), (4, -4, 0), (4, 4, 0), (-4, 4, 0)], [], [(0, 1, 2, 3)])
+floor = bpy.data.objects.new("set_floor", fl)
+sc.collection.objects.link(floor)
+character("kit", 0.60)
+kit = bpy.data.collections["kit"]
+bpy.data.objects["kit_body"].location = (-3.0, 3.0, 0.0)
+plain = box("kit_foot_A", 0.05, x=1.5, y=0.0, w=0.30, coll=kit)  # long along x
+turned = box("kit_foot_B", 0.05, x=-1.5, y=0.0, w=0.30, coll=kit)  # long along x, then turned a quarter to lie along y
+turned.rotation_euler.z = math.radians(90)
+spun = box("kit_foot_C", 0.05, x=0.0, y=0.0, w=0.30, coll=kit)  # turns with a floor that turns under it
+for fr, a in ((1, 0.0), (3, 60.0)):
+    floor.rotation_euler.z = math.radians(a)
+    floor.keyframe_insert("rotation_euler", frame=fr)
+    spun.rotation_euler.z = math.radians(a)
+    spun.keyframe_insert("rotation_euler", frame=fr)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -7, 1.5)
+cam.rotation_euler = (math.radians(85), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 3
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/ends.blend")
+"""
+
+
+@pytest.fixture(scope="module")
+def sole_ends_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_sole_ends")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, SOLE_ENDS_SHOT, "ends.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_floor", "role": "ground", "grey": 0.6}]}),
+        encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "ends.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def _ends(m, part, i):
+    return m["drawings"][i]["chars"]["kit"]["feet"][part][5]
+
+
+def test_a_sole_records_its_two_ends_along_its_own_long_axis(sole_ends_measure):
+    m = sole_ends_measure
+    assert m.get("error") is None
+    a = sorted(_ends(m, "kit_foot_A", 0))
+    assert a[0][0] == pytest.approx(1.35, abs=0.02) and a[1][0] == pytest.approx(1.65, abs=0.02)  # along x
+    b = sorted(_ends(m, "kit_foot_B", 0), key=lambda p: p[1])
+    assert b[0][1] == pytest.approx(-0.15, abs=0.02) and b[1][1] == pytest.approx(0.15, abs=0.02)  # its own axis, now along y
+    assert b[0][0] == pytest.approx(-1.5, abs=0.02)
+
+
+def test_the_ends_of_a_sole_on_a_floor_that_turns_with_it_do_not_move(sole_ends_measure):
+    first, last = _ends(sole_ends_measure, "kit_foot_C", 0), _ends(sole_ends_measure, "kit_foot_C", -1)
+    flat = lambda e: [v for p in e for v in p]
+    assert flat(last) == pytest.approx(flat(first), abs=0.02)
+    plain = [flat(_ends(sole_ends_measure, "kit_foot_A", i)) for i in (0, -1)]
+    assert plain[1] != pytest.approx(plain[0], abs=0.1)  # a sole that stays put in the world turns with the floor's frame
