@@ -250,12 +250,9 @@ def _clay_checks_warnings(root: Path, spec: dict) -> list[str]:
                 cast = {n.lower() for n in clay._shot_character_names(root, sid)}
         except ProjectError:
             continue
-        named = [n for e in intents["sizes"] for n in (e["bigger"], e["than"])]
-        named += [n for n in intents.get("facing", {})]
-        subject = (intents.get("depth") or {}).get("subject")
-        named += [subject] if isinstance(subject, str) else []
-        for n in dict.fromkeys(named):
-            if n.lower() not in cast:
+        for n in clay_check.intent_character_names(intents):
+            # a bare entry may be one exact contact part, which is named "<character>_<part>"
+            if n.lower() not in cast and not any(n.lower().startswith(c + "_") for c in cast):
                 out.append(f"warn  {sid}: clay_checks names {n}, which is not one of the shot's characters "
                            f"({', '.join(sorted(cast)) or 'none found'}); the check cannot run")
     return out

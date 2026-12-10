@@ -512,6 +512,14 @@ def test_a_clay_checks_character_outside_the_shot_is_warned(project, capsys):
     assert "warn  S01: clay_checks names ghost, which is not one of the shot's characters" in out
 
 
+def test_a_contact_mode_naming_a_character_outside_the_shot_warns_and_a_glob_does_not(project, capsys):
+    _checked(project, {"glide": ["nobody", "chaser_foot_*"], "float": ["spook"]})
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert "clay_checks names nobody, which is not one of the shot's characters" in out
+    assert "clay_checks names spook," in out and "chaser_foot" not in out
+
+
 def test_a_frames_route_shot_with_clay_checks_is_warned(project, capsys):
     from cast import write_character
 
@@ -843,3 +851,9 @@ def test_an_ungrouped_film_is_unchanged_by_the_group_code(project):
     texts = {p.name: p.read_bytes() for p in (project / "05_prompts").glob("S*.md")}
     assert set(texts) == {"S01.md", "S02.md"} and not (project / "05_prompts/G01.md").exists()
     assert all(b"**Group:**" not in t for t in texts.values())
+
+
+def test_a_contact_mode_naming_one_exact_part_of_a_shot_character_is_not_warned(project, capsys):
+    _checked(project, {"glide": ["chaser_foot_L"]})
+    build_prompts(project)
+    assert "clay_checks names" not in capsys.readouterr().out

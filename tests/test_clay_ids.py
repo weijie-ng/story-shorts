@@ -70,3 +70,81 @@ def test_cover_counts_is_empty_when_nothing_differs_and_ignores_the_background_u
 def test_cover_counts_refuses_two_shapes():
     with pytest.raises(ValueError):
         clay_ids.cover_counts(np.zeros((2, 2, 3), np.uint8), np.zeros((3, 2, 3), np.uint8), 3)
+
+
+# ---- far_counts and edge_counts: what a mover uncovers away from itself, and along a newly shown edge
+
+def _img(h, w, paint):
+    """An (h, w, 3) uint8 id image; `paint` is [(id, y0, y1, x0, x1)] drawn in order over the background."""
+    a = np.zeros((h, w, 3), dtype=np.uint8)
+    for n, y0, y1, x0, x1 in paint:
+        a[y0:y1, x0:x1, 0], a[y0:y1, x0:x1, 1] = clay_ids.id_rgb(n)
+    return a
+
+
+FLOOR, MOVER, BLOCK = 1, 2, 3
+
+
+def test_far_radius_is_a_share_of_the_long_side():
+    assert clay_ids.far_radius((360, 640)) == round(0.02 * 640)
+    assert clay_ids.far_radius((640, 360)) == clay_ids.far_radius((360, 640))
+    assert clay_ids.far_radius((10, 10)) == 1
+
+
+def test_a_wake_beside_the_mover_is_not_far_and_a_jump_is():
+    # the held pass has the mover at columns 10..20; the full pass has it moved right by k
+    held = _img(40, 100, [(FLOOR, 0, 40, 0, 100), (MOVER, 10, 20, 10, 20)])
+    near = _img(40, 100, [(FLOOR, 0, 40, 0, 100), (MOVER, 10, 20, 14, 24)])
+    assert clay_ids.cover_counts(near, held, 255)[(FLOOR, MOVER)] == 4 * 10  # the wake: columns 10..14
+    assert clay_ids.far_counts(near, held, FLOOR, MOVER, 5) == 0
+    away = _img(40, 100, [(FLOOR, 0, 40, 0, 100), (MOVER, 10, 20, 40, 50)])
+    assert clay_ids.far_counts(away, held, FLOOR, MOVER, 5) == 10 * 10  # all of it is 20 px or more from the mover
+
+
+def test_a_door_that_opens_away_leaves_a_far_patch():
+    held = _img(60, 120, [(FLOOR, 0, 60, 0, 120), (MOVER, 20, 40, 10, 14)])      # a closed strip
+    full = _img(60, 120, [(FLOOR, 0, 60, 0, 120), (MOVER, 20, 24, 10, 50)])      # the leaf lies open far along
+    # the strip's pixels are uncovered: its rows 24..40 are 0 to 16 px from the leaf (rows 20..24)
+    gone = clay_ids.cover_counts(full, held, 255)[(FLOOR, MOVER)]
+    assert gone == 16 * 4 + 0  # strip rows 20..40 minus the rows where the leaf still is (20..24 x cols 10..14)
+    far = clay_ids.far_counts(full, held, FLOOR, MOVER, 5)
+    assert far == 4 * (40 - 29)  # rows 29..39 are more than 5 below the leaf's last row (23)
+    assert clay_ids.far_counts(full, held, FLOOR, MOVER, 100) == 0
+
+
+def test_a_fan_that_turns_in_place_has_no_far_patch():
+    held = _img(60, 60, [(FLOOR, 0, 60, 0, 60), (MOVER, 28, 32, 10, 50)])   # the blade lies flat ...
+    full = _img(60, 60, [(FLOOR, 0, 60, 0, 60), (MOVER, 24, 36, 20, 40)])   # ... and has turned about its hub
+    assert clay_ids.cover_counts(full, held, 255)[(FLOOR, MOVER)] > 0       # its tips show floor now
+    assert clay_ids.far_counts(full, held, FLOOR, MOVER, 12) == 0
+
+
+def test_far_and_edge_are_zero_when_nothing_is_uncovered_and_refuse_two_shapes():
+    a = _img(10, 10, [(FLOOR, 0, 10, 0, 10)])
+    assert clay_ids.far_counts(a, a, FLOOR, MOVER, 3) == 0 and clay_ids.edge_counts(a, a, FLOOR, MOVER) == 0
+    with pytest.raises(ValueError):
+        clay_ids.far_counts(a, _img(10, 11, []), FLOOR, MOVER, 3)
+    with pytest.raises(ValueError):
+        clay_ids.edge_counts(a, _img(10, 11, []), FLOOR, MOVER)
+
+
+def test_edge_reach_is_a_share_of_the_long_side():
+    assert clay_ids.edge_reach((360, 640)) == 2 and clay_ids.edge_reach((640, 360)) == 2
+    assert clay_ids.edge_reach((10, 10)) == 1 and clay_ids.edge_reach((1920, 1080)) > 2
+
+
+def test_an_uncovered_patch_by_a_block_is_edge_and_one_on_plain_floor_is_not():
+    base = [(FLOOR, 0, 60, 0, 120), (BLOCK, 0, 60, 60, 120)]  # a block fills the right half
+    held = _img(60, 120, base + [(MOVER, 20, 40, 52, 60)])    # the mover hides a strip of floor against the block ...
+    full = _img(60, 120, base)                                 # ... and has left
+    assert clay_ids.cover_counts(full, held, 255)[(FLOOR, MOVER)] == 20 * 8
+    # only the columns within 2 px of the floor/block boundary (cols 57 to 59) are along an edge
+    assert clay_ids.edge_counts(full, held, FLOOR, MOVER, 2) == 20 * 3
+    plain = _img(60, 120, [(FLOOR, 0, 60, 0, 120), (MOVER, 20, 40, 20, 28)])
+    assert clay_ids.edge_counts(_img(60, 120, [(FLOOR, 0, 60, 0, 120)]), plain, FLOOR, MOVER) == 0
+
+
+def test_the_movers_own_boundary_is_not_an_edge():
+    held = _img(60, 60, [(FLOOR, 0, 60, 0, 60), (MOVER, 20, 40, 20, 40)])
+    full = _img(60, 60, [(FLOOR, 0, 60, 0, 60), (MOVER, 20, 40, 22, 42)])
+    assert clay_ids.edge_counts(full, held, FLOOR, MOVER) == 0

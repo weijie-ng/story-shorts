@@ -1,4 +1,7 @@
 """clay_check: intents, severity, the size check, the report, state and gate, check-clay (pure, no Blender)."""
+from pathlib import Path
+from dataclasses import asdict
+import math
 import hashlib
 import json
 
@@ -71,10 +74,40 @@ def test_parse_intents_empty_and_full():
     {"sizes": [{"bigger": "a", "than": "b", "min_ratio": 1.3, "extra": 1}]},
     {"sizes": [{"bigger": "a", "than": "b", "min_ratio": 1.3, "nearer": "yes"}]},
     {"exclude": "mira_cup*"}, {"exclude": [3]},
+    {"glide": "mira"}, {"glide": [3]}, {"glide": [""]}, {"float": "ghost"}, {"float": [None]},
 ])
 def test_parse_intents_rejects_malformed(raw):
     with pytest.raises(ProjectError, match="S04.*clay_checks"):
         cc.parse_intents(raw, "S04")
+
+
+def test_parse_intents_contact_modes_take_names_and_globs_in_lower_case():
+    out = cc.parse_intents({"glide": ["Mira", " chaser_FOOT_* "], "float": ["Ghost"]}, "w")
+    assert out["glide"] == ["mira", "chaser_foot_*"] and out["float"] == ["ghost"]
+    assert cc.parse_intents(None, "w")["glide"] == [] and cc.parse_intents({}, "w")["float"] == []
+    with pytest.raises(ProjectError, match="glide"):
+        cc.parse_intents({"unknown": 1}, "S04")
+
+
+def test_every_intent_key_is_documented_where_it_is_parsed_and_asked_for():
+    import re
+
+    doc = cc.parse_intents.__doc__
+    camera = Path(cc.__file__).parents[2] / "skills" / "camera" / "SKILL.md"
+    row = next(l for l in camera.read_text(encoding="utf-8").splitlines() if l.startswith("| `clay_checks`"))
+    for key in cc.INTENT_KEYS:
+        assert re.search(rf"\b{key}\b", doc), key
+        assert f'"{key}"' in row, key
+    assert set(cc.CONTACT_MODES) <= set(cc.INTENT_KEYS)
+    for mode, checks in cc.CONTACT_MODES.items():
+        assert checks and set(checks) <= set(cc.FEET_CHECKS), mode
+
+
+def test_intent_character_names_gathers_every_character_an_intent_names():
+    intents = cc.parse_intents({"sizes": [{"bigger": "chaser", "than": "mira", "min_ratio": 1.3}],
+                                "facing": {"Bo": "front"}, "depth": {"subject": "mira"},
+                                "glide": ["ned", "chaser_foot_*"], "float": ["ghost"]}, "w")
+    assert cc.intent_character_names(intents) == ["chaser", "mira", "bo", "ned", "ghost"]
 
 
 # ---------------------------------------------------------------- severity
@@ -618,7 +651,7 @@ def mass(box, depth, behind=False, seen=1.0):
 
 
 def meta(grey=0.5, role="set", kind="mass", **extra):
-    return {"role": role, "grey": grey, "kind": kind, "moved_m": 0.0, **extra}
+    return {"role": role, "grey": grey, "kind": kind, "moved_m": 0.0, "ground": kind == "ground", **extra}
 
 
 LOG = ([0.2, 0.5, 0.8, 0.9], (3.8, 4.2))
@@ -1078,6 +1111,44 @@ def test_reveal_judges_every_drawing_and_says_nothing_about_the_camera():
     assert reveal(reveal_measure([0] * 10)) == ([], [])  # a held pass equal to the full one: nothing changed
 
 
+def _with_apart(m, far=None, edge=None, name="plank", mover="door_leaf"):
+    for d in m["drawings"]:
+        row = (d.get("cover") or {}).get(name)
+        if row and row["unc"]:
+            if far:
+                row["far"] = {mover: far}
+            if edge:
+                row["edge"] = {mover: edge}
+    return m
+
+
+def test_reveal_reports_what_a_mover_uncovers_away_from_itself_and_along_an_edge_without_flagging():
+    rows = [0] * 4 + [(0, share(0.0005))] * 6  # the net change is too small to flag
+    plain = reveal_measure(rows)
+    m = _with_apart(reveal_measure(rows), far=share(0.01), edge=share(0.004))
+    assert reveal(plain) == ([], [])
+    flags, notes = reveal(m)
+    assert flags == []
+    assert notes == ["reveal (not calibrated): door_leaf uncovers 1.0% of the frame of plank away from itself, 0.4% "
+                     "along an edge. It is not a flag yet."]
+
+
+def test_reveal_note_leaves_flags_exit_code_and_gate_as_they_were():
+    rows = [0] * 4 + [(0, share(0.02))] * 6
+    before = cc.evaluate_flags(reveal_measure(rows), cc.parse_intents(None, "w"), ctx())
+    after = cc.evaluate_flags(_with_apart(reveal_measure(rows), far=share(0.02), edge=share(0.02)),
+                              cc.parse_intents(None, "w"), ctx())
+    assert [asdict(f) for f in before[0]] == \
+        [asdict(f) for f in after[0]]
+    assert before[2] == after[2]
+
+
+def test_reveal_note_is_silent_below_the_minimum_share_or_with_no_counts():
+    rows = [0] * 4 + [(0, share(0.02))] * 6
+    assert reveal(_with_apart(reveal_measure(rows), far=share(0.001), edge=share(0.001)))[1] == []
+    assert reveal(reveal_measure(rows))[1] == []
+
+
 def test_reveal_judges_the_net_change_not_the_sum_of_cover_and_uncover():
     # a fan that turns, a cart that crosses a wall: as much covered as uncovered, the piece shows the same
     assert reveal(reveal_measure([0] * 4 + [(share(0.02), share(0.02))] * 6, held=share(0.1))) == ([], [])
@@ -1172,17 +1243,42 @@ def test_reveal_old_report_without_cover_data_is_silent_and_a_vis_error_is_one_n
     assert reveal(m) == ([], ["reveal: not checked; the visible-area pass failed (RuntimeError: boom)"])
 
 
-def test_reveal_says_when_a_mover_sits_inside_a_collection_instance():
-    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+def test_an_instanced_mover_with_cover_data_is_judged_like_a_plain_one_and_needs_no_note():
+    m = reveal_measure([0] * 4 + [(0, share(0.02))] * 6, mover="doors/leaf")
     flags, notes = reveal(m)
+    assert [f.id for f in flags] == ["S04:reveal:plank"] and notes == []
+    assert "doors/leaf" in flags[0].message
+
+
+def test_reveal_names_what_the_pass_gave_no_id_and_an_old_report_is_silent():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+    m["vis_uncounted"] = ["doors/leaf", "mira_foot_L"]  # a foot is not a set object: the reveal does not name it
+    flags, notes = reveal(m)
+    assert len(notes) == 1 and "doors/leaf has no id in the pass" in notes[0] and "mira_foot_L" not in notes[0]
+    assert "inside a collection instance" not in notes[0]
+    del m["vis_uncounted"]
+    assert reveal(m)[1] == []  # a report that has per-instance ids and no list: nothing is missing
+    m["vis_uncounted"] = ["unknown"]
+    assert reveal(m)[1] == []
+
+
+def test_a_report_from_before_instanced_objects_had_ids_still_warns_that_the_mover_is_not_measured():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+    for v in m["set_objects"].values():
+        del v["ground"]  # what a 0.16 report has
+    notes = reveal(m)[1]
     assert len(notes) == 1 and "doors/leaf moves inside a collection instance" in notes[0]
-    assert reveal(reveal_measure([0] * 4 + [share(0.02)] * 6))[1] == []
+    m["vis_uncounted"] = ["doors/leaf"]  # the list names it already: one note, not two
+    assert len(reveal(m)[1]) == 1
 
 
 def test_build_report_keeps_cover_vis_size_and_vis_error():
     m = reveal_measure([0] * 4 + [share(0.02)] * 6)
     r = cc.build_report("S04", m, clay_sha256="a" * 64)
-    assert r["vis_size"] == [640, 360] and "vis_error" not in r
+    assert r["vis_size"] == [640, 360] and "vis_error" not in r and "vis_uncounted" not in r
+    m["vis_uncounted"] = ["x/y"]
+    assert cc.build_report("S04", m, clay_sha256="a" * 64)["vis_uncounted"] == ["x/y"]
+    del m["vis_uncounted"]
     assert r["drawings"][4]["cover"]["plank"]["by"] == {"door_leaf": share(0.02)}
     assert r["drawings"][4]["cover"]["plank"]["held_px"] == share(0.03)
     flags, _n, _f = cc.evaluate_flags(r, cc.parse_intents(None, "w"), ctx())  # the check runs on the built report
@@ -1260,6 +1356,24 @@ def test_low_step_a_ground_piece_raised_above_the_floor_is_a_step_too():
     assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]
 
 
+def test_a_floor_that_moves_is_a_mover_and_names_itself_in_the_reveal():
+    m = reveal_measure([0] * 4 + [share(0.025)] * 6, held=share(0.4), name="set_hall_floor", kind="ground",
+                       mover="trapdoor")
+    m["set_objects"]["trapdoor"]["ground"] = True  # a floor panel that slides: ground by what it is, moving by what it does
+    (f,), _ = reveal(m)
+    assert f.id == "S04:reveal:set_hall_floor" and "what trapdoor hides of it" in f.message
+
+
+def test_low_step_the_ground_reference_ignores_a_floor_that_moves():
+    m = step_measure()
+    m["set_objects"]["lift_floor"] = meta(kind="moving", ground=True, moved_m=2.0, corners_moved_m=2.0,
+                                          world_box=[-5, -5, -2.1, 5, 5, -2.0])
+    assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]  # the still floor's top stays the reference
+    for v in m["set_objects"].values():
+        v.pop("ground", None)  # an old report has no flag: its kinds say the same
+    assert [f.id for f in steps(m)] == ["S04:reveal:step:sill"]
+
+
 def test_low_step_the_floor_itself_and_a_tall_piece_are_not_steps():
     assert steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 1.0, 0.0))) == []
     assert steps(step_measure(piece=(0.0, 0.0, 0.0, 1.0, 1.0, 1.0))) == []
@@ -1301,7 +1415,9 @@ def feet_measure(feet, step=2, cameras=None):
         c["feet"] = {part: ([e, 1.0, 50] if isinstance(e, (int, float)) else list(e))
                      for part, series in feet.items() for e in [series[i]] if e is not None}
         rows.append({"mira": c})
-    return measure(rows, step=step, names=("mira",), cameras=cameras)
+    m = measure(rows, step=step, names=("mira",), cameras=cameras)
+    m["vis_size"] = [640, 360]
+    return m
 
 
 def feet_flags(m, kind=None):
@@ -1353,6 +1469,41 @@ def test_feet_without_vis_px_fall_back_to_seen():
     (f,), _ = feet_flags(m)
     assert f.worst["i"] == 4  # seen above 0 counts as in frame when there are no pixel counts
     assert feet_flags(feet_measure([(0.0, 0.0, None)] * 6 + [(0.0, 1.0, None)] * 6)) == ([], [])
+
+
+def test_feet_minimum_is_a_share_of_the_id_frame_not_a_pixel_count():
+    ref = [(0.0, 0.0, 0)] * 3 + [(0.06, 1.0, 12)] + [(0.0, 1.0, 12)] * 8  # 12 px of 640 x 360 is in frame
+    assert len(feet_flags(feet_measure(ref))[0]) == 1
+    assert feet_flags(feet_measure([(0.0, 0.0, 0)] * 3 + [(0.06, 1.0, 11)] + [(0.0, 1.0, 11)] * 8)) == ([], [])
+    for size, px, flagged in (([320, 180], 3, 1), ([320, 180], 2, 0), ([1280, 720], 48, 1), ([1280, 720], 47, 0)):
+        m = feet_measure([(0.0, 0.0, 0)] * 3 + [(0.06, 1.0, px)] + [(0.0, 1.0, px)] * 8)
+        m["vis_size"] = size
+        assert len(feet_flags(m)[0]) == flagged, (size, px)
+
+
+def test_feet_rows_are_copied_not_changed_by_the_share_reading():
+    m = feet_measure([0.0] * 4)
+    cc._foot_rows(m, "mira")
+    assert m["drawings"][0]["chars"]["mira"]["feet"]["mira_foot_L"][2] == 50
+
+
+def test_low_step_minimum_is_a_share_of_the_id_frame():
+    for size, px, flagged in (([640, 360], 12, 1), ([640, 360], 11, 0), ([320, 180], 3, 1), ([320, 180], 2, 0)):
+        m = step_measure(shown=px)
+        m["vis_size"] = size
+        assert len(steps(m)) == flagged, (size, px)
+    m = step_measure(shown=50)
+    del m["vis_size"]
+    assert steps(m) == []  # no frame size: the count cannot be judged
+
+
+def test_no_pixel_count_constant_in_clay_check():
+    """Every count threshold on the id pass is a share of the id frame; a new one must be declared as a share."""
+    assert [n for n in vars(cc) if n.endswith("_PX")] == []
+    from story_shorts import clay_ids
+    assert [n for n in vars(clay_ids) if n.endswith(("_PX", "_REACH"))] == []
+    assert cc._min_px({"vis_size": [320, 180]}, cc.FOOT_MIN_SHARE) == 3
+    assert cc._min_px({"vis_size": [1, 1]}, cc.FOOT_MIN_SHARE) == 1 and cc._min_px({}, 0.1) is None
 
 
 def test_feet_one_sunk_sample_does_not_move_the_floor():
@@ -1527,6 +1678,65 @@ def test_feet_a_planted_part_that_slides_along_its_support_is_skating():
     assert "child" not in f.message and "Hold each of mira's planted" in f.fix
 
 
+def _flags_with(m, mode, names, kind=None):
+    intents = cc.parse_intents({mode: names}, "w")
+    flags, notes, _f = cc.evaluate_flags(m, intents, ctx())
+    return [f for f in flags if f.check == "feet" and (kind is None or f.id.split(":")[2] == kind)], notes
+
+
+@pytest.mark.parametrize("names", [["mira"], ["mira_foot_*"], ["MIRA_FOOT_L"]])
+def test_feet_a_declared_glide_silences_the_slide_flag_and_says_so(names):
+    m = feet_measure([_on(0.0, x=0.02 * i) for i in range(10)])
+    flags, notes = _flags_with(m, "glide", names)
+    assert flags == []
+    assert notes == ["feet: mira's slide (foot_L) not judged, declared in clay_checks (glide)"]
+
+
+def test_feet_a_glide_of_another_character_leaves_the_slide_flag_and_notes_the_unmatched_name():
+    m = feet_measure([_on(0.0, x=0.02 * i) for i in range(10)])
+    flags, notes = _flags_with(m, "glide", ["chaser"])
+    assert [f.id for f in flags] == ["S04:feet:skate:mira"]
+    assert any("glide 'chaser' matches no contact part" in n for n in notes)
+
+
+def test_feet_a_glide_judges_the_declared_part_for_entry_lift_and_sink():
+    entry = feet_measure([HIDDEN] * 4 + [0.06] + PLANTED)
+    assert [f.id for f in _flags_with(entry, "glide", ["mira"])[0]] == ["S04:feet:entry:mira"]
+    sunk = feet_measure([_on(-0.03)] * 10)
+    assert [f.id for f in _flags_with(sunk, "glide", ["mira"])[0]] == ["S04:feet:sink:mira"]
+
+
+def test_feet_a_float_turns_off_slide_sink_and_entry_lift_for_the_declared_character():
+    for m in (feet_measure([_on(0.0, x=0.02 * i) for i in range(10)]), feet_measure([_on(-0.03)] * 10),
+              feet_measure([HIDDEN] * 4 + [(0.06, 1.0, 50, 0.0)] + [_on(0.0)] * 10)):
+        assert feet_flags(m)[0] != []
+        assert _flags_with(m, "float", ["mira"])[0] == []
+
+
+def test_feet_a_float_notes_each_check_it_turned_off_that_would_have_flagged():
+    entry = feet_measure([HIDDEN] * 4 + [(0.12, 1.0, 50, 0.0)] + [_on(0.0)] * 10)  # a whole foot 12 cm up: must-fix
+    flags, notes = _flags_with(entry, "float", ["mira"])
+    assert flags == [] and notes == ["feet: mira's entry lift (must-fix) not judged, declared in clay_checks (float)"]
+    flags, notes = _flags_with(feet_measure([_on(-0.03)] * 10), "float", ["mira"])
+    assert flags == [] and notes == ["feet: mira's sink not judged, declared in clay_checks (float)"]
+    both = feet_measure([_on(-0.03, x=0.02 * i) for i in range(10)])
+    notes = _flags_with(both, "float", ["mira"])[1]
+    assert notes == ["feet: mira's slide (foot_L) and sink not judged, declared in clay_checks (float)"]
+    assert _flags_with(feet_measure([_on(0.0)] * 10), "float", ["mira"])[1] == []  # nothing to silence, no note
+
+
+def test_every_switchable_feet_check_has_a_flag_row_for_its_note():
+    assert tuple(cc.FEET_FLAGS) == cc.FEET_CHECKS
+
+
+def test_feet_a_glide_keeps_the_character_in_the_size_check():
+    rows = [{"mira": char(0.3), "chaser": char(0.31)}] * 10
+    m = measure(rows)
+    plain = cc.evaluate_flags(m, sizes(1.3), ctx())[0]
+    glide = cc.evaluate_flags(m, {**sizes(1.3), "glide": ["mira", "chaser"], "float": ["mira"]}, ctx())[0]
+    assert [f.id for f in glide] == [f.id for f in plain] and plain
+
+
 def test_feet_a_planted_part_that_holds_still_or_shifts_a_little_is_clean():
     assert feet_flags(feet_measure([_on(0.0)] * 12), "skate") == ([], [])
     assert feet_flags(feet_measure([_on(0.0, x=0.01 * (i % 3)) for i in range(12)]), "skate") == ([], [])
@@ -1550,11 +1760,64 @@ def test_feet_without_a_place_or_a_support_are_not_judged_for_skating():
     assert feet_flags(feet_measure(nothing), "skate") == ([], [])
 
 
+def _sole(heel, toe, support=0.0):
+    """A row with a sole of two ends (x, y each) on the surface; its place is their centre."""
+    return (0.0, 1.0, 50, support, [(heel[0] + toe[0]) / 2, (heel[1] + toe[1]) / 2], [list(heel), list(toe)])
+
+
+def _turned(angle_deg, about=(0.0, 0.0), length=0.2, drift=(0.0, 0.0)):
+    """A sole `length` long, centred on (0, 0) at first, turned `angle_deg` about `about`, then moved by `drift`."""
+    a = math.radians(angle_deg)
+    out = []
+    for px in (-length / 2, length / 2):
+        dx, dy = px - about[0], 0.0 - about[1]
+        out.append([about[0] + dx * math.cos(a) - dy * math.sin(a) + drift[0],
+                    about[1] + dx * math.sin(a) + dy * math.cos(a) + drift[1]])
+    return _sole(*out)
+
+
+def _skates(series):
+    return bool(feet_flags(feet_measure(series), "skate")[0])
+
+
+def test_least_move_of_a_sole_is_zero_about_a_point_inside_it_and_clamps_at_a_point_sole():
+    assert cc._least_move((-0.1, 0), (0.1, 0), (0.0, -0.1), (0.0, 0.1)) < 1e-9  # a quarter turn about the centre
+    assert cc._least_move((0, 0), (0.1, 0), (0.05, 0), (0.15, 0)) == 0.05  # a pure translation
+    assert cc._least_move((0, 0), (0, 0), (0.03, 0.04), (0.03, 0.04)) == 0.05  # no length: b is 0, the point's move
+    assert abs(cc._least_move((0, 0), (0.1, 0), (0.0, 0.0), (0.2, 0.0)) - 0.0) < 1e-9  # a toe that slides: the heel is still
+
+
+def test_feet_a_sole_that_travels_is_skating_and_one_that_turns_on_the_spot_is_not():
+    assert _skates([_turned(0, drift=(0.005 * i, 0)) for i in range(10)])  # 4.5 cm by the whole sole
+    assert not _skates([_turned(4 * i) for i in range(10)])  # 36 degrees about its centre
+    assert not _skates([_turned(4 * i, about=(-0.1, 0.0)) for i in range(10)])  # about the heel
+    assert not _skates([_turned(4 * i, about=(0.1, 0.0)) for i in range(10)])  # about the toe
+    # the centre of a sole that turns about its heel moves further than 4 cm, which the old single point called a slide
+    assert math.hypot(*[a - b for a, b in zip(_turned(90, about=(-0.1, 0.0))[4], _turned(0)[4])]) > cc.SKATE_M
+
+
+def test_feet_a_turn_about_a_point_outside_the_sole_that_also_drifts_is_skating():
+    assert _skates([_turned(2 * i, about=(0.11, 0.0), drift=(0.006 * i, 0)) for i in range(10)])
+
+
+def test_feet_a_sole_on_a_turning_support_holds_its_ends_still():
+    # the ends are recorded in the support's own space, so a spinning platform leaves them where they were
+    assert not _skates([_turned(0)] * 10)
+
+
+def test_feet_a_row_without_ends_is_judged_on_its_place_as_before():
+    assert _skates([_on(0.0, x=0.02 * i) for i in range(10)])
+    assert not _skates([_on(0.0, x=0.01 * (i % 3)) for i in range(10)])
+    mixed = [_on(0.0, x=0.02 * i) for i in range(5)] + [_turned(0)] * 5
+    assert isinstance(_skates(mixed), bool)  # a row missing ends on either side falls back without a crash
+
+
 def test_feet_a_part_sunk_into_its_support_is_flagged():
     (f,), _ = feet_flags(feet_measure([_on(-0.03)] * 10), "sink")
     assert f.id == "S04:feet:sink:mira" and f.severity == cc.MEDIUM
     assert "sink into the surface under them" in f.message and "1.5 cm" in f.message
     assert feet_flags(feet_measure([_on(-0.01)] * 10), "sink") == ([], [])
+    assert feet_flags(feet_measure([_on(-0.05)] * 10), "sink")[0][0].id == "S04:feet:sink:mira"  # a deep sink, found from the part's top
     assert feet_flags(feet_measure([_on(0.10, support=0.13)] * 10), "sink")[0][0].id.endswith(":sink:mira")
 
 

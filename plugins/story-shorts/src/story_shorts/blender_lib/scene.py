@@ -90,7 +90,7 @@ def enable_viewport(scene) -> None:
     def show(o):
         o.hide_viewport = False
         if o.instance_type == "COLLECTION" and o.instance_collection:
-            for inner in o.instance_collection.all_objects:
+            for inner in list(o.instance_collection.all_objects):  # a list: setting a flag while walking it can yield None
                 inner.hide_viewport = False
 
     def walk(lc):
@@ -119,7 +119,7 @@ def _rendered_objects(scene, direct: bool = False) -> list:
             return
         found[o.name_full] = o
         if not direct and o.instance_type == "COLLECTION" and o.instance_collection:
-            for inner in o.instance_collection.all_objects:
+            for inner in list(o.instance_collection.all_objects):  # a list: setting a flag while walking it can yield None
                 add(inner)
 
     def walk(lc):
@@ -149,7 +149,7 @@ def _instanced_objects(top) -> list:
     while stack:
         o = stack.pop()
         if o.instance_type == "COLLECTION" and o.instance_collection:
-            for inner in o.instance_collection.all_objects:
+            for inner in list(o.instance_collection.all_objects):  # a list: setting a flag while walking it can yield None
                 if inner.name_full not in found:
                     found[inner.name_full] = inner
                     stack.append(inner)

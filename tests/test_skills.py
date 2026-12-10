@@ -1134,6 +1134,8 @@ def test_layout_feet_opt_out_goes_through_the_camera_and_a_re_render():
     text = skill_md("layout")
     line = next(l for l in text.splitlines() if "clay_checks.exclude" in l and "contact" in l)
     assert "camera" in line and "story-shorts clay" in line and "check-clay" in line and "`sizes`" in line
+    meant = next(l for l in text.splitlines() if "`clay_checks.glide`" in l and "`clay_checks.float`" in l)
+    assert "no re-render" in meant and "not walking" in meant and "slide flag only" in meant
 
 
 def test_layout_rendering_bullet_names_the_must_fix_feet_flags():
@@ -1946,7 +1948,8 @@ def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
 
 def test_camera_clay_checks_row_names_the_layout_feet_opt_out():
     line = next(l for l in skill_md("camera").splitlines() if l.startswith("| `clay_checks`"))
-    assert "layout asks to exclude a part it cannot fix" in line
+    assert "to exclude a part it cannot fix" in line and "`glide` and `float` are read by `check-clay` alone" in line
+    assert '"glide": [' in line and '"float": [' in line and "slide flag only" in line
     assert "next `story-shorts clay`" in line and "must-fix flags" in line
 
 

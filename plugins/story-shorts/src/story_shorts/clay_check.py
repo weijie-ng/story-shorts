@@ -11,6 +11,7 @@ A drawing is one measured row: every odd frame on twos, every frame with `--ones
 The numbers below come from one film and are not calibrated on labelled data. They are provisional: change a
 constant to tune a check.
 """
+import fnmatch
 import json
 import math
 from dataclasses import asdict, dataclass, field
@@ -44,6 +45,9 @@ OBJECT_MOVE_MIN = 0.10  # frame widths a set object must cross for the travel to
 REVEAL_CHANGE = 0.20  # what moving objects hide of a still set piece grows or shrinks by more than this share of the piece (#41) ...
 REVEAL_FRAME_SHARE = 0.02  # ... or this share of the frame, whichever is less: a big floor is judged by the frame
 REVEAL_MIN_SHARE = 0.002  # of the frame, at least: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
+# What a mover uncovers away from itself (more than clay_ids.FAR_SHARE of the frame's long side from its own pixels)
+# and along a newly shown edge (within clay_ids.EDGE_SHARE of a boundary) is reported from REVEAL_MIN_SHARE of the
+# frame, as a note that is not calibrated: it never makes a flag, changes the exit code or the approval gate.
 # A low step is a still piece standing on the ground that is taller than a painted line and lower than anything built
 # to be seen as solid: above LOW_STEP_MIN_M (a flat floor object has no height) and up to LOW_STEP_MAX_M (a sill, a
 # mat edge, a kerb, a low platform; a restyle draws a lower one as a flat line and a higher one as a solid either way,
@@ -52,12 +56,16 @@ LOW_STEP_MIN_M = 0.005
 LOW_STEP_MAX_M = 0.08
 LOW_STEP_REST_M = 0.02  # it stands on the ground when its bottom is within this of the ground's top
 LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to the space a mover sweeps
-LOW_STEP_MIN_PX = 12  # it shows on a drawing when this many of its pixels show or are covered (see FOOT_MIN_PX)
+# Every count threshold on the object-id pass is a share of the id frame, never a pixel count: the pass is drawn at
+# 640 px on the long side at most and a small film is drawn whole, so a pixel count would judge a different share of
+# the frame per film. A test fails on any module constant here or in clay_ids whose name ends in the pixel suffix.
+_REF_FRAME_AREA = 640 * 360  # the frame the provisional shares below were first counted at
+LOW_STEP_MIN_SHARE = 12 / _REF_FRAME_AREA  # it shows on a drawing when this share of the frame is its pixels, shown or covered (12 px at 640 x 360)
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
 ENTRY_LIFT_M = 0.03  # a contact part first seen more than this above its support (the issue's "a few cm") is flagged
 ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole part (ENTRY_FULL_SEEN)
 ENTRY_FULL_SEEN = 0.9  # share of the part's own box inside the frame at entry that counts as a whole part
-FOOT_MIN_PX = 12  # a contact part is in frame when this many of its pixels show in the id pass (3 x 4 px at 640 x 360)
+FOOT_MIN_SHARE = 12 / _REF_FRAME_AREA  # a contact part is in frame when this share of the frame is its pixels in the id pass (3 x 4 px at 640 x 360)
 STEP_UP_M = 0.008  # a contact part is airborne above this height over its support ...
 STEP_DOWN_M = 0.004  # ... and has landed below this (the gap stops a chatter around one line)
 STEP_WINDOW_S = 1.0  # steps are counted in a window of this length
@@ -81,8 +89,16 @@ _EPS = 1e-9
 
 # ---------------------------------------------------------------- intents
 
-# the keys a shot's clay_checks may carry; later checks add theirs here
-INTENT_KEYS = ("sizes", "exclude", "facing", "depth")
+# How a character's contact with the ground can be unlike walking, one row per mode: the feet checks it turns off.
+# The size, facing and depth measures always keep the character. A new mode is a new row; its key joins INTENT_KEYS.
+CONTACT_MODES = {
+    "glide": ("slide",),                 # skates, a sled, a crawl: the contact parts travel along the surface
+    "float": ("slide", "sink", "lift"),  # a ghost, a hover: no surface to rest on, so no slide, sink or entry lift
+}
+FEET_CHECKS = ("slide", "sink", "lift")  # what a mode may turn off
+
+# the keys a shot's clay_checks may carry; a new kind of intent joins this table
+INTENT_KEYS = ("sizes", "exclude", "facing", "depth") + tuple(CONTACT_MODES)
 
 
 def _bad(where: str, text: str) -> ProjectError:
@@ -104,8 +120,14 @@ def parse_intents(raw, where: str) -> dict:
     facing: {"mira": "profile_right", "chaser": {"face": "profile_right", "tolerance_deg": 30, "from_s": 0, "to_s": 4.5}}
         (a label, a number of degrees, or an object; the window is in shot seconds)
     depth: {"subject": "mira", "travel": true}  (both optional: the character that travels, default the one that
-        moves furthest; travel says the beat is travel or passing, which makes the depth findings must-fix)"""
-    out: dict = {"sizes": [], "exclude": [], "facing": {}, "depth": {"subject": None, "travel": False}}
+        moves furthest; travel says the beat is travel or passing, which makes the depth findings must-fix)
+    glide: ["mira", "chaser_foot_*"]  (a character folder name, meaning all its contact parts, or globs over contact
+        part names, that slide on purpose: skates, a sled, a crawl; turns off the slide flag only)
+    float: ["ghost"]  (the same names, for a character that rests on nothing: a ghost, a hover; turns off the slide,
+        sink and entry-lift flags). The modes are CONTACT_MODES; the size, facing and depth checks keep the character,
+        and, unlike `exclude`, these are read at `check-clay` with no new render."""
+    out: dict = {"sizes": [], "exclude": [], "facing": {}, "depth": {"subject": None, "travel": False},
+                 **{mode: [] for mode in CONTACT_MODES}}
     if raw is None:
         return out
     if not isinstance(raw, dict):
@@ -140,9 +162,40 @@ def parse_intents(raw, where: str) -> dict:
     if not isinstance(exclude, list) or not all(isinstance(g, str) and g.strip() for g in exclude):
         raise _bad(where, '"exclude" must be a list of object-name globs, for example ["mira_cup*"]')
     out["exclude"] = [g.strip() for g in exclude]
+    for mode in CONTACT_MODES:
+        names = raw.get(mode, [])
+        if not isinstance(names, list) or not all(isinstance(g, str) and g.strip() for g in names):
+            raise _bad(where, f'"{mode}" must be a list of character names or contact-part globs, '
+                              f'for example ["mira", "chaser_foot_*"]')
+        out[mode] = [g.strip().lower() for g in names]
     out["facing"] = _parse_facing(raw.get("facing", {}), where)
     out["depth"] = _parse_depth(raw.get("depth", {}), where)
     return out
+
+
+def intent_character_names(intents: dict) -> list:
+    """Every character name the intents name (sizes, facing, depth subject, and the bare names of each contact
+    mode; a glob names no character), lower-case, once each, in order. A new intent that names characters is
+    added here, so the prompts check that they are in the shot comes with it."""
+    named = [n for e in intents.get("sizes", []) for n in (e["bigger"], e["than"])]
+    named += list(intents.get("facing", {}))
+    subject = (intents.get("depth") or {}).get("subject")
+    named += [subject] if isinstance(subject, str) else []
+    for mode in CONTACT_MODES:
+        named += [n for n in intents.get(mode, []) if not any(c in n for c in "*?[")]
+    return list(dict.fromkeys(n.lower() for n in named))
+
+
+def _modes(intents: dict, name: str, part: str) -> list:
+    """The contact modes that name a character's contact part: the mode lists the character, or a glob matches the
+    part's name."""
+    return [mode for mode in CONTACT_MODES
+            if any(g == name.lower() or fnmatch.fnmatchcase(part.lower(), g) for g in intents.get(mode, []))]
+
+
+def _declared(intents: dict, name: str, part: str) -> set:
+    """The feet checks (FEET_CHECKS) that the intents turn off for one contact part of a character."""
+    return {c for mode in _modes(intents, name, part) for c in CONTACT_MODES[mode]}
 
 
 def _parse_depth(raw, where: str) -> dict:
@@ -779,6 +832,14 @@ def check_travel(m: dict, intents: dict, ctx: dict):
 
 # ---------------------------------------------------------------- the reveal check (#41)
 
+def _is_ground(v) -> bool:
+    """Whether a set_objects entry is a floor (or a flat wide object), whether or not it moves. An old report has no
+    `ground` flag and says it in its kind."""
+    if not isinstance(v, dict):
+        return False
+    return bool(v["ground"]) if "ground" in v else v.get("kind") == "ground"
+
+
 def _still_pieces(m: dict) -> dict:
     """{name: set_objects entry} of the set pieces that stand still (no bound_box corner travels more than
     OBJ_STATIC_M) and are a mass or ground; a backdrop is a cover, never a reveal. An old report that does not say
@@ -806,6 +867,15 @@ def _cover_row(d: dict, name: str):
         return None
     by, unc = ({k: v for k, v in (row.get(f) or {}).items() if _count(v)} for f in ("by", "unc"))
     return row["held_px"], row["vis_px"], by, unc
+
+
+def _min_px(m: dict, share: float):
+    """The pixels that make `share` of the id frame, at least 1; None when the measure has no frame size (a file
+    from before the visible-area pass)."""
+    size = m.get("vis_size")
+    if not (isinstance(size, (list, tuple)) and len(size) == 2 and all(_count(v) for v in size)):
+        return None
+    return max(1, math.ceil(share * size[0] * size[1] - 1e-9))
 
 
 def _shown_px(row) -> float:
@@ -862,6 +932,31 @@ def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str):
                 stats["ranges"], worst, text, fix)
 
 
+def _apart_notes(m: dict, pieces: dict, area: float) -> list:
+    """One note per still piece that a mover uncovers REVEAL_MIN_SHARE of the frame or more of away from itself, or
+    along a newly shown edge (the `far` and `edge` counts of the pass), on the drawing where it is most. Information
+    only: the numbers are not calibrated on labelled takes, so no flag is made from them. A file without the counts
+    says nothing."""
+    notes = []
+    for name in sorted(pieces):
+        best = None  # (far total, edge total, how many movers, the mover with most) on the drawing where it is most
+        for d in m.get("drawings", []):
+            row = (d.get("cover") or {}).get(name)
+            if not isinstance(row, dict):
+                continue
+            far, edge = ({k: v for k, v in (row.get(f) or {}).items() if _count(v)} for f in ("far", "edge"))
+            tot = (sum(far.values()), sum(edge.values()))
+            if max(tot) >= REVEAL_MIN_SHARE * area - _EPS and (best is None or max(tot) > max(best[:2])):
+                mover = max(far or edge, key=lambda k: ((far or edge)[k], k))
+                best = (*tot, len(set(far) | set(edge)), mover)
+        if best:
+            far_px, edge_px, n_movers, mover = best
+            who = f"{mover} uncovers" if n_movers == 1 else f"{n_movers} movers (most: {mover}) uncover"
+            notes.append(f"reveal (not calibrated): {who} {far_px / area:.1%} of the frame of {name} away "
+                         f"from itself, {edge_px / area:.1%} along an edge. It is not a flag yet.")
+    return notes
+
+
 def _box_gap(a, b) -> float:
     """The distance between two world boxes [x0, y0, z0, x1, y1, z1]; 0 when they touch or overlap."""
     return math.sqrt(sum(max(0.0, b[k] - a[k + 3], a[k] - b[k + 3]) ** 2 for k in range(3)))
@@ -877,14 +972,15 @@ def _step_flags(m: dict, pieces: dict, step_s: float, sid: str) -> list:
     within LOW_STEP_NEAR_M of the space a moving set object sweeps, and that shows on the drawings: a restyle
     redraws a low step beside something that moves as a step that grows (a raised sill beside a door that opens
     looks the same on every frame in the clay and still comes back taller). Should-fix: it is a risk, not a measured
-    change. The ground is the lowest top of the ground pieces, or the lowest bottom of the masses."""
+    change. The ground is the lowest top of the still ground pieces (a floor that moves is never the reference), or the
+    lowest bottom of the masses."""
     boxes = {n: _world_box(v) for n, v in pieces.items()}
     boxes = {n: b for n, b in boxes.items() if b is not None}
     swept = {n: b for n, v in (m.get("set_objects") or {}).items()
              if isinstance(v, dict) and v.get("kind") == "moving" and (b := _world_box(v)) is not None}
     if not boxes or not swept:
         return []
-    tops = [b[5] for n, b in boxes.items() if pieces[n].get("kind") == "ground"]
+    tops = [b[5] for n, b in boxes.items() if _is_ground(pieces[n])]
     ground = min(tops) if tops else min(b[2] for b in boxes.values())
     drawings = m.get("drawings", [])
     flags = []
@@ -896,9 +992,10 @@ def _step_flags(m: dict, pieces: dict, step_s: float, sid: str) -> list:
         if gap > LOW_STEP_NEAR_M + _EPS:
             continue
         marks = []
+        need = _min_px(m, LOW_STEP_MIN_SHARE)
         for d in drawings:
             row = (d.get("cover") or {}).get(name)
-            marks.append(_shown_px(row) >= LOW_STEP_MIN_PX)
+            marks.append(need is not None and _shown_px(row) >= need)
         stats = run_stats(marks, m, step_s)
         if severity(stats["flagged"], stats["judged"], stats["longest_s"]) is None:
             continue
@@ -933,12 +1030,22 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
     area = size[0] * size[1]
     pieces = _still_pieces(m)
     flags = [f for f in (_reveal_flag(m, n, area, step_s, sid) for n in sorted(pieces)) if f is not None]
-    # an object a collection instance draws is keyed `<instancer>/<object>`; the pass cannot hide it, so what it
-    # covers is not measured
-    inside = sorted(n for n, v in (m.get("set_objects") or {}).items()
-                    if isinstance(v, dict) and v.get("kind") == "moving" and "/" in n)
-    notes = [f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance, so what it "
-             "covers or uncovers is not measured. Check it by eye, or make it a plain object in the shot."] if inside else []
+    # an object the pass gave no id (a report from before the pass counted instances has no list) is not measured
+    set_objects = m.get("set_objects") if isinstance(m.get("set_objects"), dict) else {}
+    uncounted = sorted(n for n in (m.get("vis_uncounted") or []) if isinstance(set_objects.get(n), dict)
+                       and set_objects[n].get("kind") in ("moving", "mass", "ground"))
+    notes = [f"reveal: not fully checked; {', '.join(uncounted[:3])} has no id in the pass, so what it covers or "
+             "uncovers is not measured. Check it by eye."] if uncounted else []
+    # a report from before the pass gave each instanced object an id has no `ground` key on its set objects; there an
+    # object keyed `<instancer>/<object>` has no id, whatever the report lists
+    if set_objects and not any(isinstance(v, dict) and "ground" in v for v in set_objects.values()):
+        inside = sorted(n for n, v in set_objects.items() if isinstance(v, dict) and "/" in n
+                        and v.get("kind") in ("moving", "mass", "ground") and n not in uncounted)
+        if inside:
+            notes.append(f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance "
+                         "(a report from before the pass measured those), so what it covers or uncovers is not "
+                         "measured. Check it by eye, or run check-clay again.")
+    notes += _apart_notes(m, pieces, area)
     return flags + _step_flags(m, pieces, step_s, sid), notes, []
 
 
@@ -947,24 +1054,31 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
 def _foot_rows(m: dict, name: str) -> dict:
     """{part: [row per drawing]} of one character's contact parts, a row being `[sole_z_m, seen, vis_px, support_z_m]`
     (the last two may be None or missing: older files have three numbers) or None where the part is not on that
-    drawing."""
+    drawing. After this, element 2 is the share of the id frame the part's pixels make (None where there is no
+    count or no frame size), which is what `_foot_in_frame` judges; the rows are copies."""
     drawings = m.get("drawings", [])
+    area = _min_px(m, 1.0)  # the frame's own pixel count
     parts: dict = {}
     for i, d in enumerate(drawings):
         feet = (_lower(d.get("chars")).get(name) or {}).get("feet")
         for part, row in (feet.items() if isinstance(feet, dict) else ()):
             if isinstance(row, (list, tuple)) and len(row) >= 2 and isinstance(row[0], (int, float)):
+                row = list(row)
+                if len(row) > 2:
+                    px = row[2]
+                    row[2] = px / area if area and _count(px) is not None else None
                 parts.setdefault(part, [None] * len(drawings))[i] = row
     return parts
 
 
 def _foot_in_frame(row) -> bool:
-    """True when the foot shows: `vis_px` pixels of it, or, when the pass did not count it, any of its box in frame."""
+    """True when the foot shows: its pixels make FOOT_MIN_SHARE of the frame (element 2 of a row from `_foot_rows`
+    is that share), or, when the pass did not count it, any of its box in frame."""
     if row is None:
         return False
     vis = row[2] if len(row) > 2 else None
     if isinstance(vis, (int, float)) and not isinstance(vis, bool):
-        return vis >= FOOT_MIN_PX
+        return vis >= FOOT_MIN_SHARE * (1 - 1e-9)
     return isinstance(row[1], (int, float)) and row[1] > 0
 
 
@@ -989,6 +1103,27 @@ def _place(row):
     p = row[4] if len(row) > 4 else None
     ok = isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p)
     return (p[0], p[1]) if ok else None
+
+
+def _ends(row):
+    """The part's two sole ends ((x, y), (x, y)) on the surface under it, heel and toe along the sole's long axis, in
+    that surface's own space, or None (older files and parts with no support have none)."""
+    e = row[5] if len(row) > 5 else None
+    ok = (isinstance(e, (list, tuple)) and len(e) == 2
+          and all(isinstance(p, (list, tuple)) and len(p) == 2
+                  and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p) for p in e))
+    return ((e[0][0], e[0][1]), (e[1][0], e[1][1])) if ok else None
+
+
+def _least_move(a0, b0, a1, b1) -> float:
+    """The least distance any point of a sole segment has moved, from the segment a0-b0 to a1-b1 (the same point of
+    the sole at the same share s of the way along it). A sole that turns about a point inside it leaves that point
+    still, so the least move is 0; one that travels has no point still."""
+    ax, ay = a1[0] - a0[0], a1[1] - a0[1]
+    bx, by = (b1[0] - b0[0]) - ax, (b1[1] - b0[1]) - ay
+    bb = bx * bx + by * by
+    s = 0.0 if bb <= _EPS * _EPS else min(1.0, max(0.0, -(ax * bx + ay * by) / bb))
+    return math.hypot(ax + s * bx, ay + s * by)
 
 
 def foot_floor(parts: dict):
@@ -1125,14 +1260,24 @@ def _sink_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
 def _skating(rows: list) -> list:
     """The drawings in which a part is skating: planted in a run of consecutive drawings (in frame, a support under
     it, landed) that is at least SKATE_MIN_DRAWINGS long and in which it ends up SKATE_M or more from where the run
-    began, measured in the space of the surface under it."""
+    began, measured in the space of the surface under it. A part with its two sole ends recorded is judged on the whole
+    sole: it skates when no point of the sole stays put (SKATE_M or more for the least-moved point), so a foot that
+    turns or pivots on the spot is a stance, not a slide. A part with only a place is judged on that one point."""
     out: list = []
     run: list = []
 
     def close():
         if len(run) >= SKATE_MIN_DRAWINGS:
             x0, y0 = _place(rows[run[0]])
-            if any(math.hypot(_place(rows[j])[0] - x0, _place(rows[j])[1] - y0) >= SKATE_M - _EPS for j in run):
+            first = _ends(rows[run[0]])
+
+            def moved(j):
+                last = _ends(rows[j])
+                if first is not None and last is not None:
+                    return _least_move(*first, *last)
+                return math.hypot(_place(rows[j])[0] - x0, _place(rows[j])[1] - y0)
+
+            if any(moved(j) >= SKATE_M - _EPS for j in run):
                 out.extend(run)
         run.clear()
 
@@ -1150,9 +1295,9 @@ def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
     skating = {i for rows in parts.values() for i in _skating(rows)}
     return _contact_flag(m, name, parts, floor, ctx, "skate", lambda i: i in skating,
                          "{sid}: {name}'s planted contact parts slide along the surface under them at {t:.1f} s "
-                         f"(more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
+                         f"(the whole sole moves more than {SKATE_M * 100:g} cm in one stance; " "{r}).",
                          "Hold each of {name}'s planted contact parts still on the surface until it lifts; "
-                         "move the body over it, or mark the part for exclusion if the slide is meant.")
+                         "move the body over it, or declare the slide in the shot's clay_checks (glide) if it is meant.")
 
 
 def check_feet(m: dict, intents: dict, ctx: dict):
@@ -1168,14 +1313,53 @@ def check_feet(m: dict, intents: dict, ctx: dict):
             if isinstance(c, dict) and c.get("feet") and n not in names:
                 names.append(n)
     flags: list = []
+    notes: list = []
+    matched: set = set()
     for name in names:
         parts = _foot_rows(m, name)
         floor = foot_floor(parts)
-        for flag in (_entry_flag(m, name, parts, floor, ctx), _rate_flag(m, name, parts, ctx),
-                     _sink_flag(m, name, parts, floor, ctx), _skate_flag(m, name, parts, floor, ctx)):
+        off = {part: _declared(intents, name, part) for part in parts}
+
+        def judged(check):
+            return {part: rows for part, rows in parts.items() if check not in off[part]}
+
+        for part in parts:
+            matched.update((mode, g) for mode in _modes(intents, name, part) for g in intents[mode]
+                           if g == name.lower() or fnmatch.fnmatchcase(part.lower(), g))
+        silenced: dict = {}  # check -> the flag it would have raised on the parts a declaration turns it off for
+        for check, (_label, fn) in FEET_FLAGS.items():
+            declared = {part: rows for part, rows in parts.items() if check in off[part]}
+            flag = fn(m, name, declared, floor, ctx) if declared else None
+            if flag is not None:
+                silenced[check] = (declared, flag)
+        if silenced:
+            used = sorted({mode for declared, _f in silenced.values() for p in declared
+                           for mode in _modes(intents, name, p)})
+            what = [FEET_FLAGS[c][0] + (" (must-fix)" if f.severity == HIGH else "")
+                    + (f" ({', '.join(_foot_name(name, p) for p in sorted(d) if _skating(d[p]))})" if c == "slide" else "")
+                    for c, (d, f) in silenced.items()]
+            notes.append(f"feet: {name}'s {_join_and(what)} not judged, declared in clay_checks ({', '.join(used)})")
+        entry, sink, slide = judged("lift"), judged("sink"), judged("slide")
+        for flag in (_entry_flag(m, name, entry, floor, ctx) if entry else None, _rate_flag(m, name, parts, ctx),
+                     _sink_flag(m, name, sink, floor, ctx) if sink else None,
+                     _skate_flag(m, name, slide, floor, ctx) if slide else None):
             if flag is not None:
                 flags.append(flag)
-    return flags, [], []
+    for mode in CONTACT_MODES if names else ():
+        for g in intents.get(mode, []):
+            if (mode, g) not in matched:
+                notes.append(f"feet: clay_checks {mode} {g!r} matches no contact part of a measured character; "
+                             "check the name")
+    return flags, notes, []
+
+
+# the flag each switchable feet check raises, as (label in a note, fn(measure, name, parts, floor, ctx)); a mode that
+# turns a check off still runs it, to note what it did not judge. A new FEET_CHECKS entry needs a row.
+FEET_FLAGS = {"slide": ("slide", _skate_flag), "sink": ("sink", _sink_flag), "lift": ("entry lift", _entry_flag)}
+
+
+def _join_and(items: list) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 # the checks in the order they run: (name, fn(measure, intents, ctx) -> (flags, notes, facts))
@@ -1298,7 +1482,7 @@ def build_report(sid: str, measure: dict, *, clay_sha256: str, blend_sha256: "st
               "unit_scale": measure.get("unit_scale", 1.0), "camera_names": measure.get("camera_names", []),
               "characters": measure.get("characters", {}), "set_objects": measure.get("set_objects", {}),
               "drawings": _round(drawings)}
-    for key in ("vis_size", "vis_error"):  # the visible-area pass (#41): the size its counts are at, or why not
+    for key in ("vis_size", "vis_error", "vis_uncounted"):  # the visible-area pass (#41): its size, why not, who has no id
         if key in measure:
             report[key] = measure[key]
     report["summary"] = _round(_summary(report))

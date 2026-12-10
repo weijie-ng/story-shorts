@@ -533,6 +533,14 @@ kite = slab("kite_a", 0.4, 0.4, 0.4, -1.5, 0.0, z=1.5)  # keyed across the frame
 kite.keyframe_insert("location", frame=1)
 kite.location.x = 1.5
 kite.keyframe_insert("location", frame=12)
+trap = plane("trap_panel", 1.0, y=-1.5, z=0.01)   # a floor panel that slides 1 m: its role says ground
+trap.keyframe_insert("location", frame=1)
+trap.location.x = 1.0
+trap.keyframe_insert("location", frame=12)
+wide = plane("floor_slide", 12.0, y=-0.5, z=0.02)  # flat and wide by shape, and it slides
+wide.keyframe_insert("location", frame=1)
+wide.location.x = 1.0
+wide.keyframe_insert("location", frame=12)
 slab("tag_flag", 0.4, 0.4, 0.4, 1.0, -1.0)    # named in the exclude globs
 slab("ghost_a", 0.4, 0.4, 0.4, -1.0, -1.0)     # its rule says measure false
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
@@ -547,7 +555,7 @@ bpy.ops.wm.save_as_mainfile(filepath=f"{out}/set.blend")
 SET_VALUES = {"background": 0.85, "lighting": "flat", "rules": [
     {"match": "mira*", "role": "hero", "grey": 0.12},
     {"match": "floor*", "role": "set", "grey": 0.5}, {"match": "lawn*", "role": "ground", "grey": 0.4},
-    {"match": "log*", "role": "set", "grey": 0.5}, {"match": "rock*", "role": "set", "grey": 0.5},
+    {"match": "trap*", "role": "ground", "grey": 0.4}, {"match": "log*", "role": "set", "grey": 0.5}, {"match": "rock*", "role": "set", "grey": 0.5},
     {"match": "stump*", "role": "post", "grey": 0.7}, {"match": "sky*", "role": "sky", "grey": 0.95},
     {"match": "kite*", "role": "prop", "grey": 0.3}, {"match": "tag*", "role": "tag", "grey": 0.2},
     {"match": "ghost*", "role": "ghost", "grey": 0.25, "measure": False}]}
@@ -584,12 +592,22 @@ def colour_set_measure(tmp_path_factory):
     return _measure_set(tmp_path_factory, "clay_set_colour", COLOUR_SET_VALUES)
 
 
+def test_what_is_ground_is_its_own_flag_whatever_it_does(set_measure):
+    objs = set_measure["set_objects"]
+    grounds = {k for k, v in objs.items() if v["ground"]}
+    assert grounds == {"floor_big", "lawn_patch", "trap_panel", "floor_slide"}  # still or moving, by role or by shape
+    assert objs["trap_panel"]["kind"] == "moving" and objs["floor_slide"]["kind"] == "moving"
+    assert objs["trap_panel"]["world_box"][3] - objs["trap_panel"]["world_box"][0] > 1.9  # it covers its sweep
+    assert objs["tag_flag"]["ground"] is False and objs["kite_a"]["ground"] is False
+    assert all(k not in d["set"] for d in set_measure["drawings"] for k in ("trap_panel", "floor_slide"))
+
+
 def test_the_set_is_classified_into_kinds(set_measure):
     objs = set_measure["set_objects"]
     kinds = {k: v["kind"] for k, v in objs.items()}
     assert kinds == {"floor_big": "ground", "lawn_patch": "ground", "log_a": "mass", "rock_a": "mass",
                      "stump_a": "mass", "sky_dome": "backdrop", "kite_a": "moving", "tag_flag": "excluded",
-                     "ghost_a": "excluded"}
+                     "ghost_a": "excluded", "trap_panel": "moving", "floor_slide": "moving"}
     assert objs["log_a"]["role"] == "set" and objs["log_a"]["grey"] == 0.5 and objs["stump_a"]["role"] == "post"
     assert 2.5 < objs["kite_a"]["moved_m"] <= 3.0  # keyed 3 m over frames 1 to 12, drawn to frame 11
     assert objs["log_a"]["moved_m"] == pytest.approx(0.0, abs=0.001) and objs["tag_flag"]["moved_m"] is None
@@ -878,7 +896,9 @@ elif mode == "state":
         sc = ctx.scene
         return {"camera": sc.camera.name, "cameras": len(bpy.data.cameras), "objects": len(bpy.data.objects),
                 "markers": [[m.name, m.camera.name if m.camera else None] for m in sc.timeline_markers],
-                "hidden": sorted(o.name for o in bpy.data.objects if o.hide_render)}
+                "hidden": sorted(o.name for o in bpy.data.objects if o.hide_render),
+                "instancers": sorted([o.name, o.instance_type] for o in bpy.data.objects if o.instance_collection),
+                "collections": sorted(c.name for c in bpy.data.collections), "meshes": len(bpy.data.meshes)}
     def spy(ctx, *a, **k):
         before = look(ctx)
         orig(ctx, *a, **k)
@@ -889,6 +909,8 @@ elif mode == "id_counts":
     def boom(*a, **k):
         raise RuntimeError("forced count failure")
     clay_ids.id_counts = boom
+elif mode == "max_id":
+    clay_ids.MAX_ID = 1
 spec = importlib.util.spec_from_file_location("render_clay_under_test", args[2])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -1083,6 +1105,22 @@ def test_a_still_camera_while_a_door_opens_over_floor_is_a_reveal(door_still):
     assert [f.id for f in _reveal_flags(m)] == ["S01:reveal:set_floor"]
 
 
+def test_far_and_edge_are_recorded_for_what_a_door_uncovers_and_never_exceed_it(door_still, door_shut):
+    for i in range(1, 6):
+        row = door_still["drawings"][i]["cover"]["set_floor"]
+        unc = row["unc"]["set_door"]
+        for field in ("far", "edge"):
+            assert row.get(field, {}).get("set_door", 0) <= unc
+        assert set(row.get("far", {})) <= set(row["unc"]) and set(row.get("edge", {})) <= set(row["unc"])
+    rows = [door_still["drawings"][i]["cover"]["set_floor"] for i in range(2, 6)]
+    # the counts are written: the floor the door leaves behind is far from the door, and a new edge shows
+    assert any(r.get("far", {}).get("set_door", 0) > 0 and r.get("edge", {}).get("set_door", 0) > 0 for r in rows)
+    assert any(r["far"]["set_door"] == r["unc"]["set_door"] for r in rows if "far" in r)  # the door has left the frame
+    # a door that has not moved uncovers nothing, so it has no far or edge count
+    assert all("far" not in d["cover"]["set_floor"] and "edge" not in d["cover"]["set_floor"]
+               for d in door_shut["drawings"][:5] if "set_floor" in d.get("cover", {}))
+
+
 def test_a_moving_camera_while_a_door_opens_over_floor_is_a_reveal(door_dolly):
     m = door_dolly
     assert m["camera_names"] == ["CamA"]
@@ -1104,6 +1142,199 @@ def test_the_held_pass_leaves_the_scene_as_it_found_it(tmp_path_factory):
     before, after = json.loads((tmp / "idtmp" / "state.json").read_text(encoding="utf-8"))
     assert before == after and len(before["markers"]) == 2 and all(c for _n, c in before["markers"])
     assert json.loads((out / "measure.json").read_text(encoding="utf-8"))["vis_size"] == [640, 360]
+
+
+INSTANCED_DOOR_SHOT = BOX + """
+import math, sys
+out, mode = sys.argv[sys.argv.index('--') + 1:][:2]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+src = bpy.data.collections.new("doorset")  # not in the scene: it renders only through its instances
+def instance(name, x=0.0, sx=1.0):
+    e = bpy.data.objects.new(name, None)
+    e.instance_type = "COLLECTION"
+    e.instance_collection = src
+    e.location.x = x
+    e.scale.x = sx
+    sc.collection.objects.link(e)
+    return e
+def floor(coll):
+    fl = bpy.data.meshes.new("set_floor")
+    fl.from_pydata([(-8, -3, 0), (8, -3, 0), (8, 3, 0), (-8, 3, 0)], [], [(0, 1, 2, 3)])
+    coll.objects.link(bpy.data.objects.new("set_floor", fl))
+def key_z(o, z0, z1):
+    o.location.z = z0
+    o.keyframe_insert("location", frame=1)
+    o.location.z = z1
+    o.keyframe_insert("location", frame=12)
+floor(src if mode in ("all", "floor") else sc.collection)
+if mode == "two":   # a still post instanced twice, the second one twice as wide, and a plain leaf that moves
+    box("set_post", 1.0, x=0.0, y=0.0, w=0.5, coll=src)
+    instance("i1", -1.5)
+    instance("i2", 1.5, 2.0)
+    key_z(box("set_leaf", 0.3, x=0.0, y=-2.0, w=0.3), 0.0, 1.0)
+else:
+    door = box("set_door", 2.0, x=0.0, y=-1.0, w=1.0, coll=sc.collection if mode == "floor" else src)
+    if mode == "mover":  # the instancer rises, the door inside it stays put
+        e = instance("inst")
+        key_z(e, 0.0, 3.0)
+    else:                # the door itself rises out of the way, uncovering the floor
+        key_z(door, 0.0, 3.0)
+        instance("inst")
+c = bpy.data.objects.new("CamA", bpy.data.cameras.new("CamA"))
+sc.collection.objects.link(c)
+c.rotation_euler = (math.radians(90), 0, 0)
+c.location = (0, -6, 1)
+sc.camera = c
+sc.frame_start, sc.frame_end = 1, 12
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/idoor_{mode}.blend")
+"""
+
+
+def _instanced_door_measure(tmp_path_factory, mode, wrapped=None):
+    tmp = tmp_path_factory.mktemp(f"clay_idoor_{mode}")
+    assert _run(tmp, INSTANCED_DOOR_SHOT, "idoor.py", None, [tmp.as_posix(), mode]) == 0
+    # a collection instance draws all its objects in one colour, so what one instance holds shares one clay value
+    values = {**REVEAL_VALUES, "rules": [{"match": "set*", "role": "ground", "grey": 0.5}]} if mode == "all" \
+        else REVEAL_VALUES
+    (tmp / "rvalues.json").write_text(json.dumps(values), encoding="utf-8")
+    (tmp / "rspec.json").write_text(json.dumps({"characters": [], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    blend = tmp / f"idoor_{mode}.blend"
+    if wrapped:
+        (tmp / "wrapped.py").write_text(WRAPPED, encoding="utf-8")
+        (tmp / "idtmp").mkdir()
+        args = [(tmp / "idtmp").as_posix(), wrapped, str(clay.SCRIPT), *[str(a) for a in _reveal_args(tmp, out)]]
+        assert bl.run_blender(None, tmp / "wrapped.py", blend, args) == 0
+    else:
+        assert bl.run_blender(None, clay.SCRIPT, blend, [str(a) for a in _reveal_args(tmp, out)]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def idoor_all(tmp_path_factory):
+    return _instanced_door_measure(tmp_path_factory, "all")
+
+
+def _moved_px(m, floor, door):
+    return [sum(d["cover"][floor]["unc"].values()) + sum(d["cover"][floor]["by"].values()) for d in m["drawings"]]
+
+
+def test_a_door_and_floor_inside_one_instance_are_counted_like_plain_objects(idoor_all, door_still):
+    m = idoor_all
+    assert sorted(m["set_objects"]) == ["inst/set_door", "inst/set_floor"] and "vis_uncounted" not in m
+    assert m["set_objects"]["inst/set_door"]["kind"] == "moving" and m["set_objects"]["inst/set_floor"]["ground"]
+    plain = [_moved(door_still, i) for i in range(6)]
+    inside = [sum(d["cover"]["inst/set_floor"]["unc"].values()) + sum(d["cover"]["inst/set_floor"]["by"].values())
+              for d in m["drawings"]]
+    assert inside[0] == 0 and all(x > 2000 for x in inside[1:])
+    assert inside == pytest.approx(plain, abs=60)  # the same scene as plain objects, give or take edge pixels
+    assert [d["cover"]["inst/set_floor"]["vis_px"] for d in m["drawings"]] == pytest.approx(
+        [d["cover"]["set_floor"]["vis_px"] for d in door_still["drawings"]], abs=60)
+    assert [f.id for f in _reveal_flags(m)] == ["S01:reveal:inst/set_floor"]
+
+
+@pytest.mark.parametrize("mode, floor_key, door_key", [("door", "set_floor", "inst/set_door"),
+                                                       ("floor", "inst/set_floor", "set_door")])
+def test_an_instanced_mover_over_plain_floor_and_a_plain_mover_over_instanced_floor_are_measured(
+        tmp_path_factory, door_still, mode, floor_key, door_key):
+    m = _instanced_door_measure(tmp_path_factory, mode)
+    assert m["set_objects"][door_key]["kind"] == "moving"
+    moved = [sum(d["cover"][floor_key]["unc"].get(door_key, 0) for d in [m["drawings"][i]]) for i in range(6)]
+    assert moved[0] == 0 and all(x > 2000 for x in moved[1:])
+
+
+def test_an_instancer_that_moves_makes_what_it_holds_a_mover_held_at_its_base_pose(tmp_path_factory):
+    m = _instanced_door_measure(tmp_path_factory, "mover")
+    assert m["set_objects"]["inst/set_door"]["kind"] == "moving"
+    moved = [d["cover"]["set_floor"]["unc"].get("inst/set_door", 0) for d in m["drawings"]]
+    assert moved[0] == 0 and all(x > 2000 for x in moved[1:])
+
+
+def test_two_instances_of_one_collection_have_ids_of_their_own(tmp_path_factory):
+    m = _instanced_door_measure(tmp_path_factory, "two")
+    one, two = ([d["cover"][k]["vis_px"] for d in m["drawings"]] for k in ("i1/set_post", "i2/set_post"))
+    assert all(a > 500 for a in one)
+    assert two == pytest.approx([2 * a for a in one], rel=0.05)  # twice as wide, so twice the pixels
+
+
+def test_a_piece_given_no_id_is_listed_not_skipped(tmp_path_factory):
+    m = _instanced_door_measure(tmp_path_factory, "all", wrapped="max_id")
+    assert m["vis_uncounted"] == ["inst/set_door", "inst/set_floor"]
+    assert all("cover" not in d for d in m["drawings"]) and "vis_error" not in m
+
+
+def test_every_instance_key_of_the_set_can_be_hit_and_has_an_id(idoor_all):
+    """The set records, the support test and the id pass read one list of what is in the shot: every still piece
+    the set records under an instance key is counted in the pass."""
+    pieces = [k for k, v in idoor_all["set_objects"].items() if v["kind"] in ("mass", "ground")]
+    assert pieces == ["inst/set_floor"] and all(k in idoor_all["drawings"][0]["cover"] for k in pieces)
+
+
+FOOT_ON_INSTANCE = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+src = bpy.data.collections.new("groundset")  # not in the scene: the floor renders only through its instance
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-8, -3, 0.25), (8, -3, 0.25), (8, 3, 0.25), (-8, 3, 0.25)], [], [(0, 1, 2, 3)])
+src.objects.link(bpy.data.objects.new("set_floor", fl))
+e = bpy.data.objects.new("ground_inst", None)
+e.instance_type = "COLLECTION"
+e.instance_collection = src
+sc.collection.objects.link(e)
+mira = character("mira", 0.6)
+box("mira_foot_L", 0.05, x=0.0, y=-1.0, w=0.08, coll=mira).location.z = 0.4  # 15 cm above the instanced floor
+c = bpy.data.objects.new("CamA", bpy.data.cameras.new("CamA"))
+sc.collection.objects.link(c)
+c.rotation_euler = (math.radians(90), 0, 0)
+c.location = (0, -6, 1)
+sc.camera = c
+sc.frame_start, sc.frame_end = 1, 4
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/foot_inst.blend")
+"""
+
+
+def test_a_foot_finds_its_support_in_a_collection_instance_and_is_counted(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_foot_instance")
+    assert _run(tmp, FOOT_ON_INSTANCE, "foot.py", None, [tmp.as_posix()]) == 0
+    (tmp / "rvalues.json").write_text(json.dumps(REVEAL_VALUES), encoding="utf-8")
+    (tmp / "rspec.json").write_text(json.dumps({"characters": ["mira"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "foot_inst.blend", [str(a) for a in _reveal_args(tmp, out)]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    row = m["drawings"][0]["chars"]["mira"]["feet"]["mira_foot_L"]
+    assert row[0] == pytest.approx(0.4, abs=0.01) and row[3] == pytest.approx(0.25, abs=0.01)  # sole, support
+    assert row[2] and row[2] > 20 and "vis_uncounted" not in m  # its own pixels, with the instanced floor behind
+
+
+def test_the_id_pass_leaves_an_instanced_scene_as_it_found_it(tmp_path_factory):
+    """The instancers, the collections and the meshes are as they were, no proxy is left, and the clay drawings are
+    the same with and without the id pass."""
+    import numpy as np
+    from PIL import Image
+
+    tmp = tmp_path_factory.mktemp("clay_instanced_state")
+    assert _run(tmp, INSTANCED_DOOR_SHOT, "idoor.py", None, [tmp.as_posix(), "door"]) == 0
+    (tmp / "rvalues.json").write_text(json.dumps(REVEAL_VALUES), encoding="utf-8")
+    (tmp / "rspec.json").write_text(json.dumps({"characters": [], "exclude": []}), encoding="utf-8")
+    (tmp / "wrapped.py").write_text(WRAPPED, encoding="utf-8")
+    (tmp / "idtmp").mkdir()
+    out, plain = tmp / "run", tmp / "plain"
+    blend = tmp / "idoor_door.blend"
+    args = [(tmp / "idtmp").as_posix(), "state", str(clay.SCRIPT), *[str(a) for a in _reveal_args(tmp, out)]]
+    assert bl.run_blender(None, tmp / "wrapped.py", blend, args) == 0
+    before, after = json.loads((tmp / "idtmp" / "state.json").read_text(encoding="utf-8"))
+    assert before == after and before["instancers"] == [["inst", "COLLECTION"]]
+    assert json.loads((out / "measure.json").read_text(encoding="utf-8"))["set_objects"]["inst/set_door"]
+    assert bl.run_blender(None, clay.SCRIPT, blend, [str(a) for a in _reveal_args(tmp, plain, False)]) == 0
+
+    def pixels(folder):
+        return [np.asarray(Image.open(p).convert("RGB")).tobytes() for p in sorted(folder.glob("clay_*.png"))]
+
+    assert len(pixels(out)) == 6 and pixels(out) == pixels(plain)
 
 
 def test_the_id_pass_leaves_every_clay_drawing_pixel_identical(reveal_measure):
@@ -1150,11 +1381,11 @@ def test_feet_record_sole_height_and_seen(reveal_measure):
     assert all(sorted(r["feet"]) == ["mira_foot_L", "mira_foot_R"] for r in rows)  # not mira_footstool, nor the body
     for i, r in enumerate(rows):
         frame = m["drawings"][i]["frame"]
-        sole, seen, vis, support, place = r["feet"]["mira_foot_L"]
+        sole, seen, vis, support, place, ends = r["feet"]["mira_foot_L"]
         assert support == pytest.approx(0.0, abs=0.001)  # the floor is under it
         assert sole == pytest.approx(0.05 * (frame - 1) / 11, abs=0.003)  # keyed 0 to 5 cm over frames 1 to 12
         assert seen == pytest.approx(1.0) and vis > 30
-        sole_r, seen_r, vis_r, support_r, _place = r["feet"]["mira_foot_R"]
+        sole_r, seen_r, vis_r, support_r, _place, _ends = r["feet"]["mira_foot_R"]
         assert sole_r == pytest.approx(0.0, abs=0.001) and seen_r == 0.0 and vis_r == 0  # out of the frame
         assert support_r == pytest.approx(0.0, abs=0.001)
     assert m["characters"]["mira"]["feet"] == ["mira_foot_L", "mira_foot_R"]
@@ -1243,9 +1474,81 @@ def test_the_support_is_the_surface_under_each_contact_part(support_measure):
 def test_no_support_is_null_and_a_hit_on_its_own_body_is_passed(support_measure):
     for d in support_measure["drawings"]:
         feet = d["chars"]["kit"]["feet"]
-        assert feet["kit_contact"][3:] == [None, None]  # off the set: the check falls back to the character's floor
+        assert feet["kit_contact"][3:] == [None, None, None]  # off the set: the check falls back to the character's floor
         assert feet["kit_paw"][0] == pytest.approx(0.60, abs=0.002)
         assert feet["kit_paw"][3] == pytest.approx(0.0, abs=0.002)  # the body under it is its own: the floor counts
+
+
+MOVING_FLOOR_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-8, -3, 0), (8, -3, 0), (8, 3, 0), (-8, 3, 0)], [], [(0, 1, 2, 3)])
+sc.collection.objects.link(bpy.data.objects.new("set_floor", fl))
+pm = bpy.data.meshes.new("set_panel")   # a floor panel, 2 cm proud, that slides 5 m
+pm.from_pydata([(-1, -1.5, 0.02), (1, -1.5, 0.02), (1, 1.5, 0.02), (-1, 1.5, 0.02)], [], [(0, 1, 2, 3)])
+panel = bpy.data.objects.new("set_panel", pm)
+sc.collection.objects.link(panel)
+character("kit", 0.60)
+bpy.data.objects["kit_body"].location = (6.0, 1.0, 0.0)
+foot = box("kit_foot_L", 0.05, x=-2.5, y=-0.2, w=0.08, coll=bpy.data.collections["kit"])  # stands on the panel
+foot.location.z = 0.02
+for fr, x in ((1, -2.5), (6, 2.5)):
+    panel.location.x = x
+    panel.keyframe_insert("location", frame=fr)
+    foot.location.x = x
+    foot.keyframe_insert("location", frame=fr)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 6
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/moving_floor.blend")
+"""
+
+
+@pytest.fixture(scope="module")
+def moving_floor_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_moving_floor")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, MOVING_FLOOR_SHOT, "moving_floor.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_*", "role": "ground", "grey": 0.6}]}),
+        encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "moving_floor.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def test_a_floor_panel_that_slides_is_a_mover_and_judged_where_it_covers_the_floor(moving_floor_measure):
+    m = moving_floor_measure
+    assert m.get("error") is None and "vis_error" not in m
+    objs = m["set_objects"]
+    assert objs["set_panel"]["kind"] == "moving" and objs["set_panel"]["ground"] is True
+    assert objs["set_floor"]["kind"] == "ground" and objs["set_floor"]["ground"] is True
+    assert objs["set_panel"]["world_box"][3] - objs["set_panel"]["world_box"][0] > 6.0  # its sweep, not its leaf
+    covers = [d["cover"] for d in m["drawings"]]
+    assert all("set_panel" not in c for c in covers)  # a mover is not judged
+    assert covers[0]["set_floor"]["by"] == {} and covers[0]["set_floor"]["unc"] == {}  # the base pose: nothing changed
+    assert any(c["set_floor"]["by"].get("set_panel", 0) > 100 for c in covers[1:])  # it covers floor held bare
+    assert any(c["set_floor"]["unc"].get("set_panel", 0) > 100 for c in covers[1:])  # and uncovers where it began
+    assert any(c["set_floor"]["held_px"] != c["set_floor"]["vis_px"] for c in covers)  # the held pass shows it at base
+
+
+def test_a_character_on_a_floor_that_slides_keeps_its_support_and_place(moving_floor_measure):
+    for d in moving_floor_measure["drawings"]:
+        foot = d["chars"]["kit"]["feet"]["kit_foot_L"]
+        assert foot[3] == pytest.approx(0.02, abs=0.002)  # the panel's top, whatever the drawing
+        assert foot[4] == pytest.approx([0.0, -0.2], abs=0.02)  # its place in the panel's own space does not change
 
 
 SCALED_SHOT = BOX + """
@@ -1292,3 +1595,143 @@ def test_the_place_on_a_scaled_support_is_in_metres(tmp_path):
     m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
     first, last = (m["drawings"][i]["chars"]["kit"]["feet"]["kit_foot_L"] for i in (0, -1))
     assert last[4][0] - first[4][0] == pytest.approx(0.10, abs=0.005)  # not 0.10 / 4
+
+
+# ---------------------------------------------------------------- a support is cast from the part's own top (#60)
+
+DEEP_SINK_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+slab = box("set_floor", 0.3, x=0.0, y=0.0, w=6.0)  # a thick slab, 6 m wide, its top at z = 0.3
+slab.location.z = -0.3
+slab.scale.y = 200.0  # 4 m deep
+pl = bpy.data.meshes.new("set_plane")  # a plane at z = 0 for the part sunk past its own height
+pl.from_pydata([(5, -3, 0), (9, -3, 0), (9, 3, 0), (5, 3, 0)], [], [(0, 1, 2, 3)])
+sc.collection.objects.link(bpy.data.objects.new("set_plane", pl))
+character("kit", 0.60)
+kit = bpy.data.collections["kit"]
+bpy.data.objects["kit_body"].location = (-2.0, 1.0, 0.0)
+box("kit_foot_A", 0.30, x=-1.0, y=0.0, w=0.08, coll=kit).location.z = -0.05  # 5 cm into the slab
+box("kit_foot_B", 0.30, x=1.0, y=0.0, w=0.08, coll=kit).location.z = -0.20  # 20 cm into it
+box("kit_foot_C", 0.30, x=6.0, y=0.0, w=0.08, coll=kit).location.z = -0.50  # buried deeper than it is high
+box("kit_foot_D", 0.05, x=12.0, y=0.0, w=0.08, coll=kit).location.z = 0.30  # an instanced copy of the character is under it
+e = bpy.data.objects.new("copy_inst", None)
+e.instance_type = "COLLECTION"
+e.instance_collection = kit
+e.location = (0, 0, -0.1)
+sc.collection.objects.link(e)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (3, -8, 1)
+cam.rotation_euler = (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 2
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/deep.blend")
+"""
+
+
+def test_a_part_sunk_into_a_floor_finds_its_top_and_the_character_is_not_its_own_support(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_deep_sink")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, DEEP_SINK_SHOT, "deep.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_floor", "role": "ground", "grey": 0.6},
+        {"match": "set*", "role": "set", "grey": 0.5}]}), encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "deep.blend", [str(a) for a in args]) == 0
+    m = json.loads((out / "measure.json").read_text(encoding="utf-8"))
+    feet = m["drawings"][0]["chars"]["kit"]["feet"]
+    assert feet["kit_foot_A"][0] == pytest.approx(-0.05, abs=0.002)
+    assert feet["kit_foot_A"][3] == pytest.approx(0.0, abs=0.002)  # the slab's top, so the sink is -5 cm
+    assert feet["kit_foot_B"][0] == pytest.approx(-0.20, abs=0.002)
+    assert feet["kit_foot_B"][3] == pytest.approx(0.0, abs=0.002)  # found 20 cm down
+    assert feet["kit_foot_C"][3:] == [None, None, None]  # buried past its own height: documented limit
+    assert feet["kit_foot_D"][3:] == [None, None, None]  # the copy of its own character is not a support
+
+
+# ---------------------------------------------------------------- a sole is tracked by its two ends (#61)
+
+SOLE_ENDS_SHOT = BOX + """
+import math, sys
+out = sys.argv[sys.argv.index('--') + 1]
+clear()
+sc = bpy.context.scene
+bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
+fl = bpy.data.meshes.new("set_floor")
+fl.from_pydata([(-4, -4, 0), (4, -4, 0), (4, 4, 0), (-4, 4, 0)], [], [(0, 1, 2, 3)])
+floor = bpy.data.objects.new("set_floor", fl)
+sc.collection.objects.link(floor)
+character("kit", 0.60)
+kit = bpy.data.collections["kit"]
+bpy.data.objects["kit_body"].location = (-3.0, 3.0, 0.0)
+plain = box("kit_foot_A", 0.05, x=1.5, y=0.0, w=0.30, coll=kit)  # long along x
+turned = box("kit_foot_B", 0.05, x=-1.5, y=0.0, w=0.30, coll=kit)  # long along x, then turned a quarter to lie along y
+turned.rotation_euler.z = math.radians(90)
+scaled = box("kit_foot_D", 0.05, x=0.0, y=-2.0, w=0.30, coll=kit)  # sized by object scale: local x is longer, world y is
+scaled.scale = (1.0, 30.0, 1.0)
+spun = box("kit_foot_C", 0.05, x=0.0, y=0.0, w=0.30, coll=kit)  # turns with a floor that turns under it
+for fr, a in ((1, 0.0), (3, 60.0)):
+    floor.rotation_euler.z = math.radians(a)
+    floor.keyframe_insert("rotation_euler", frame=fr)
+    spun.rotation_euler.z = math.radians(a)
+    spun.keyframe_insert("rotation_euler", frame=fr)
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+sc.collection.objects.link(cam)
+cam.location = (0, -7, 1.5)
+cam.rotation_euler = (math.radians(85), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 3
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/ends.blend")
+"""
+
+
+@pytest.fixture(scope="module")
+def sole_ends_measure(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("clay_sole_ends")
+    stand = tmp / "stand"
+    stand.mkdir()
+    assert _run(tmp, STANDINS, "standins.py", None, [stand.as_posix()]) == 0
+    assert _run(tmp, SOLE_ENDS_SHOT, "ends.py", None, [tmp.as_posix()]) == 0
+    (tmp / "values.json").write_text(json.dumps({"background": 0.85, "lighting": "studio", "rules": [
+        {"match": "kit*", "role": "hero", "grey": 0.12}, {"match": "set_floor", "role": "ground", "grey": 0.6}]}),
+        encoding="utf-8")
+    (tmp / "spec.json").write_text(json.dumps({"characters": ["kit"], "exclude": []}), encoding="utf-8")
+    out = tmp / "run"
+    args = ["--out", out, "--aspect", "16:9", "--res", "360p", "--values", tmp / "values.json",
+            "--measure-spec", tmp / "spec.json"]
+    assert bl.run_blender(None, clay.SCRIPT, tmp / "ends.blend", [str(a) for a in args]) == 0
+    return json.loads((out / "measure.json").read_text(encoding="utf-8"))
+
+
+def _ends(m, part, i):
+    return m["drawings"][i]["chars"]["kit"]["feet"][part][5]
+
+
+def test_a_sole_records_its_two_ends_along_its_own_long_axis(sole_ends_measure):
+    m = sole_ends_measure
+    assert m.get("error") is None
+    a = sorted(_ends(m, "kit_foot_A", 0))
+    assert a[0][0] == pytest.approx(1.35, abs=0.02) and a[1][0] == pytest.approx(1.65, abs=0.02)  # along x
+    b = sorted(_ends(m, "kit_foot_B", 0), key=lambda p: p[1])
+    assert b[0][1] == pytest.approx(-0.15, abs=0.02) and b[1][1] == pytest.approx(0.15, abs=0.02)  # its own axis, now along y
+    assert b[0][0] == pytest.approx(-1.5, abs=0.02)
+
+
+def test_a_sole_sized_by_object_scale_gets_its_heel_and_toe_not_the_ends_across_it(sole_ends_measure):
+    d = sorted(_ends(sole_ends_measure, "kit_foot_D", 0), key=lambda p: p[1])  # 0.3 wide, 0.6 long, long along world y
+    assert d[0][1] == pytest.approx(-2.3, abs=0.02) and d[1][1] == pytest.approx(-1.7, abs=0.02)
+
+
+def test_the_ends_of_a_sole_on_a_floor_that_turns_with_it_do_not_move(sole_ends_measure):
+    first, last = _ends(sole_ends_measure, "kit_foot_C", 0), _ends(sole_ends_measure, "kit_foot_C", -1)
+    flat = lambda e: [v for p in e for v in p]
+    assert flat(last) == pytest.approx(flat(first), abs=0.02)
+    plain = [flat(_ends(sole_ends_measure, "kit_foot_A", i)) for i in (0, -1)]
+    assert plain[1] != pytest.approx(plain[0], abs=0.1)  # a sole that stays put in the world turns with the floor's frame
