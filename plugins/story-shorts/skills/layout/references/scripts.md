@@ -43,7 +43,7 @@ from mathutils import Matrix
 
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 LOC = ARGS[0]
-ONLY = [n for n in ARGS[1].split(",") if n] if len(ARGS) > 1 else None  # view cameras to build; None builds every one
+ONLY = [n for n in ARGS[1].split(",") if n] if len(ARGS) > 1 else None  # cameras to build: view cameras (C1, C2 ...) or a frames shot's camera (its shot id); None builds every view camera
 ROOT = os.path.abspath(os.getcwd())
 PLAN = os.path.join(ROOT, "02_references", "locations", LOC, "floor-plan.json")
 OUT = os.path.join(ROOT, "03_blender", "locations", f"{LOC}.blend")
@@ -56,9 +56,9 @@ VIEW_CAMERA = re.compile(r"C\d")  # view cameras are labelled C1, C2 ...; every 
 
 plan = json.load(open(PLAN, encoding="utf-8"))
 if ONLY is not None:
-    known = {c["label"] for c in plan.get("cameras", []) if VIEW_CAMERA.match(c["label"])}
+    known = {c["label"] for c in plan.get("cameras", [])}
     if not set(ONLY) <= known:
-        sys.exit(f"build_set.py: no view camera {sorted(set(ONLY) - known)} on the plan; the plan has {sorted(known)}")
+        sys.exit(f"build_set.py: no camera {sorted(set(ONLY) - known)} on the plan; the plan has {sorted(known)}")
 for o in list(bpy.data.objects):  # the factory scene's cube, camera and light
     bpy.data.objects.remove(o)
 coll = bpy.data.collections.new(f"SET_{LOC}")
@@ -113,18 +113,15 @@ for side, (x0, y0, x1, y1) in walls.items():
         cut.hide_render, cut.display_type = True, "WIRE"  # a cutter never renders, so it needs no clay rule
         mod = wall.modifiers.new("opening", "BOOLEAN")
         mod.operation, mod.object = "DIFFERENCE", cut
-views = [c for c in plan.get("cameras", []) if VIEW_CAMERA.match(c["label"]) and (ONLY is None or c["label"] in ONLY)]
+views = [c for c in plan.get("cameras", []) if (c["label"] in ONLY if ONLY is not None else VIEW_CAMERA.match(c["label"]))]
 for it in plan.get("items", []):
     if {"x", "y", "w", "d"} <= it.keys():  # rect, bed, hatch; build bulbs and circles by hand
         if ONLY is not None and not any(in_view(it, c) for c in views):
             continue  # a single-camera blockout leaves out what no listed camera sees
         box(f"set_{LOC}_{it['key']}", it["x"], it["y"], it["x"] + it["w"], it["y"] + it["d"],
             0.0, HEIGHTS.get(it["key"], 0.5))
-for c in plan.get("cameras", []):  # the plan's views, to check the blockout against the reference images
-    if not VIEW_CAMERA.match(c["label"]):
-        continue  # labelled with a shot id: a frames shot's start frame, a composition note, not built
-    if ONLY is not None and c["label"] not in ONLY:
-        continue  # a single-camera blockout builds only the cameras it was asked for
+for c in views:  # the plan's views, to check the blockout against the reference images; a listed shot camera too
+    # (a camera labelled with a shot id is built only when listed: a full blockout builds view cameras alone)
     data = bpy.data.cameras.new(c["label"])
     data.sensor_fit = "HORIZONTAL"
     data.angle_x = math.radians(c.get("fov", 55))

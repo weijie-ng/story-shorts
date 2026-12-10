@@ -231,7 +231,7 @@ def _build_set(tmp_path, monkeypatch, *extra):
         "room": {"width": 800, "depth": 600},
         "cameras": [{"label": "C1", "x": 400, "y": 550, "aim": 0, "fov": 50},
                     {"label": "C2", "x": 50, "y": 300, "aim": 90, "fov": 50},
-                    {"label": "S04", "x": 100, "y": 100, "aim": 0}],
+                    {"label": "S04", "x": 100, "y": 100, "aim": 90, "fov": 30}],
         "items": [{"key": "chest", "x": 350, "y": 100, "w": 100, "d": 60},        # ahead of C1
                   {"key": "shelf", "x": 700, "y": 400, "w": 60, "d": 150}],      # far right, outside C1's view
     }), encoding="utf-8")
@@ -262,6 +262,8 @@ def test_set_template_builds_a_single_camera_blockout_for_a_camera_list(tmp_path
     assert "set_attic_floor" in one and "set_attic_wall_top" in one
     _, both = _build_set(tmp_path, monkeypatch, "C1,C2")
     assert {"C1", "C2", "set_attic_chest"} <= set(both)
+    _, shot = _build_set(tmp_path, monkeypatch, "S04")  # a frames shot's own camera is built and culls like a view
+    assert "S04" in shot and "C1" not in shot and "set_attic_chest" in shot and "set_attic_shelf" not in shot
 
 
 @pytest.mark.blender
