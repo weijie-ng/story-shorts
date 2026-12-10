@@ -29,3 +29,9 @@ class Finding(str):
         self = super().__new__(cls, text)
         self.check = check
         return self
+
+
+def edit_label(name: str) -> str:
+    """How a message names an edit instruction: by its name in shots.json, or as "the edit instruction" when it was
+    typed on the command line and has none."""
+    return f'edit "{name}"' if name else "the edit instruction"

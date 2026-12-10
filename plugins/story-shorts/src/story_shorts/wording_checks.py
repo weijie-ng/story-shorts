@@ -6,7 +6,7 @@ fits only one model lives in that model's module (omni_checks, happywan_checks);
 Advice only: they never change the exit code."""
 import re
 
-from story_shorts.prompt_check_types import Check, Finding
+from story_shorts.prompt_check_types import Check, Finding, edit_label
 
 # Control strings that name a position in a model's own API. Written into a prompt they are plain words or noise,
 # for any model. Case-sensitive. (@Image and @Video are a name form some models read: see omni_checks.)
@@ -51,5 +51,5 @@ class Rules:
         return [_tag_message("the group prompt", tags)] if (tags := control_tags(prompt)) else []
 
     def instruction(self, sid: str, name: str, text: str) -> list[Finding]:
-        """W1 on an edit instruction (`story-shorts edit --named`)."""
-        return [_tag_message(f'edit "{name}"', tags)] if (tags := control_tags(text)) else []
+        """W1 on an edit instruction (`story-shorts edit`, named or typed)."""
+        return [_tag_message(edit_label(name), tags)] if (tags := control_tags(text)) else []

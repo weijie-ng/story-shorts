@@ -414,3 +414,19 @@ def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     assert seen == ["gemini-omni-1.2-flash"]
     assert "with gemini-omni-1.2-flash:" in capsys.readouterr().out
     assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"
+
+
+def test_a_typed_instruction_is_read_before_the_estimate(kept, capsys):
+    run_edit(kept, "S01", "T04", instruction="Remove the <IMAGE_REF_1> lamp and never show the door.", dry_run=True)
+    out = capsys.readouterr().out
+    assert "warn  S01: the edit instruction has a negative" in out and "reword it (" in out
+    assert "warn  S01: the edit instruction has a control tag" in out
+    assert out.index("warn  S01") < out.index("Estimate")
+
+
+def test_a_named_instruction_is_read_too_and_a_clean_one_is_quiet(kept, capsys):
+    _add_edits(kept, {"fix": "Never show the door.", "ok": "Make the lamp blue."})
+    run_edit(kept, "S01", "T04", named="fix", dry_run=True)
+    assert 'warn  S01: edit "fix" has a negative' in capsys.readouterr().out
+    run_edit(kept, "S01", "T04", named="ok", dry_run=True)
+    assert "warn" not in capsys.readouterr().out

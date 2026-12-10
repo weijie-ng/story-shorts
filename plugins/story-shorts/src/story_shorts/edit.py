@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, spend, video_inputs, video_models
+from story_shorts import conformance, folders, media, prompt_checks, spend, video_inputs, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -124,6 +124,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but an Omni edit takes a clip of "
                            f"{omni.min_s}-{omni.max_s} s: edit a whole-second cut of it with --src, or make a retake")
     est = spend.estimate_edit(cfg, seconds, res)
+    for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
+        print(line)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.edit_model(cfg)}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")

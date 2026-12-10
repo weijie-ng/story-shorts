@@ -15,7 +15,7 @@ from pathlib import Path
 from story_shorts import clay, clay_values, folders, frame_sentence
 from story_shorts.characters import _display_name, _words
 from story_shorts.project import ProjectError
-from story_shorts.prompt_check_types import Check, Finding
+from story_shorts.prompt_check_types import Check, Finding, edit_label
 from story_shorts.props import named_props, prop_display_name
 from story_shorts.variables import expand
 
@@ -149,10 +149,10 @@ class Rules:
         out = []
         if found := _phrases(text):
             shown = ", ".join(f'"{p}"' for p in found[:SHOW]) + (f", and {len(found) - SHOW} more" if len(found) > SHOW else "")
-            out.append(Finding(f'edit "{name}" has a negative: {shown}; say the state you want ("the lid is shut") and '
-                               "reword it in shots.json (Omni draws what a negative names)", "O9"))
+            out.append(Finding(f'{edit_label(name)} has a negative: {shown}; say the state you want ("the lid is shut") and '
+                               f'reword it{" in shots.json" if name else ""} (Omni draws what a negative names)', "O9"))
         if (words := len(text.split())) > MAX_WORDS:
-            out.append(Finding(f'edit "{name}" is {words:,} words; Google warns that overly descriptive prompts can lead '
+            out.append(Finding(f'{edit_label(name)} is {words:,} words; Google warns that overly descriptive prompts can lead '
                                "to unintended changes. Say each change once.", "O11"))
         return out
 

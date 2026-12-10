@@ -113,18 +113,30 @@ def group_warnings(root: Path, spec: dict, prompts_by_gid: dict) -> list[str]:
 
 def instruction_warnings(root: Path, spec: dict) -> list[str]:
     """The `warn  <SID>: <message>` lines for each named edit instruction in a shot's "edits". An edit is a prompt sent
-    to Omni, so Omni's rule set reads it (if it reads instructions) and then the common rules."""
+    to Omni, so Omni's rule set reads it (if it reads instructions) and then the common rules. `story-shorts edit`
+    reads the one it sends with `edit_text_warnings`."""
     edits = [(raw["id"], name, text) for raw in spec["shots"] if isinstance(raw.get("edits"), dict)
              for name, text in raw["edits"].items() if isinstance(text, str)]
     if not edits:
         return []
-    rules = RULE_SETS[EDIT_FAMILY](root, spec)
-    common = COMMON(root, spec)
+    rules, common = RULE_SETS[EDIT_FAMILY](root, spec), COMMON(root, spec)
     out = []
     for sid, name, text in edits:
-        messages = rules.instruction(sid, name, text) if hasattr(rules, "instruction") else []
-        out += [f"warn  {sid}: {m}" for m in _declared(list(messages) + common.instruction(sid, name, text))]
+        out += _instruction_lines(rules, common, sid, name, text)
     return out
+
+
+def _instruction_lines(rules, common, sid: str, name: str, text: str) -> list[str]:
+    messages = rules.instruction(sid, name, text) if hasattr(rules, "instruction") else []
+    return [f"warn  {sid}: {m}" for m in _declared(list(messages) + common.instruction(sid, name, text))]
+
+
+def edit_text_warnings(root: Path, sid: str, text: str, name: str = "") -> list[str]:
+    """The `warn  <SID>: <message>` lines for an edit instruction that is about to be sent, whether it was named in
+    shots.json or typed on the command line: the same rules `instruction_warnings` applies to the named ones. It reads
+    only the text, so it needs no shots.json."""
+    spec = {"shots": [], "variables": {}}
+    return _instruction_lines(RULE_SETS[EDIT_FAMILY](Path(root), spec), COMMON(Path(root), spec), sid, name, text)
 
 
 def image_family(model: str) -> str:
