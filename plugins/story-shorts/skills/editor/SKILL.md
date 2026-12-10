@@ -61,7 +61,7 @@ When your own hand fix hides a flaw (a reframe or a cut-away that covers a pop, 
 - **Omni's zoom at chained cuts.** Omni enlarges every input 2.2–2.8 %, so a chained shot opens a little closer than the shot before it ended. When the next shot opens on the same picture enlarged, the outgoing shot eases to its size and colour over its last 1.5 s. Only within one `scene`, and only when the pictures match: a real change of picture is left alone.
 - **Omni's sound fade-in.** Omni fades each clip's sound in over about 0.75 s. The smooth cut carries the outgoing shot's sound on for 0.75 s under it (an L-cut), with a 10 ms crossfade at every joint. It uses the take's own sound past the trim when nothing in it is louder than the half second before the cut, else the quietest stretch of the shot's last 1.5 s; the printout says which. Listen to those joins.
 - **Peaks** stay under −1 dBFS.
-- **A change that is not planned stays visible.** Do not hide a look or light change that the colour script and the light states do not plan. The dip-to-colour transition reads its colour from the colour script.
+- **A change that is not planned stays visible.** Do not hide a look or light change that the colour script and the light states do not plan. The dip-to-colour transition takes its colour from the mood key image of the shot it dips into (`style/colour-script/<key>.png`).
 
 It cannot hide a continuity change, a look or light jump (the `look` and `light` flags of `check-cuts`, from `dL`, `da` and `db`; a jump that the colour script or a light change plans is not flagged, and the limits are provisional), a same-framing time jump, an edited take whose change is missing from the chained shot after it, or a sound whose action a re-cut moved into another shot.
 
