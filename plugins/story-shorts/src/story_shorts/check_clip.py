@@ -1031,6 +1031,16 @@ def previous_context(prev_id, have_prev: bool, prev_kind: str, prev_take: str, s
                "is wearing and the state of the props."))
 
 
+def _states_sentence(states: list) -> str:
+    """Which panels the clip's light is compared with: one state for the whole clip, or each state in turn."""
+    if len(states) == 1:
+        return f'This shot\'s state is "{states[0]}"; compare the clip\'s light with that panel.'
+    named = ", then ".join(f'"{s}"' for s in states)
+    return (f"This shot changes light state, in this order: {named}. Compare the clip's light with the first panel "
+            "before the stated change and with each later panel after its time, and report the change itself only "
+            "when it does not happen as the LIGHTING line states.")
+
+
 def look_light_text(look: "look_light.ShotLook | None") -> str:
     """The review prompt's LOOK AND LIGHT paragraph. Never empty: the MOOD KEY sentences are left out when the
     shot has no mood key text, and the COLOUR KEYS sentences when it has no colour key image or no light state."""
@@ -1041,8 +1051,7 @@ def look_light_text(look: "look_light.ShotLook | None") -> str:
     keys_part = ""
     if look is not None and look.colour_key and look.states and look.state_order:
         keys_part = (" The location's COLOUR KEYS image shows the same view in each light state, panels left to right "
-                     f"in this order: {', '.join(look.state_order)}. This shot's state is \"{look.states[0]}\"; "
-                     "compare the clip's light with that panel.")
+                     f"in this order: {', '.join(look.state_order)}. {_states_sentence(look.states)}")
     return ("LOOK AND LIGHT. Three texts say how this shot must look, and each holds through the whole clip unless a "
             "change is stated with its time. The STYLE line of the prompt is the base look: its rendering and its base "
             "grade (contrast, black level, saturation, grain, filter)."
@@ -1545,7 +1554,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             extra["look"] = {"mood": look.mood, "planned": look.planned, "states": list(look.states),
                              "images": shown_look}
             extra["notes"].append(f"look and light: mood {look.mood or 'none'}; light state "
-                                  f"{look.states[0] if look.states else 'none'}; images shown: {len(shown_look)}")
+                                  f"{' then '.join(look.states) if look.states else 'none'}; images shown: {len(shown_look)}")
             extra["notes"].extend(look.notes)
             if look.mood and not look.mood_text:
                 extra["notes"].append(f'mood "{look.mood}" is not in the colour script: only the STYLE and LIGHTING '
