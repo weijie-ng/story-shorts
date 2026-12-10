@@ -128,13 +128,18 @@ def test_far_and_edge_are_zero_when_nothing_is_uncovered_and_refuse_two_shapes()
         clay_ids.edge_counts(a, _img(10, 11, []), FLOOR, MOVER)
 
 
+def test_edge_reach_is_a_share_of_the_long_side():
+    assert clay_ids.edge_reach((360, 640)) == 2 and clay_ids.edge_reach((640, 360)) == 2
+    assert clay_ids.edge_reach((10, 10)) == 1 and clay_ids.edge_reach((1920, 1080)) > 2
+
+
 def test_an_uncovered_patch_by_a_block_is_edge_and_one_on_plain_floor_is_not():
     base = [(FLOOR, 0, 60, 0, 120), (BLOCK, 0, 60, 60, 120)]  # a block fills the right half
     held = _img(60, 120, base + [(MOVER, 20, 40, 52, 60)])    # the mover hides a strip of floor against the block ...
     full = _img(60, 120, base)                                 # ... and has left
     assert clay_ids.cover_counts(full, held, 255)[(FLOOR, MOVER)] == 20 * 8
     # only the columns within 2 px of the floor/block boundary (cols 57 to 59) are along an edge
-    assert clay_ids.edge_counts(full, held, FLOOR, MOVER) == 20 * 3
+    assert clay_ids.edge_counts(full, held, FLOOR, MOVER, 2) == 20 * 3
     plain = _img(60, 120, [(FLOOR, 0, 60, 0, 120), (MOVER, 20, 40, 20, 28)])
     assert clay_ids.edge_counts(_img(60, 120, [(FLOOR, 0, 60, 0, 120)]), plain, FLOOR, MOVER) == 0
 

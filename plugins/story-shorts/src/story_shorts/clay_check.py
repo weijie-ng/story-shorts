@@ -46,7 +46,7 @@ REVEAL_CHANGE = 0.20  # what moving objects hide of a still set piece grows or s
 REVEAL_FRAME_SHARE = 0.02  # ... or this share of the frame, whichever is less: a big floor is judged by the frame
 REVEAL_MIN_SHARE = 0.002  # of the frame, at least: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
 # What a mover uncovers away from itself (more than clay_ids.FAR_SHARE of the frame's long side from its own pixels)
-# and along a newly shown edge (within clay_ids.EDGE_REACH px of a boundary) is reported from REVEAL_MIN_SHARE of the
+# and along a newly shown edge (within clay_ids.EDGE_SHARE of a boundary) is reported from REVEAL_MIN_SHARE of the
 # frame, as a note that is not calibrated: it never makes a flag, changes the exit code or the approval gate.
 # A low step is a still piece standing on the ground that is taller than a painted line and lower than anything built
 # to be seen as solid: above LOW_STEP_MIN_M (a flat floor object has no height) and up to LOW_STEP_MAX_M (a sill, a
@@ -58,7 +58,7 @@ LOW_STEP_REST_M = 0.02  # it stands on the ground when its bottom is within this
 LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to the space a mover sweeps
 # Every count threshold on the object-id pass is a share of the id frame, never a pixel count: the pass is drawn at
 # 640 px on the long side at most and a small film is drawn whole, so a pixel count would judge a different share of
-# the frame per film. A test fails on any module constant here whose name ends in the pixel suffix.
+# the frame per film. A test fails on any module constant here or in clay_ids whose name ends in the pixel suffix.
 _REF_FRAME_AREA = 640 * 360  # the frame the provisional shares below were first counted at
 LOW_STEP_MIN_SHARE = 12 / _REF_FRAME_AREA  # it shows on a drawing when this share of the frame is its pixels, shown or covered (12 px at 640 x 360)
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)

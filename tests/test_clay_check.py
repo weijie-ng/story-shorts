@@ -1490,6 +1490,8 @@ def test_low_step_minimum_is_a_share_of_the_id_frame():
 def test_no_pixel_count_constant_in_clay_check():
     """Every count threshold on the id pass is a share of the id frame; a new one must be declared as a share."""
     assert [n for n in vars(cc) if n.endswith("_PX")] == []
+    from story_shorts import clay_ids
+    assert [n for n in vars(clay_ids) if n.endswith(("_PX", "_REACH"))] == []
     assert cc._min_px({"vis_size": [320, 180]}, cc.FOOT_MIN_SHARE) == 3
     assert cc._min_px({"vis_size": [1, 1]}, cc.FOOT_MIN_SHARE) == 1 and cc._min_px({}, 0.1) is None
 

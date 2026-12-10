@@ -228,7 +228,8 @@ def _clay_checks_warnings(root: Path, spec: dict) -> list[str]:
         except ProjectError:
             continue
         for n in clay_check.intent_character_names(intents):
-            if n.lower() not in cast:
+            # a bare entry may be one exact contact part, which is named "<character>_<part>"
+            if n.lower() not in cast and not any(n.lower().startswith(c + "_") for c in cast):
                 out.append(f"warn  {sid}: clay_checks names {n}, which is not one of the shot's characters "
                            f"({', '.join(sorted(cast)) or 'none found'}); the check cannot run")
     return out

@@ -18,7 +18,7 @@ import numpy as np
 ID_LONG_SIDE = 640  # the long side of the id render, in pixels
 MAX_ID = 65535      # red and green carry 8 bits each
 FAR_SHARE = 0.02    # "away from the mover": further than this share of the frame's long side (about 13 px at 640)
-EDGE_REACH = 2      # "along an edge": within this many pixels of an object boundary
+EDGE_SHARE = 0.003  # "along an edge": within this share of the frame's long side of an object boundary (2 px at 640)
 
 
 def id_percentage(res_x: int, res_y: int) -> int:
@@ -66,6 +66,11 @@ def far_radius(shape) -> int:
     return max(1, round(FAR_SHARE * max(shape[0], shape[1])))
 
 
+def edge_reach(shape) -> int:
+    """The pixels EDGE_SHARE of the long side of an image of `shape` (h, w), at least 1."""
+    return max(1, round(EDGE_SHARE * max(shape[0], shape[1])))
+
+
 def _grow(mask, steps: int):
     """`mask` grown by `steps` pixels in every direction (a square reach), by array shifts: numpy only."""
     out = np.asarray(mask, dtype=bool).copy()
@@ -95,11 +100,13 @@ def far_counts(full_rgb, held_rgb, under: int, over: int, radius: int) -> int:
     return int((gone & ~_grow(full == over, radius)).sum())
 
 
-def edge_counts(full_rgb, held_rgb, under: int, over: int, reach: int = EDGE_REACH) -> int:
+def edge_counts(full_rgb, held_rgb, under: int, over: int, reach: int = None) -> int:
     """The pixels `over` uncovers of `under` (as in `far_counts`) within `reach` pixels of a boundary between two
     objects in the full image, not counting a boundary `over` has: a silhouette the piece newly shows against
-    something else, where a restyle draws a step or a thicker edge. The background (id 0) is an object here."""
+    something else, where a restyle draws a step or a thicker edge. The background (id 0) is an object here. `reach`
+    is `edge_reach` of the image unless given."""
     full, gone = _uncovered(full_rgb, held_rgb, under, over)
+    reach = edge_reach(full.shape) if reach is None else reach
     if not gone.any():
         return 0
     other = full != over
