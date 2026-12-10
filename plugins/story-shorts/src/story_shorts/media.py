@@ -132,13 +132,13 @@ def clip_duration(clip) -> float:
     raise ProjectError(f"could not read the length of {Path(clip).name}")
 
 
-def whole_seconds(clip, tol: float = 0.1) -> int:
+def whole_seconds(clip, tol: float = 0.1, family: str = "Omni") -> int:
     """The clip's length as whole seconds; ProjectError when it is more than `tol` from a whole number.
-    Omni refuses an edit input that isn't whole seconds."""
+    A restyle model that takes whole seconds only (`family` names it) refuses an input that isn't."""
     seconds = clip_duration(clip)
     n = round(seconds)
     if n < 1 or abs(seconds - n) > tol:
-        raise ProjectError(f"{Path(clip).name} is {seconds:.2f} s; Omni takes whole seconds only (±{tol:g} s), "
+        raise ProjectError(f"{Path(clip).name} is {seconds:.2f} s; {family} takes whole seconds only (±{tol:g} s), "
                            "so pad it to whole seconds first")
     return n
 

@@ -1,9 +1,9 @@
-"""`story-shorts edit`: send a take through Omni's video editing and log the result as a new take."""
+"""`story-shorts edit`: send a take through the restyle model's video editing and log the result as a new take."""
 import json
 import re
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, spend, video_models
+from story_shorts import conformance, folders, media, model_table, spend, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -39,14 +39,11 @@ def _named(root: Path, sid: str, name: str) -> str:
     return text
 
 
-MAX_REFS = video_models.OMNI.max_images
-
-
-def _resolve_refs(root: Path, refs) -> list:
+def _resolve_refs(root: Path, refs, rec) -> list:
     """Each ref as an existing image path: a file path, or a name under 02_references/ without ".png"."""
     refs = list(refs)
-    if len(refs) > MAX_REFS:
-        raise ProjectError(f"Omni takes at most {MAX_REFS} reference images; got {len(refs)}")
+    if len(refs) > rec.max_images:
+        raise ProjectError(f"{rec.family} takes at most {rec.max_images} reference images; got {len(refs)}")
     base = (root / folders.REFERENCES).resolve()
     out = []
     for r in refs:
@@ -58,7 +55,7 @@ def _resolve_refs(root: Path, refs) -> list:
             raise ProjectError(f"no reference image {r!r}: give a path or a name under {folders.REFERENCES}/ without .png")
         rp = p.resolve()
         if rp.is_relative_to(base) and rp.relative_to(base).parts[0] == folders.LOCATIONS_DIR:
-            raise ProjectError(f"{r}: a set reference makes Omni drift; send characters and props, not {folders.LOCATIONS_DIR}/")
+            raise ProjectError(f"{r}: a set reference makes {rec.family} drift; send characters and props, not {folders.LOCATIONS_DIR}/")
         out.append(p)
     return out
 
@@ -82,16 +79,17 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     check_retry(retry_shape, "edit")
     if (instruction is None) == (named is None):
         raise ProjectError("give either an instruction or --named NAME")
-    if res is not None and res not in video_models.OMNI.resolutions:
-        raise ProjectError(f"--res must be 360p or 720p, not {res!r}")
-    ref_paths = _resolve_refs(root, refs)
+    rec = video_models.restyle_record(cfg)
+    if res is not None and res not in rec.resolutions:
+        raise ProjectError(f"--res must be {' or '.join(rec.resolutions)}, not {res!r}")
+    ref_paths = _resolve_refs(root, refs, rec)
     row = None
     if src is not None:
         src = Path(src)
         src = src if src.is_absolute() else root / src
         if not src.is_file():
             raise ProjectError(f"no clip {src}")
-        res = res or "360p"
+        res = res or rec.test_res
     else:
         row = next((t for t in takes(root, sid) if t.take == take), None)
         if row is None:
@@ -99,10 +97,10 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         src = root / folders.GENERATIONS / f"{sid}_{take}_{row.res}.mp4"
         if not src.is_file():
             raise ProjectError(f"the clip for {sid} {take} is missing: expected {folders.GENERATIONS}/{src.name}")
-        if res is None and row.res not in video_models.OMNI.resolutions:  # a 480p HappyWan take
-            print(f"note: Omni has no {row.res}, so the edit is made at {video_models.OMNI.test_res}; "
-                  f"pass --res {video_models.OMNI.keeper_res} for a keeper")
-            res = video_models.OMNI.test_res
+        if res is None and row.res not in rec.resolutions:  # a take of a model with other resolutions
+            print(f"note: {rec.family} has no {row.res}, so the edit is made at {rec.test_res}; "
+                  f"pass --res {rec.keeper_res} for a keeper")
+            res = rec.test_res
         res = res or row.res
     text = (_named(root, sid, named) if named else instruction).strip()
     if not text:
@@ -112,19 +110,19 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
     try:
-        media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
+        video_models.input_seconds(rec, src)  # a restyle model that takes whole seconds only refuses edit inputs that are not
     except ProjectError:
-        if row is not None and row.res not in video_models.OMNI.resolutions:
-            family = video_models.video_model(cfg.models["video"]).family if video_models.on_openrouter(cfg.models["video"]) else "the take"
-            raise ProjectError(f"{family}'s clip is not a whole number of seconds; Omni edits need that") from None
+        if row is not None and row.res not in rec.resolutions:
+            family = (video_models.video_model(cfg.models["video"]).family
+                      if video_models.restyle_model(cfg) != cfg.models["video"] else "the take")
+            raise ProjectError(f"{family}'s clip is not a whole number of seconds; {rec.family} edits need that") from None
         raise
     seconds = media.clip_frames(src) / media.FPS
-    omni = video_models.OMNI
-    if not omni.min_s <= round(seconds) <= omni.max_s:  # a HappyWan take can run 2 to 45 s
-        raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but an Omni edit takes a clip of "
-                           f"{omni.min_s}-{omni.max_s} s: edit a whole-second cut of it with --src, or make a retake")
+    if not rec.min_s <= round(seconds) <= rec.max_s:  # a take of another model can run longer
+        raise ProjectError(f"{sid} {take}: {src.name} is {seconds:g} s, but a {rec.family} edit takes a clip of "
+                           f"{rec.min_s}-{rec.max_s} s: edit a whole-second cut of it with --src, or make a retake")
     est = spend.estimate_edit(cfg, seconds, res)
-    print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.edit_model(cfg)}: {text}")
+    print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.restyle_model(cfg)}: {text}")
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
@@ -135,7 +133,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         print("dry run: nothing sent")
         return ""
 
-    video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
+    video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend
     spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     audio = wants_audio(root, sid)
 
@@ -150,10 +148,10 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
                 record_billed_failure(root, "edit", item, video)
                 return None
             result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit",
-                                             model=video_models.OMNI)
+                                             model=rec, res=res)
             spend.record(root, "edit", item, cost,  # money before the row
                          result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
-                         extra={**result.fields("edit", video_models.edit_model(cfg), res), "retry": n})
+                         extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n})
         if result.refused:
             keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
         return Attempt(tid, cost, result.refused)
@@ -186,7 +184,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
 
 
 def register(sub) -> None:
-    p = sub.add_parser("edit", help="Edit a take with Omni; the result is a new take and costs money.")
+    p = sub.add_parser("edit", help="Edit a take with the restyle model (Omni by default); the result is a new take and costs money.")
     p.add_argument("shot", help="shot id, e.g. S04")
     p.add_argument("take", help="the take to edit, e.g. T04")
     p.add_argument("instruction", nargs="?", help="what to change (a short instruction)")
@@ -194,8 +192,10 @@ def register(sub) -> None:
     p.add_argument("--dry-run", action="store_true", help="print the estimate and send nothing")
     p.add_argument("--src", metavar="PATH", help="edit this clip instead of the take's (whole seconds); TAKE is then a label")
     p.add_argument("--ref", action="append", default=[], metavar="NAME",
-                   help=f"reference image (repeatable, up to 6): a path, or a name under {folders.REFERENCES}/ without .png")
-    p.add_argument("--res", choices=["360p", "720p"], help="result resolution (default: the source take's, or 360p with --src)")
+                   help=f"reference image (repeatable, up to the restyle model's cap): a path, or a name under {folders.REFERENCES}/ without .png")
+    resolutions = sorted({r for rec in model_table.VIDEO_MODELS.values() if "restyle" in rec.roles for r in rec.resolutions})
+    p.add_argument("--res", choices=resolutions,
+                   help="result resolution, one the restyle model makes (default: the source take's, or its cheap one with --src)")
     p.add_argument("--retry-shape", type=int, default=0, metavar="N",
                    help=f"rerun an edit that comes back in the wrong shape, up to N times (0 to {RETRY_MAX}); the dry run "
                         "quotes the worst case")

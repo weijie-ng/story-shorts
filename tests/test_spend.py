@@ -269,6 +269,24 @@ def test_the_cap_counts_the_whole_group(project):
         pass
 
 
+def test_estimate_edit_reads_the_restyle_records_prices_and_a_toml_override_wins(project, monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", resolutions=("540p",), test_res="540p", keeper_res="540p",
+                              price_slug="zed_", edit_prices={"540p": 0.7})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    (project / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/zed"\n', encoding="utf-8")
+    cfg = load_config(project)
+    assert estimate_edit(cfg, 5, "540p") == pytest.approx(3.5)
+    with pytest.raises(ProjectError, match="Unsupported resolution '360p'"):
+        estimate_edit(cfg, 5, "360p")
+    (project / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/zed"\n[prices]\nedit_zed_540p_per_s = 1.0\n',
+                                               encoding="utf-8")
+    assert estimate_edit(load_config(project), 5, "540p") == pytest.approx(5.0)
+
+
 def test_fits_and_the_worst_case_check_follow_the_cap(project):
     import dataclasses
 

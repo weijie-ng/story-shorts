@@ -9,7 +9,7 @@ from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
-from story_shorts import locks
+from story_shorts import locks, model_table
 from story_shorts.project import Config, ProjectError
 
 _LOCK = threading.Lock()
@@ -191,11 +191,8 @@ def retry_line(label: str, one_call_usd: float, calls: int) -> tuple:
     return (f"{label} retry of a wrong shape, only if it happens x{calls}", one_call_usd * calls)
 
 
-def _check_res(res: str, model=None) -> None:
-    """Refuse a resolution the video model (Omni when not given) does not make."""
-    from story_shorts import video_models
-
-    model = model or video_models.OMNI
+def _check_res(res: str, model) -> None:
+    """Refuse a resolution the video model's record does not list."""
     if res not in model.resolutions:
         raise ProjectError(f"Unsupported resolution {res!r}. {model.res_message}")
 
@@ -206,7 +203,7 @@ def estimate_video(cfg: Config, seconds: float, res: str) -> float:
 
     model = video_models.video_model(cfg.models["video"])
     _check_res(res, model)
-    return seconds * cfg.prices[f"video_{model.price_slug}{res}_per_s"]
+    return seconds * cfg.prices[model_table.video_price_key(model, res)]
 
 
 class GroupEstimate(NamedTuple):
@@ -239,15 +236,25 @@ def retake_text(est: GroupEstimate, gid: str, durations: dict, res: str) -> str:
     return f"If a shot needs a retake: {alone}; the whole group again US${est.group_usd:.2f} ({est.seconds} s)."
 
 
-def estimate_edit(cfg: Config, seconds: float, res: str) -> float:
-    """An Omni edit (a blender take's clay restyle, or `story-shorts edit`): seconds at [prices] edit_<res>_per_s.
-    Always Omni's price, also on a film whose video model is HappyWan."""
-    _check_res(res)
-    return seconds * cfg.prices[f"edit_{res}_per_s"]
+def estimate_edit(cfg: Config, seconds: float, res: str, model=None) -> float:
+    """A restyle (a blender take's clay restyle, or `story-shorts edit`): seconds at the edit price of the restyle
+    model's record (`video_models.restyle_record`, or `model`); a film's [prices] edit key overrides it. The restyle
+    model's price also on a film whose video model cannot restyle."""
+    from story_shorts import video_models
+
+    model = model or video_models.restyle_record(cfg)
+    _check_res(res, model)
+    key = model_table.video_price_key(model, res, edit=True)
+    return seconds * cfg.prices.get(key, model.edit_prices[res])
 
 
-def estimate_images(cfg: Config, n: int) -> float:
-    return n * cfg.prices["image"]
+def estimate_image(cfg: Config, model: str, size: str) -> float:
+    """One image of `model` at `size`: the price in the model's record (see `model_table.image_price`)."""
+    return model_table.image_price(model, size, cfg.prices["image"])
+
+
+def estimate_images(cfg: Config, n: int, model: str = "", size: str = "") -> float:
+    return n * estimate_image(cfg, model or cfg.models["image"], size or cfg.image_size)
 
 
 def format_estimate(lines: list[tuple[str, float]], root: Path | None = None, cfg: Config | None = None) -> str:

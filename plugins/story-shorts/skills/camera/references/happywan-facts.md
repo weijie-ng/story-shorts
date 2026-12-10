@@ -15,17 +15,17 @@ What HappyWan can do through OpenRouter, what story-shorts offers of it, and wha
 | Item | Value | Source |
 |---|---|---|
 | Model | `"alibaba/happywan"`, and `"alibaba/happywan-prime"` (the fast one, same abilities), set as `[models] video` in `story-shorts.toml`. One provider, Alibaba Cloud Int. Not eligible for zero data retention; not in EU in-region routing. The blender route keeps running on Omni | catalog, model page |
-| Clip length | 2 to 45 whole seconds, 24 fps | catalog, model page |
+| Clip length | <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan -->, whole seconds, 24 fps | catalog, model page |
 | Resolution | 480p tests and 720p keepers are offered. 1080p exists on OpenRouter and is not offered, because the cut is made at 720p. There is no 360p | catalog |
 | Aspect ratios | 16:9, 4:3, 1:1, 3:4, 9:16, 21:9. Send `aspect_ratio`, never `size`. OpenRouter does not promise the returned shape, so check it | catalog, API reference |
 | Tasks | generate, edit, extend. Frame roles: `first_frame` and `last_frame` | catalog |
 | Inputs | text, image, video, audio. An image goes as an https URL or a base64 data URL. A video or audio file must be a public https URL on HappyWan; private and localhost URLs are refused | API reference |
-| Reference limits | up to 50 images, 10 videos and 10 audio clips (the model page). Counts and file limits are not documented by OpenRouter. story-shorts offers images only, up to 50, and refuses a set (location) reference until one live test shows it holds | model page |
+| Reference limits | up to <!-- models:begin max-images alibaba/happywan -->50<!-- models:end max-images alibaba/happywan --> images, 10 videos and 10 audio clips (the model page). Counts and file limits are not documented by OpenRouter. story-shorts offers images only, up to <!-- models:begin max-images alibaba/happywan -->50<!-- models:end max-images alibaba/happywan -->, and refuses a set (location) reference until one live test shows it holds | model page |
 | Frames and references | `frame_images` takes precedence over `input_references`, so references are probably dropped. A `frames` shot sends its frames or its references, never both; frames win | API guide |
 | Prompt length | no limit documented by OpenRouter; two other providers state 25,000 characters (Runware, varg) | API reference, Runware, varg |
 | Audio | `generate_audio` is true in the catalog and can default to false elsewhere, so story-shorts always sends it, on unless the shot is muted in `shots.json` (then off) | catalog, API guide |
 | Seed | supported, not guaranteed to repeat | catalog |
-| Price | per second of output, by resolution. Standard: 0.05 (480p), 0.10 (720p), 0.20 (1080p) US dollars. Prime: 0.068 (480p), 0.14 (720p), 0.28 (1080p). Input video is billed too, on edit and extend: standard 0.05, 0.10, 0.20; Prime 0.0408, 0.084, 0.168 per second. 45 s at 720p: US$4.50 standard, US$6.30 Prime. Extend also bills the last 15 s of its source (Martini only) | catalog, Martini |
+| Price | per second of output, by resolution. Standard: <!-- models:begin price-list alibaba/happywan -->0.05 (480p), 0.10 (720p)<!-- models:end price-list alibaba/happywan -->, 0.20 (1080p) US dollars. Prime: <!-- models:begin price-list alibaba/happywan-prime -->0.068 (480p), 0.14 (720p)<!-- models:end price-list alibaba/happywan-prime -->, 0.28 (1080p). Input video is billed too, on edit and extend: standard 0.05, 0.10, 0.20; Prime 0.0408, 0.084, 0.168 per second. <!-- models:begin max-clip-cost -->a 45 s clip at 720p costs US$4.50 on HappyWan and US$6.30 on HappyWan Prime<!-- models:end max-clip-cost -->. Extend also bills the last 15 s of its source (Martini only) | catalog, Martini |
 | Time | p50 about 255 s on OpenRouter's page. A 45 s take on Prime took 10 to 12 minutes and standard took longer (varg). Poll every 10 to 30 s | model page, varg |
 | Submit and poll | `POST /api/v1/videos` answers 202 with an `id` and an absolute `polling_url`; use it as returned. `GET /api/v1/videos/{id}` reports pending, in_progress, completed, failed, cancelled or expired. `GET /api/v1/videos/{id}/content?index=0` gives the mp4; it answers 404 before completed, and the stored copy ends at `expires_at` (later 410). `usage.cost` can be null | API reference |
 | Billing | a failed job is usually not billed, but a job blocked in moderation can still be. A 503 on submit may have started a job, so never resubmit blindly. A hold is placed at submit, so a 402 can come with enough balance when a reference video is sent | API reference |
@@ -37,29 +37,29 @@ Read 2026-12-09. A `frames` shot gives HappyWan its frames or its references. Wh
 
 ## Grouped takes
 
-Several shots can be one call when a model's record says it can cut within a take. The record lives in `video_models.py`; behaviour comes from it, never from a model's name. The group prompt's form and the live test's steps are not model facts: they are in [grouped-takes.md](grouped-takes.md) and [grouped-takes-test.md](grouped-takes-test.md). The test sets every value below marked provisional.
+Several shots can be one call when a model's record says it can cut within a take. The record lives in `model_table.py`; behaviour comes from it, never from a model's name. The group prompt's form and the live test's steps are not model facts: they are in [grouped-takes.md](grouped-takes.md) and [grouped-takes-test.md](grouped-takes-test.md). The test sets every value below marked provisional.
 
 | Field | Value | Where |
 |---|---|---|
-| `cuts_in_take` | true for both HappyWan models, false for Omni | `video_models.py` |
-| `group_max_shots` | 4, provisional (`PROVISIONAL_GROUP_SHOTS`): more shots warn | `video_models.py` |
-| `group_min_shot_s` | 3, provisional (`PROVISIONAL_GROUP_MIN_SHOT_S`): a shorter shot warns | `video_models.py` |
-| `group_max_s` | 0 until the live test sets it: a longer group warns | `video_models.py` |
-| `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `video_models.py` |
-| `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `video_models.py` |
+| `cuts_in_take` | true for both HappyWan models, false for Omni | `model_table.py` |
+| `group_max_shots` | 4, provisional (`PROVISIONAL_GROUP_SHOTS`): more shots warn | `model_table.py` |
+| `group_min_shot_s` | 3, provisional (`PROVISIONAL_GROUP_MIN_SHOT_S`): a shorter shot warns | `model_table.py` |
+| `group_max_s` | 0 until the live test sets it: a longer group warns | `model_table.py` |
+| `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `model_table.py` |
+| `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `model_table.py` |
 | the cut finder | `PROVISIONAL_CUT_MIN_STEP` (8.0 grey levels) and `PROVISIONAL_CUT_RATIO` (3.0): the smallest frame change that counts as a cut, and its ratio to the change around it | `group_take.py` |
 | light and colour jump at a cut | `look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`; these belong to the look and light checks, and their calibration owns the numbers | `look_light.py` |
-| longest group | the record's `max_s` (45 s); with a start and an end frame, `max_two_frames_s` | `video_models.py` |
+| longest group | the record's `max_s` (<!-- models:begin max-length alibaba/happywan -->45 s<!-- models:end max-length alibaba/happywan -->); with a start and an end frame, `max_two_frames_s` | `model_table.py` |
 
 - **Price.** The price is per second of output, so one call and several calls of the same seconds cost the same.
-- **Retake.** A retake is where they differ. A bad shot inside a group costs the whole call to redo the group: 45 s at 720p is US$4.50 standard and US$6.30 Prime. Alone it costs only its own seconds.
+- **Retake.** A retake is where they differ. A bad shot inside a group costs the whole call to redo the group: <!-- models:begin max-clip-cost -->a 45 s clip at 720p costs US$4.50 on HappyWan and US$6.30 on HappyWan Prime<!-- models:end max-clip-cost -->. Alone it costs only its own seconds.
 - **Time.** A 45 s take took 10 to 12 minutes in the first reports. Start it in the background.
 - **Seed.** A retake is a new draw: the catalog lists a seed, but it is not guaranteed to repeat.
 - **Inputs.** A group sends frames or references, never both. A start frame fixes only the first shot, and an end frame only the last. The shots between rest on the references and the words.
 
 ## Edit and extend
 
-Read 2026-12-09. OpenRouter documents both: `task` set to edit or extend, with the source as one `video_url`, or the `previous_job_id` of a completed job. A video file must be a public https URL on HappyWan (no data URL), so a clay video on disk cannot be sent as it is. story-shorts therefore sends no edit or extend through OpenRouter, and a blender-route shot keeps running on Omni. Extend adds 2 to 45 s and returns only the new part; edit keeps the source's length. A clay restyle on HappyWan is unproven. `reference_task_type` is a passthrough field whose values are undocumented.
+Read 2026-12-09. OpenRouter documents both: `task` set to edit or extend, with the source as one `video_url`, or the `previous_job_id` of a completed job. A video file must be a public https URL on HappyWan (no data URL), so a clay video on disk cannot be sent as it is. story-shorts therefore sends no edit or extend through OpenRouter, and a blender-route shot keeps running on Omni. Extend adds <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan --> and returns only the new part; edit keeps the source's length. A clay restyle on HappyWan is unproven. `reference_task_type` is a passthrough field whose values are undocumented.
 
 ## Not documented
 

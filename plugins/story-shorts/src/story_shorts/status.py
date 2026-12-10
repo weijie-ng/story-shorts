@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, conformance, migrate, paid_results, spend
+from story_shorts import __version__, approvals, clay, conformance, migrate, model_table, paid_results, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -134,9 +134,9 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset] | None":
+def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset, str] | None":
     """(task, model, resolution, what is off or None when unreadable, portrait sentence sent, the properties the
-    call recorded as asked) for a spend line of a
+    call recorded as asked, a note on its pixel size: "unknown", "unverified" or "") for a spend line of a
     paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
     doctor probes). Rows written before `task` existed are read from their detail text, which
     `conformance.Result.detail` writes: change both together."""
@@ -145,8 +145,11 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozen
         off = entry.get("off")
         off = off if isinstance(off, list) and "unreadable" not in off else None
         asked = entry.get("asked")
+        got = entry.get("got")
+        got = got if isinstance(got, dict) else {}
+        note = "unknown" if got.get("size_known") is False else "unverified" if got.get("size_unverified") else ""
         return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
-            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {})
+            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {}), note
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
@@ -154,9 +157,9 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozen
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
         task = "restyle" if command == "shot" else "edit"
         if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
-            return task, "unknown model", _resolution(entry), None, False, frozenset()
+            return task, "unknown model", _resolution(entry), None, False, frozenset(), ""
         return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False, \
-            frozenset(["shape"])
+            frozenset(["shape"]), ""
     return None
 
 
@@ -244,6 +247,12 @@ def spec_report(entries, *, pooled: bool = False) -> list[str]:
                 lines.append(f"  With the portrait sentence: {sum('shape' in o for o in with_s)} of {len(with_s)} "
                              f"wrong shape. " + (f"Without it: {sum('shape' in o for o in without)} of {len(without)}."
                                                  if without else "Without it: none sent."))
+        for note, text in (("unknown", "had no pixel size to be judged against: the model's record lists none for this size and shape"),
+                           ("unverified", "came back outside the record's unverified size list (noted, not judged); "
+                                          f"run {conformance.probe_command(task)} to measure the sizes")):
+            n = sum(c[3] == note for c in read)
+            if n:
+                lines.append(f"  {n} result{'' if n == 1 else 's'} {text}.")
         unread = len(calls) - len(read)
         if unread:  # with nothing read, the first line already says so
             lines.append(f"  {unread} result{'' if unread == 1 else 's'} could not be read and "
@@ -284,6 +293,15 @@ def _print_latest_cut_flaws(root) -> None:
             print(line)
 
 
+def model_lines(cfg) -> list:
+    """The film's [models] names that have no record, in the words doctor uses; a "/" video name with no record says
+    which models it can use. Advice only."""
+    try:
+        return model_table.unrecorded_notes(cfg.models)
+    except model_table.UnknownModel as e:
+        return [f"[models] video = {cfg.models['video']!r}: {e}"]
+
+
 def run(args) -> int:
     root = find_root(layout=False)
     try:
@@ -298,8 +316,11 @@ def run(args) -> int:
         return 0
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
+    cfg = load_config(root)
+    for line in format_status(cfg.title, prod, clay.stale_clay(root), unapproved, changed, review,
                               spec_lines(root) + paid_results.lines(root)):
+        print(line)
+    for line in model_lines(cfg):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

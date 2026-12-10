@@ -403,6 +403,32 @@ def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"
 
 
+def test_edit_reads_resolutions_lengths_and_the_image_cap_from_the_restyle_record(film, monkeypatch):
+    import dataclasses
+
+    from helpers import make_clip
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, max_images=1, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    build_film(film)
+    happywan_film(film, "acme/zed")
+    keep(film, "S01", "T01", res="540p")
+    make_clip(film / "06_generations" / "S01_T01_540p.mp4", seconds=4.0)
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="--res must be 540p or 1080p, not '360p'"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v, res="360p")
+    with pytest.raises(ProjectError, match="Zed takes at most 1 reference images; got 2"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v, refs=["a", "b"])
+    with pytest.raises(ProjectError, match="a Zed edit takes a clip of 5-8 s"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v)
+    make_clip(film / "06_generations" / "S01_T01_540p.mp4", seconds=6.0)
+    run_edit(film, "S01", "T01", instruction="Add rain.", video=v, dry_run=True)
+    assert v.calls == [] and spend_lines(film) == []
+
+
 def test_an_edit_records_frame_rate_and_sound_and_passes_the_shots_plan(kept):
     f = kept / "05_prompts" / "shots.json"
     spec = json.loads(f.read_text(encoding="utf-8"))

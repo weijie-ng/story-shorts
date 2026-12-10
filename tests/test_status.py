@@ -333,8 +333,8 @@ def test_status_rates_each_task_and_model_apart(film):
         f"Off spec, restyle on {M} at 360p", f"Off spec, edit on {M} at 360p",
         "Off spec, frames on happywan at 360p", "Off spec, frames on other at 360p",
         "Off spec, image on nano-banana-3 at 2K"]
-    assert "do not retry; run story-shorts doctor --live" in lines[2]
-    assert "check the job's aspect and model" in lines[4]
+    assert "do not retry; run story-shorts doctor --live --route frames" in lines[2]
+    assert "do not retry; run story-shorts doctor --live --route image" in lines[4]
     assert "none in 1 call" in lines[3]
 
 
@@ -432,8 +432,70 @@ def test_status_says_nothing_of_old_rows_when_every_call_recorded_every_property
     assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: none in 2 calls."]
 
 
+def _image_row(item, off, **got):
+    return {"command": "refs", "item": item, "detail": "m", "task": "image", "model": "gemini-nano-banana-3",
+            "res": "2K", "asked": {"aspect": "9:16", "size": "2K", "expected_px": ["1536x2752"]},
+            "got": {"size": "1530x2720", **got}, "off": off}
+
+
+def test_status_counts_an_image_size_miss_and_says_not_to_retry(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _image_row("a", ["size"]), _image_row("b", []))
+    (line,) = spec_lines(film)
+    assert line.startswith("Off spec, image on gemini-nano-banana-3 at 2K: 1 of 2 calls (50%; pixel size 1).")
+    assert "do not retry" in line and "doctor --live --route image" in line
+
+
+def test_status_says_sizes_with_no_list_or_an_unverified_list_were_not_judged(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _image_row("a", [], size_known=False), _image_row("b", [], size_unverified=True))
+    lines = spec_lines(film)
+    assert lines[0].endswith("none in 2 calls.")
+    assert any(l.startswith("  1 result had no pixel size to be judged") for l in lines)
+    assert any("unverified size list" in l for l in lines)
+
+
+def test_status_sends_an_unverified_size_note_to_the_probe_of_its_own_route(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _row("S01", False, task="frames", got={"size_unverified": True}),
+         _row("S01", False, task="restyle", got={"size_unverified": True}))
+    lines = spec_lines(film)
+    for route in ("frames", "restyle"):
+        assert any("unverified size list" in l and f"doctor --live --route {route} to measure" in l for l in lines)
+    assert not any("--route image" in l for l in lines)
+
+
+def test_status_reads_image_lines_written_before_the_size_check(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, {"command": "refs", "item": "a", "detail": "m", "task": "image", "model": "m", "res": "2K",
+                "asked": {"aspect": "9:16"}, "got": {"size": "90x160"}, "off": []})
+    assert spec_lines(film) == ["Off spec, image on m at 2K: none in 1 call."]
+
+
 def test_status_prints_no_paid_video_lines_for_a_film_that_paid_for_none(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["status"]) == 0
     out = capsys.readouterr().out
     assert "Paid videos" not in out and "Earlier versions" not in out
+
+
+@pytest.mark.parametrize("models,line", [
+    ('image = "plain-name"', "[models] image = 'plain-name': no record: read as a model with no size or reference table"),
+    ('video = "gemini-omni-9"', "[models] video = 'gemini-omni-9': no record: read as Omni"),
+    ('video = "acme/none"', "[models] video = 'acme/none': 'acme/none' is not a model story-shorts can run; use one of"),
+])
+def test_status_says_when_a_models_name_has_no_record(film, monkeypatch, capsys, models, line):
+    (film / "story-shorts.toml").write_text(f'title = "T"\n[models]\n{models}\n', encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert line in capsys.readouterr().out
+
+
+def test_status_is_quiet_about_models_that_have_records(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "no record" not in capsys.readouterr().out

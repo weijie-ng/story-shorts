@@ -344,3 +344,22 @@ def test_cli_over_prints_the_overlay_path(film, monkeypatch, capsys):
     except SystemExit:
         pass
     assert "--over" in capsys.readouterr().out
+
+
+def test_check_frame_prints_the_size_advisory_only_when_the_spend_line_says_off_size(film, capsys):
+    _frame(film)
+    log = film / ".story-shorts" / "spend.jsonl"
+    log.parent.mkdir(exist_ok=True)
+
+    def line(off):
+        return json.dumps({"command": "frames", "item": "S01_start", "usd": 0.1, "detail": "m", "task": "image",
+                           "model": "m", "asked": {"aspect": "9:16", "size": "2K", "expected_px": ["1536x2752"]},
+                           "got": {"size": "1080x1920"}, "off": off}) + "\n"
+    log.write_text(line([]), encoding="utf-8")
+    cf.check_frame(film, "S01_start")
+    assert not any(n.startswith(cf.SIZE_NOTE) for n in _report(film, "S01_start")["notes"])
+    log.write_text(line([]) + line(["size"]), encoding="utf-8")
+    cf.check_frame(film, "S01_start")
+    (note,) = [n for n in _report(film, "S01_start")["notes"] if n.startswith(cf.SIZE_NOTE)]
+    assert "1536x2752" in note and "doctor --live --route image" in note
+    assert _report(film, "S01_start")["flags"] == []  # advice, not a flag

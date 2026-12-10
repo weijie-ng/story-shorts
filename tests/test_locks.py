@@ -156,6 +156,7 @@ OTHER_OUTPUTS = {
     ("migrate.py", "_write"): "the one-off rewrite of an old film, run alone",
     ("migrate.py", "_rename_all"): "the one-off rewrite of an old film, run alone",
     ("migrate.py", "run_migrate"): "the one-off rewrite of an old film, run alone",
+    ("model_docs.py", "main"): "the plugin's own docs, rewritten from the model table; no film file",
     ("review.py", "write_report"): "review reports, rewritten whole",
     ("shot.py", "keep_wrong_shape"): "moves a paid video to _raw/",
     ("spend.py", "_write_reservations"): "the spend log and reservations, under spend.lock",

@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from story_shorts import video_models as vm
+from story_shorts import model_table, video_models as vm
 from story_shorts.project import DEFAULT_MODELS, ProjectError, load_config
 
 
@@ -33,9 +33,15 @@ def test_happywan_record():
     assert m.max_prompt_chars == 25000
 
 
-def test_on_openrouter_is_a_slash_in_the_name():
-    assert vm.on_openrouter("alibaba/happywan") and vm.on_openrouter("google/other-image")
-    assert not vm.on_openrouter("gemini-omni-1.2-flash")
+def test_the_backend_comes_from_the_record_not_the_name():
+    assert vm.video_model("alibaba/happywan").backend == "openrouter-video"
+    assert vm.video_model("gemini-omni-1.2-flash").backend == "gemini-omni"
+    assert vm.video_model("gemini-omni-9").backend == "gemini-omni"  # no record: read as Omni
+
+
+def test_roles_say_which_model_restyles():
+    assert vm.restyles("gemini-omni-1.2-flash") and vm.restyles("gemini-omni-9")
+    assert not vm.restyles("alibaba/happywan")
 
 
 def test_video_model_by_name():
@@ -43,7 +49,7 @@ def test_video_model_by_name():
     assert vm.video_model("alibaba/happywan").price_slug == "happywan_"
     assert vm.video_model("alibaba/happywan-prime").price_slug == "happywan_prime_"
     assert vm.video_model("alibaba/happywan").family == "HappyWan"
-    with pytest.raises(ProjectError, match="use one of 'alibaba/happywan'"):
+    with pytest.raises(ProjectError, match="use one of 'gemini-omni-1.2-flash', 'alibaba/happywan'"):
         vm.video_model("alibaba/other")
 
 
@@ -61,29 +67,65 @@ def test_gflow_with_happywan_raises(film):
     assert vm.video_model_for(cfg, "blender") is vm.OMNI
 
 
-def test_edit_model_falls_back_to_the_omni_default(film):
-    assert vm.edit_model(_cfg(film)) == DEFAULT_MODELS["video"]
-    assert vm.edit_model(_cfg(film, "gemini-omni-9")) == "gemini-omni-9"
-    assert vm.edit_model(_cfg(film, "alibaba/happywan")) == DEFAULT_MODELS["video"]
+def _second_restyler(monkeypatch):
+    """A test-only record with the restyle role and its own limits, prices and backend id; returns its name."""
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, max_images=2, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    return "acme/zed"
 
 
-def test_omni_cfg_is_the_same_object_on_an_omni_film(film):
+def test_restyle_model_falls_back_to_the_first_record_with_the_role(film):
+    assert vm.restyle_model(_cfg(film)) == DEFAULT_MODELS["video"]
+    assert vm.restyle_model(_cfg(film, "gemini-omni-9")) == "gemini-omni-9"
+    assert vm.restyle_model(_cfg(film, "alibaba/happywan")) == DEFAULT_MODELS["video"]
+    assert vm.restyle_record(_cfg(film, "alibaba/happywan")) is vm.OMNI
+
+
+def test_a_film_on_a_second_restyle_model_restyles_on_it(film, monkeypatch):
+    name = _second_restyler(monkeypatch)
+    cfg = _cfg(film, name)
+    assert vm.restyle_model(cfg) == name and vm.restyle_cfg(cfg) is cfg
+    assert vm.restyle_record(cfg).family == "Zed"
+    assert vm.video_model_for(cfg, "blender") is model_table.VIDEO_MODELS[name]
+
+
+def test_restyle_cfg_is_the_same_object_on_a_film_whose_model_restyles(film):
     cfg = _cfg(film)
-    assert vm.omni_cfg(cfg) is cfg
+    assert vm.restyle_cfg(cfg) is cfg
     hw = _cfg(film, "alibaba/happywan")
-    assert vm.omni_cfg(hw).models["video"] == DEFAULT_MODELS["video"]
+    assert vm.restyle_cfg(hw).models["video"] == DEFAULT_MODELS["video"]
     assert hw.models["video"] == "alibaba/happywan"
+
+
+def test_every_record_declares_a_role_and_every_route_has_a_model_that_serves_it():
+    for name, rec in model_table.VIDEO_MODELS.items():
+        assert rec.roles and set(rec.roles) <= set(vm.ROLES), name
+    from story_shorts import prompts
+
+    assert set(vm.ROUTE_ROLE) == set(prompts.ROUTES)
+    for route, role in vm.ROUTE_ROLE.items():
+        assert any(role in rec.roles for rec in model_table.VIDEO_MODELS.values()), route
+
+
+def test_a_restyle_record_prices_every_resolution_it_lists():
+    for name, rec in model_table.VIDEO_MODELS.items():
+        if "restyle" in rec.roles:
+            assert set(rec.edit_prices) == set(rec.resolutions), name
+        else:
+            assert not rec.edit_prices, name
 
 
 def test_unknown_openrouter_model_error_lists_the_known_ones():
     with pytest.raises(ProjectError) as e:
         vm.video_model("acme/other")
-    assert all(repr(name) in str(e.value) for name in vm.OPENROUTER_MODELS)
+    assert all(repr(name) in str(e.value) for name in model_table.VIDEO_MODELS)
 
 
 def test_every_openrouter_model_has_a_price_key_in_the_defaults():
     from story_shorts.project import DEFAULT_PRICES
-    for record in vm.OPENROUTER_MODELS.values():
+    for record in model_table.VIDEO_MODELS.values():
         for res in record.resolutions:
             assert f"video_{record.price_slug}{res}_per_s" in DEFAULT_PRICES
 
@@ -107,12 +149,12 @@ def test_new_fields_have_safe_defaults():
 
 
 def test_prime_inherits_group_fields():
-    prime = vm.OPENROUTER_MODELS["alibaba/happywan-prime"]
+    prime = model_table.VIDEO_MODELS["alibaba/happywan-prime"]
     assert prime.cuts_in_take and prime.group_max_shots == vm.PROVISIONAL_GROUP_SHOTS
     assert prime.price_slug == "happywan_prime_"
 
 
 def test_every_video_model_declares_whether_the_request_sets_sound():
     assert vm.HAPPYWAN.sets_audio is True and vm.OMNI.sets_audio is False
-    assert all(isinstance(m.sets_audio, bool) for m in [vm.OMNI, *vm.OPENROUTER_MODELS.values()])
-    assert all(m.sets_audio for m in vm.OPENROUTER_MODELS.values())  # generate_audio is sent for every OpenRouter model
+    assert all(isinstance(m.sets_audio, bool) for m in model_table.VIDEO_MODELS.values())
+    assert all(m.sets_audio for m in model_table.VIDEO_MODELS.values() if m.backend == "openrouter-video")  # generate_audio is sent for every OpenRouter model

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PLUGIN, VENDORED_PREFIXES
-from story_shorts import cli
+from story_shorts import cli, model_docs
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.prompts import FIELDS
 from story_shorts.status import STAGES
@@ -21,7 +21,7 @@ COMMAND = re.compile(r"(?<![\w-])story-shorts\s+([A-Za-z][\w-]*)(.*)")
 
 
 def skill_md(name: str) -> str:
-    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    return model_docs.visible((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))
 
 
 def all_docs() -> dict:
@@ -495,7 +495,7 @@ def _happywan_prompting() -> str:
 
 def _happywan_facts() -> str:
     assert HAPPYWAN_FACTS.is_file(), "no skills/camera/references/happywan-facts.md"
-    return HAPPYWAN_FACTS.read_text(encoding="utf-8")
+    return model_docs.visible(HAPPYWAN_FACTS.read_text(encoding="utf-8"))
 
 
 def _rows(text: str, heading: str, first_column: str = "Item") -> list:
@@ -639,10 +639,12 @@ def test_planning_lengths_name_happywan_45_s():
     assert "45" in dur and "45" in _paragraph(camera, "**Lengths.**")
 
 
-def test_image_size_note_keeps_the_2k_price():
+def test_image_size_note_prices_each_size_from_the_record():
     text = " ".join(section(skill_md("art-designer"), "The image model").split())
     assert "so raise it before a 4K or 8K run" not in text
-    assert "Keep `[prices] image` at the 2K price" in text and "cap_usd" in text
+    assert "leave about US$0.06" not in text and "count only the 2K price" not in text
+    assert "price of each size" in text and "cap_usd" in text and "own size" in text
+    assert "keeps it as the 2K price" in text and "refused before any call" in text
 
 
 def test_happywan_docs_use_the_config_key():
@@ -1615,7 +1617,7 @@ def test_the_restyle_sentences_second_half_is_unchanged():
 
 BLENDER_SKILLS = SKILLS / "layout" / "references" / "blender-skills.md"
 # each rule in the reader's own words around it; lowercase, matched against the lowercased reference
-OUR_RULES = ("24 fps", "3–15 s", "never a whole-shot bezier conversion", "one scene camera per clip",
+OUR_RULES = ("24 fps", "3 to 15 s", "never a whole-shot bezier conversion", "one scene camera per clip",
              "walks go to the frames route", "clay-values.json", "eyes and mouth", "append, never link",
              "absolute output paths", "studio light", "36 mm sensor", "story-shorts blender run",
              "skill:<skill>/<script>.py", "scenario's paid video flow", "seedance", "blender-mcp",
@@ -2262,8 +2264,8 @@ def test_the_facts_list_every_provisional_value_and_name_light_and_colour_as_78s
     assert "- [Grouped takes](#grouped-takes)" in section(_happywan_facts(), "Contents")
 
 
-@pytest.mark.parametrize("name,module", [("PROVISIONAL_GROUP_SHOTS", "video_models.py"),
-                                         ("PROVISIONAL_GROUP_MIN_SHOT_S", "video_models.py"),
+@pytest.mark.parametrize("name,module", [("PROVISIONAL_GROUP_SHOTS", "model_table.py"),
+                                         ("PROVISIONAL_GROUP_MIN_SHOT_S", "model_table.py"),
                                          ("PROVISIONAL_CUT_MIN_STEP", "group_take.py"),
                                          ("PROVISIONAL_CUT_RATIO", "group_take.py")])
 def test_each_provisional_constant_the_facts_name_is_in_the_code(name, module):
@@ -2276,7 +2278,7 @@ def test_the_group_test_procedure_is_written_with_its_decision_rules():
     for need in ("STORY_SHORTS_LIVE", "STORY_SHORTS_LIVE_FILM", "STORY_SHORTS_LIVE_MAX_USD", "story-shorts shot G01 --dry-run",
                  "story-shorts shot S02 --alone", "story-shorts check-clip S01", "group_compare.py", "G01_comparison.md",
                  "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "look_light.PROVISIONAL_LIGHT_DL",
-                 "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "video_models.py",
+                 "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "model_table.py",
                  "identity", "cost", "at least 3 groups", "cut_search_s", "Who reads what"):
         assert need in text, need
     assert "alibaba" not in text.lower(), "the procedure names no model route"
@@ -2324,3 +2326,15 @@ def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_mod
             assert figure not in text, (where, figure)
     assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
     assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]
+
+
+def test_the_docs_send_a_wrong_shape_take_to_the_probe_of_its_own_route():
+    """The camera skill names the probe of a take's route, and the director's stage 0 says doctor probes each route the
+    film uses; the routes named are the ones `doctor --live --route` takes."""
+    from story_shorts import doctor
+
+    camera, director = skill_md("camera"), skill_md("director")
+    assert "`story-shorts doctor --live --route frames`" in camera and "`--route image`" in camera
+    assert "probes each route the film uses" in director
+    for route in doctor.PROBES:
+        assert f"`{route}`" in director, f"the director's stage 0 does not name the {route} probe"

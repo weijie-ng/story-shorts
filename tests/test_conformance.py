@@ -134,6 +134,72 @@ def test_retry_note_follows_the_table():
         assert "recorded only" in conformance.retry_note(task, "audio")
 
 
+def _record(px_source="measured on 3 images", sizes_px=None):
+    from story_shorts import model_table
+    return model_table.ImageModel("gemini-images", "K", "F", 14, ("9:16",), {"2K": 0.07},
+                                  sizes_px={"2K": {"9:16": ((1536, 2752),)}} if sizes_px is None else sizes_px,
+                                  px_source=px_source)
+
+
+def test_an_image_size_in_the_records_list_is_not_off_and_one_a_few_pixels_away_is_not_either():
+    for w, h in ((1536, 2752), (1538, 2750), (1534, 2754)):
+        r = conformance.check_image(w, h, "9:16", _record(), "2K")
+        assert r.off == [] and r.asked["expected_px"] == ["1536x2752"] and r.asked["size"] == "2K"
+    assert conformance.check_image(1536, 2752, "9:16", _record(), "2K").fields("image", "m", "2K")["asked"]["size"] == "2K"
+
+
+def test_an_image_size_outside_the_list_is_off_size_and_never_refused():
+    r = conformance.check_image(1530, 2720, "9:16", _record(), "2K")
+    assert r.off == ["size"] and r.refused is None and r.refuse is False
+    assert conformance.check_image(1536, 2757, "9:16", _record(), "2K").off == ["size"]  # one side past the slack
+    import json
+    assert json.loads(json.dumps(r.fields("image", "m", "2K")))["off"] == ["size"]
+
+
+def test_a_size_the_record_lists_nothing_for_is_not_known_and_not_judged():
+    r = conformance.check_image(768, 1376, "9:16", _record(), "1K")
+    assert r.off == [] and r.got["size_known"] is False
+
+
+def test_a_miss_against_an_unverified_list_is_a_note_not_off():
+    r = conformance.check_image(1530, 2720, "9:16", _record("unverified"), "2K")
+    assert r.off == [] and r.got["size_unverified"] is True
+
+
+def test_a_record_with_no_list_and_a_name_with_no_record_keep_the_shape_only_check():
+    from story_shorts import model_table
+    for rec in (_record(sizes_px={}), model_table.image_model("some-unknown-image-model"), None):
+        r = conformance.check_image(100, 177, "9:16", rec, "2K")
+        assert r.off == [] and r.asked == {"aspect": "9:16"} and "size_known" not in r.got
+
+
+def test_a_wrong_shape_is_still_off_shape_with_a_list():
+    assert conformance.check_image(1536, 1536, "9:16", _record(), "2K").off == ["shape", "size"]
+
+
+def test_a_video_is_judged_against_the_records_list_when_it_has_one(tmp_path):
+    from dataclasses import replace
+    clip = make_clip(tmp_path / "a.mp4", seconds=2.0, size=(180, 320))
+    rec = replace(video_models_omni(), sizes_px={"360p": {"9:16": ((360, 640),)}}, px_source="measured on 3 videos")
+    r = conformance.check_video(clip, "9:16", 2, res="360p", model=rec)
+    assert r.off == ["size"] and r.refused is None and r.asked["expected_px"] == ["360x640"]
+    assert conformance.check_video(clip, "9:16", 2, res="720p", model=rec).got["size_known"] is False
+    assert "size" not in conformance.check_video(clip, "9:16", 2, res="360p", model=video_models_omni()).asked
+
+
+def video_models_omni():
+    from story_shorts import model_table
+    return model_table.OMNI
+
+
+def test_the_size_miss_advice_names_the_probe_of_the_route_and_says_do_not_retry():
+    for task in conformance.TASKS:
+        for prop in conformance.PROPS:
+            assert conformance.retry_note(task, prop)
+    assert "do not retry" in conformance.retry_note("image", "size")
+    assert conformance.probe_command("image") in conformance.retry_note("image", "size")
+
+
 def test_only_a_refused_property_the_request_cannot_set_is_retried():
     for task in conformance.TASKS:
         for prop in conformance.PROPS:

@@ -60,9 +60,10 @@ GEMINI_API_KEY=your-key-here
 
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
-something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
-US$0.11, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
-call, a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime). Each session starts with
+something on the machine changes) and, once per film, `story-shorts doctor --live` (small paid calls, one for each route the film uses; about <!-- models:begin doctor-live-cost -->US$0.25<!-- models:end doctor-live-cost --> for every route, that show a changed request before a film
+depends on it; a film on HappyWan sends its own model's clip, <!-- models:begin doctor-clip-probe -->a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime<!-- models:end doctor-clip-probe -->, in place of the
+Omni one; a film with no `blender` shot skips the restyle call; `--route <!-- models:begin doctor-routes -->restyle|frames|image|tts<!-- models:end doctor-routes -->` probes one route). A
+wrong-shape take points at the probe of its own route. Each session starts with
 `story-shorts status`, which shows the stage you are at, the paid videos the film holds (takes, untrimmed restyles, refused videos, group runs, billed calls with no video, each with the command that deals with it) and every `_old/` folder with what it keeps. `story-shorts off-spec <film> <film> ...` pools the Off spec counts of several films' spend logs (free, read-only), because one film makes too few calls to judge a change.
 
 ## The stages
@@ -96,7 +97,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 |---|---|---|---|---|
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
-| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model served through OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
+| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
 | `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/`, one lock file per record file, so parallel runs do not lose each other's updates (safe to ignore) | the cost gate, the cap and the record writers; never delete the log, never edit these files by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
@@ -121,7 +122,24 @@ Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`
 `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
-and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run 2 to 45 s, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
+and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan -->, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
+
+Every model story-shorts has a record for, with its limits and estimated prices (a model with no record is read as Omni, and `story-shorts doctor` says so):
+
+<!-- models:begin video-models-table -->
+| Video model | Backend | Roles | Clip length | With a start and an end frame | Images in a call | Resolutions | Generation, per second | Edit, per second |
+|---|---|---|---|---|---|---|---|---|
+| `gemini-omni-1.2-flash` | gemini-omni | frames, restyle | 3 to 15 s | 3 to 10 s | 6 | 360p tests, 720p keepers | US$0.023 at 360p, US$0.07 at 720p | US$0.036 at 360p, US$0.11 at 720p |
+| `alibaba/happywan` | openrouter-video | frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.05 at 480p, US$0.10 at 720p | none |
+| `alibaba/happywan-prime` | openrouter-video | frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.068 at 480p, US$0.14 at 720p | none |
+<!-- models:end video-models-table -->
+
+<!-- models:begin image-models-table -->
+| Image model | Backend | Reference images | Aspects | US$ per image, by size | Pixel sizes the backend returns |
+|---|---|---|---|---|---|
+| `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 | 2K 9:16 1530x2720 (unverified) |
+| `gemini-nano-banana-2.1` | gemini-images | not known | not known | the flat [prices] image | 2K 9:16 1536x2752, 2K 16:9 2752x1536, 2K 1:1 2048x2048 (measured on 228 images) |
+<!-- models:end image-models-table -->
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
@@ -149,6 +167,8 @@ The plugin does not ship this connection.
   shows what it would do first); the director skill has the steps.
 
 ## Contributing
+
+A figure about a model (a price, a clip length, a size) is typed once, in its record in `plugins/story-shorts/src/story_shorts/model_table.py`. The docs show it between `<!-- models:begin ... -->` markers: after changing a record, run `uv run --project plugins/story-shorts python -m story_shorts.model_docs --write` to rewrite them. A test fails when a block differs from the table.
 
 Run the tests from the repository root (no paid API is called; tests that need ffmpeg or Blender skip without them):
 
