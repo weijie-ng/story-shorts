@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import date
 
 from story_shorts import records
-from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, latest_cut, next_step, normalize_fix, suggested_for_take, take_report
+from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, entry_default_fix, latest_cut, next_step, normalize_fix, suggested_for_take, take_report
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
 
@@ -147,10 +147,15 @@ def run(args) -> int:
         print(note)
     shown = fix
     if not fix:
-        shown = suggested_for_take(root, e["shot"], e["take"])
+        shown = entry_default_fix(e["kind"])
         if shown:
-            print(f"suggested fix: {shown} (from the take's check-clip flags; advice only, nothing is stored; "
+            print(f"suggested fix: {shown} (this kind of flaw is covered by it; advice only, nothing is stored; "
                   f"log your choice with --fix)")
+        else:
+            shown = suggested_for_take(root, e["shot"], e["take"])
+            if shown:
+                print(f"suggested fix: {shown} (from the take's check-clip flags; advice only, nothing is stored; "
+                      f"log your choice with --fix)")
     if shown:
         from story_shorts.flaw_fixes import cost_of_fix
 

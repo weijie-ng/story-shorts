@@ -40,6 +40,16 @@ def next_step(fix: str, shot: str, take: str, group: "str | None" = None) -> str
     }[fix]
 
 
+# The fix a logged entry of a kind already has, when it was logged without a typed fix. A kind not listed takes the
+# take's suggestion. A flaw "hidden by an edit" is one the editor's hand fix covers, so the take's flags say nothing
+# about it.
+ENTRY_KIND_FIX = {"hidden by an edit": "hand fix"}
+
+
+def entry_default_fix(kind) -> "str | None":
+    return ENTRY_KIND_FIX.get(kind)
+
+
 def display_kind(kind) -> str:
     """The kind as printed. The stored kind 'hidden by an edit' reads 'hidden by a hand fix'."""
     return "hidden by a hand fix" if kind == "hidden by an edit" else kind
@@ -97,7 +107,7 @@ def _reject_of(report) -> "tuple | None":
     return review, [f for f in flags if isinstance(f, dict)]
 
 
-def _video_s(report) -> "float | None":
+def video_s(report) -> "float | None":
     m = report.get("metrics") if isinstance(report, dict) else None
     v = m.get("video_s") if isinstance(m, dict) else None
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
@@ -114,7 +124,7 @@ def _suggested(report) -> "str | None":
     from story_shorts import flaw_fixes
 
     flags = report.get("flags") if isinstance(report.get("flags"), list) else []
-    return flaw_fixes.suggest_for_flags([f for f in flags if isinstance(f, dict)], _video_s(report))
+    return flaw_fixes.suggest_for_flags([f for f in flags if isinstance(f, dict)], video_s(report))
 
 
 def take_report(root, shot: str, take: str) -> "dict | None":
@@ -169,30 +179,15 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     from story_shorts import flaw_fixes
 
     flags = [f for _, f in touching if f is not None]
-    fix = flaw_fixes.suggest_for_flags(flags, _video_s(one["report"])) if flags else _suggested(one["report"])
+    fix = flaw_fixes.suggest_for_flags(flags, video_s(one["report"])) if flags else _suggested(one["report"])
     return {**one, "flaw": touching[0][0], "fix": fix}
 
 
-class _Costs:
-    """The cost phrase of each item's fix (flaw_fixes.cost_of_fix), with the config loaded once and only when a paid fix
-    needs it. A cost that cannot be worked out is a phrase saying why, never an exception."""
+def _cost(root, fix, shot, take, report) -> str:
+    """The cost phrase of an item's fix (flaw_fixes.cost_of_fix); empty for no fix."""
+    from story_shorts import flaw_fixes
 
-    def __init__(self, root):
-        self.root, self.cfg = root, None
-
-    def of(self, fix, shot, take, report) -> str:
-        if not fix:
-            return ""
-        from story_shorts import flaw_fixes
-
-        if self.cfg is None and fix in flaw_fixes.PAID_FIXES:
-            try:
-                from story_shorts.project import load_config
-
-                self.cfg = load_config(self.root)
-            except Exception as e:  # a bad config must not stop a cut or an export
-                return f"cost not worked out: {' '.join(str(e).split())[:100]}"
-        return flaw_fixes.cost_of_fix(self.root, self.cfg, fix, shot, take, report)
+    return flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else ""
 
 
 def known_flaws(root, rows) -> list:
@@ -201,7 +196,6 @@ def known_flaws(root, rows) -> list:
     names the run). A missing, unreadable or odd report is skipped."""
     found, cache = [], {}
     logged = read_flaws(root)
-    costs = _Costs(root)
     for r in rows:
         if not isinstance(r, dict) or not isinstance(r.get("clip"), str):
             continue
@@ -209,26 +203,24 @@ def known_flaws(root, rows) -> list:
         if not m:
             continue
         item = f"{m.group(1)}_{m.group(2)}"
-        try:
-            report = json.loads((Path(root) / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            report = None
+        report = take_report(root, m.group(1), m.group(2))
         suggested = _suggested(report)
         for e in logged:
             if e.get("shot") == m.group(1) and e.get("take") == m.group(2):
+                default = entry_default_fix(e.get("kind")) or suggested
                 found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
-                              "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")) or suggested,
+                              "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")) or default,
                               "fix_source": "typed" if normalize_fix(e.get("fix")) else "suggested",
                               "answer": e.get("answer") or None,
-                              "cost": costs.of(normalize_fix(e.get("fix")) or suggested, m.group(1), m.group(2), report)})
+                              "cost": _cost(root, normalize_fix(e.get("fix")) or default, m.group(1), m.group(2), report)})
         g = _group_reject(root, m.group(1), m.group(2), cache)
         if g:
             found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
                           "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"]),
                           "fix": g["fix"], "fix_source": "suggested",
-                          "cost": costs.of(g["fix"], m.group(1), m.group(2), g["report"])})
+                          "cost": _cost(root, g["fix"], m.group(1), m.group(2), g["report"])})
         got = _reject_of(report)
         if not got:
             continue
@@ -236,7 +228,7 @@ def known_flaws(root, rows) -> list:
         high = next((f.get("text") for f in flags if f.get("severity") == "high" and f.get("text")), None)
         found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                       "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given"),
-                      "fix": suggested, "fix_source": "suggested", "cost": costs.of(suggested, m.group(1), m.group(2), report)})
+                      "fix": suggested, "fix_source": "suggested", "cost": _cost(root, suggested, m.group(1), m.group(2), report)})
     return found
 
 

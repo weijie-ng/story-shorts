@@ -89,7 +89,7 @@ def test_logged_flaws_join_the_rejects_and_format(tmp_path):
     lines = format_known_flaws(items)
     assert "story-shorts flaw --answer N" in lines[0]
     assert "  S01 T01 must-fix #1 at 4.20s: the trunk lid floats [open]" in lines
-    assert "  S01 T01 hidden by a hand fix #2 at 4.20s: trimmed over a pop [answered: keep it]" in lines
+    assert "  S01 T01 hidden by a hand fix #2 at 4.20s: trimmed over a pop (fix: hand fix, suggested, free, no paid call) [answered: keep it]" in lines
     assert any(ln.startswith("  S01 T01 reject 3/10 at 4.20s") for ln in lines)
 
 
@@ -460,3 +460,11 @@ def test_the_header_no_longer_tells_the_director_to_quote_by_hand(tmp_path):
     header = format_known_flaws(known_flaws(tmp_path, _rows()))[0]
     assert "show its cost beside it" not in header
     assert "estimated cost" in header and "--dry-run is the quote" in header
+
+
+def test_a_hand_fix_entry_keeps_its_hand_fix_whatever_the_take_suggests(tmp_path):
+    _report(tmp_path, "S01_T01", adjusted_verdict="keep", flags=[_flag("look")], suggested_fix="retake")
+    _logged(tmp_path, _entry(kind="hidden by an edit"))
+    line = format_known_flaws(known_flaws(tmp_path, _rows()))[1]
+    assert "(fix: hand fix, suggested, free, no paid call)" in line
+    assert "retake" not in line

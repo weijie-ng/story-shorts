@@ -249,7 +249,7 @@ def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
 
     suggested = None
     if kind in flaw_fixes.TAKE_REPORT_KINDS:
-        video_s = (extra.get("metrics") or {}).get("video_s") if isinstance(extra.get("metrics"), dict) else None
+        video_s = flaw_fixes.video_s(extra)
         for f in flags:
             if f.fix is None:
                 f.fix = flaw_fixes.suggest_fix(f, video_s)

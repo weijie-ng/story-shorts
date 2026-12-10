@@ -11,7 +11,7 @@ This module only reads: nothing is sent and nothing is spent."""
 from dataclasses import dataclass
 
 from story_shorts import shotfile
-from story_shorts.known_flaws import FIX_TYPES
+from story_shorts.known_flaws import FIX_TYPES, video_s
 from story_shorts.project import ProjectError, load_config
 
 EDGE_REACH_S = 0.5  # a flaw this close to a take's head or tail can be trimmed off
@@ -103,10 +103,9 @@ FREE_TEXT = "free, no paid call"
 
 def _take_seconds(report, row, shot) -> float:
     """The take's length, read for free: the report's metrics, else the Takes row's trim, else the shot's length."""
-    m = report.get("metrics") if isinstance(report, dict) else None
-    v = m.get("video_s") if isinstance(m, dict) else None
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
-        return float(v)
+    v = video_s(report)
+    if v is not None and v > 0:
+        return v
     return float(row.trim if row is not None and row.trim else shot.duration)
 
 
