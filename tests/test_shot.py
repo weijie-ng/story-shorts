@@ -1863,6 +1863,16 @@ def test_the_note_on_a_film_whose_model_cannot_restyle_names_the_family_from_the
     assert "its clay restyle runs on Zed (acme/zed), not on alibaba/happywan" in capsys.readouterr().out
 
 
+def test_a_frames_shot_names_its_models_family_in_its_warnings(film_with_shots, monkeypatch, capsys):
+    _zed(monkeypatch)
+    happywan_film(film_with_shots, "acme/zed")
+    with open(film_with_shots / "story-shorts.toml", "a", encoding="utf-8") as f:
+        f.write("[prices]\nvideo_zed_540p_per_s = 0.5\n")
+    run_shot(film_with_shots, "S02", dry_run=True, video=FakeVideo())
+    out = capsys.readouterr().out
+    assert "warning: S02 sends no reference images, so Zed sees only the frame(s)" in out and "Omni" not in out
+
+
 def _mute(root, sid):
     f = root / "05_prompts" / "shots.json"
     spec = json.loads(f.read_text(encoding="utf-8"))

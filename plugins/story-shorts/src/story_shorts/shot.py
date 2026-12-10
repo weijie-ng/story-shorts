@@ -109,7 +109,7 @@ def _frame_refs(root: Path, shot, n_frames: int, caps) -> tuple:
     """The references a Frames shot sends after its frames: (paths, names left out for the cap).
 
     These are its Attach images, characters first. Set (location) references are left out: the frames already
-    fix the set, and a set reference makes Omni drift or dissolve toward its view. The frames count toward the
+    fix the set, and a set reference makes the model drift or dissolve toward its view. The frames count toward the
     cap of caps.max_images images. A missing file stops the shot, like a missing frame."""
     sets = [n for n in shot.attach if _is_set_ref(n)]
     if sets:
@@ -241,7 +241,7 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
     return p, real_s, padded_s
 
 
-def _dropped_prop_warnings(root: Path, shot, dropped: list, family: str = "Omni") -> None:
+def _dropped_prop_warnings(root: Path, shot, dropped: list, family: str) -> None:
     """After the cap note: a warning for each dropped image of a prop that the action names. Advice only. `family`
     is the word for the model the images were left out of."""
     named = {d.name for d in shot_props(root, shot)}
@@ -450,7 +450,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         retake_note = _alone_in_group(root, shot, with_refs)
     left = sorted(set(VARIABLE.findall(shot.prompt)))
     if left:
-        raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
+        raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach {caps.family} as written: add the "
                            f"variable to {folders.REFERENCES}/refs.json (the art designer's), then run `story-shorts prompts`")
     if shot.route == "blender":
         _check_clay_review(root, sid, allow_unapproved)
@@ -490,13 +490,13 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         elif refs:
             ref_paths, dropped = _frame_refs(root, shot, n_frames, caps)
         if cfg.backend != "gflow" and refs and caps.frames_with_refs and not ref_paths and not dropped:
-            print(f"warning: {sid} sends no reference images, so Omni sees only the frame(s) and the words and "
+            print(f"warning: {sid} sends no reference images, so {caps.family} sees only the frame(s) and the words and "
                   "will exaggerate them; add its characters' and props' references to its \"attach\" list in "
                   f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
         if dropped:
             print(f"note: {sid} sends at most {caps.max_images} images, so these references are left out: "
                   + ", ".join(dropped))
-            _dropped_prop_warnings(root, shot, dropped)
+            _dropped_prop_warnings(root, shot, dropped, caps.family)
         roles = frame_roles(n_frames, len(ref_paths))
     names = ([f"last frame of kept {shot.chain_from} take"] if chain else []) + [p.name for p in files]
     names += [f"ref {_ref_name(root, p)}" for p in ref_paths]  # by path: two characters' sheets share a name

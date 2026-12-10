@@ -12,12 +12,17 @@ aspect = "9:16"
 backend = "api"
 
 [models]
+# models:begin toml-image-models
 # Model that paints stills and frames. Known: "gemini-nano-banana-3" (the model table lists each model's sizes, prices and limits).
+# models:end toml-image-models
 image = "gemini-nano-banana-3"
 # Resolution of generated stills: 1K, 2K, 4K or 8K (8K is about 67 MP and slow). Use capital K.
 image_size = "2K"
-# Model that makes video clips. "alibaba/happywan" or "alibaba/happywan-prime" runs a Frames shot on OpenRouter
-# (key: OPENROUTER_API_KEY in .env); a Blender shot still restyles on Omni.
+# models:begin toml-video-models
+# Model that makes video clips. Known: "gemini-omni-1.2-flash", "alibaba/happywan", "alibaba/happywan-prime" (the model table lists each model's backend, roles, limits and prices). A model on another backend needs
+# its own key in .env. A Blender shot restyles on a model with the restyle role; if the video model has none,
+# the first model that has it restyles.
+# models:end toml-video-models
 video = "gemini-omni-1.2-flash"
 # Model that reviews stills and clips.
 review = "gemini-4-hydrogen"
