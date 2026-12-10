@@ -70,6 +70,30 @@ def has_audio(clip) -> bool:
     return "audio" in _probe(["-show_entries", "stream=codec_type", "-of", "csv=p=0", str(clip)])
 
 
+def _rate(text: str) -> float:
+    """A frame rate as ffprobe writes it ("24/1", "2997/125"); 0.0 when it is "0/0" or not a rate."""
+    try:
+        num, _, den = text.strip().partition("/")
+        return float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def clip_fps(clip) -> float:
+    """The clip's average frame rate (a variable-rate clip has no single rate, so the average is what it plays at);
+    ProjectError when it has no video stream."""
+    require_ffmpeg()
+    out = _probe(["-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate", "-of",
+                  "csv=p=0", str(clip)]).strip()
+    if not out:
+        raise ProjectError(f"no video stream in {Path(clip).name}")
+    avg, _, base = out.partition(",")
+    rate = _rate(avg) or _rate(base)
+    if not rate:
+        raise ProjectError(f"could not read the frame rate of {Path(clip).name}")
+    return rate
+
+
 def frame_at(clip, out: Path, at: float) -> Path:
     """The frame at `at` seconds."""
     require_ffmpeg()

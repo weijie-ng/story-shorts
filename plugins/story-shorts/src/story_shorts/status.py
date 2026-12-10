@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, conformance, migrate, spend
+from story_shorts import __version__, approvals, clay, conformance, migrate, paid_results, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -110,7 +110,7 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     `unapproved_frames` have an image but no approval; `changed_frames` changed after their approval
     (approvals.frame_states). `needs_review`: one line per reason an approved clay or frame was built from
     something that changed since (clay.review_clay, approvals.frame_review). `spec_lines`: how often the film's paid
-    results were not what was asked for (spec_lines below)."""
+    results were not what was asked for (spec_lines below), then the paid videos the film holds (paid_results)."""
     approved = sum(r.status == "approved" for r in prod.rows)
     lines = [f"Film: {title}", next_action(prod), f"Approved: {approved} of {len(prod.rows)} stages"]
     if stale_clay:
@@ -134,8 +134,9 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None":
-    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent) for a spend line of a
+def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset, str] | None":
+    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent, the properties the
+    call recorded as asked, a note on its pixel size: "unknown", "unverified" or "") for a spend line of a
     paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
     doctor probes). Rows written before `task` existed are read from their detail text, which
     `conformance.Result.detail` writes: change both together."""
@@ -143,8 +144,12 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None
     if task in conformance.TASKS:
         off = entry.get("off")
         off = off if isinstance(off, list) and "unreadable" not in off else None
+        asked = entry.get("asked")
+        got = entry.get("got")
+        got = got if isinstance(got, dict) else {}
+        note = "unknown" if got.get("size_known") is False else "unverified" if got.get("size_unverified") else ""
         return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
-            entry.get("frame_sentence") is True
+            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {}), note
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
@@ -152,9 +157,16 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool] | None
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
         task = "restyle" if command == "shot" else "edit"
         if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
-            return task, "unknown model", _resolution(entry), None, False
-        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False
+            return task, "unknown model", _resolution(entry), None, False, frozenset(), ""
+        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False, \
+            frozenset(["shape"]), ""
     return None
+
+
+def _asked_props(asked: dict) -> frozenset:
+    """The properties (keys of conformance.PROPS) a spend line recorded as asked: rows written before a property
+    joined the table do not hold it, and cannot be counted toward its rate."""
+    return frozenset(k for k, prop in conformance.PROPS.items() if prop.asked in asked)
 
 
 def _resolution(entry: dict) -> str:
@@ -167,33 +179,67 @@ def _calls(n: int) -> str:
     return f"{n} call" + ("" if n == 1 else "s")
 
 
+FEW_CALLS = 20  # a pooled group with fewer readable calls than this says it is too few for a verdict
+FILM_KEY = "_film"  # the key a pooled entry carries: which film it came from (off_spec sets it)
+
+
 def spec_lines(root) -> list[str]:
-    """How often the film's paid results were not what was asked for (shape, length), from its spend log: one line
-    per task, model and resolution, never pooled (the 360p rate must not be diluted by 720p calls, nor a restyle's
-    by an edit's). Nothing when the log has no such call. Counts only: a film has too few calls for a verdict."""
+    """How often the film's paid results were not what was asked for: spec_report over its own spend log."""
+    return spec_report(spend.entries(root))
+
+
+def spec_report(entries, *, pooled: bool = False) -> list[str]:
+    """How often paid results were not what was asked for (the properties of conformance.PROPS), from spend entries: one
+    line per task, model and resolution, never pooled across those (the 360p rate must not be diluted by 720p calls, nor a
+    restyle's by an edit's). Nothing when there is no such call. Counts only: a film has too few calls for a verdict.
+    `pooled`: the entries come from several films (each carries FILM_KEY). A line then also names how many films made its
+    calls, a rerun (`retry` above 0) is counted on its own line so a chance-miss rate is not diluted by reruns, a group of
+    fewer than FEW_CALLS readable calls says it is too few for a verdict, and a last line counts the rows with no task."""
     groups: dict[tuple, list] = {}
-    for entry in spend.entries(root):
+    films: dict[tuple, set] = {}
+    old_rows = 0
+    for entry in entries:
         call = _result_call(entry)
-        if call is not None:
-            groups.setdefault(call[:3], []).append(call[3:])
+        if call is None:
+            continue
+        retry = entry.get("retry")
+        rerun = pooled and isinstance(retry, int) and retry > 0
+        key = (*call[:3], rerun)
+        groups.setdefault(key, []).append(call[3:])
+        films.setdefault(key, set()).add(entry.get(FILM_KEY))
+        old_rows += entry.get("task") not in conformance.TASKS
     lines: list[str] = []
     for key in sorted(groups, key=lambda k: (conformance.TASKS.index(k[0]), k[2][:-1].isdigit() is False,
-                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1])):
-        task, model, res = key
+                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1], k[3])):
+        task, model, res, rerun = key
         calls = groups[key]
         read = [c for c in calls if c[0] is not None]
         label = f"Off spec, {task} on {model} at {res}"
+        if pooled:
+            label += ", reruns" if rerun else ""
+            label += f" ({len(films[key])} film{'' if len(films[key]) == 1 else 's'})"
+        few = " Too few calls for a verdict." if pooled and len(read) < FEW_CALLS else ""
         if not read:
             lines.append(f"{label}: no readable result in {_calls(len(calls))}.")
             continue
         off = [c for c in read if c[0]]
         if not off:
-            lines.append(f"{label}: none in {_calls(len(read))}.")
+            lines.append(f"{label}: none in {_calls(len(read))}." + few)
         else:
-            kinds = ", ".join(f"{k} {sum(k in c[0] for c in read)}" for k in ("shape", "length")
+            kinds = ", ".join(f"{p.label} {sum(k in c[0] for c in read)}" for k, p in conformance.PROPS.items()
                               if any(k in c[0] for c in read))
             lines.append(f"{label}: {len(off)} of {_calls(len(read))} ({round(100 * len(off) / len(read))}%; {kinds})."
-                         + (" " + conformance.retry_note(task) if any("shape" in c[0] for c in off) else ""))
+                         + "".join(" " + conformance.retry_note(task, k) for k in conformance.PROPS
+                                   if any(k in c[0] for c in off)) + few)
+        recorded: dict = {}  # how many read calls recorded each property, grouped by that count
+        for k, p in conformance.PROPS.items():
+            n = sum(k in c[2] for c in read)
+            if p.newer and conformance.applies(task, k) and n < len(read):
+                recorded.setdefault(n, []).append(p.label)
+        for n, labels in sorted(recorded.items(), reverse=True):
+            text = ", ".join(labels[:-1]) + " and " + labels[-1] if len(labels) > 1 else labels[0]
+            lines.append(f"  {text[0].upper() + text[1:]} {'were' if len(labels) > 1 else 'was'} recorded on {n} of "
+                         f"{_calls(len(read))}; earlier calls did not record {'them' if len(labels) > 1 else 'it'}.")
         if task == "restyle":  # the portrait sentence is judged on clay restyles only: nothing else carries it
             with_s = [c[0] for c in read if c[1]]
             without = [c[0] for c in read if not c[1]]
@@ -201,10 +247,19 @@ def spec_lines(root) -> list[str]:
                 lines.append(f"  With the portrait sentence: {sum('shape' in o for o in with_s)} of {len(with_s)} "
                              f"wrong shape. " + (f"Without it: {sum('shape' in o for o in without)} of {len(without)}."
                                                  if without else "Without it: none sent."))
+        for note, text in (("unknown", "had no pixel size to be judged against: the model's record lists none for this size and shape"),
+                           ("unverified", "came back outside the record's unverified size list (noted, not judged); "
+                                          f"run {conformance.probe_command(task)} to measure the sizes")):
+            n = sum(c[3] == note for c in read)
+            if n:
+                lines.append(f"  {n} result{'' if n == 1 else 's'} {text}.")
         unread = len(calls) - len(read)
         if unread:  # with nothing read, the first line already says so
             lines.append(f"  {unread} result{'' if unread == 1 else 's'} could not be read and "
                          f"{'is' if unread == 1 else 'are'} left out of the rate.")
+    if pooled and old_rows:
+        lines.append(f"{_calls(old_rows)} had no task recorded (written before 0.10). They are read from their detail text "
+                     f"and pooled under 'unknown model', which hides any difference between models.")
     return lines
 
 
@@ -253,7 +308,7 @@ def run(args) -> int:
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
     for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
-                              spec_lines(root)):
+                              spec_lines(root) + paid_results.lines(root)):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

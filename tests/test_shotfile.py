@@ -231,3 +231,21 @@ def test_append_group_run_adds_a_runs_table_to_a_file_with_none(project):
 def test_group_clip_and_sidecar_names(project):
     assert group_clip(project, "G01", "R01", "480p") == project / "06_generations/_groups/G01_R01_480p.mp4"
     assert group_sidecar(project, "G01", "R01", "480p") == project / "06_generations/_groups/G01_R01_480p.json"
+
+
+def test_wants_audio_reads_the_shots_mute_flag(tmp_path):
+    import json
+
+    from story_shorts.shotfile import wants_audio
+
+    assert wants_audio(tmp_path, "S01")  # no shots.json: sound is wanted
+    d = tmp_path / "05_prompts"
+    d.mkdir()
+    (d / "shots.json").write_text(json.dumps({"shots": [
+        {"id": "S01", "audio": {"mute": True}}, {"id": "S02", "audio": {"duck": 6}}, {"id": "S03"},
+        {"id": "S04", "audio": {"mute": False}}]}), encoding="utf-8")
+    assert not wants_audio(tmp_path, "S01")
+    assert all(wants_audio(tmp_path, s) for s in ("S02", "S03", "S04", "S09"))
+    assert not wants_audio(tmp_path, "S01", "S01") and wants_audio(tmp_path, "S01", "S02")  # a group: any shot wants it
+    (d / "shots.json").write_text("{not json", encoding="utf-8")
+    assert wants_audio(tmp_path, "S01")

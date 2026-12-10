@@ -69,6 +69,12 @@ def body_of(http):
     return http.calls[0][2]
 
 
+def test_generate_audio_follows_the_call(tmp_path, png, sleeps):
+    http = Http(accepted(), done(), (200, b"VIDEO"))
+    backend(http).generate("p", [png()], ROLES_ONE, "480p", 6, tmp_path / "o.mp4", audio=False)
+    assert body_of(http)["generate_audio"] is False
+
+
 def test_submit_body_for_a_first_frame(tmp_path, png, sleeps):
     http = Http(accepted(), done(), (200, b"VIDEO"))
     b = backend(http)

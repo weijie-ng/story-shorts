@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, grouping, look_light, prompt_checks, video_models
+from story_shorts import clay, clay_check, folders, frame_sentence, grouping, look_light, prompt_checks, records, video_models
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -474,12 +474,13 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         print(f"nothing written: fix the {problems} error(s) above, then run `story-shorts prompts` again")
         return [], problems
     for out, text, words, marker, header in pending:
-        takes = header
-        if out.exists():
-            old = out.read_text(encoding="utf-8")
-            if marker in old:
-                takes = old[old.index(marker):]
-        out.write_text(text + takes, encoding="utf-8", newline="\n")
+        with records.locked(out):  # the old table is read and the file written under one lock
+            takes = header
+            if out.exists():
+                old = out.read_text(encoding="utf-8")
+                if marker in old:
+                    takes = old[old.index(marker):]
+            out.write_text(text + takes, encoding="utf-8", newline="\n")
         print(f"built  {out.relative_to(root).as_posix()} ({words} words)")
         built.append(out)
     return built, problems

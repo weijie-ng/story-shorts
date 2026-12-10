@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PLUGIN, VENDORED_PREFIXES
-from story_shorts import cli
+from story_shorts import cli, model_docs
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.prompts import FIELDS
 from story_shorts.status import STAGES
@@ -21,7 +21,7 @@ COMMAND = re.compile(r"(?<![\w-])story-shorts\s+([A-Za-z][\w-]*)(.*)")
 
 
 def skill_md(name: str) -> str:
-    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    return model_docs.visible((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))
 
 
 def all_docs() -> dict:
@@ -504,7 +504,7 @@ def _happywan_prompting() -> str:
 
 def _happywan_facts() -> str:
     assert HAPPYWAN_FACTS.is_file(), "no skills/camera/references/happywan-facts.md"
-    return HAPPYWAN_FACTS.read_text(encoding="utf-8")
+    return model_docs.visible(HAPPYWAN_FACTS.read_text(encoding="utf-8"))
 
 
 def _rows(text: str, heading: str, first_column: str = "Item") -> list:
@@ -648,10 +648,12 @@ def test_planning_lengths_name_happywan_45_s():
     assert "45" in dur and "45" in _paragraph(camera, "**Lengths.**")
 
 
-def test_image_size_note_keeps_the_2k_price():
+def test_image_size_note_prices_each_size_from_the_record():
     text = " ".join(section(skill_md("art-designer"), "The image model").split())
     assert "so raise it before a 4K or 8K run" not in text
-    assert "Keep `[prices] image` at the 2K price" in text and "cap_usd" in text
+    assert "leave about US$0.06" not in text and "count only the 2K price" not in text
+    assert "price of each size" in text and "cap_usd" in text and "own size" in text
+    assert "keeps it as the 2K price" in text and "refused before any call" in text
 
 
 def test_happywan_docs_use_the_config_key():
@@ -1893,7 +1895,7 @@ def test_editor_calls_ffmpeg_work_a_hand_fix():
 
 def test_stage_11_budgets_one_wrong_shape_retry_per_blender_keeper():
     director = skill_md("director")
-    assert "one retry for each `blender` keeper" in director and "US$13.20" in director and "US$4.32" in director
+    assert "one retry for each keeper whose call cannot set its output shape" in director and "US$13.20" in director and "US$4.32" in director
     assert "usually does" in director and "3 of 7" in director
 
 
@@ -1902,10 +1904,10 @@ def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
     rules = section(camera, "Rules for the take log")
     rule = next(ln for ln in rules.splitlines() if ln.startswith("- A wrong-shape refusal"))
     assert "`frames` take" in rule and "do not retry" in rule
-    assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
+    assert "one retry" in rule and "--retry-shape 1" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
     assert "portrait-frame sentence" in camera
     assert "or `story-shorts edit` the failure" not in rule
-    assert "`story-shorts edit`) is not retried" in rule
+    assert "an edit is not retried" in rule and "story-shorts edit ... --retry-shape 1" in rule
     assert "request can set the shape" in rule
     assert "recorded and left to `story-shorts check-clip`" in rule
 
@@ -2335,3 +2337,15 @@ def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_mod
             assert figure not in text, (where, figure)
     assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
     assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]
+
+
+def test_the_docs_send_a_wrong_shape_take_to_the_probe_of_its_own_route():
+    """The camera skill names the probe of a take's route, and the director's stage 0 says doctor probes each route the
+    film uses; the routes named are the ones `doctor --live --route` takes."""
+    from story_shorts import doctor
+
+    camera, director = skill_md("camera"), skill_md("director")
+    assert "`story-shorts doctor --live --route frames`" in camera and "`--route image`" in camera
+    assert "probes each route the film uses" in director
+    for route in doctor.PROBES:
+        assert f"`{route}`" in director, f"the director's stage 0 does not name the {route} probe"
