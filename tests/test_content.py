@@ -429,7 +429,7 @@ def test_director_names_the_happywan_price_and_probe():
     text = _read("skills/director/SKILL.md")
     assert "HappyWan" in text and "US$0.05 per second at 480p and US$0.10 at 720p" in text
     assert "Prime US$0.068 per second at 480p and US$0.14 at 720p" in text
-    assert "adds a third call, a 2 s clip at 480p" in text
+    assert "a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime" in text and "`--route NAME`" in text
 
 
 def test_readme_cost_section_covers_happywan():
@@ -443,4 +443,4 @@ def test_readme_cost_section_covers_happywan():
 
 def test_template_toml_names_happywan():
     toml = (PLUGIN / "src/story_shorts/templates/project/story-shorts.toml").read_text(encoding="utf-8")
-    assert "alibaba/happywan-prime" in toml and "OPENROUTER_API_KEY" in toml
+    assert "alibaba/happywan-prime" in toml and "needs\n# its own key in .env" in toml
