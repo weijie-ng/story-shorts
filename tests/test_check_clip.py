@@ -3039,6 +3039,20 @@ def test_a_pieces_review_prompt_holds_the_group_paragraph_and_an_ordinary_takes_
     assert "group G01" not in plain_prompt and "cut from one take" not in plain_prompt
 
 
+def test_a_late_piece_is_told_its_prompt_and_frames_are_its_plan_and_the_first_piece_is_not(film_with_shots):
+    from story_shorts.check_clip import group_note_text, intended_label
+    from story_shorts.shotfile import GroupPiece
+    late, first = GroupPiece("G01", "R01", 3, 3), GroupPiece("G01", "R01", 1, 3)
+    assert "not what the call was given" in group_note_text(late, "G01")
+    assert "not what the call was given" not in group_note_text(first, "G01")
+    assert "not sent" in intended_label(late) and "not sent" not in intended_label(first)
+    assert intended_label(first) == intended_label(None) == "REFERENCES this shot was generated from"
+    _piece(film_with_shots)
+    rev = FakeReviewer(REPLY)
+    check_clip(film_with_shots, "S01", reviewer=rev)
+    assert "not what the call was given" in rev.calls[0][1]
+
+
 def test_a_pieces_report_says_which_group_run_and_place_it_came_from(film_with_shots):
     _piece(film_with_shots, index=2)
     check_clip(film_with_shots, "S01", local_only=True)
@@ -3077,6 +3091,7 @@ def test_check_clip_accepts_a_group_id_and_a_run_and_refuses_a_take(film_with_sh
     monkeypatch.chdir(film_with_shots)
     assert main(["check-clip", "G01", "--take", "R01", "--local-only"]) == 0
     assert main(["check-clip", "G01", "--dry-run"]) == 0
+    assert main(["check-clip", "G01", "--take", "R1", "--local-only"]) == 0  # R1 is run 1, written R01
     assert [(g, r) for g, r, _ in calls] == [("G01", "R01"), ("G01", None)]
     assert calls[0][2]["local_only"] is True and calls[1][2]["dry_run"] is True
     assert main(["check-clip", "G01", "--take", "T01"]) == 2

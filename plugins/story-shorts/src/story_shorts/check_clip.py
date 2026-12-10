@@ -991,6 +991,14 @@ def intended_images(root: Path, shot, limit: int = 6) -> list:
     return [p for p in paths if p.is_file()][:limit]
 
 
+def intended_label(piece) -> str:
+    """The label of a shot's own start/end frame or ingredient image. A shot after the first in a group was not sent
+    them: the call started from the first shot's frame or the group's references, so they are only its plan."""
+    if piece is not None and piece.index > 1:
+        return "DESIGNED for this shot, not sent to the model (the group call did not send it)"
+    return "REFERENCES this shot was generated from"
+
+
 def resolution_text(res: str, size: str) -> str:
     """How the review prompt names the take's resolution: its Takes row's res (e.g. 720p) and its
     measured size (e.g. 720x1280); "low-resolution" when its short side is under 720 px."""
@@ -1446,7 +1454,12 @@ def group_note_text(piece, gid: str) -> str:
     return (f"This clip is shot {piece.index} of {piece.of} cut from one take of {piece.of} shots (group {gid}). A video "
             "model drifts most late in a long take and after a cut, so check every character against its model sheet "
             "as strictly as for the first shot, and report a changed face, costume or proportions even when the "
-            "previous shot shows the same change.")
+            "previous shot shows the same change."
+            + ("" if piece.index == 1 else
+               " The group call sent the group prompt and only the first shot's start frame or the group's references. "
+               "So the prompt below and any image labelled DESIGNED are this shot's own plan, not what the call was "
+               "given: do not report a departure from a start frame or wording the model never received, and judge the "
+               "shot against the continuity line and the group's references."))
 
 
 def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
@@ -1533,7 +1546,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             layout.append(previous_label(previous))
         for r in intended_images(root, shot):
             images.append(jpeg(r, 512))
-            layout.append(f"REFERENCES this shot was generated from: {r.name}")
+            layout.append(f"{intended_label(piece)}: {r.name}")
         try:
             look = look_light.shot_look(root, spec, sid)
         except ProjectError as e:
