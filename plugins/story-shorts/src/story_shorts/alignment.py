@@ -205,3 +205,127 @@ def camera_kind(fits) -> str:
     if not shifted:
         return "still"
     return "tilt" if abs(float(motion[:, 1].mean())) > abs(float(motion[:, 0].mean())) else "pan"
+
+
+# ---------------------------------------------------------------- one picture against another
+
+PATCH_SHORT = 360  # px: the short side the two pictures are compared at
+PATCH_CELL = 60  # px: the side of one patch of the frame (a sixth of the short side)
+PATCH_SEARCH = 0.15  # a patch is looked for within this share of the frame's width around where it sits
+PATCH_BLUR = 3  # px of 360: the softening of the edge maps a patch is matched on (a restyle moves a line a few px)
+PATCH_CONF = 0.3  # the correlation a patch's best place must reach to be used
+PATCH_RATIO = 1.1  # and it must beat the best place elsewhere (not next to it) by this factor, or it is ambiguous
+SHAPE_TOLERANCE = 0.02  # two pictures whose ratios are this near are the same shape: one is stretched onto the other
+
+
+def fit_inside(frame_size, img):
+    """`img` (BGR, any size) laid on a canvas of `frame_size` (width, height) as a picture of another shape is laid
+    over a frame: stretched when the shapes agree within SHAPE_TOLERANCE, otherwise scaled to fit inside it and
+    centred, never stretched. Returns the canvas and the rectangle (left, top, right, bottom) in px the picture covers."""
+    import cv2
+    import numpy as np
+
+    fw, fh = frame_size
+    h, w = img.shape[:2]
+    if abs(w * fh / (h * fw) - 1) <= SHAPE_TOLERANCE:
+        return cv2.resize(img, (fw, fh), interpolation=cv2.INTER_AREA), (0, 0, fw, fh)
+    k = min(fw / w, fh / h)
+    nw, nh = max(1, round(w * k)), max(1, round(h * k))
+    canvas = np.zeros((fh, fw, 3), np.uint8)
+    x, y = (fw - nw) // 2, (fh - nh) // 2
+    canvas[y:y + nh, x:x + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    return canvas, (x, y, x + nw, y + nh)
+
+
+def _peak(score, around=None, skip=0):
+    """(value, x, y) of the highest cell of `score`, outside the square of half-size `skip` about `around` if given."""
+    import cv2
+    import numpy as np
+
+    s = score
+    if around is not None:
+        s = score.copy()
+        x, y = around
+        s[max(0, y - skip):y + skip + 1, max(0, x - skip):x + skip + 1] = -1.0
+    _, hi, _, at = cv2.minMaxLoc(s)
+    return float(hi), at[0], at[1]
+
+
+def _subpixel(score, x, y):
+    """The peak's place along each axis refined by a parabola through its neighbours."""
+    out = []
+    for lo, mid, hi, at in ((score[y, x - 1] if x > 0 else None, score[y, x], score[y, x + 1] if x + 1 < score.shape[1] else None, x),
+                            (score[y - 1, x] if y > 0 else None, score[y, x], score[y + 1, x] if y + 1 < score.shape[0] else None, y)):
+        d = 0.0
+        if lo is not None and hi is not None and (lo - 2 * mid + hi) < -1e-9:
+            d = 0.5 * (lo - hi) / (lo - 2 * mid + hi)
+        out.append(at + max(-0.5, min(0.5, d)))
+    return [float(v) for v in out]
+
+
+def patch_shifts(frame, other, *, ignore=()):
+    """How far each textured patch of `frame` sits from where `other` has it. Both are BGR uint8 images (any size);
+    `other` is laid on the frame as `fit_inside` does, so a patch on the black margin is dropped. Both are turned into
+    the softened Canny edge map `clay_compare` compares (it survives a restyle: the lines are drawn again, in another
+    material, but they stand where they stood), cut into patches of PATCH_CELL px at PATCH_SHORT px on the short
+    side, and each patch with enough edge (`clay_compare.MIN_EDGE_PX`) is searched for in `other` within PATCH_SEARCH
+    of the frame's width by normalised correlation, the peak refined to a fraction of a pixel. A patch is `used`
+    when its correlation reaches PATCH_CONF and beats the best place away from the peak by PATCH_RATIO (a repeating
+    pattern has no one place). `ignore` is a list of boxes (left, top, right, bottom, percent of the frame) whose
+    patches are dropped, for what is not a set piece (a character, who is not in the render).
+
+    Returns (patches, size): a list of {box (percent of the frame), dx_pct, dy_pct (how far `other` has the piece
+    right and down of where the frame has it, percent of the frame's width and height), shift_pct (the length of
+    that move as a percent of the width), conf (correlation), used}, one per textured patch inside the area both
+    pictures cover, and the (width, height) the pictures were compared at."""
+    import cv2
+    import numpy as np
+
+    from story_shorts.clay_compare import MIN_EDGE_PX, _edges
+
+    fh0, fw0 = frame.shape[:2]
+    k = PATCH_SHORT / min(fw0, fh0)
+    size = (max(2, round(fw0 * k)), max(2, round(fh0 * k)))
+    a = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+    b, rect = fit_inside(size, other)
+    ea = _edges(a, PATCH_BLUR)
+    if ea is None:
+        return [], size
+    eb = np.zeros_like(ea)
+    left, top, right, bottom = rect
+    crop = _edges(b[top:bottom, left:right], PATCH_BLUR)
+    if crop is not None:
+        eb[top:bottom, left:right] = crop
+    w, h = size
+    reach = round(PATCH_SEARCH * w)
+    pad = cv2.copyMakeBorder(eb, reach, reach, reach, reach, cv2.BORDER_CONSTANT, value=0)
+    skip = max(2, PATCH_CELL // 6)
+    nx, ny = max(1, round(w / PATCH_CELL)), max(1, round(h / PATCH_CELL))
+    out = []
+    for j in range(ny):
+        for i in range(nx):
+            x0, x1 = round(i * w / nx), round((i + 1) * w / nx)
+            y0, y1 = round(j * h / ny), round((j + 1) * h / ny)
+            if x0 < left or y0 < top or x1 > right or y1 > bottom:
+                continue
+            box = [round(x0 / w * 100, 1), round(y0 / h * 100, 1), round(x1 / w * 100, 1), round(y1 / h * 100, 1)]
+            if any(box[0] < ig[2] and box[2] > ig[0] and box[1] < ig[3] and box[3] > ig[1] for ig in ignore):
+                continue
+            tpl = ea[y0:y1, x0:x1]
+            if tpl.sum() < MIN_EDGE_PX or tpl.std() < 1e-6:
+                continue
+            win = pad[y0:y1 + 2 * reach, x0:x1 + 2 * reach]
+            score = cv2.matchTemplate(win, tpl, cv2.TM_CCOEFF_NORMED)
+            score = np.nan_to_num(score, nan=-1.0, posinf=-1.0, neginf=-1.0)
+            # a place with no edge in it matches nothing (the correlation of a flat window is not defined)
+            win_e = cv2.matchTemplate(win, np.ones((y1 - y0, x1 - x0), np.float32), cv2.TM_CCORR)
+            score[win_e < MIN_EDGE_PX / 2] = -1.0
+            best, px, py = _peak(score)
+            rest = _peak(score, (px, py), skip)[0]
+            sx, sy = _subpixel(score, px, py)
+            dx, dy = sx - reach, sy - reach
+            best = float(best)
+            used = best >= PATCH_CONF and (rest <= 0 or best >= PATCH_RATIO * rest)
+            out.append({"box": box, "dx_pct": round(dx / w * 100, 2), "dy_pct": round(dy / h * 100, 2),
+                        "shift_pct": round(math.hypot(dx, dy) / w * 100, 2), "conf": round(best, 3), "used": used})
+    return out, size

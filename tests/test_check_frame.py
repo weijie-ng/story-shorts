@@ -423,3 +423,114 @@ def test_a_frame_in_no_shot_gets_no_render_note(film):
     _frame(film)
     cf.check_frame(film, "S01_start")
     assert not any("render" in n for n in _report(film, "S01_start")["notes"])
+
+
+# ---------------------------------------------------------------- the shift against the render
+
+def _pair(film, pct=0.0, job="S01_start"):
+    """A frame job that is a repainted copy of a synthetic render, laid `pct` % of the width left of it, and the render."""
+    import cv2
+    from test_alignment import _restyled, _set_render
+
+    render = _set_render()
+    frame = _restyled(_set_render(shift_x=-render.shape[1] * pct / 100))
+    out = film / "04_frames" / f"{job}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out), frame)
+    (film / "04_frames" / "frames.json").write_text(
+        json.dumps({"jobs": [{"id": job, "out": f"04_frames/{job}.png", "prompt": "x"}]}), encoding="utf-8")
+    path = film / "03_blender" / "shots" / "S01" / "stills" / "S01_first.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), render)
+    return path
+
+
+def test_over_measures_the_shift_and_writes_it_to_the_report_and_the_overlay_keeps_its_size(film):
+    render = _pair(film, 3.0)
+    cf.check_frame(film, "S01_start", over=str(render))
+    data = _report(film, "S01_start")
+    sh = data["shift"]
+    assert sh["enough"] and abs(sh["median_dx"] - 3.0) < 0.7 and sh["against"].endswith("S01_first.png")
+    assert sh["flagged"] is False and sh["worst"] and all(p["used"] for p in sh["patches"])
+    assert "shift" not in {f["category"] for f in data["flags"]}  # measured, not yet a flag
+    assert any("measured, not yet a flag" in n for n in data["notes"])
+    assert "Shift of set pieces" in (film / "qc" / "frames" / "S01_start.md").read_text(encoding="utf-8")
+    with Image.open(film / "qc" / "frames" / "S01_start_over.png") as im:
+        assert im.size == (3 * 450, 800 + 16)
+        arrows = sum(1 for x in range(900, 1350) for y in range(16, 816, 3) if im.convert("RGB").getpixel((x, y)) in
+                     ((255, 200, 0), (60, 230, 90)))
+    assert arrows > 20  # the arrows are drawn on the blend
+
+
+def test_the_shift_is_measured_against_the_found_render_without_over(film):
+    _shots(film, [{"id": "S01", "frames": ["opening"]}])
+    _stills(film, "S01")  # (flat stills, then the render the frame was made from replaces the first)
+    _pair(film, 0.0, job="opening")
+    cf.check_frame(film, "opening")
+    assert _report(film, "opening")["shift"]["enough"]
+
+
+@pytest.mark.parametrize("pct, severity", [(3.0, "medium"), (7.0, "high")])
+def test_a_shift_is_a_flag_once_the_measure_is_flagged(film, monkeypatch, pct, severity):
+    render = _pair(film, pct)
+    cf.check_frame(film, "S01_start", over=str(render))
+    assert not _report(film, "S01_start")["flags"] or all(f["category"] != "shift" for f in _report(film, "S01_start")["flags"])
+    monkeypatch.setattr(cf, "SHIFT_FLAGGED", True)
+    cf.check_frame(film, "S01_start", over=str(render))
+    flags = [f for f in _report(film, "S01_start")["flags"] if f["category"] == "shift"]
+    assert [f["severity"] for f in flags] == [severity]
+
+
+def test_a_frame_in_its_place_has_no_shift_flag_even_when_flagged(film, monkeypatch):
+    monkeypatch.setattr(cf, "SHIFT_FLAGGED", True)
+    render = _pair(film, 0.0)
+    cf.check_frame(film, "S01_start", over=str(render))
+    assert not [f for f in _report(film, "S01_start")["flags"] if f["category"] == "shift"]
+
+
+def test_a_picture_with_too_few_features_says_so_and_never_flags(film, monkeypatch):
+    monkeypatch.setattr(cf, "SHIFT_FLAGGED", True)
+    _frame(film)
+    render = _render(film)
+    cf.check_frame(film, "S01_start", over=str(render))
+    data = _report(film, "S01_start")
+    assert data["shift"]["enough"] is False and data["shift"]["median_dx"] is None
+    assert any("not enough set features to measure" in n for n in data["notes"]) and not data["flags"]
+
+
+def test_ignore_leaves_the_patches_inside_a_box_out_and_a_bad_box_is_refused(film):
+    render = _pair(film, 3.0)
+    cf.check_frame(film, "S01_start", over=str(render))
+    every = _report(film, "S01_start")["shift"]["n_used"]
+    cf.check_frame(film, "S01_start", over=str(render), ignore=["hero=0,0,100,50"])
+    sh = _report(film, "S01_start")["shift"]
+    assert sh["n_used"] < every and sh["ignored"] == ["hero"] and all(p["box"][3] > 50 for p in sh["patches"])
+    with pytest.raises(ProjectError, match="not valid"):
+        cf.check_frame(film, "S01_start", over=str(render), ignore=["nope"])
+
+
+def test_the_cli_prints_the_shift_line_and_takes_ignore(film, monkeypatch, capsys):
+    render = _pair(film, 3.0)
+    monkeypatch.chdir(film)
+    assert main(["check-frame", "S01_start", "--over", str(render), "--ignore", "hero=0,0,100,10"]) == 0
+    out = capsys.readouterr().out
+    assert "shift against 03_blender/shots/S01/stills/S01_first.png: median +3" in out and "(measured, not yet a flag)" in out
+
+
+def test_an_unreadable_pair_keeps_the_error(film):
+    _frame(film)
+    bad = film / "bad.png"
+    bad.write_bytes(b"not an image")
+    with pytest.raises(ProjectError, match="is not an image"):
+        cf.check_frame(film, "S01_start", over=str(bad))
+
+
+def test_the_reviewer_skill_quotes_the_shift_limits_and_says_whether_it_flags():
+    from pathlib import Path
+    text = " ".join((Path(cf.__file__).parents[2] / "skills" / "reviewer" / "SKILL.md").read_text(encoding="utf-8").split())
+    frame_pair = text[text.index("**Frame pair"):]
+    frame_pair = frame_pair[:frame_pair.index(" - **", 5)]
+    for const in (cf.SHIFT_SHOULD_FIX_PCT, cf.SHIFT_MUST_FIX_PCT, cf.SHIFT_MIN_PATCHES):
+        assert f"{const:g}" in frame_pair
+    assert cf.SHIFT_BASIS in frame_pair
+    assert ("only reports" if not cf.SHIFT_FLAGGED else "is a flag") in frame_pair

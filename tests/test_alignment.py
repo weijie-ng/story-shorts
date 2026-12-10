@@ -161,3 +161,90 @@ def test_the_camera_kind_of_still_and_unfit_clips():
     both = al.Fit(_motion(zoom=1.004, roll=0.15), 80, 0.9)
     assert al.camera_kind([both] * 10) == "mixed"
     assert set(al.KINDS) >= {"still", "pan", "tilt", "dolly or zoom", "roll or arc", "mixed", "unfit"}
+
+
+# ---------------------------------------------------------------- one picture against another (patch_shifts)
+
+def _set_render(shift_x=0, scale=1.0, size=(540, 960), seed=3, layout=0):
+    """A flat-shaded 'render' of boxes and discs (BGR), moved by `shift_x` px and scaled about its centre."""
+    import cv2
+
+    rs = np.random.RandomState(seed + 100 * layout)
+    img = np.full((size[1], size[0], 3), 90, np.uint8)
+    for _ in range(26):
+        x, y = rs.randint(0, size[0] - 120), rs.randint(0, size[1] - 160)
+        a, b, g = rs.randint(50, 120), rs.randint(60, 160), int(rs.randint(20, 235))
+        (cv2.rectangle(img, (x, y), (x + a, y + b), (g, g, g), -1) if rs.rand() < 0.6
+         else cv2.circle(img, (x + a // 2, y + a // 2), a // 2, (g, g, g), -1))
+    m = np.float32([[scale, 0, shift_x + size[0] / 2 * (1 - scale)], [0, scale, size[1] / 2 * (1 - scale)]])
+    return cv2.warpAffine(img, m, size, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _restyled(img, seed=9):
+    """The same picture painted another way: other fills, texture noise and thicker outlines."""
+    import cv2
+
+    rs = np.random.RandomState(seed)
+    out = (255 - img.astype(np.float32)) * 0.6 + 40
+    out += cv2.GaussianBlur(rs.randn(*img.shape[:2]).astype(np.float32), (0, 0), 1.5)[:, :, None] * 9
+    edge = cv2.dilate(cv2.Canny(img, 40, 120), np.ones((3, 3), np.uint8))
+    out[edge > 0] = (30, 30, 30)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _used(patches):
+    return [p for p in patches if p["used"]]
+
+
+def test_a_picture_repainted_in_place_has_no_shift():
+    render = _set_render()
+    patches, _ = al.patch_shifts(_restyled(render), render)
+    used = _used(patches)
+    assert len(used) >= 10
+    assert abs(float(np.median([p["shift_pct"] for p in used]))) < 0.5
+
+
+@pytest.mark.parametrize("pct", [3, 6])
+def test_a_shifted_picture_reads_its_shift_in_percent_of_the_width(pct):
+    render = _set_render()
+    moved = _set_render(shift_x=-render.shape[1] * pct / 100)  # the frame has everything this far left of the render
+    used = _used(al.patch_shifts(_restyled(moved), render)[0])
+    assert len(used) >= 10
+    assert abs(float(np.median([p["dx_pct"] for p in used])) - pct) < 0.7
+    assert abs(float(np.median([p["dy_pct"] for p in used]))) < 0.7
+
+
+def test_a_scaled_picture_has_a_shift_that_grows_with_the_distance_from_the_centre():
+    render = _set_render()
+    used = _used(al.patch_shifts(_restyled(_set_render(scale=1.04)), render)[0])
+    left = [p["dx_pct"] for p in used if p["box"][2] <= 40]
+    right = [p["dx_pct"] for p in used if p["box"][0] >= 60]
+    assert left and right and np.median(left) > np.median(right) + 1.5  # the render has them nearer the centre
+
+
+def test_another_layout_is_not_read_as_a_confident_small_shift():
+    patches, _ = al.patch_shifts(_restyled(_set_render()), _set_render(layout=1))
+    used = _used(patches)
+    assert len(used) < 6 or float(np.median([p["shift_pct"] for p in used])) > 3
+
+
+def test_a_flat_picture_has_no_trusted_patch():
+    flat = np.full((640, 360, 3), 128, np.uint8)
+    assert _used(al.patch_shifts(flat, _set_render())[0]) == []
+    assert al.patch_shifts(_set_render(), flat)[0] == [] or _used(al.patch_shifts(_set_render(), flat)[0]) == []
+
+
+def test_a_picture_of_another_shape_is_fitted_and_the_black_margin_patches_are_dropped():
+    frame = _restyled(_set_render())  # 540 x 960
+    wide = _set_render(size=(960, 540))  # another shape: scaled to fit inside the frame, centred on black
+    patches, size = al.patch_shifts(frame, wide)
+    assert size == (360, 640)
+    top = (640 - 360 * 540 // 960) / 2 / 640 * 100
+    assert patches and all(p["box"][1] >= top - 1 and p["box"][3] <= 100 - top + 1 for p in patches)
+
+
+def test_an_ignored_box_drops_the_patches_inside_it():
+    render = _set_render()
+    every = al.patch_shifts(_restyled(render), render)[0]
+    some = al.patch_shifts(_restyled(render), render, ignore=[(0, 0, 100, 50)])[0]
+    assert len(some) < len(every) and all(p["box"][3] > 50 for p in some)
