@@ -149,7 +149,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** a mood or an emotional shift tied to the colour (red for anger or danger, blue for cold, a colour linked to a character).
 - **Not when:** the colour has not been set up earlier in the film; it then means nothing.
 - **Budget:** visible. Once; it needs the colour script to have set it up.
-- **Built:** edit. Art designer (if present) names the colour in the colour script; editor builds the dip with it.
+- **Built:** edit. Editor builds the dip in the colour of the mood key image of the shot it dips into (`style/colour-script/<key>.png`).
 - **AI risk:** very low.
 
 ### Wipe

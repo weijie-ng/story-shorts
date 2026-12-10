@@ -1020,3 +1020,18 @@ def test_establishing_image_still_finds_a_folder_by_a_looser_name(film):
     (film / "02_references" / "locations" / "_template").mkdir(exist_ok=True)
     assert establishing_image(film, "old-attic") == d / "establishing.png"
     assert establishing_image(film, "kitchen") is None and establishing_image(film, "") is None
+
+
+def test_a_shot_that_comes_back_to_a_scene_is_compared_with_its_earlier_shot(film):
+    shots = (("S01", "A"), ("S02", "B"), ("S03", "A"))
+    data = _cut_report(film, shots, {"S01": "0x808080", "S02": "0x808080", "S03": "0xe0e0e0"})
+    (back,) = data["returns"]
+    assert (back["from"], back["to"]) == ("S01", "S03") and abs(back["dL"]) >= 12
+    assert [f["category"] for f in _look_flags(data)] == ["light"] and "S01 and the start of S03" in _look_flags(data)[0]["text"]
+    quiet = _cut_report(film, shots, {"S01": "0x808080", "S02": "0xe0e0e0", "S03": "0x808080"})
+    assert _look_flags(quiet) == [] and len(quiet["returns"]) == 1
+
+
+def test_neighbours_in_one_scene_are_not_listed_as_returns(film):
+    data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x808080"})
+    assert data["returns"] == []

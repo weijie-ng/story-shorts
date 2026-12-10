@@ -1061,15 +1061,25 @@ def look_light_text(look: "look_light.ShotLook | None") -> str:
     if look is not None and look.colour_key and look.states and look.state_order:
         keys_part = (" The location's COLOUR KEYS image shows the same view in each light state, panels left to right "
                      f"in this order: {', '.join(look.state_order)}. {_states_sentence(look.states)}")
-    return ("LOOK AND LIGHT. Three texts say how this shot must look, and each holds through the whole clip unless a "
-            "change is stated with its time. The STYLE line of the prompt is the base look: its rendering and its base "
-            "grade (contrast, black level, saturation, grain, filter)."
+
+    def shown(path) -> bool:  # the same test the review's image list uses
+        return path is not None and Path(path).is_file()
+
+    style_img = look is not None and shown(look.style_image)
+    mood_img = look is not None and shown(look.mood_image)
+    n_texts = "Three" if mood_part else "Two"
+    look_of = "the STYLE line or the mood key" if mood_part else "the STYLE line"
+    labels = " or ".join(x for x, on in (("STYLE FRAME", style_img), ("MOOD KEY", mood_img)) if on)
+    image_clause = f", or differs from the images labelled {labels}" if labels else ""
+    return (f"LOOK AND LIGHT. {n_texts} texts say how this shot must look, and each holds through the whole clip "
+            "unless a change is stated with its time. The STYLE line of the prompt is the base look: its rendering and "
+            "its base grade (contrast, black level, saturation, grain, filter)."
             + mood_part +
             " The LIGHTING line says where the light comes from, its colour and strength, and the weather and "
             "atmosphere (rain, snow, fog, wet ground, dust, smoke, time of day); a change that starts \"From N s\" "
             "must happen at N s, not earlier and not later. Report as `look` a clip whose rendering or grade departs "
-            "from the STYLE line or the mood key, or drifts during the clip, or differs from the images labelled STYLE "
-            "FRAME or MOOD KEY. Report as `light` a clip whose light comes from another source, colour or strength than "
+            f"from {look_of}, or drifts during the clip{image_clause}. Report as `light` a clip whose light comes "
+            "from another source, colour or strength than "
             "LIGHTING states, whose weather differs from it, whose stated change does not happen at its time, or that "
             "changes without a stated reason. Compare the FIRST still with the LAST still for a slow drift."
             + keys_part +

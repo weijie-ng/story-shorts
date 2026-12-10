@@ -2866,6 +2866,23 @@ def test_the_paragraph_without_a_look_has_no_mood_key_and_no_colour_keys_sentenc
     assert look_light_text(_look(None)) == text and look_light_text(_look(None, mood="x")) == text
 
 
+def test_the_paragraph_counts_and_names_only_the_texts_and_images_the_review_has(tmp_path):
+    from story_shorts.check_clip import look_light_text
+
+    none = look_light_text(_look(None))
+    assert none.startswith("LOOK AND LIGHT. Two texts") and "Three" not in none
+    assert "mood key" not in none and "MOOD KEY" not in none and "STYLE FRAME" not in none
+    assert "departs from the STYLE line, or drifts during the clip." in none
+    style = _png(tmp_path / "style-frame.png")
+    only_style = look_light_text(_look(None, style_image=style))
+    assert "differs from the images labelled STYLE FRAME." in only_style and "MOOD KEY" not in only_style
+    mood = look_light_text(_look(None, mood="k", mood_text="blue", style_image=style,
+                                 mood_image=_png(tmp_path / "k.png")))
+    assert mood.startswith("LOOK AND LIGHT. Three texts") and "the STYLE line or the mood key" in mood
+    assert "images labelled STYLE FRAME or MOOD KEY." in mood
+    assert "STYLE FRAME" not in look_light_text(_look(None, style_image=tmp_path / "missing.png"))
+
+
 def test_the_paragraph_with_a_mood_and_a_colour_key_holds_them():
     from story_shorts.check_clip import look_light_text
 

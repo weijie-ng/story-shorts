@@ -184,7 +184,7 @@ def test_light_states_from_refs_and_own_variables(project):
     assert ll.light_states(project, spec, "S01") == ["Dusk", "Night"]
     assert ll.light_states(project, spec, "S02") == []
     assert ll.light_states(project, spec, "S03") == ["Dusk"]
-    assert ll.light_states(project, spec, "S04") == ["Night", "Dusk"]
+    assert ll.light_states(project, spec, "S04") == ["Night", "Dusk", "Night"]
 
 
 def test_light_states_with_a_resolved_spec(project):
@@ -583,3 +583,18 @@ def test_a_mood_off_the_plan_in_one_scene_gives_one_line(project):
              _shot("S02", mood="cold-night", style="{STYLE} {MOOD_COLD_NIGHT}", scene="a")]
     out = [line for line in _warn(project, shots) if line.startswith("warn  S02") and "cold-night" in line]
     assert len(out) == 1 and "plans" in out[0]
+
+
+def test_a_shot_that_returns_to_an_earlier_state_keeps_it_in_order(project):
+    _states_project(project)
+    spec = _spec(project, [_shot("S01", lighting="{DUSK} From 2.0 s, {NIGHT} From 4.0 s, {DUSK}"),
+                           _shot("S02", lighting="{DUSK}"), _shot("S03", lighting="{NIGHT}")])
+    assert ll.light_states(project, spec, "S01") == ["Dusk", "Night", "Dusk"]
+    assert ll.change_planned(project, spec, "S01", "S02") is None  # it ends in Dusk, and S02 starts in Dusk
+    assert ll.change_planned(project, spec, "S01", "S03") == "light: Dusk to Night"
+
+
+def test_the_review_text_names_a_return_to_a_state():
+    from story_shorts.check_clip import _states_sentence
+
+    assert '"Dusk", then "Night", then "Dusk"' in _states_sentence(["Dusk", "Night", "Dusk"])

@@ -2010,7 +2010,7 @@ def test_art_designer_owns_the_base_grade_the_keys_and_the_weather():
     assert "Use positive wording" in text
     assert "rain streaks the round window; the floorboards by the door are wet" in text
     assert "The panels run left to right in the order of the `### <State>` headings" in text
-    assert "The key images and `color-keys.png` go to the reviewer only, never to Omni" in text
+    assert "The key images and `color-keys.png` go to the reviewer only, never to the video model" in text
     standards = _flat((SKILLS / "art-designer" / "references" / "STANDARDS.md").read_text(encoding="utf-8"))
     assert "Colour script keys" in standards and "`style/colour-script/<key>.png`" in standards
     assert "the base grade" in standards and "weather and atmosphere" in standards
@@ -2293,3 +2293,11 @@ def test_group_docs_name_no_model_in_their_rules():
     for neutral in (camera_part, director_group):
         for figure in ("Prime", "US$4.50", "US$6.30", "10 to 12 minutes", "4 shots", "within 1 s", "more than 0.5 s"):
             assert figure not in neutral, figure
+
+
+def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
+    camera, reviewer = skill_md("camera"), skill_md("reviewer")
+    assert "A frame job for a shot with a mood key pastes the key's `{MOOD_<KEY>}` variable" in camera
+    assert "No video model gets them" in camera
+    assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
+    assert "colour key panel for each light state the shot pastes, in order" in reviewer
