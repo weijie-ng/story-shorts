@@ -88,7 +88,7 @@ def _unlogged(v):
 
 
 def _missing(v):
-    return f"{v.item}{_usd(v)}: paid for, and the video is not in 06_generations. If it was deleted, it is gone."
+    return f"{v.item}{_usd(v)}: paid for, and the video is not in {folders.GENERATIONS}. If it was deleted, it is gone."
 
 
 def _other(v):
@@ -105,8 +105,8 @@ class State:
 STATES: dict = {
     "take": State("take", "takes", None),
     "recovered": State("recovered take", "recovered takes", None),
-    "untrimmed": State("untrimmed restyle", "untrimmed restyles in 06_generations/_raw", None),
-    "group run": State("group run", "group runs in 06_generations/_groups", None),
+    "untrimmed": State("untrimmed restyle", f"untrimmed restyles in {folders.GENERATIONS}/{RAW}", None),
+    "group run": State("group run", f"group runs in {folders.GENERATIONS}/{GROUPS_DIR}", None),
     "unsplit group run": State("group run not split into takes", "group runs not split into takes", _unsplit),
     "refused": State("refused video", "refused videos", _refused),
     "billed, no video": State("billed call with no video", "billed calls with no video", _billed),
