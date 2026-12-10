@@ -182,6 +182,13 @@ def doctor_live_cost(_: str) -> str:
     return f"US${_doctor_probes()[0]:.2f}"
 
 
+def doctor_routes(_: str) -> str:
+    """The routes `doctor --live --route` takes, from the probe table, so a new route joins the docs by its row."""
+    from story_shorts import doctor
+
+    return "|".join(doctor.PROBES)
+
+
 def doctor_clip_probe(_: str) -> str:
     """The clip a film on another video model sends in place of Omni's: its shortest clip at its test resolution."""
     recs = _doctor_probes()[1]
@@ -215,6 +222,22 @@ def video_models_table(_: str) -> str:
                      ", ".join(f"{_usd(u)} at {res}" for res, u in r.prices.items()), edit])
     return _table(["Video model", "Backend", "Roles", "Clip length", "With a start and an end frame", "Images in a call",
                    "Resolutions", "Generation, per second", "Edit, per second"], rows)
+
+
+def _names(names) -> str:
+    return ", ".join(f'"{n}"' for n in names)
+
+
+def toml_image_models(_: str) -> str:
+    return ("\n# Model that paints stills and frames. Known: " + _names(model_table.IMAGE_MODELS)
+            + " (the model table lists each model's sizes, prices and limits).\n")
+
+
+def toml_video_models(_: str) -> str:
+    return ("\n# Model that makes video clips. Known: " + _names(model_table.VIDEO_MODELS)
+            + " (the model table lists each model's backend, roles, limits and prices). A model on another backend needs\n"
+            "# its own key in .env. A Blender shot restyles on a model with the restyle role; if the video model has none,\n"
+            "# the first model that has it restyles.\n")
 
 
 def px_list(rec) -> str:
@@ -260,6 +283,9 @@ BLOCKS = {
     "film-doubled": film_doubled,
     "doctor-live-cost": doctor_live_cost,
     "doctor-clip-probe": doctor_clip_probe,
+    "doctor-routes": doctor_routes,
+    "toml-image-models": toml_image_models,
+    "toml-video-models": toml_video_models,
     "video-models-table": video_models_table,
     "image-models-table": image_models_table,
 }

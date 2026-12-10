@@ -201,6 +201,35 @@ def test_a_film_with_both_routes_probes_all_four(film):
     assert doctor.film_routes(film) == ["restyle", "frames", "image", "tts"]
 
 
+@pytest.mark.parametrize("route", [["x"], {"a": 1}, 3, None])
+def test_a_route_that_is_not_text_is_the_prompts_checks_to_refuse_not_a_crash(film, route):
+    _shots(film, {"route": route}, {"route": "frames"})
+    assert doctor.film_routes(film) == ["frames", "image", "tts"]
+
+
+def test_a_new_probe_row_is_run_listed_and_always_used_by_its_own_declaration(film, monkeypatch):
+    """A fifth route joins by one row: live_probes runs it with its injected backend, --route and the help name it, and
+    `always` decides whether every film uses it."""
+    ran = []
+    row = doctor.Probe(lambda root, cfg, backend, tmp: ran.append(backend) or doctor.Check("extra", True, ""),
+                       lambda cfg: None, "an extra call", always=True)
+    monkeypatch.setitem(doctor.PROBES, "extra", row)
+    _shots(film, {})
+    assert doctor.film_routes(film) == ["restyle", "image", "tts", "extra"]
+    (check,) = doctor.live_probes(film, route="extra", extra="backend")
+    assert check.ok and ran == ["backend"]
+    with pytest.raises(TypeError, match="no route 'nope'"):
+        doctor.live_probes(film, nope=1)
+    import argparse
+
+    sub = argparse.ArgumentParser().add_subparsers()
+    doctor.register(sub)
+    helps = {a.dest: a.help for p in sub.choices.values() for a in p._actions}
+    assert "extra: an extra call" in helps["route"]
+    for r in doctor.PROBES:
+        assert f"{r}: " in helps["route"]
+
+
 @pytest.mark.parametrize("text", [None, "{not json", '{"shots": "x"}', '{"shots": []}', "[]"])
 def test_a_film_with_no_readable_shots_probes_every_route(film, text):
     if text is not None:
@@ -258,15 +287,30 @@ def test_the_frames_probe_on_an_omni_film_is_a_generation_not_an_edit(film):
 
 # ---------------------------------------------------------------- the image probe
 
-def test_the_image_probe_makes_one_cheapest_size_image_in_the_films_shape(film):
+def test_the_image_probe_makes_one_image_at_the_size_its_record_lists_pixels_for(film):
     images = FakeImages()
     by = _live(film, route="image", image=images)
-    assert by["image"].ok and by["image"].name == "image (gemini-nano-banana-3, 1K)"
+    assert by["image"].ok and by["image"].name == "image (gemini-nano-banana-3, 2K)"
     (call,) = images.calls
     assert call.model == "gemini-nano-banana-3"
     (line,) = spend_lines(film)
     assert line["item"] == "image-probe" and line["usd"] == 0.13 and "90x160" in line["detail"]
-    assert "image probe, one 1K image (gemini-nano-banana-3): US$0.05" in doctor.live_estimate(film, "image")
+    assert "image probe, one 2K image (gemini-nano-banana-3): US$0.07" in doctor.live_estimate(film, "image")
+
+
+def test_the_image_probe_size_is_the_cheapest_one_with_a_pixel_list_else_the_cheapest(monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = model_table.IMAGE_MODELS["gemini-nano-banana-3"]
+    assert doctor.image_probe_size("gemini-nano-banana-3") == "2K"  # the one size the record lists pixels for
+    both = dataclasses.replace(rec, sizes_px={"4K": {"9:16": ((1, 2),)}, "2K": {"9:16": ((3, 4),)}})
+    monkeypatch.setitem(model_table.IMAGE_MODELS, "acme/both", both)
+    assert doctor.image_probe_size("acme/both") == "2K"
+    monkeypatch.setitem(model_table.IMAGE_MODELS, "acme/none", dataclasses.replace(rec, sizes_px={}))
+    assert doctor.image_probe_size("acme/none") == "1K"  # no pixel list: the cheapest priced size
+    assert doctor.image_probe_size("an-unknown-model") == "1K"
 
 
 def test_the_image_probe_fails_on_a_wrong_shape_but_keeps_the_spend_line(film):
@@ -783,9 +827,22 @@ def test_restyle_probe_reads_the_restyle_record_for_its_name_length_resolution_a
     text = doctor.live_estimate(film, "restyle")
     assert "zed edit probe, 5 s at 540p (acme/zed)" in text and "3.50" in text
 
-def test_the_image_probe_prints_the_entry_to_record_when_the_record_lists_no_size(film, capsys):
+def test_the_image_probe_measures_the_size_the_record_lists_and_prints_the_entry_to_record(film, capsys):
     by = _live(film, route="image", image=FakeImages())
     assert by["image"].ok
+    out = capsys.readouterr().out
+    assert "the record lists 1530x2720 (unverified)" in out
+    assert "sizes_px['2K']['9:16'] = ((90, 160),)" in out
+
+
+def test_the_image_probe_of_a_record_with_no_pixel_list_says_the_record_lists_none(film, capsys, monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = model_table.IMAGE_MODELS["gemini-nano-banana-3"]
+    monkeypatch.setitem(model_table.IMAGE_MODELS, "gemini-nano-banana-3", dataclasses.replace(rec, sizes_px={}))
+    assert _live(film, route="image", image=FakeImages())["image"].ok
     out = capsys.readouterr().out
     assert "lists no 1K 9:16 size; the probe measured 90x160" in out
     assert "sizes_px['1K']['9:16'] = ((90, 160),)" in out

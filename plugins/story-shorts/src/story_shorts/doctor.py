@@ -133,9 +133,11 @@ def frames_probe(rec) -> tuple:
 
 
 def image_probe_size(model: str) -> str:
-    """The size of the image probe: the cheapest size the image model's record prices ("1K" for a model with none)."""
-    sizes = model_table.image_model(model).sizes
-    return min(sizes, key=sizes.get) if sizes else "1K"
+    """The size of the image probe: the cheapest size the image model's record lists pixel sizes for, so the probe can
+    check (or measure) what the record lists; with no pixel list, the cheapest size it prices ("1K" for a model with none)."""
+    rec = model_table.image_model(model)
+    listed = {s: rec.sizes[s] for s in rec.sizes_px if s in rec.sizes} or rec.sizes
+    return min(listed, key=listed.get) if listed else "1K"
 
 
 def _probe_clip(aspect: str, out: Path, seconds: int, res: str) -> Path:
@@ -265,9 +267,9 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
 def _print_px_note(rec, size: str, aspect: str, w: int, h: int, result) -> None:
     """After a probe measured an image of `w` x `h`: say when the record's list of sizes does not cover it, and print
     the entry that would record it. A note, never a failure: the list is the record's to correct."""
-    if result.got.get("size_known", True) and not result.got.get("size_unverified") and "size" not in result.off:
-        return  # the record lists this size and the image is one of them
     listed = model_table.listed_px(rec, size, aspect)
+    if listed and not result.got.get("size_unverified") and "size" not in result.off:
+        return  # the record lists this size and the image is one of them
     if listed:
         print(f"note: the {size} {aspect} image came back {w}x{h}; the record lists {' or '.join(f'{a}x{b}' for a, b in listed)} "
               f"({rec.px_source}).")
@@ -277,7 +279,7 @@ def _print_px_note(rec, size: str, aspect: str, w: int, h: int, result) -> None:
 
 
 def _image_probe(root: Path, cfg, images, tmp: Path) -> Check:
-    """One cheapest-size image from the film's image model, as an image job sends it. Its spend line is written first,
+    """One image from the film's image model at the cheapest size its record lists pixel sizes for, as an image job sends it. Its spend line is written first,
     before the image is read, since the call is paid either way. A shape that is not the film's fails the line: the job
     sets the shape, so a miss means the request changed."""
     import io
@@ -355,6 +357,7 @@ class Probe:
     run: Callable
     estimate: Callable
     what: str  # what it sends, for the --route help
+    always: bool = False  # a film always uses this route, whatever its shots (a shot's route adds the others)
 
 
 def _restyle_estimate(cfg):
@@ -389,8 +392,8 @@ def _tts_estimate(cfg):
 PROBES = {
     "restyle": Probe(_restyle_probe, _restyle_estimate, "an edit of a short synthetic clip, as a clay restyle sends it"),
     "frames": Probe(_frames_probe, _frames_estimate, "the shortest clip of the film's video model from a first frame"),
-    "image": Probe(_image_probe, _image_estimate, "one image at the cheapest size of the film's image model"),
-    "tts": Probe(_tts_probe, _tts_estimate, "one short line in the film's TTS model"),
+    "image": Probe(_image_probe, _image_estimate, "one image at the cheapest size the film's image model lists pixel sizes for", always=True),
+    "tts": Probe(_tts_probe, _tts_estimate, "one short line in the film's TTS model", always=True),
 }
 
 
@@ -404,10 +407,10 @@ def film_routes(root: Path) -> list:
     shots = [look_light.merged(spec, s["id"]) for s in spec["shots"] if isinstance(s.get("id"), str)]
     if not shots:
         return list(PROBES)
-    used = {"image", "tts"}
+    used = {r for r, probe in PROBES.items() if probe.always}
     for shot in shots:
         route = "frames" if shot.get("group") else shot.get("route", "blender")
-        if route in video_models.ROUTE_ROLE:  # a route no table names is the prompts check's to refuse
+        if isinstance(route, str) and route in video_models.ROUTE_ROLE:  # a route no table names is the prompts check's to refuse
             used.add(video_models.ROUTE_ROLE[route])
     return [r for r in PROBES if r in used]
 
@@ -420,15 +423,18 @@ def _routes(root: Path, route: "str | None") -> list:
     return [route]
 
 
-def live_probes(root: Path, *, restyle=None, frames=None, image=None, tts=None, route: "str | None" = None) -> list[Check]:
+def live_probes(root: Path, *, route: "str | None" = None, **backends) -> list[Check]:
     """The paid probes of the routes the film uses (`route` names one instead), each a Check. A backend is injectable
-    per route so tests reach no API. Files go in a temporary folder that is removed afterwards."""
+    per route, by the route's name (`image=...`), so tests reach no API. Files go in a temporary folder that is
+    removed afterwards."""
     import tempfile
 
+    unknown = sorted(set(backends) - set(PROBES))
+    if unknown:
+        raise TypeError(f"live_probes has no route {unknown[0]!r}; the routes are {', '.join(PROBES)}")
     cfg = load_config(root)
-    backends = {"restyle": restyle, "frames": frames, "image": image, "tts": tts}
     with tempfile.TemporaryDirectory(prefix="story-shorts-doctor-") as d:
-        return [PROBES[r].run(root, cfg, backends[r], Path(d)) for r in _routes(root, route)]
+        return [PROBES[r].run(root, cfg, backends.get(r), Path(d)) for r in _routes(root, route)]
 
 
 def live_estimate(root: Path, route: "str | None" = None) -> str:
@@ -446,8 +452,7 @@ def register(sub) -> None:
                    help="also make small paid calls to check the requests still work: one for each route the film uses "
                         f"({', '.join(PROBES)}); see --route")
     p.add_argument("--route", choices=list(PROBES),
-                   help="with --live: probe only this route. restyle: " + PROBES["restyle"].what + "; frames: "
-                        + PROBES["frames"].what + "; image: " + PROBES["image"].what + "; tts: " + PROBES["tts"].what)
+                   help="with --live: probe only this route. " + "; ".join(f"{r}: {p.what}" for r, p in PROBES.items()))
     p.add_argument("--dry-run", action="store_true", help="with --live: print the planned calls and the estimate; send nothing")
 
 
