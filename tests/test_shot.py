@@ -1310,25 +1310,17 @@ def test_recover_of_a_frames_shot_on_a_happywan_film_uses_the_openrouter_backend
 
 
 @pytest.mark.ffmpeg
-def test_recover_of_a_blender_shot_uses_omni(film, monkeypatch):
-    import story_shorts.backends.omni_api as omni_api
+def test_recover_of_a_blender_shot_uses_the_restyle_models_backend_on_the_api(film, monkeypatch):
     from story_shorts.shot import recover_take
 
     _blender_film(film)
     _fake_clay(film, real_s=4.5, padded_s=5)
     happywan_film(film)
-    made = []
-
-    class Omni(FakeVideo):
-        def __init__(self, key, model, prices, aspect):
-            super().__init__(seconds=10.0)
-            made.append((key, model))
-
-    monkeypatch.setattr(omni_api, "OmniAPI", Omni)
+    seen = []
     monkeypatch.setattr(shot_mod, "video_backend_for",
-                        lambda cfg, root: pytest.fail("a Blender recovery is an Omni call"))
+                        lambda cfg, root: (seen.append((cfg.models["video"], cfg.backend)), FakeVideo(seconds=10.0))[1])
     assert recover_take(film, "S04", "int-7", res="360p", check=False) == "T01"
-    assert made == [("test-key", "gemini-omni-1.2-flash")]
+    assert seen == [("gemini-omni-1.2-flash", "api")]  # an id comes from the model's provider, whatever the toml's backend
 
 
 # --- refusals before any estimate or call -----------------------------------------------------------
@@ -1823,3 +1815,49 @@ def test_frame_sentence_flag_follows_the_prompt(film, capsys):
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     assert note in capsys.readouterr().out
     assert spend_lines(film)[-1]["frame_sentence"] is False
+
+
+# --- a second model with the restyle role: its record drives the Blender route ---------------------
+
+def _zed(monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, max_images=2, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+
+
+def test_blender_shot_reads_resolution_length_and_price_from_the_restyle_record(film, monkeypatch, capsys):
+    _zed(monkeypatch)
+    _blender_film(film)
+    _fake_clay(film, clip=False)  # a 5 s clay
+    happywan_film(film, "acme/zed")
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="runs on Zed, so its resolution is 540p or 1080p, not 360p"):
+        run_shot(film, "S04", res="360p", video=fake, dry_run=True)
+    run_shot(film, "S04", dry_run=True, video=fake)  # the default is the record's cheap resolution
+    out = capsys.readouterr().out
+    assert "540p" in out and "US$3.50" in out and "runs on" not in out  # 5 s x US$0.70
+    assert fake.calls == []
+
+
+def test_blender_clay_length_is_checked_against_the_restyle_record(film, monkeypatch):
+    _zed(monkeypatch)
+    _blender_film(film)
+    _fake_clay(film, real_s=3.5, padded_s=4, clip=False)
+    happywan_film(film, "acme/zed")
+    with pytest.raises(ProjectError, match="but clips run 5-8 s: lengthen"):
+        run_shot(film, "S04", dry_run=True, video=FakeVideo())
+
+
+def test_the_note_on_a_film_whose_model_cannot_restyle_names_the_family_from_the_record(film, monkeypatch, capsys):
+    _zed(monkeypatch)
+    monkeypatch.setattr("story_shorts.model_table.first_with_role", lambda role: "acme/zed")
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    happywan_film(film)
+    run_shot(film, "S04", dry_run=True, video=FakeVideo())
+    assert "its clay restyle runs on Zed (acme/zed), not on alibaba/happywan" in capsys.readouterr().out

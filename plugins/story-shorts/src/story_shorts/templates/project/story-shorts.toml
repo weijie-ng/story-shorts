@@ -36,9 +36,9 @@ video_happywan_720p_per_s = 0.10
 video_happywan_prime_480p_per_s = 0.068
 # Estimated US$ per second of HappyWan Prime 720p video.
 video_happywan_prime_720p_per_s = 0.14
-# Estimated US$ per second of an Omni edit at 360p (a blender take's clay restyle, or `story-shorts edit`).
+# Estimated US$ per second of Omni edit at 360p (a blender take's clay restyle, or `story-shorts edit`).
 edit_360p_per_s = 0.036
-# Estimated US$ per second of an Omni edit at 720p (a blender take's clay restyle, or `story-shorts edit`; provisional: not yet measured).
+# Estimated US$ per second of Omni edit at 720p (a blender take's clay restyle, or `story-shorts edit`; provisional: not yet measured).
 edit_720p_per_s = 0.11
 # Estimated US$ per generated still at 2K. The model's own price per size applies unless you change this line; then the other sizes keep their steps from it.
 image = 0.07

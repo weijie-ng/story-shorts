@@ -2,7 +2,7 @@
 A group of shots (G01) is one call, made by group_take.py and split back into takes of its shots.
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
-approved clay to an Omni edit with its character and prop references; each result is trimmed back to the clay's
+approved clay to the restyle model (an edit) with its character and prop references; each result is trimmed back to the clay's
 real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/."""
 import dataclasses
 import json
@@ -196,11 +196,11 @@ def _check_take(root: Path, sid: str, tid: str) -> None:
 
 # ---------------------------------------------------------------- the Blender route
 
-def _clay_lengths(root: Path, sid: str) -> tuple:
+def _clay_lengths(root: Path, cfg, sid: str) -> tuple:
     """(real_s, padded_s) from the shot's clay.json: its real length and the whole seconds it was padded to.
 
-    The length comes from the animation, so it is checked here against the clips Omni makes (3-15 s), before any
-    estimate, call or recovery."""
+    The length comes from the animation, so it is checked here against the clip lengths of the restyle model's
+    record, before any estimate, call or recovery."""
     p = clay.clay_paths(root, sid)
     try:
         data = json.loads(p.json.read_text(encoding="utf-8"))
@@ -210,10 +210,10 @@ def _clay_lengths(root: Path, sid: str) -> tuple:
     if not (padded_s.is_integer() and 0 < real_s <= padded_s):
         raise ProjectError(f"{_rel(root, p.json)} has no usable real_s and padded_s; "
                            f"run `story-shorts clay {sid}` again")
-    omni = video_models.OMNI  # a clay always goes to Omni
-    if not omni.min_s <= padded_s <= omni.max_s:
+    rec = video_models.restyle_record(cfg)  # a clay goes to the restyle model
+    if not rec.min_s <= padded_s <= rec.max_s:
         raise ProjectError(f"{sid}'s clay is {real_s:g}s (sent as {padded_s:g}s), but clips run "
-                           f"{omni.min_s}-{omni.max_s} s: {'lengthen' if padded_s < omni.min_s else 'shorten'} the "
+                           f"{rec.min_s}-{rec.max_s} s: {'lengthen' if padded_s < rec.min_s else 'shorten'} the "
                            f"shot in Blender ({_rel(root, p.blend)}) and run `story-shorts clay {sid}` again")
     return real_s, int(padded_s)
 
@@ -237,12 +237,13 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
     if state == "stale":
         raise ProjectError(f"{sid}'s clay changed after it was approved: check the new clay ({_rel(root, p.sheet)}) "
                            f"and, after the user's yes, run `story-shorts approve {sid}:clay`")
-    real_s, padded_s = _clay_lengths(root, sid)
+    real_s, padded_s = _clay_lengths(root, cfg, sid)
     return p, real_s, padded_s
 
 
-def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
-    """After the cap note: a warning for each dropped image of a prop that the action names. Advice only."""
+def _dropped_prop_warnings(root: Path, shot, dropped: list, family: str = "Omni") -> None:
+    """After the cap note: a warning for each dropped image of a prop that the action names. Advice only. `family`
+    is the word for the model the images were left out of."""
     named = {d.name for d in shot_props(root, shot)}
     folders_ = {d.name: d for d in prop_dirs(root)}
     for n in dropped:
@@ -252,10 +253,10 @@ def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
         name = f"props/{parts[1]}"
         if described_in(root, folders_[parts[1]], shot.prompt):
             print(f"warning: {shot.id} leaves out the image of {name}, which its action names; only its words "
-                  "reach Omni")
+                  f"reach {family}")
         else:
             print(f"warning: {shot.id} leaves out the image of {name}, which its action names but does not "
-                  "describe; Omni will draw it from the words alone. Put it earlier in \"attach\" (props are cut "
+                  f"describe; {family} will draw it from the words alone. Put it earlier in \"attach\" (props are cut "
                   "last-listed first), drop a character sheet, or paste its description (see `story-shorts prompts`)")
 
 
@@ -265,7 +266,7 @@ def _ref_name(root: Path, path: Path) -> str:
 
 
 def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
-    """Cut a restyle back to the clay's real length: Omni gets the padded clay, and has returned double length."""
+    """Cut a restyle back to the clay's real length: the model gets the padded clay, and Omni has returned double length."""
     try:
         media.trim(raw, target, real_s)
     except ProjectError as e:
@@ -274,23 +275,24 @@ def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_
 
 
 def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs) -> list:
-    """Make `count` takes of a Blender shot: its approved clay restyled by an Omni edit with the shot's character
+    """Make `count` takes of a Blender shot: its approved clay restyled by the restyle model with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
     p, real_s, padded_s = _approved_clay(root, shot, cfg)
-    if not video_models.restyles(cfg.models["video"]):  # the film's video model cannot restyle; a restyle runs on the model that can
-        print(f"note: {sid} is a Blender shot: its clay restyle runs on Omni ({video_models.edit_model(cfg)}), "
+    rec = video_models.restyle_record(cfg)
+    if video_models.restyle_model(cfg) != cfg.models["video"]:  # the film's video model cannot restyle; a restyle runs on the model that can
+        print(f"note: {sid} is a Blender shot: its clay restyle runs on {rec.family} ({video_models.restyle_model(cfg)}), "
               f"not on {cfg.models['video']}")
-    est = spend.estimate_edit(cfg, padded_s * count, res)  # Omni gets the padded clay; also rejects an unsupported res
-    ref_paths, dropped = _frame_refs(root, shot, 0, video_models.OMNI) if refs else ([], [])
+    est = spend.estimate_edit(cfg, padded_s * count, res)  # the model gets the padded clay; also rejects an unsupported res
+    ref_paths, dropped = _frame_refs(root, shot, 0, rec) if refs else ([], [])
     if refs and not ref_paths:
-        print(f"warning: {sid} sends no reference images, so Omni restyles the clay from the words alone and will "
+        print(f"warning: {sid} sends no reference images, so {rec.family} restyles the clay from the words alone and will "
               "drift off-model; add its characters' and props' references to its \"attach\" list in "
               f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
     if dropped:
-        print(f"note: {sid} sends at most {video_models.OMNI.max_images} reference images, so these are left out: "
+        print(f"note: {sid} sends at most {rec.max_images} reference images, so these are left out: "
               + ", ".join(dropped))
-        _dropped_prop_warnings(root, shot, dropped)
+        _dropped_prop_warnings(root, shot, dropped, rec.family)
     if shot.duration != padded_s:
         print(f"note: {folders.PROMPTS}/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
               "the take follows the clay")
@@ -309,10 +311,10 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         return []
 
     media.require_ffmpeg()  # the length check, the trim and the clip check need it: stop before the paid call
-    if media.whole_seconds(p.mp4) != padded_s:  # Omni takes whole seconds only; this also raises when it isn't
+    if media.whole_seconds(p.mp4) != padded_s:  # the restyle takes whole seconds only (Omni does); this also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
-    video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
+    video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend
     dest = root / folders.GENERATIONS
     (dest / RAW).mkdir(parents=True, exist_ok=True)
     ref_note = ", ".join(_ref_name(root, r) for r in ref_paths) or "none"
@@ -334,7 +336,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,
                          result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
-                         extra={**result.fields("restyle", video_models.edit_model(cfg), res),
+                         extra={**result.fields("restyle", video_models.restyle_model(cfg), res),
                                 "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
                                 "prompt_words": len(shot.prompt.split())})
         if size:
@@ -342,7 +344,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
         _trim_to_clay(root, sid, tid, raw, target, real_s)
-        notes = (f"{cfg.backend} US${cost:.3f}, {video_models.edit_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
+        notes = (f"{cfg.backend} US${cost:.3f}, {video_models.restyle_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
                  f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
         made.append(tid)
@@ -409,7 +411,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     retake it as a single call: from the chain frame of the piece before it, or, with `with_refs`, from the
     group's references.
 
-    A Blender shot (the default route) restyles its approved clay with an Omni edit, on the api backend only, and
+    A Blender shot (the default route) restyles its approved clay with the restyle model's edit, on the api backend only, and
     sends its character and prop references with it. A Frames shot on the Gemini API also sends its character and
     prop references after its frames. Flow's Frames mode can't take them, so the gflow backend never sends them.
     `refs=False` sends no references.
@@ -426,10 +428,10 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     if backend:
         cfg = dataclasses.replace(cfg, backend=backend)
     shot = parse_shot(root, sid)
-    caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is an Omni restyle; also refuses gflow + HappyWan
+    caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is a restyle; also refuses gflow with a model that is not Omni
     res = res or caps.test_res
-    if caps is video_models.OMNI and not video_models.restyles(cfg.models["video"]) and res not in caps.resolutions:
-        raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
+    if shot.route == "blender" and res not in caps.resolutions:
+        raise ProjectError(f"{sid} is a Blender shot, which runs on {caps.family}, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
     retake_note = ""
     if with_refs and not alone:
@@ -566,7 +568,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
     caps = video_models.video_model_for(cfg, shot.route)
     spend._check_res(res, caps)  # rejects an unsupported res
-    real_s = _clay_lengths(root, sid)[0] if shot.route == "blender" else None
+    real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None
     tid = next_free_take(root, sid)
     target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     out = target.parent / RAW / target.name if real_s else target
@@ -579,13 +581,9 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         return None
     if real_s:
         media.require_ffmpeg()  # for the trim
-    if video is None and caps is video_models.OMNI:  # an Omni id comes from the Gemini API, whatever backend the toml names
-        from story_shorts.backends.omni_api import OmniAPI
-        from story_shorts.project import load_key
-
-        video = OmniAPI(load_key(root), video_models.edit_model(cfg), cfg.prices, cfg.aspect)
-    elif video is None:  # a Frames shot on HappyWan: an OpenRouter job id
-        video = video_backend_for(cfg, root)
+    if video is None:  # an id comes from the model's own provider, whatever backend the toml names
+        own = video_models.restyle_cfg(cfg) if shot.route == "blender" else cfg
+        video = video_backend_for(dataclasses.replace(own, backend="api"), root)
     out.parent.mkdir(parents=True, exist_ok=True)
     if not video.recover(interaction_id, out):
         raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")

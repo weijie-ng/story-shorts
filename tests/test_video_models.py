@@ -67,18 +67,54 @@ def test_gflow_with_happywan_raises(film):
     assert vm.video_model_for(cfg, "blender") is vm.OMNI
 
 
-def test_edit_model_falls_back_to_the_omni_default(film):
-    assert vm.edit_model(_cfg(film)) == DEFAULT_MODELS["video"]
-    assert vm.edit_model(_cfg(film, "gemini-omni-9")) == "gemini-omni-9"
-    assert vm.edit_model(_cfg(film, "alibaba/happywan")) == DEFAULT_MODELS["video"]
+def _second_restyler(monkeypatch):
+    """A test-only record with the restyle role and its own limits, prices and backend id; returns its name."""
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, max_images=2, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    return "acme/zed"
 
 
-def test_omni_cfg_is_the_same_object_on_an_omni_film(film):
+def test_restyle_model_falls_back_to_the_first_record_with_the_role(film):
+    assert vm.restyle_model(_cfg(film)) == DEFAULT_MODELS["video"]
+    assert vm.restyle_model(_cfg(film, "gemini-omni-9")) == "gemini-omni-9"
+    assert vm.restyle_model(_cfg(film, "alibaba/happywan")) == DEFAULT_MODELS["video"]
+    assert vm.restyle_record(_cfg(film, "alibaba/happywan")) is vm.OMNI
+
+
+def test_a_film_on_a_second_restyle_model_restyles_on_it(film, monkeypatch):
+    name = _second_restyler(monkeypatch)
+    cfg = _cfg(film, name)
+    assert vm.restyle_model(cfg) == name and vm.restyle_cfg(cfg) is cfg
+    assert vm.restyle_record(cfg).family == "Zed"
+    assert vm.video_model_for(cfg, "blender") is model_table.VIDEO_MODELS[name]
+
+
+def test_restyle_cfg_is_the_same_object_on_a_film_whose_model_restyles(film):
     cfg = _cfg(film)
-    assert vm.omni_cfg(cfg) is cfg
+    assert vm.restyle_cfg(cfg) is cfg
     hw = _cfg(film, "alibaba/happywan")
-    assert vm.omni_cfg(hw).models["video"] == DEFAULT_MODELS["video"]
+    assert vm.restyle_cfg(hw).models["video"] == DEFAULT_MODELS["video"]
     assert hw.models["video"] == "alibaba/happywan"
+
+
+def test_every_record_declares_a_role_and_every_route_has_a_model_that_serves_it():
+    for name, rec in model_table.VIDEO_MODELS.items():
+        assert rec.roles and set(rec.roles) <= set(vm.ROLES), name
+    from story_shorts import prompts
+
+    assert set(vm.ROUTE_ROLE) == set(prompts.ROUTES)
+    for route, role in vm.ROUTE_ROLE.items():
+        assert any(role in rec.roles for rec in model_table.VIDEO_MODELS.values()), route
+
+
+def test_a_restyle_record_prices_every_resolution_it_lists():
+    for name, rec in model_table.VIDEO_MODELS.items():
+        if "restyle" in rec.roles:
+            assert set(rec.edit_prices) == set(rec.resolutions), name
+        else:
+            assert not rec.edit_prices, name
 
 
 def test_unknown_openrouter_model_error_lists_the_known_ones():

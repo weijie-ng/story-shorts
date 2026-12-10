@@ -201,11 +201,8 @@ def cap_note(root: Path, cfg: Config, usd: float) -> str | None:
     return f"Budget cap US${cfg.cap_usd:.2f}: US${spent:.2f} spent, {verdict}"
 
 
-def _check_res(res: str, model=None) -> None:
-    """Refuse a resolution the video model (Omni when not given) does not make."""
-    from story_shorts import video_models
-
-    model = model or video_models.OMNI
+def _check_res(res: str, model) -> None:
+    """Refuse a resolution the video model's record does not list."""
     if res not in model.resolutions:
         raise ProjectError(f"Unsupported resolution {res!r}. {model.res_message}")
 
@@ -249,11 +246,16 @@ def retake_text(est: GroupEstimate, gid: str, durations: dict, res: str) -> str:
     return f"If a shot needs a retake: {alone}; the whole group again US${est.group_usd:.2f} ({est.seconds} s)."
 
 
-def estimate_edit(cfg: Config, seconds: float, res: str) -> float:
-    """An Omni edit (a blender take's clay restyle, or `story-shorts edit`): seconds at [prices] edit_<res>_per_s.
-    Always Omni's price, also on a film whose video model is HappyWan."""
-    _check_res(res)
-    return seconds * cfg.prices[model_table.video_price_key(model_table.OMNI, res, edit=True)]
+def estimate_edit(cfg: Config, seconds: float, res: str, model=None) -> float:
+    """A restyle (a blender take's clay restyle, or `story-shorts edit`): seconds at the edit price of the restyle
+    model's record (`video_models.restyle_record`, or `model`); a film's [prices] edit key overrides it. The restyle
+    model's price also on a film whose video model cannot restyle."""
+    from story_shorts import video_models
+
+    model = model or video_models.restyle_record(cfg)
+    _check_res(res, model)
+    key = model_table.video_price_key(model, res, edit=True)
+    return seconds * cfg.prices.get(key, model.edit_prices[res])
 
 
 def estimate_image(cfg: Config, model: str, size: str) -> float:

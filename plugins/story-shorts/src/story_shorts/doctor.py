@@ -114,22 +114,24 @@ def run_checks(root: Path | None) -> list[Check]:
     return checks
 
 
-PROBE_SECONDS = 3  # the shortest clip Omni takes
-PROBE_RES = "360p"  # the cheapest edit
 PROBE_LINE = "Ready."
 PROBE_TTS_SECONDS = 12  # a guess at how long the short line runs, for the estimate only
-_PROBE_SIZE = {"9:16": (360, 640), "16:9": (640, 360)}  # 360p in the film's shape, even sides for h264
 GEN_PROBE_PROMPT = "A small orange square slides slowly to the right on a plain dark ground. No speech."
 _CHANGED = "the request the API accepts may have changed; check for a story-shorts update"
 
 
-def _probe_clip(aspect: str, out: Path) -> Path:
-    """A 3 s clip in the film's shape at 360p: a bright square moving across a plain ground."""
+def restyle_probe(rec) -> tuple:
+    """(seconds, resolution) of the restyle probe: the restyle model's shortest clip at its cheap resolution."""
+    return rec.min_s, rec.test_res
+
+
+def _probe_clip(aspect: str, out: Path, seconds: int, res: str) -> Path:
+    """A clip of `seconds` in the film's shape at `res`: a bright square moving across a plain ground."""
     from story_shorts import media
 
-    w, h = _PROBE_SIZE[aspect]
-    media._ffmpeg(["-f", "lavfi", "-i", f"color=c=0x303a44:s={w}x{h}:r=24:d={PROBE_SECONDS}",
-                   "-f", "lavfi", "-i", f"color=c=0xf0b030:s={w // 5}x{w // 5}:r=24:d={PROBE_SECONDS}",
+    w, h = _probe_size(aspect, res)
+    media._ffmpeg(["-f", "lavfi", "-i", f"color=c=0x303a44:s={w}x{h}:r=24:d={seconds}",
+                   "-f", "lavfi", "-i", f"color=c=0xf0b030:s={w // 5}x{w // 5}:r=24:d={seconds}",
                    "-filter_complex", f"[0][1]overlay=x='t*{w // 4}':y='{h // 2}+{h // 6}*sin(3*t)'",
                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out)])
     return out
@@ -146,24 +148,27 @@ def _billed_note(video) -> str:
     return f". The call was billed (US${billed:.3f}, {'interaction ' + str(iid) if iid else 'no interaction id'})"
 
 
-def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
-    """One Omni edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
+def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
+    """One restyle-model edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
     anything that can fail, since the call is paid either way."""
     from story_shorts import conformance, shot, spend
     from story_shorts.backends import video_backend_for
 
-    name = f"omni edit ({video_models.edit_model(cfg)}, {PROBE_SECONDS} s at {PROBE_RES})"
-    item = f"omni-edit-probe_{PROBE_RES}"
+    rec = video_models.restyle_record(cfg)
+    seconds, res = restyle_probe(rec)
+    family = rec.family.lower()
+    name = f"{family} edit ({video_models.restyle_model(cfg)}, {seconds} s at {res})"
+    item = f"{family}-edit-probe_{res}"
     try:
-        video = video or video_backend_for(video_models.omni_cfg(cfg), root)
-        clip = _probe_clip(cfg.aspect, tmp / "probe.mp4")
+        video = video or video_backend_for(video_models.restyle_cfg(cfg), root)
+        clip = _probe_clip(cfg.aspect, tmp / "probe.mp4", seconds, res)
     except Exception as e:
         return Check(name, False, f"{e}; {_CHANGED}")
     out = tmp / "probe_edit.mp4"
     try:
-        with spend.reserve(root, cfg, spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES), item):
+        with spend.reserve(root, cfg, spend.estimate_edit(cfg, seconds, res), item):
             try:
-                cost = video.edit(clip, "Restyle as a flat paper cut-out; keep the shape and the motion.", PROBE_RES, out)
+                cost = video.edit(clip, "Restyle as a flat paper cut-out; keep the shape and the motion.", res, out)
             except Exception as e:  # a call can raise after it was billed
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
                 return Check(name, False, f"{e}{_billed_note(video)}; {_CHANGED}")
@@ -182,7 +187,7 @@ def _omni_probe(root: Path, cfg, video, tmp: Path) -> Check:
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}; {_CHANGED}")
     if size:  # the API took the request, and an edit's output shape varies from call to call
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}. The API accepted the request; an "
-                                  "Omni edit sometimes comes back in the wrong shape, so one wrong shape does "
+                                  f"{rec.family} edit sometimes comes back in the wrong shape, so one wrong shape does "
                                   "not show a change")
     return Check(name, True, "")
 
@@ -274,9 +279,9 @@ def live_probes(root: Path, *, video=None, tts=None, happywan=None) -> list[Chec
         tmp = Path(d)
         probes = [_generation_probe(root, cfg, happywan, tmp)] if not video_models.restyles(cfg.models["video"]) else []
         if cfg.backend == "api":
-            probes.append(_omni_probe(root, cfg, video, tmp))
+            probes.append(_restyle_probe(root, cfg, video, tmp))
         else:
-            probes.append(Check(f"omni edit probe does not apply to the {cfg.backend} backend", True, ""))
+            probes.append(Check(f"restyle probe does not apply to the {cfg.backend} backend", True, ""))
         return probes + [_tts_probe(root, cfg, tts, tmp)]
 
 
@@ -291,8 +296,10 @@ def live_estimate(root: Path) -> str:
             caps = video_models.video_model(cfg.models["video"])
             lines.append((f"{caps.family.lower()} probe, {caps.min_s} s at {caps.test_res} ({cfg.models['video']})",
                           spend.estimate_video(cfg, caps.min_s, caps.test_res)))
-        lines.append((f"omni edit probe, {PROBE_SECONDS} s at {PROBE_RES} ({video_models.edit_model(cfg)})",
-                      spend.estimate_edit(cfg, PROBE_SECONDS, PROBE_RES)))
+        rec = video_models.restyle_record(cfg)
+        seconds, res = restyle_probe(rec)
+        lines.append((f"{rec.family.lower()} edit probe, {seconds} s at {res} ({video_models.restyle_model(cfg)})",
+                      spend.estimate_edit(cfg, seconds, res)))
     lines.append((f"tts probe, one short line ({cfg.models['tts']})", PROBE_TTS_SECONDS * cfg.prices["tts_per_s"]))
     return spend.format_estimate(lines, root, cfg)
 

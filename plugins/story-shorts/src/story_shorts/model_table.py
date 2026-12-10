@@ -99,7 +99,7 @@ OTHER_PRICES = {
 
 def video_price_key(rec: VideoModel, res: str, edit: bool = False) -> str:
     """The [prices] key of a generation (or an edit) at `res`; the one place the key is spelled."""
-    return f"edit_{res}_per_s" if edit else f"video_{rec.price_slug}{res}_per_s"
+    return f"edit_{rec.price_slug}{res}_per_s" if edit else f"video_{rec.price_slug}{res}_per_s"
 
 
 def price_entries(default_image: str) -> list:
@@ -113,7 +113,7 @@ def price_entries(default_image: str) -> list:
         for res, usd in rec.edit_prices.items():
             note = "; provisional: not yet measured" if ("edit", res) in rec.provisional else ""
             out.append((video_price_key(rec, res, True), usd,
-                        f"Estimated US$ per second of an {rec.label} edit at {res} (a blender take's clay restyle, "
+                        f"Estimated US$ per second of {rec.label} edit at {res} (a blender take's clay restyle, "
                         f"or `story-shorts edit`{note})."))
     image = IMAGE_MODELS[default_image].sizes[PRICE_SIZE]
     out.append(("image", image, f"Estimated US$ per generated still at {PRICE_SIZE}. The model's own price per size "
@@ -125,6 +125,11 @@ def price_entries(default_image: str) -> list:
 def default_prices(default_image: str) -> dict:
     """The [prices] defaults, built from the records; a film's own [prices] overrides key by key."""
     return {key: usd for key, usd, _ in price_entries(default_image)}
+
+
+def first_with_role(role: str) -> str:
+    """The name of the first video record that has `role`: the model a film falls back to for work its own cannot do."""
+    return next(name for name, rec in VIDEO_MODELS.items() if role in rec.roles)
 
 
 def has_video_record(name: str) -> bool:

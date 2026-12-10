@@ -541,3 +541,17 @@ def test_the_key_checks_follow_the_records_of_the_films_models(film):
     (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/none"\n', encoding="utf-8")
     (c,) = [c for c in run_checks(film) if c.name == "[models] video"]
     assert not c.ok and "use one of" in c.fix
+
+
+def test_restyle_probe_reads_the_restyle_record_for_its_name_length_resolution_and_price(film, monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/zed"\n', encoding="utf-8")
+    text = doctor.live_estimate(film)
+    assert "zed edit probe, 5 s at 540p (acme/zed)" in text and "3.50" in text

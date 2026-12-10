@@ -56,7 +56,7 @@ def _video(name: str) -> model_table.VideoModel:
 
 
 def _restyle() -> model_table.VideoModel:
-    return next(rec for rec in model_table.VIDEO_MODELS.values() if "restyle" in rec.roles)
+    return model_table.VIDEO_MODELS[model_table.first_with_role("restyle")]
 
 
 def _default_image() -> model_table.ImageModel:
@@ -166,7 +166,8 @@ def _doctor_probes() -> tuple:
     from story_shorts import doctor
 
     rec = _restyle()
-    edit = doctor.PROBE_SECONDS * rec.edit_prices[doctor.PROBE_RES]
+    seconds, res = doctor.restyle_probe(rec)
+    edit = seconds * rec.edit_prices[res]
     tts = doctor.PROBE_TTS_SECONDS * model_table.OTHER_PRICES["tts_per_s"][0]
     return edit + tts, [r for r in model_table.VIDEO_MODELS.values() if "restyle" not in r.roles]
 
