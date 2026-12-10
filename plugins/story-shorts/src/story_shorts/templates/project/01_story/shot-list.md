@@ -3,7 +3,7 @@
 Stage 5. State the total length and shot count here. The camera turns this list into `05_prompts/shots.json`, the machine-readable version that sets the film's order, and the camera plan, `05_prompts/camera-plan.md`.
 
 - **Shot:** `S01`, `S02` and so on; a shot inserted later takes a suffix (`S03a`).
-- **Dur:** whole seconds, 3–15 s (3–10 s for a `frames` shot with both a start and an end frame). A narrated shot runs at least its `min_s` from `01_story/timing.json` (narrated films); a wordless shot takes its length from the pacing budget.
+- **Dur:** whole seconds, <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> (<!-- models:begin two-frame-length gemini-omni-1.2-flash -->3 to 10 s<!-- models:end two-frame-length gemini-omni-1.2-flash --> for a `frames` shot with both a start and an end frame). A narrated shot runs at least its `min_s` from `01_story/timing.json` (narrated films); a wordless shot takes its length from the pacing budget.
 - **Route:** `blender` (the default: a Blender clay pass restyled by Omni) for every shot that moves; `frames` (start frames) for walks and other travel on legs, still shots, close details and relit time-lapses.
 - **Voice:** the narration line ids (`N01`), or the script's type (`DLG`, `SOUND`, `NONE`).
 - **Camera:** size, angle and move in plain words.

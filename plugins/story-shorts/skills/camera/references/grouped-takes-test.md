@@ -55,4 +55,4 @@ Each is a starting point (provisional), to be replaced as the data comes in.
 
 ## Where the results go
 
-Under `## Decisions` in the film's `production.md`, then into `video_models.py` (the record) and the facts file. Delete "provisional" from a value only after this test has been run for it, and write the films and the date next to it.
+Under `## Decisions` in the film's `production.md`, then into `model_table.py` (the record) and the facts file. Delete "provisional" from a value only after this test has been run for it, and write the films and the date next to it.

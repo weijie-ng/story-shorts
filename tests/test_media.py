@@ -202,3 +202,16 @@ def test_clip_fps_reads_the_average_of_a_variable_rate_clip(tmp_path):
         pytest.skip("this ffmpeg wrote a constant rate")
     assert media.clip_fps(out) == pytest.approx(media._rate(fields["avg_frame_rate"]))
     assert media.clip_fps(out) != pytest.approx(media._rate(fields["r_frame_rate"]))
+
+
+def test_a_restyle_model_that_needs_whole_seconds_names_itself_and_one_that_does_not_measures_to_the_second(tmp_path):
+    import dataclasses
+
+    from story_shorts import model_table, video_models
+
+    clip = make_clip(tmp_path / "odd.mp4", seconds=3.5, size=(64, 64))
+    zed = dataclasses.replace(model_table.OMNI, family="Zed", whole_seconds_in=True)
+    with pytest.raises(ProjectError, match="Zed takes whole seconds only"):
+        video_models.input_seconds(zed, clip)
+    assert video_models.input_seconds(dataclasses.replace(zed, whole_seconds_in=False), clip) in (3, 4)
+    assert video_models.input_seconds(model_table.OMNI, make_clip(tmp_path / "w.mp4", seconds=3.0, size=(64, 64))) == 3

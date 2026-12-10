@@ -350,7 +350,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
 
     spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     media.require_ffmpeg()  # the length check, the trim and the clip check need it: stop before the paid call
-    if media.whole_seconds(p.mp4) != padded_s:  # the restyle takes whole seconds only (Omni does); this also raises when it isn't
+    if video_models.input_seconds(video_models.restyle_record(cfg), p.mp4) != padded_s:  # a model that takes whole seconds only also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
     video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend

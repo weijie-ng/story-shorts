@@ -110,7 +110,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
     try:
-        media.whole_seconds(src)  # the restyle model (Omni) refuses edit inputs that are not whole seconds
+        video_models.input_seconds(rec, src)  # a restyle model that takes whole seconds only refuses edit inputs that are not
     except ProjectError:
         if row is not None and row.res not in rec.resolutions:
             family = (video_models.video_model(cfg.models["video"]).family

@@ -89,7 +89,7 @@ The camera chooses each shot's references (`attach` in `05_prompts/shots.json`);
 
 | Shot | Omni gets |
 |---|---|
-| `blender` route | the approved clay, plus up to 6 references: each character's `character-sheet.png` and closest pose from `pose-sheet.png` (and `expressions.png` when the face carries the beat); each prop's state image, else its `hero.png` |
+| `blender` route | the approved clay, plus up to <!-- models:begin restyle-max-images -->6<!-- models:end restyle-max-images --> references: each character's `character-sheet.png` and closest pose from `pose-sheet.png` (and `expressions.png` when the face carries the beat); each prop's state image, else its `hero.png` |
 | `frames` route | the start (and end) frame or the chained frame, plus the same kinds of reference, all within 6 images |
 
 - **Never a `locations/` image.** The clay or the start frame already fixes the set; a set reference makes Omni drift or dissolve toward its view. The location's look reaches Omni in words: its clay materials and light wording, pasted into the prompt unchanged.

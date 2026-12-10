@@ -122,7 +122,7 @@ Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`
 `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
-and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run 2 to 45 s, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
+and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan -->, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
 
 Every model story-shorts has a record for, with its limits and estimated prices (a model with no record is read as Omni, and `story-shorts doctor` says so):
 
@@ -138,6 +138,7 @@ Every model story-shorts has a record for, with its limits and estimated prices 
 | Image model | Backend | Reference images | Aspects | US$ per image, by size | Pixel sizes the backend returns |
 |---|---|---|---|---|---|
 | `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 | 2K 9:16 1530x2720 (unverified) |
+| `gemini-nano-banana-2.1` | gemini-images | not known | not known | the flat [prices] image | 2K 9:16 1536x2752, 2K 16:9 2752x1536, 2K 1:1 2048x2048 (measured on 228 images) |
 <!-- models:end image-models-table -->
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused

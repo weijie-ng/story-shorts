@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from story_shorts import model_table
-from story_shorts.project import DEFAULT_MODELS
+from story_shorts.project import DEFAULT_MODELS, DEFAULT_PRICES, Config
 
 REPO = Path(__file__).resolve().parents[4]
 FILM_SECONDS = 60  # the length of the film the director's cost example sums
@@ -95,6 +95,20 @@ def max_length(name: str) -> str:
     return f"{_video(name).max_s} s"
 
 
+def restyle_clip_length(_: str) -> str:
+    """The clip lengths of the restyle model (the model a clay restyle runs on)."""
+    rec = _restyle()
+    return f"{rec.min_s} to {rec.max_s} s"
+
+
+def restyle_max_length(_: str) -> str:
+    return f"{_restyle().max_s} s"
+
+
+def restyle_max_images(_: str) -> str:
+    return str(_restyle().max_images)
+
+
 def two_frame_length(name: str) -> str:
     rec = _video(name)
     return f"{rec.min_s} to {rec.max_two_frames_s} s"
@@ -164,17 +178,15 @@ def film_doubled(_: str) -> str:
 
 def _doctor_probes() -> tuple:
     """(US$ of the probes of a film on the default models, the records that send their own clip in place of Omni's).
-    Every route the default film can use: an edit and a clip of the restyle model, one image, one TTS line."""
+    The total is the sum of the probe table's own estimates over every route, the dry run's figure for a default film."""
     from story_shorts import doctor
 
-    rec = _restyle()
-    seconds, res = doctor.restyle_probe(rec)
-    clip_s, clip_res = doctor.frames_probe(model_table.VIDEO_MODELS[DEFAULT_MODELS["video"]])
+    cfg = Config("Default", "default", "9:16", "api", dict(DEFAULT_MODELS), prices=dict(DEFAULT_PRICES))
+    total = 0.0
+    for probe in doctor.PROBES.values():
+        planned = probe.estimate(cfg)
+        total += planned[1] if planned else 0.0
     video = model_table.VIDEO_MODELS[DEFAULT_MODELS["video"]]
-    size = doctor.image_probe_size(DEFAULT_MODELS["image"])
-    tts = doctor.PROBE_TTS_SECONDS * model_table.OTHER_PRICES["tts_per_s"][0]
-    total = (seconds * rec.edit_prices[res] + clip_s * video.prices[clip_res]
-             + model_table.IMAGE_MODELS[DEFAULT_MODELS["image"]].sizes[size] + tts)
     return total, [r for r in model_table.VIDEO_MODELS.values() if r.backend != video.backend]
 
 
@@ -254,8 +266,9 @@ def image_pixel_sizes(_: str) -> str:
 def image_models_table(_: str) -> str:
     rows = []
     for name, r in model_table.IMAGE_MODELS.items():
-        rows.append([f"`{name}`", r.backend, str(r.max_refs), ", ".join(r.aspects),
-                     ", ".join(f"{s} {_usd(u)}" for s, u in r.sizes.items()), px_list(r)])
+        rows.append([f"`{name}`", r.backend, str(r.max_refs) if r.max_refs else "not known",
+                     ", ".join(r.aspects) or "not known",
+                     ", ".join(f"{s} {_usd(u)}" for s, u in r.sizes.items()) or "the flat [prices] image", px_list(r)])
     return _table(["Image model", "Backend", "Reference images", "Aspects", "US$ per image, by size",
                    "Pixel sizes the backend returns"], rows)
 
@@ -268,6 +281,9 @@ BLOCKS = {
     "restyle-keeper-rate": restyle_keeper_rate,
     "clip-length": clip_length,
     "max-length": max_length,
+    "restyle-clip-length": restyle_clip_length,
+    "restyle-max-length": restyle_max_length,
+    "restyle-max-images": restyle_max_images,
     "two-frame-length": two_frame_length,
     "max-images": max_images,
     "max-clip-cost": max_clip_cost,

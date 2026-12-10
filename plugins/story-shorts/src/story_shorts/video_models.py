@@ -42,6 +42,16 @@ def restyle_record(cfg) -> VideoModel:
     return video_model(restyle_model(cfg))
 
 
+def input_seconds(rec: VideoModel, clip) -> int:
+    """The whole seconds of a clip sent for a restyle or an edit. A model that takes whole seconds only refuses a clip
+    that is not (ProjectError, in the model's family name); any other is measured to the nearest second."""
+    from story_shorts import media
+
+    if rec.whole_seconds_in:
+        return media.whole_seconds(clip, family=rec.family)
+    return round(media.clip_duration(clip))
+
+
 def restyle_cfg(cfg):
     """`cfg` itself when the film's video model restyles; else a copy whose video model is the one that does."""
     name = restyle_model(cfg)
