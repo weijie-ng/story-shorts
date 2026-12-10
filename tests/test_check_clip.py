@@ -2556,6 +2556,13 @@ def test_the_tone_and_snap_limits_can_be_swept_without_patching_the_module():
         cc.find_set_snaps(*flat, 24.0, nonsense=1.0)
 
 
+def _reported_snaps(metrics):
+    """Every snap either path reports, flagged or not: what a false-positive check must find empty."""
+    from story_shorts.check_clip import _snap_candidates
+
+    return _snap_candidates(metrics)
+
+
 @pytest.mark.ffmpeg
 @pytest.mark.parametrize("gop", [None, 12])
 def test_a_smooth_truck_has_no_snap_flag(tmp_path, gop):
@@ -2567,8 +2574,9 @@ def test_a_smooth_truck_has_no_snap_flag(tmp_path, gop):
 def test_a_still_clip_and_the_slow_pan_clip_have_no_snap_flag(tmp_path):
     from helpers import make_pan_clip
 
-    assert _snap_flags(_encode(tmp_path / "x.mp4", _still_frames()))[0] == []
-    assert _snap_flags(make_pan_clip(tmp_path / "p.mp4"))[0] == []
+    for clip in (_encode(tmp_path / "x.mp4", _still_frames()), make_pan_clip(tmp_path / "p.mp4")):
+        snaps, _, metrics = _snap_flags(clip)
+        assert snaps == [] and _reported_snaps(metrics) == []  # nothing is flagged, and nothing is reported either
 
 
 @pytest.mark.ffmpeg
@@ -2579,16 +2587,16 @@ def test_an_encoded_frame_repeat_is_not_a_flag(tmp_path):
     steps[67], steps[68] = 0, 8  # frame 68 shown twice, the timeline kept
     world = _world(1)
     frames = [_view(world, p / 4.0, 4) for p in np.concatenate([[0], np.cumsum(steps)])]
-    snaps, _, _ = _snap_flags(_encode(tmp_path / "x.mp4", frames))
-    assert snaps == []
+    snaps, _, metrics = _snap_flags(_encode(tmp_path / "x.mp4", frames))
+    assert snaps == [] and _reported_snaps(metrics) == []
 
 
 @pytest.mark.ffmpeg
 def test_a_hard_cut_in_a_truck_is_a_jump_and_not_a_snap(tmp_path):
     a, b = _world(1), _world(2)
     frames = [_view(a, i, 4) for i in range(68)] + [_view(b, i, 4) for i in range(68, 168)]
-    snaps, flags, _ = _snap_flags(_encode(tmp_path / "x.mp4", frames))
-    assert snaps == [] and any(f.category == "jump" for f in flags)
+    snaps, flags, metrics = _snap_flags(_encode(tmp_path / "x.mp4", frames))
+    assert snaps == [] and _reported_snaps(metrics) == [] and any(f.category == "jump" for f in flags)
 
 
 def _snap_take(root, redraw=True):
@@ -2622,10 +2630,13 @@ def test_a_snap_writes_its_crop_even_local_only_and_notes_it(film_with_shots):
     assert list(qc.glob("S01_T01_snap_*.jpg")) == [] and other.exists()
 
 
-def test_a_snap_flag_gets_close_ups_two_frames_apart_and_a_zoom_in_the_review(film_with_shots, monkeypatch):
+@pytest.mark.parametrize("flagged", [True, False])
+def test_a_flagged_snap_gets_close_ups_and_its_zoom_in_the_review_and_a_reported_one_neither(film_with_shots, monkeypatch,
+                                                                                            flagged):
     from story_shorts import check_clip as cc
     from story_shorts.review import Flag
 
+    monkeypatch.setitem(cc.MEASURES["snap"], "flags", flagged)
     clip = film_with_shots / "06_generations" / "S01_T01_360p.mp4"
     _encode(clip, _still_frames(total=72))
     f = film_with_shots / "05_prompts" / "S01.md"
@@ -2636,17 +2647,22 @@ def test_a_snap_flag_gets_close_ups_two_frames_apart_and_a_zoom_in_the_review(fi
         flags, metrics = real(*a, **k)
         metrics["snap_regions"] = [{"t": 1.88, "step": 44, "axis": "x", "band": [192, 288], "bands": 2, "kind": "match",
                                     "match": 0.8, "ref": 0.98, "shift": 4.0, "ref_shift": 4.0}]
-        return flags + [Flag("snap", "medium", "the set may redraw in one frame around 1.88s", 1.88)], metrics
+        if flagged:  # (as local_checks raises it for a measure that flags)
+            flags = flags + [Flag("snap", "medium", "the set may redraw in one frame around 1.88s", 1.88)]
+        return flags, metrics
 
     monkeypatch.setattr(cc, "local_checks", checks)
     rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
     check_clip(film_with_shots, "S01", reviewer=rev)
     images, prompt = rev.calls[0]
-    legend = [ln for ln in prompt.splitlines() if "CLIP close-up frame at" in ln]
-    assert 4 <= len(legend) <= 5
-    times = sorted(float(ln.split(" at ")[1].split("s")[0]) for ln in legend)
-    assert times[0] >= 1.88 - 0.17 and times[-1] <= 1.88 + 0.17
-    assert any("CLIP zoom" in ln and "possible set snap" in ln for ln in prompt.splitlines())
+    close = [ln for ln in prompt.splitlines() if "CLIP close-up frame at" in ln]
+    zoom = [ln for ln in _legend(prompt) if "CLIP zoom at 1.88s on a possible set snap" in ln]
+    if flagged:
+        assert 4 <= len(close) <= 5 and len(zoom) == 1
+        times = sorted(float(ln.split(" at ")[1].split("s")[0]) for ln in close)
+        assert times[0] >= 1.88 - 0.17 and times[-1] <= 1.88 + 0.17
+    else:
+        assert close == [] and zoom == []
     assert _report(film_with_shots, "S01_T01")["adjusted_verdict"] == "keep"
 
 
@@ -2738,13 +2754,38 @@ def test_a_reported_aligned_snap_gets_its_crop_and_a_flagging_path_does_not_writ
 
     monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
     monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: b"crop")
-    aligned = {"t": 1.5, "axis": "x", "band": [0, 96], "bands": 0, "kind": "aligned"}
+    aligned = {"t": 1.5, "step": 36, "axis": "x", "band": [0, 96], "bands": 0, "kind": "aligned"}
     metrics, notes = {"snap_regions": [], "aligned_snap_regions": [aligned]}, []
     written = check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", metrics, notes)
     assert aligned["image"] == "qc/clips/S01_T01_snap_1.50.jpg" and len(written) == 1
     both = {"snap_regions": [aligned], "aligned_snap_regions": [aligned]}  # a path that flags lists it twice
     assert check_clip._snap_candidates(both) == [aligned]
-    assert check_clip._pop_candidates({"pop_regions": [{"t": 1}], "aligned_pop_regions": [{"t": 2}]}) == [{"t": 1}, {"t": 2}]
+    one, two = {"t": 1, "step": 23, "box": [1, 2, 3, 4]}, {"t": 2, "step": 47, "box": (1, 2, 3, 4)}
+    assert check_clip._pop_candidates({"pop_regions": [one], "aligned_pop_regions": [two]}) == [one, two]
+    copy = {**two, "box": list(two["box"])}  # a path that flags lists a copy of each region in both lists
+    assert check_clip._pop_candidates({"pop_regions": [copy], "aligned_pop_regions": [two]}) == [copy]
+    assert check_clip._snap_candidates({"snap_regions": [aligned], "aligned_snap_regions": [{**aligned}]}) == [aligned]
+    assert check_clip._reported_pops({"pop_regions": [copy], "aligned_pop_regions": [two, one]}) == [one]
+
+
+def test_every_snap_of_either_path_gets_a_crop_and_every_reported_pop_a_zoom(tmp_path, monkeypatch):
+    from story_shorts import check_clip
+
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: b"crop")
+    monkeypatch.setattr(check_clip, "pop_zoom", lambda clip, region, fps, matrix=None: b"zoom")
+    band = [{"t": 0.5 + i, "step": 11 + 24 * i, "axis": "x", "band": [0, 96], "bands": 2, "kind": "match"} for i in range(3)]
+    aligned = {"t": 3.5, "step": 83, "axis": "x", "band": [0, 96], "bands": 0, "kind": "aligned"}
+    metrics, notes = {"snap_regions": band, "aligned_snap_regions": [aligned]}, []
+    written = check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", metrics, notes)
+    assert len(written) == 4 and aligned["image"].endswith("snap_3.50.jpg")
+    pops = [{"t": 1.0 + i, "step": 23 + 24 * i, "box": [1, 2, 3, 4], "aligned": True, "matrix": []} for i in range(2)]
+    pmetrics = {"pop_regions": [], "aligned_pop_regions": pops}
+    check_clip._write_pop_crops(tmp_path, "x.mp4", "S01", "T01", pmetrics, notes)
+    assert [p["image"] for p in pops] == ["qc/clips/S01_T01_pop_1.00.jpg", "qc/clips/S01_T01_pop_2.00.jpg"]
+    pmetrics = {"pop_regions": [{**pops[0], "box": [1, 2, 3, 4]}], "aligned_pop_regions": [pops[0]]}  # one now flags
+    check_clip._write_pop_crops(tmp_path, "x.mp4", "S01", "T01", pmetrics, notes)
+    assert sorted(p.name for p in (tmp_path / "qc" / "clips").glob("*_pop_*.jpg")) == []  # (and the old ones are gone)
 
 
 def test_a_finding_of_a_measure_set_on_9x16_takes_in_a_clip_of_another_shape_says_so():
@@ -3290,6 +3331,19 @@ def test_the_pop_zoom_of_a_pop_under_a_move_is_a_picture_of_the_same_size_with_t
     assert identity == plain  # no move: today's picture
 
 
+@pytest.mark.ffmpeg
+def test_a_pop_under_a_move_is_one_candidate_whether_its_path_flags_or_only_reports(tmp_path, monkeypatch):
+    from story_shorts import check_clip as cc
+    from story_shorts.check_clip import local_checks
+
+    clip = _aligned_clip(tmp_path, _patch(_scene_frames("shift"), "shift"))
+    for flags in (False, True):
+        monkeypatch.setitem(cc.MEASURES["pop_aligned"], "flags", flags)
+        _, metrics = local_checks(clip, ALIGN_N / FPS)
+        assert len(cc._pop_candidates(metrics)) == 1 and bool(cc._reported_pops(metrics)) is (not flags)
+        assert bool(metrics["pop_regions"]) is flags
+
+
 # ---- every image measure is declared, with what its numbers rest on (#72) ----
 
 def _spellings(value):
@@ -3308,7 +3362,7 @@ def test_every_image_measure_a_take_is_flagged_on_is_declared_in_the_table():
     assert picture <= declared
     for name, m in cc.MEASURES.items():
         assert set(m) >= {"category", "constants", "quoted", "basis", "real", "flags", "bullet"}, name
-        assert isinstance(m["flags"], bool) and set(m["quoted"]) <= set(m["constants"]), name
+        assert isinstance(m["flags"], bool) and set(m["quoted"]) <= set(m["constants"]) and isinstance(m["quoted"], dict), name
         for c in m["constants"]:
             assert hasattr(cc, c), f"{name} names {c}, which check_clip does not define"
 
@@ -3330,8 +3384,20 @@ def test_the_reviewer_bullet_of_each_measure_gives_its_basis_and_the_values_of_t
     for name, m in cc.MEASURES.items():
         bullet = _plain(_reviewer_bullet(m["bullet"]))
         assert m["basis"] in bullet, f"{name}: the `{m['bullet']}` bullet does not say its basis: {m['basis']}"
-        for c in m["quoted"]:
-            assert any(s in bullet for s in _spellings(getattr(cc, c))), f"{name}: {c}={getattr(cc, c)} is not in the bullet"
+        for c, phrase in m["quoted"].items():
+            assert "{}" in phrase, f"{name}: the phrase for {c} has no place for its value"
+            assert any(phrase.format(s) in bullet for s in _spellings(getattr(cc, c))), \
+                f"{name}: the bullet does not say `{phrase}` with {c}={getattr(cc, c)}"
+
+
+def test_a_figure_left_stale_in_a_bullet_is_not_found_by_its_phrase():
+    from story_shorts import check_clip as cc
+
+    bullet = _plain(_reviewer_bullet("tone"))
+    phrase = cc.MEASURES["tone"]["quoted"]["TONE_STEP"]
+    assert any(phrase.format(s) in bullet for s in _spellings(cc.TONE_STEP))
+    for old in (3, 5, 6, 8):  # a re-tuned limit with the old figure left in the skill
+        assert not any(phrase.format(s) in bullet for s in _spellings(old)), old
 
 
 def test_a_measure_that_is_only_reported_says_so_and_names_where_its_findings_are():

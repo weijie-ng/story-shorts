@@ -26,8 +26,8 @@ LETTERBOX_RATIO = 2.39
 # place is a should-fix, more than 5% a must-fix). The measure is NOT calibrated: on 192 first and last pairs of 96
 # restyled takes of one 9:16 film against the clay drawings they were made from, the shift it found was 13% in the
 # median pair for pairs the film's own layout check passed and for pairs it flagged alike, because a restyle redraws
-# the set (the material's own texture, different background pieces) so far that the patches mostly match something else; a shift of 3, 6 and
-# 10% put on the same pairs came back as 13% too. The same measure on a picture against a shifted copy of itself reads
+# the set (the material's own texture, different background pieces) so far that the patches mostly match something else;
+# a shift of 3, 6 and 10% put on the same pairs came back as 13% too. The same measure on a picture against a shifted copy of itself reads
 # the shift to a tenth of a percent. So it only reports (SHIFT_FLAGGED False) until it is tuned on frames an image model
 # made from a render, which this film has none of. Change these here only; the reviewer skill quotes them.
 SHIFT_SHOULD_FIX_PCT = 2.0
@@ -143,25 +143,29 @@ def _frame_jobs(root: Path) -> list[dict]:
 
 
 def frame_slot(root: Path, name: str) -> "tuple[str, str] | None":
-    """(shot id, "first" or "last") for the frame a shot of 05_prompts/shots.json lists by this name, or None
-    when no shot lists it. A shot's `frames` list is its start frame then its end frame; a chained shot starts
-    from the last picture of the shot before it, so only its end frame (the second name) is an input."""
+    """(shot id, "first" or "last") for the frame a shot of 05_prompts/shots.json lists, or None when no shot
+    does. `name` is a job id of 04_frames/frames.json or, for an image that is no job, its report name. The job
+    to shot table is `look_light.frame_job_shots`: a job counts by its id or by the stem of its `out`, and an
+    edit of a frame counts as that frame. A shot's `frames` list is its start frame then its end frame; a chained
+    shot starts from the last picture of the shot before it, so only its end frame is an input."""
+    from story_shorts import look_light
+
     spec = _read_json(root / folders.PROMPTS / "shots.json")
     if not isinstance(spec, dict):
         return None
-    defaults = spec.get("defaults") if isinstance(spec.get("defaults"), dict) else {}
-    for raw in spec.get("shots") or []:
-        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
-            continue
-        shot = {**defaults, **raw}
-        names = shot.get("frames")
-        if shot.get("route") == "blender" or not isinstance(names, list):
-            continue
-        chained = bool(shot.get("chain"))
-        for i, n in enumerate(names[:2]):
-            if n == name and not (chained and i == 0):
-                return raw["id"], "first" if i == 0 else "last"
-    return None
+    jobs = _frame_jobs(root)
+    if not any(j["id"] == name for j in jobs):
+        jobs = [*jobs, {"id": name, "out": ""}]
+    try:
+        sid, role = look_light.frame_job_shots(root, spec, jobs).get(name) or (None, None)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if role is None:
+        return None
+    shot = look_light.merged(spec, sid)
+    if shot.get("route") == "blender" or (role == "start" and shot.get("chain")):
+        return None
+    return sid, "first" if role == "start" else "last"
 
 
 def render_for(root: Path, name: str) -> "Path | None":

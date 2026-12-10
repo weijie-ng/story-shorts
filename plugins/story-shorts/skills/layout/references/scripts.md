@@ -28,7 +28,7 @@ Templates for the build and check scripts. Copy one into `03_blender/` beside th
 
 Run: `story-shorts blender run 03_blender/locations/build_set.py -- attic`
 
-For a single-camera blockout (stage 7), add a comma list of the plan's view cameras after the location: `-- attic C1` or `-- attic C1,C3`. The set then holds only those cameras, and drops any item whose plan rectangle lies wholly outside every listed camera's view (with a 1 m margin). Walls and floor are always built. Run it again with a longer list, or none, to rebuild the same file for a second camera.
+For a single-camera blockout (stage 7), add a comma list of the plan's cameras to build after the location, view cameras (`-- attic C1` or `-- attic C1,C3`) or a frames shot's own camera (its shot id: `-- attic S03`). The set then holds only what those cameras see, and drops any item whose plan rectangle lies wholly outside every listed camera's view (with a 1 m margin). Walls and floor are always built. Run it again with a longer list, or none, to rebuild the same file for a second camera.
 
 ```python
 import json

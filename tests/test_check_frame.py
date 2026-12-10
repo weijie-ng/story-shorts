@@ -530,8 +530,10 @@ def test_the_reviewer_skill_quotes_the_shift_limits_and_says_whether_it_flags():
     text = " ".join((Path(cf.__file__).parents[2] / "skills" / "reviewer" / "SKILL.md").read_text(encoding="utf-8").split())
     frame_pair = text[text.index("**Frame pair"):]
     frame_pair = frame_pair[:frame_pair.index(" - **", 5)]
-    for const in (cf.SHIFT_SHOULD_FIX_PCT, cf.SHIFT_MUST_FIX_PCT, cf.SHIFT_MIN_PATCHES):
-        assert f"{const:g}" in frame_pair
+    for phrase, const in (("Limits: SHIFT_SHOULD_FIX_PCT {} %", cf.SHIFT_SHOULD_FIX_PCT),
+                          ("and SHIFT_MUST_FIX_PCT {} %", cf.SHIFT_MUST_FIX_PCT),
+                          ("at least {} patches with a trusted match", cf.SHIFT_MIN_PATCHES)):
+        assert phrase.format(f"{const:g}") in frame_pair, phrase
     assert cf.SHIFT_BASIS in frame_pair
     assert ("only reports" if not cf.SHIFT_FLAGGED else "is a flag") in frame_pair
 
@@ -566,3 +568,18 @@ def test_the_cli_prints_the_size_advisory_before_the_flags_and_the_shift_line(fi
     assert main(["check-frame", "S01_start", "--over", str(render)]) == 0
     out = capsys.readouterr().out
     assert out.index(cf.SIZE_NOTE) < out.index("shift against") < out.index("Overlay:") < out.index("Report:")
+
+
+def test_a_job_whose_id_differs_from_its_out_stem_finds_its_render_by_id_and_by_path(film):
+    _shots(film, [{"id": "S03", "frames": ["S03_start", "S03_end"]}])
+    s3 = _stills(film, "S03")
+    out = film / "04_frames"
+    out.mkdir(exist_ok=True)
+    Image.new("RGB", (540, 960), (70, 70, 70)).save(out / "S03_end.png")
+    (out / "frames.json").write_text(json.dumps({"jobs": [{"id": "frame_S03_end", "out": "04_frames/S03_end.png",
+                                                            "prompt": "x"}]}), encoding="utf-8")
+    assert cf.render_for(film, "frame_S03_end") == s3.last
+    for ref in ("frame_S03_end", "04_frames/S03_end.png"):
+        cf.check_frame(film, ref)
+        data = _report(film, "frame_S03_end")
+        assert data["overlay"] and "shift" in data
