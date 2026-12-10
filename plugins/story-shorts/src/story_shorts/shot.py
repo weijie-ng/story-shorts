@@ -155,7 +155,8 @@ def record_billed_failure(root, command: str, item: str, video, recover_hint: bo
         iid = getattr(video, "last_id", None)
         what = getattr(video, "billed_note", None) or "billed, no video"  # a backend may say how the sum is known
         spend.record(root, command, item, billed, f"{what}; interaction {iid}{shape_note(video)}" if iid
-                     else f"{what}; no interaction id{shape_note(video)}")
+                     else f"{what}; no interaction id{shape_note(video)}",
+                     extra={"no_video": True, "recoverable": bool(getattr(video, "recoverable", True))})
         if iid and recover_hint and getattr(video, "recoverable", True):
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
@@ -349,7 +350,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
 
     spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     media.require_ffmpeg()  # the length check, the trim and the clip check need it: stop before the paid call
-    if media.whole_seconds(p.mp4) != padded_s:  # the restyle takes whole seconds only (Omni does); this also raises when it isn't
+    if video_models.input_seconds(video_models.restyle_record(cfg), p.mp4) != padded_s:  # a model that takes whole seconds only also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
     video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend

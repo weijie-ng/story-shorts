@@ -25,7 +25,7 @@ How to shape a story that fits in 15–90 seconds of vertical or widescreen vide
 
 - Word counts assume about 2–2.5 spoken words per second, with silences left in (`narration-styles.md`).
 - Every clip costs several takes, so the shot count is also your budget.
-- Omni clips run 3–15 s (3–10 s for a shot with both a start and an end frame). In a narrated film the recorded narration sets each shot's length (stage 4), so a line longer than one clip means two shots.
+- Omni clips run <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> (<!-- models:begin two-frame-length gemini-omni-1.2-flash -->3 to 10 s<!-- models:end two-frame-length gemini-omni-1.2-flash --> for a shot with both a start and an end frame). In a narrated film the recorded narration sets each shot's length (stage 4), so a line longer than one clip means two shots.
 - **Platform limits:** YouTube Shorts allows up to 3 minutes (since October 2024). TikTok and Instagram allow longer uploads, but Instagram reportedly doesn't recommend Reels over 3 minutes to new audiences. These figures come from third-party guides ([Piktochart](https://piktochart.com/blog/how-long-youtube-shorts/), [Reap](https://reap.video/blog/best-video-length-youtube-shorts-reels-tiktok)), so check the upload screen on the account you post from.
 
 ## The spine

@@ -173,3 +173,10 @@ def test_every_video_call_site_runs_the_guard_just_before_the_call():
                     continue
                 assert "video_inputs.guard(" in before, f"{path.name}:{i + 1} sends images to a video model with no guard"
     assert seen >= 6
+
+
+def test_the_colour_key_locations_the_look_code_writes_are_review_only(tmp_path):
+    from story_shorts import look_light
+
+    assert video_inputs.classify_path(tmp_path, tmp_path / look_light.COLOUR_KEY_DIR / "warm-attic.png")
+    assert video_inputs.classify_path(tmp_path, tmp_path / "02_references/locations/attic" / look_light.COLOUR_KEYS_IMAGE)

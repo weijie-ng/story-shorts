@@ -24,6 +24,7 @@ EDIT_WORDS = re.compile(r"keep everything else|change only|only change|everythin
 NOT_SENT = re.compile(
     r"transparent (?:background|png)|alpha channel|layered (?:svg|psd|file|image)|separate layers|layer decomposition|"
     r"\binpaint|mask(?:ed)? edit|\bupscal\w*|(?:google|image) search|search grounding", re.I)
+UPSCALE = re.compile(r"upscal", re.I)  # the NOT_SENT words a job's own size field answers
 # any grey ground in the prompt's own words: "plain grey background", "pale gray backdrop", "light-grey ground", or
 # a background sentence that names grey ("a background of plain grey"). A grey subject elsewhere ("a grey cat") is not one.
 GREY_BACKGROUND = re.compile(
@@ -85,7 +86,7 @@ class Rules:
             out.append(Finding('an edit job that never says what stays or what changes ("change only ...", "Keep '
                                'everything else the same."); an edit with no change comes back unchanged and is billed', "I3"))
         if (m := NOT_SENT.search(prompt)):
-            sizes = list(model_table.image_model(model).sizes) if model else []
+            sizes = list(model_table.image_model(model).sizes) if model and UPSCALE.match(m.group()) else []
             how = f"; the output size is the job's size field ({', '.join(sizes)})" if sizes else ""
             out.append(Finding(f'the prompt asks for "{m.group()}", which the plugin does not send to the image model{how}',
                                "I4"))

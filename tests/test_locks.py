@@ -135,6 +135,7 @@ OTHER_OUTPUTS = {
     ("backends/gflow.py", "stage"): "a staged input copy",
     ("backends/omni_api.py", "_write_video"): "a downloaded clip",
     ("backends/openrouter.py", "_download"): "a downloaded clip",
+    ("backends/gemini_tts.py", "_write_wav"): "a narration line's audio, written whole",
     ("check_clip.py", "_write_snap_crops"): "downloaded frames",
     ("clay.py", "_write_measure_spec"): "rewritten whole at each render, read by no writer",
     ("clay.py", "run_clay"): "the clay clip, swapped in whole",
@@ -147,6 +148,9 @@ OTHER_OUTPUTS = {
     ("init.py", "_write"): "a new film's files",
     ("init.py", "_copy_tree"): "a new film's files",
     ("jobs.py", "_build_local"): "a drawing made from a job",
+    ("jobs.py", "_save_replacing"): "a drawing swapped in whole, the old one moved to _old/",
+    ("jobs.py", "_save_aside"): "a drawing swapped in whole, the old one moved to _old/",
+    ("jobs.py", "_put_back"): "a drawing swapped back after a failed save",
     ("lineup.py", "save_atomic"): "a drawing",
     ("media.py", "encode_images"): "frames and clips",
     ("migrate.py", "_write"): "the one-off rewrite of an old film, run alone",
@@ -154,6 +158,7 @@ OTHER_OUTPUTS = {
     ("migrate.py", "run_migrate"): "the one-off rewrite of an old film, run alone",
     ("model_docs.py", "main"): "the plugin's own docs, rewritten from the model table; no film file",
     ("review.py", "write_report"): "review reports, rewritten whole",
+    ("shot.py", "keep_wrong_shape"): "moves a paid video to _raw/",
     ("spend.py", "_write_reservations"): "the spend log and reservations, under spend.lock",
     ("timing.py", "run_timing"): "timing.json, derived and rewritten whole",
     ("versions.py", "move_aside"): "moves a file to _old/",
@@ -188,9 +193,14 @@ def _writes(tree):
                 name = name.rsplit(".", 1)[1]
             elif name.endswith(".rename"):  # Path.rename moves a file as os.rename does
                 name = "os.rename"
-            is_open_w = name == "open" and any(
-                isinstance(a, ast.Constant) and isinstance(a.value, str) and set(a.value) & set("wa")
-                and len(a.value) <= 3 for a in [*node.args[1:2], *[k.value for k in node.keywords if k.arg == "mode"]])
+            elif name.endswith(".replace") and len(node.args) == 1 and not node.keywords \
+                    and not isinstance(node.args[0], ast.Constant):
+                name = "os.replace"  # Path.replace swaps a file in as os.replace does (str.replace has two arguments)
+            # open(path, mode) and path.open(mode): the mode is the second argument of the first, the first of the second
+            mode_args = node.args[1:2] if name == "open" else node.args[:1] if name.endswith(".open") else []
+            is_open_w = name.split(".")[-1] == "open" and any(
+                isinstance(a, ast.Constant) and isinstance(a.value, str) and set(a.value) & set("wax")
+                and len(a.value) <= 3 for a in [*mode_args, *[k.value for k in node.keywords if k.arg == "mode"]])
             if name in WRITERS or is_open_w:
                 out.append((func, node.lineno, locked))
         for child in ast.iter_child_nodes(node):
@@ -219,3 +229,10 @@ def test_the_declared_outputs_still_exist():
     for rel, func in OTHER_OUTPUTS:
         text = (SRC / rel).read_text(encoding="utf-8")
         assert f"def {func}(" in text, f"{rel} has no {func}: drop it from OTHER_OUTPUTS"
+
+
+def test_the_guard_sees_pathlib_writers():
+    tree = ast.parse("def f(p, tmp):\n    with p.open('w') as fh:\n        pass\n    tmp.replace(p)\n"
+                     "    p.write_text('x')\n    'a'.replace('a')\n    x = 'abc'.replace('a', 'b')\n"
+                     "    p.open()\n    open(p)\n")
+    assert [line for _, line, _ in _writes(tree)] == [2, 4, 5]

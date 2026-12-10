@@ -58,7 +58,7 @@ def _load(root: Path, shots_path: Path) -> dict:
         raise ProjectError(f"shots file not found: {path}") from None
     except json.JSONDecodeError as e:
         raise ProjectError(f"{path.name} is not valid JSON: {e}") from None
-    _check(spec, _shown(root, path))
+    _check(spec, _shown(root, path), _restyle_family(root))
     ref = spec.setdefault("variables_from", DEFAULT_VARIABLES_FROM)
     if not (root / ref).exists():
         print(f"warn  {ref} not found: building with no shared variables")
@@ -73,7 +73,16 @@ def _shown(root: Path, path: Path) -> str:
         return path.name
 
 
-def _check(spec, name: str) -> None:
+def _restyle_family(root: Path) -> str:
+    """The family of the model that restyles the film's clay, for the route messages ("the restyle model" when the film's
+    models cannot be read: the check says so elsewhere)."""
+    try:
+        return video_models.restyle_record(load_config(root)).family
+    except ProjectError:
+        return "the restyle model"
+
+
+def _check(spec, name: str, family: str = "the restyle model") -> None:
     """Check every shot before any file is written, so a bad shot never leaves a half-built set of prompts."""
     if not isinstance(spec, dict):
         raise ProjectError(f'{name}: expected a JSON object with a "shots" list')
@@ -104,7 +113,7 @@ def _check(spec, name: str) -> None:
         chain = bool(shot.get("chain"))
         if route == "blender":  # anything that would be sent on the Frames route must not be silently dropped
             if chain or shot.get("frames"):
-                raise ProjectError(f'{name}: {sid} is a Blender shot (the default route): Omni restyles its clay, so '
+                raise ProjectError(f'{name}: {sid} is a Blender shot (the default route): {family} restyles its clay, so '
                                    'it takes no "frames" or "chain"; give it "route": "frames" to start from frames')
         elif not chain and not shot.get("mode"):
             raise ProjectError(f'{name}: {sid} has no "mode" ({", ".join(MODES)}); only a chained shot can leave it out')
@@ -208,15 +217,16 @@ def _feasibility_warnings(root: Path, spec: dict) -> list[str]:
 
 
 def _frame_job_warnings(root: Path) -> list[str]:
-    """The image-prompt advice for the jobs of 04_frames/frames.json that have no image yet, so a camera sees it before
-    `story-shorts frames`. Nothing when the file is missing or cannot be read: this is advice, never an error."""
+    """The image-prompt advice for the jobs of 04_frames/frames.json so a camera sees it before
+    `story-shorts frames` (the wording rules skip a job whose image exists; the mood key and light state rules do not).
+    Nothing when the file is missing or cannot be read: this is advice, never an error."""
     from story_shorts.frames_cmd import JOBS_FILE
 
     try:
         spec = load_spec(root, Path(JOBS_FILE))
         default_model = spec.get("model") or load_config(root).models["image"]
         return prompt_checks.image_warnings(root, spec, spec.get("jobs", []), default_model, command="frames")
-    except ProjectError:
+    except (ProjectError, OSError, ValueError):  # ValueError covers a file that is not UTF-8
         return []
 
 
