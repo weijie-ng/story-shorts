@@ -3,21 +3,59 @@
 A model steers differently from the next one: Omni draws what a negative names, a HappyWan guide measured the
 opposite. So each model family has its own rule set, and a shot is read by the rule set of the model that will
 receive it. A family with no rule set gets no model checks; Omni's rules are never applied to another model.
-The common rule set (COMMON) holds the checks that do not depend on the model (look and light): every shot is read
-by it, whatever its family.
+The common rule set (COMMON) holds the checks that do not depend on the model: control tags and an empty SOUND
+(wording_checks), then look and light (look_light). Every shot, every group prompt and every edit instruction is
+read by it, whatever its family, after the family's own messages.
+
+Every check is declared once, in the CHECKS of its module, with its scope ("any" or one family) and its source;
+DECLARED gathers them. A message is a `Finding` that carries its check's id. A new check joins its module's CHECKS,
+and the tests fail when a message has no declared check or a declared check has no source or no sample that trips it.
 
 A rule set is a class built once per run as `Rules(root, spec)`, with `shot(raw, shot, texts, route)` returning the
-messages for one shot (`raw` as written, `shot` with the defaults, `texts` its expanded text fields). Add a model by
+messages for one shot (`raw` as written, `shot` with the defaults, `texts` its expanded text fields), and optionally
+`group(gid, prompt)` for a group's prompt and `instruction(sid, name, text)` for an edit instruction. Add a model by
 writing its rule set and one line in RULE_SETS. Advice only: they never change the exit code."""
 import re
 from pathlib import Path
 
-from story_shorts import happywan_checks, look_light, omni_checks, video_models
+from story_shorts import happywan_checks, look_light, omni_checks, video_models, wording_checks
 from story_shorts.project import ProjectError, load_config
+from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.variables import expand
 
 RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set
-COMMON = look_light.Rules  # the rule set every shot is read by, after its model's
+DECLARED = {c.id: c for module in (wording_checks, omni_checks, happywan_checks, look_light) for c in module.CHECKS}
+EDIT_FAMILY = "Omni"  # `story-shorts edit` sends an edit instruction to Omni, whatever the film's model for new takes
+STRICT = False  # the tests set it: a message that is not a Finding of a declared check is then an error
+
+
+class CommonRules:
+    """The checks that fit every model, run in this order: the wording checks, then look and light. Each part has
+    `shot`; `group` and `instruction` run on the parts that have them."""
+
+    def __init__(self, root: Path, spec: dict):
+        self.parts = [wording_checks.Rules(root, spec), look_light.Rules(root, spec)]
+
+    def shot(self, raw: dict, shot: dict, texts: dict, route: str) -> list:
+        return [m for part in self.parts for m in part.shot(raw, shot, texts, route)]
+
+    def group(self, gid: str, prompt: str) -> list:
+        return [m for part in self.parts if hasattr(part, "group") for m in part.group(gid, prompt)]
+
+    def instruction(self, sid: str, name: str, text: str) -> list:
+        return [m for part in self.parts if hasattr(part, "instruction") for m in part.instruction(sid, name, text)]
+
+
+COMMON = CommonRules  # the rule set every shot is read by, after its model's
+
+
+def _declared(messages: list) -> list:
+    """`messages` unchanged. Under STRICT, one that is not a Finding of a declared check raises."""
+    if STRICT:
+        for m in messages:
+            if not (isinstance(m, Finding) and m.check in DECLARED):
+                raise ValueError(f"prompt check message with no declared check: {m!r}")
+    return messages
 
 
 def family(root: Path, route: str) -> str:
@@ -45,19 +83,36 @@ def warnings(root: Path, spec: dict) -> list[str]:
         texts = {key: re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
                  for key, _label in FIELDS if isinstance(shot.get(key), str)}
         messages = rules[name].shot(raw, shot, texts, route) if name in RULE_SETS else []
-        out += [f"warn  {raw['id']}: {message}" for message in messages + common.shot(raw, shot, texts, route)]
+        out += [f"warn  {raw['id']}: {message}" for message in _declared(messages + common.shot(raw, shot, texts, route))]
     return out
 
 
 def group_warnings(root: Path, spec: dict, prompts_by_gid: dict) -> list[str]:
-    """The `warn  <GID>: <message>` lines for each group prompt, read by the rule set of the model that receives it.
-    A rule set with no `group` method is skipped."""
+    """The `warn  <GID>: <message>` lines for each group prompt: the rules of the model that receives it (a rule set
+    with no `group` method is skipped), then the common rules, which read it whatever its family."""
     if not prompts_by_gid:
         return []
     name = family(root, "frames")
-    if name not in RULE_SETS:
+    rules = RULE_SETS[name](root, spec) if name in RULE_SETS else None
+    common = COMMON(root, spec)
+    out = []
+    for gid, prompt in prompts_by_gid.items():
+        messages = rules.group(gid, prompt) if rules is not None and hasattr(rules, "group") else []
+        out += [f"warn  {gid}: {m}" for m in _declared(list(messages) + common.group(gid, prompt))]
+    return out
+
+
+def instruction_warnings(root: Path, spec: dict) -> list[str]:
+    """The `warn  <SID>: <message>` lines for each named edit instruction in a shot's "edits". An edit is a prompt sent
+    to Omni, so Omni's rule set reads it (if it reads instructions) and then the common rules."""
+    edits = [(raw["id"], name, text) for raw in spec["shots"] if isinstance(raw.get("edits"), dict)
+             for name, text in raw["edits"].items() if isinstance(text, str)]
+    if not edits:
         return []
-    rules = RULE_SETS[name](root, spec)
-    if not hasattr(rules, "group"):
-        return []
-    return [f"warn  {gid}: {message}" for gid, prompt in prompts_by_gid.items() for message in rules.group(gid, prompt)]
+    rules = RULE_SETS[EDIT_FAMILY](root, spec)
+    common = COMMON(root, spec)
+    out = []
+    for sid, name, text in edits:
+        messages = rules.instruction(sid, name, text) if hasattr(rules, "instruction") else []
+        out += [f"warn  {sid}: {m}" for m in _declared(list(messages) + common.instruction(sid, name, text))]
+    return out

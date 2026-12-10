@@ -383,7 +383,8 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         group_lines += prompt_checks.group_warnings(root, spec, group_prompts)
     for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                  + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines):
+                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines
+                 + prompt_checks.instruction_warnings(root, spec)):
         print(line)
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)

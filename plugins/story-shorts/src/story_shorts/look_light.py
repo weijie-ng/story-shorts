@@ -7,7 +7,7 @@ against that same text and image. Base look, mood key, light and weather are fou
 This module holds what `prompts`, `check-clip`, `check-cuts` and the group check share:
 - the colour script (`02_references/style/colour-script.md`): a Plan table and one quoted paragraph for each key;
 - the location folder of a shot and the light states of its `location.md`;
-- `Rules`, the advisory checks that do not depend on the video model (`prompt_checks.COMMON`);
+- `Rules`, the advisory checks that do not depend on the video model (declared in CHECKS, run by `prompt_checks.COMMON`);
 - the comparison of look and light between two frames, takes or pieces, with limits that are provisional until
   they are calibrated on real cuts (see tests/live/README.md)."""
 import json
@@ -18,6 +18,7 @@ from pathlib import Path
 
 from story_shorts import folders
 from story_shorts.project import ProjectError
+from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.review import Flag
 from story_shorts.shotfile import SHOT_ID
 from story_shorts.variables import read_md_section, refs_of
@@ -439,6 +440,16 @@ def compare_takes(root, spec: dict, a_id: str, a_clip, b_id: str, b_clip, *, at:
 
 # --- the advisory checks that run for every video model (prompt_checks.COMMON) ---
 
+CHECKS = [
+    Check("L1", "video", "any", "the camera skill's colour script rules: the film's grade across shots is planned once",
+          "documented", {"mood": "warm-attic"}, True),
+    Check("L2", "video", "any", "the camera skill: a shot names its colour-script key in mood and pastes it after STYLE",
+          "documented", {"mood": "no-such-key"}, True),
+    Check("L3", "video", "any", "the camera skill: LIGHTING pastes one of the location's light states",
+          "documented", {"lighting": "Soft."}, True),
+]
+
+
 class Rules:
     """The common rule set for one `prompts` run (see prompt_checks): checks on look and light that do not depend on
     the video model. `shot` returns the messages for one shot; the film's own messages come with the first shot."""
@@ -451,7 +462,7 @@ class Rules:
             self.cs = load(self.root)
             self.refs = _variable_refs(self.root, spec)
             self.keys = list(dict.fromkeys(r.key for r in self.cs.rows if KEY_NAME.fullmatch(r.key))) if self.cs else []
-            self.film_wide = self._film()
+            self.film_wide = [Finding(m, "L1") for m in self._film()]
         except (ProjectError, OSError, ValueError) as e:
             self.failed = str(e)
 
@@ -518,11 +529,12 @@ class Rules:
         text fields. Never raises: a read error becomes one message."""
         out, self.film_wide = list(self.film_wide), []
         if self.failed is not None:
-            return out + [f"look and light checks skipped: {self.failed}"] if raw.get("id") == self._first() else []
+            return out + [Finding(f"look and light checks skipped: {self.failed}", "L1")] if raw.get("id") == self._first() else []
         try:
-            return out + self._mood(raw, shot, texts) + self._light(raw, shot)
+            return (out + [Finding(m, "L2") for m in self._mood(raw, shot, texts)]
+                    + [Finding(m, "L3") for m in self._light(raw, shot)])
         except (ProjectError, OSError, ValueError) as e:
-            return out + [f"look and light checks skipped: {e}"]
+            return out + [Finding(f"look and light checks skipped: {e}", "L1")]
 
     def _first(self):
         return self.order[0] if self.order else None

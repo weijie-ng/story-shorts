@@ -17,9 +17,8 @@ SKILLS = PLUGIN / "skills"
 STYLE_NAME = "an aerial documentary look"  # a style short name that holds a move word
 # words every line of one check holds, so a quiet shot can be shown to print none of that check
 MARK = {
-    1: "has a tag that Omni's guide deprecates",
+    1: "a name form that only third-party sites use",
     2: "VOICE puts quotation marks around speech",
-    3: "SOUND is empty",
     4: "camera field names",
     5: 'camera field does not say "One continuous shot, no jump cuts."',
     6: "Google's guide allows two, up to three images each",
@@ -41,23 +40,17 @@ def _chars(*entries):
 
 
 CASES = [
-    pytest.param(1, _shot("S01", location="A <IMAGE_REF_0> room."), _shot("S01", location="A mossy room."),
-                 "location has a tag that Omni's guide deprecates or only third-party sites use (<IMAGE_REF_); "
-                 'say it in plain words ("the red figure is Mira")', id="1-image-ref"),
     pytest.param(1, _shot("S01", location="A room like @Image1."), _shot("S01", location="A mossy room."),
-                 "(@Image)", id="1-at-image"),
-    pytest.param(1, _shot("S01", location="A room. [# Sources: 1]"), _shot("S01", location="A mossy room."),
-                 "([# Sources)", id="1-sources"),
+                 "location writes @Image, a name form that only third-party sites use for Omni's references; "
+                 'say it in plain words ("the red figure is Mira")', id="1-at-image"),
+    pytest.param(1, _shot("S01", location="A room like @Video2."), _shot("S01", location="A mossy room."),
+                 "location writes @Video,", id="1-at-video"),
     pytest.param(2, _shot("S01", voice='Mira says: "Hello."'),
                  _shot("S01", voice="Mira says: Hello. Mira's voice is low."),
                  "VOICE puts quotation marks around speech; write Mira says: <line> "
                  "(Google: quoted words may appear on screen)", id="2-straight-quotes"),
     pytest.param(2, _shot("S01", voice="Mira says: “Hello.”"), _shot("S01", voice="No dialogue, no voice-over."),
                  "VOICE puts quotation marks around speech", id="2-curly-quotes"),
-    pytest.param(3, _shot("S01", sound=""), _shot("S01", sound="Wind."),
-                 'SOUND is empty; Omni invents sound when it is (ambience, one timed effect, music or "No music.")',
-                 id="3-empty"),
-    pytest.param(3, _shot("S01", sound="  "), _shot("S01", sound="Wind."), "SOUND is empty", id="3-blank"),
     pytest.param(4, _clay_shot("S01", camera="Medium shot. Slow and steady."),
                  _clay_shot("S01", camera="Locked off, it holds still."), "camera field names no camera move",
                  id="4-no-move"),
