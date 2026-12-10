@@ -283,6 +283,13 @@ def group_runs(root: Path, gid: str) -> list:
     return out
 
 
+def canon_run(run: str) -> str:
+    """A run id as the files write it: R1 and R01 are both run 1, written R01. Anything that is not R and digits is
+    returned as it is."""
+    m = re.fullmatch(r"R(\d+)", run or "")
+    return f"R{int(m.group(1)):02d}" if m else run
+
+
 def next_free_run(root: Path, gid: str) -> str:
     """The next run id: past every row in ## Runs and every file in 06_generations/_groups/ (a paid video is never overwritten)."""
     n = max((int(r.run[1:]) for r in group_runs(root, gid)), default=0) + 1

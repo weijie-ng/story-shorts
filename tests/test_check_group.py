@@ -260,6 +260,12 @@ def test_the_newest_run_is_checked_by_default(film_with_shots):
         cg.check_group(root, "G01", "R09", local_only=True)
 
 
+def test_a_run_id_is_matched_by_its_number_not_its_width(film_with_shots):
+    root = film_with_shots
+    _group(root)
+    assert cg.check_group(root, "G01", "R1", local_only=True) == [root / "qc" / "groups" / "G01_R01.md"]
+
+
 def test_dry_run_prints_one_review_call_and_sends_nothing(film_with_shots, capsys):
     root = film_with_shots
     _group(root)

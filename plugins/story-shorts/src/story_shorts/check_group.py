@@ -16,6 +16,7 @@ from story_shorts.check_clip import _one_line, adjusted_verdict, look_light_text
 from story_shorts.project import ProjectError, load_config, load_key
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, jpeg, needs_review, print_dry_run,
                                  stills_at, video_seconds, write_report)
+from story_shorts import shotfile
 from story_shorts.shotfile import GROUPS_DIR, parse_group
 
 KIND = "groups"
@@ -61,7 +62,8 @@ def _sidecar_of(root, gid: str, run: "str | None") -> tuple:
     """(path, data) of run `run` of group `gid` (the newest run when None)."""
     files = _sidecars(root, gid)
     if run:
-        files = [p for p in files if p.name.split("_")[1] == run]
+        want = shotfile.canon_run(run)
+        files = [p for p in files if shotfile.canon_run(p.name.split("_")[1]) == want]
     if not files:
         raise ProjectError(f"no run {run} of group {gid} to check" if run else f"no run of group {gid} to check: "
                            f"run story-shorts shot {gid} first")

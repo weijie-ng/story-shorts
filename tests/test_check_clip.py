@@ -3092,8 +3092,8 @@ def test_check_clip_accepts_a_group_id_and_a_run_and_refuses_a_take(film_with_sh
     assert main(["check-clip", "G01", "--take", "R01", "--local-only"]) == 0
     assert main(["check-clip", "G01", "--dry-run"]) == 0
     assert main(["check-clip", "G01", "--take", "R1", "--local-only"]) == 0  # R1 is run 1, written R01
-    assert [(g, r) for g, r, _ in calls] == [("G01", "R01"), ("G01", None)]
+    assert [(g, r) for g, r, _ in calls] == [("G01", "R01"), ("G01", None), ("G01", "R01")]
     assert calls[0][2]["local_only"] is True and calls[1][2]["dry_run"] is True
     assert main(["check-clip", "G01", "--take", "T01"]) == 2
-    assert "not a run id for a group" in capsys.readouterr().err and len(calls) == 2
+    assert "not a run id for a group" in capsys.readouterr().err and len(calls) == 3
     assert main(["check-clip", "S01", "--take", "R01"]) == 2

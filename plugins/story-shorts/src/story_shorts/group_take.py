@@ -412,7 +412,7 @@ def run(args) -> int:
         if not args.res:
             raise ProjectError("--recover needs --res: the resolution the lost take was made at")
         if re.fullmatch(r"R\d+", args.recover):  # a run whose video is kept and paid for: split it again
-            resplit_group(find_root(), gid, args.recover, res=args.res, check=not args.no_check, dry_run=args.dry_run)
+            resplit_group(find_root(), gid, shotfile.canon_run(args.recover), res=args.res, check=not args.no_check, dry_run=args.dry_run)
             return 0
         if args.count != 1 or args.backend == "gflow":
             raise ProjectError("--recover saves one run from the API that made the call; leave out --count and --backend gflow")

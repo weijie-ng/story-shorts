@@ -21,6 +21,7 @@ from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
                                  print_dry_run, stills, stills_at, video_seconds, write_report)
+from story_shorts import shotfile
 from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk
 
 KIND = "clips"
@@ -1736,7 +1737,7 @@ def run(args) -> int:
 
         if args.take and not re.fullmatch(r"R\d+", args.take):
             raise ProjectError(f"{args.take!r} is not a run id for a group (expected something like R01)")
-        check_group.check_group(root, args.shot, args.take, local_only=args.local_only, dry_run=args.dry_run)
+        check_group.check_group(root, args.shot, shotfile.canon_run(args.take) if args.take else args.take, local_only=args.local_only, dry_run=args.dry_run)
         return 0
     if not re.fullmatch(SHOT_ID, args.shot):
         raise ProjectError(f"{args.shot!r} is not a shot or group id (expected something like S01, S10a or G01)")
