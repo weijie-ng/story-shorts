@@ -205,6 +205,21 @@ MAX_JUMP_FLAGS = 5
 # cluster (small parts of a figure or a prop moving) were all movement, hence the isolation rule. The new rule flags 4 steps in 4 takes, all
 # pops. The thresholds come from one film: a pop within 0.25 s of other sharp change is missed (common in takes that
 # move on twos), and it can be raised by a light over one area, a glint or a quick hand.
+# On a moving camera the raw change of every block is the move itself, so the rule above sees a patch only where the
+# camera is nearly still. The aligned pop path (`find_aligned_pops`) runs the same rule, with the same constants, on the
+# change that is left once `alignment` has taken the camera move out of each step. It is read only for a step whose own
+# fit exists and where the camera moved (at least alignment.MOVE_PX) in a step within POP_WINDOW of it; a pop that the
+# raw rule found (within a step), at a cut or in a step the fit could not follow is left to the others, and its
+# findings carry "aligned": True and the step's move, so the zoom image shows the frame before moved onto the frame
+# after. Calibration, on 114 real takes of one 9:16 film (36 moved the camera, the fit followed 91% of the steps): it
+# found nothing false in them (the raw rule found 4 steps in the same takes). A patch of 5x5 blocks (a fifth of the
+# frame's width) was injected into real moving takes, from one frame on, taken from 6 and from 24 frames earlier of
+# the same take, at crf 20 and 28 (62 places in 32 takes each): the aligned rule found 1 of 62 at crf 20 and 1 of 62 at
+# crf 28 from 6 frames, and 1 and 0 from 24 frames; the raw rule found 0 of 62 from 6 frames and 13 and 14 of 62 from
+# 24 frames. A take is textured and grainy, so the move leaves a residual in every block that a patch of a few grey
+# levels does not stand out from, and a picture only 6 frames on is nearly the same picture. That is far under what a
+# flag needs, so the aligned pop path is only reported (MEASURES["pop_aligned"]["flags"] is False): its findings are in
+# the report's `aligned_pop_regions` and in a note, with no Flag, until it has been calibrated on takes with real pops.
 POP_STEP = 25.0
 POP_RATIO = 4.0
 POP_WINDOW = 3
@@ -371,6 +386,10 @@ MEASURES = {
                                    "ALIGN_STEADY_PX"],
                      "quoted": ["ALIGN_STEP", "ALIGN_SPAN", "ALIGN_MIN_BLOCKS", "ALIGN_MOVE_PX"],
                      "basis": "114 real takes of one 9:16 film", "reported_in": "aligned_snap_regions"},
+    "pop_aligned": {"category": "pop", "bullet": "pop", "real": True, "flags": False,
+                    "constants": ["POP_STEP", "POP_RATIO", "POP_WINDOW", "POP_HOT_MAX", "POP_MOVE_BLOCKS",
+                                  "POP_MIN_CLUSTER", "POP_ISOLATION_S", "MAX_POP_FLAGS"],
+                    "quoted": [], "basis": "114 real takes of one 9:16 film", "reported_in": "aligned_pop_regions"},
     "tone": {"category": "tone", "bullet": "tone", "real": False, "flags": True, "basis": "synthetic clips",
              "constants": ["TONE_STEP", "TONE_RATIO", "TONE_WINDOW", "TONE_CELLS", "MAX_TONE_FLAGS"],
              "quoted": ["TONE_STEP", "TONE_RATIO", "TONE_CELLS"]},
@@ -403,7 +422,7 @@ def find_pop_regions(blocks, fps: float) -> list:
     import cv2
     import numpy as np
 
-    blocks = np.asarray(blocks, dtype=np.float32)
+    blocks = np.nan_to_num(np.asarray(blocks, dtype=np.float32))  # (a block the warp left empty is no change)
     n = len(blocks)
     sharp = {}
     for i in range(1, n - 1):
@@ -428,6 +447,38 @@ def find_pop_regions(blocks, fps: float) -> list:
                                                           "box": (y, x, y + h, x + w)}))
     found.sort(key=lambda f: -f[0])
     return sorted((r for _, r in found[:MAX_POP_FLAGS]), key=lambda r: r["step"])
+
+
+def find_aligned_pops(blocks, fits, fps: float, jumps=(), pop_times=()) -> list:
+    """The pops of a clip during a camera move, in time order, the ones `find_pop_regions` cannot see on the raw change
+    (the move itself changes every block): the same list of {"t", "step", "box"}, each with "aligned": True and the
+    step's "matrix" (the camera move, a 2x3 list, for `pop_zoom`). `blocks`: the change of each 8x8 block of each step
+    once the move is taken out (`alignment.aligned_blocks`); `fits`: the `alignment.Fit` of each step. The rule is
+    `find_pop_regions`'s, run on those blocks, and a step is kept only where its own fit exists and the camera moved
+    (at least alignment.MOVE_PX) in a step within POP_WINDOW of it: elsewhere the raw rule has seen the same
+    picture. A pop within 1 step of a `pop_times` time (the raw pops), or within 2 steps of a `jumps` time (a cut) is left to
+    those measures."""
+    import numpy as np
+
+    n = len(fits)
+    if len(blocks) != n or n < 3:
+        return []
+    moved = [f.matrix is not None and alignment.move_px(f.matrix) >= alignment.MOVE_PX for f in fits]
+    near_jump = {round(t * fps) - 1 + k for t in jumps for k in range(-2, 3)}
+    out = []
+    for r in find_pop_regions(blocks, fps):
+        i = r["step"]
+        if fits[i].matrix is None or not any(moved[max(0, i - POP_WINDOW):i + POP_WINDOW + 1]):
+            continue
+        if i in near_jump or any(abs(r["t"] - p) <= 1.5 / fps for p in pop_times):
+            continue
+        out.append({**r, "aligned": True, "matrix": np.asarray(fits[i].matrix, dtype=float).tolist()})
+    return out
+
+
+def _pop_size(region) -> int:
+    r0, c0, r1, c1 = region["box"]
+    return (r1 - r0) * (c1 - c0)
 
 
 def find_tone_jumps(tones, fps: float, jumps=(), pop_times=()) -> list:
@@ -1135,12 +1186,17 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     dissolves = find_dissolves(small, fps)
     pop_regions = find_pop_regions(block_steps, fps) if block_steps else []
     pops = [r["t"] for r in pop_regions]
+    fits = [fit for fit, _ in aligned_steps]
+    aligned_pops = find_aligned_pops([b for _, b in aligned_steps], fits, fps, jumps, pops)
+    if MEASURES["pop_aligned"]["flags"]:  # (a pop wins over a snap or a tone jump of the same moment, as a raw one does)
+        pop_regions = sorted(sorted(pop_regions + aligned_pops, key=_pop_size, reverse=True)[:MAX_POP_FLAGS],
+                             key=lambda r: r["step"])
+        pops = [r["t"] for r in pop_regions]
     snap_info = {"moving_steps": {"x": 0, "y": 0}}
     snap_regions = []
     if len(profiles) > 2 * SNAP_NEIGHBOURS + 1:
         snap_regions = find_set_snaps(np.stack([c for c, _ in profiles]), np.stack([r for _, r in profiles]), fps,
                                       jumps, pops, info=snap_info)
-    fits = [fit for fit, _ in aligned_steps]
     aligned_regions = find_aligned_snaps([b for _, b in aligned_steps], fits, fps, jumps, pops)
     aligned_regions = [r for r in aligned_regions if all(abs(r["step"] - k["step"]) > 2 for k in snap_regions)]
     if MEASURES["snap_aligned"]["flags"]:
@@ -1176,8 +1232,10 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     for t in dissolves[:MAX_DISSOLVE_FLAGS]:
         flags.append(Flag("dissolve", "medium", f"possible dissolve or double exposure around {t}s: "
                           "step through the frames around it", t))
-    for t in pops:
-        flags.append(Flag("pop", "medium", f"something appears or vanishes in place around {t}s (a region changes "
+    for r in pop_regions:
+        t = r["t"]
+        flags.append(Flag("pop", "medium", f"something appears or vanishes in place around {t}s "
+                          f"({'while the camera moves: ' if r.get('aligned') else ''}a region changes "
                           "sharply in one frame): step through the frames around it; entering from a frame edge or "
                           "from behind something along a path is normal", t))
     for r in snap_regions:
@@ -1193,6 +1251,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
         "held_head_s": held[0], "held_tail_s": held[1],
         "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "pop_regions": [{**r, "box": list(r["box"])} for r in pop_regions],
+        "aligned_pops_s": [r["t"] for r in aligned_pops],
+        "aligned_pop_regions": [{**r, "box": list(r["box"])} for r in aligned_pops],
         "snaps_s": [r["t"] for r in snap_regions], "snap_regions": snap_regions,
         "set_moving_steps": snap_info["moving_steps"], "tones_s": [r["t"] for r in tone_jumps],
         "camera_kind": alignment.camera_kind(fits), "aligned_fit_steps": sum(f.matrix is not None for f in fits),
@@ -1611,11 +1671,14 @@ def fps_of(clip) -> float:
         cap.release()
 
 
-def pop_zoom(clip, region: dict, fps: float) -> "bytes | None":
+def pop_zoom(clip, region: dict, fps: float, matrix=None) -> "bytes | None":
     """JPEG of one pop: the cluster's box cut from the frame before the step (left) and the frame after (right), each
     labelled, the pair about POP_ZOOM_WIDTH wide. The box is mapped from the 180x320 analysis grid to the clip's pixels
     and padded by half its size on each side, at least POP_ZOOM_MIN grid pixels each way, inside the frame. The two
-    frames are read in order, so they are exactly frames `step` and `step + 1`; None when the clip ends before them."""
+    frames are read in order, so they are exactly frames `step` and `step + 1`; None when the clip ends before them.
+    `matrix` (2x3, on the 360x640 frame of `alignment`, the camera move of the step): the frame before is moved by it
+    first, so a thing that stayed lies in the same place in both crops while the camera moved. The call for a pop found
+    while the camera moves passes the region's own `matrix`."""
     import cv2
     import numpy as np
 
@@ -1634,6 +1697,11 @@ def pop_zoom(clip, region: dict, fps: float) -> "bytes | None":
     x0, x1, y0, y1 = c0 * 8, c1 * 8, r0 * 8, r1 * 8  # grid pixels
     out = []
     h, w = frames[step].shape[:2]
+    if matrix is not None:
+        grid = np.diag([w / alignment.GRID[0], h / alignment.GRID[1]])  # the move, on this clip's pixels
+        m = np.asarray(matrix, dtype=np.float64)
+        moved = np.hstack([grid @ m[:, :2] @ np.linalg.inv(grid), grid @ m[:, 2:]])
+        frames[step] = cv2.warpAffine(frames[step], moved, (w, h), borderMode=cv2.BORDER_REPLICATE)
     sx, sy = w / 180.0, h / 320.0
     box = []
     for lo, hi, limit in ((x0, x1, 180), (y0, y1, 320)):
@@ -1810,6 +1878,10 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         extra["notes"].append("possible set snap under a camera move, reported only (not flagged): "
                               + ", ".join(f"{r['t']}s ({r['kind']})" for r in metrics["aligned_snap_regions"])
                               + "; step through the frames around it if it matters")
+    if metrics.get("aligned_pop_regions") and not MEASURES["pop_aligned"]["flags"]:  # see MEASURES["pop_aligned"]
+        extra["notes"].append("possible pop under a camera move, reported only (not flagged): "
+                              + ", ".join(f"{r['t']}s" for r in metrics["aligned_pop_regions"])
+                              + "; step through the frames around it if it matters")
     if metrics["first_frame_match_prev"] is not None:
         extra["notes"].append(f"first frame vs previous last frame: {metrics['first_frame_match_prev']}")
 
@@ -1827,7 +1899,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         clip_fps = fps_of(clip) if regions else 0.0
         for region in regions:  # a pop's patch, before beside after
             try:
-                data = pop_zoom(clip, region, clip_fps)
+                data = pop_zoom(clip, region, clip_fps, region.get("matrix"))
             except Exception:  # a zoom is a help; the review goes ahead without it
                 data = None
             if data:
