@@ -1301,7 +1301,9 @@ def feet_measure(feet, step=2, cameras=None):
         c["feet"] = {part: ([e, 1.0, 50] if isinstance(e, (int, float)) else list(e))
                      for part, series in feet.items() for e in [series[i]] if e is not None}
         rows.append({"mira": c})
-    return measure(rows, step=step, names=("mira",), cameras=cameras)
+    m = measure(rows, step=step, names=("mira",), cameras=cameras)
+    m["vis_size"] = [640, 360]
+    return m
 
 
 def feet_flags(m, kind=None):
@@ -1353,6 +1355,39 @@ def test_feet_without_vis_px_fall_back_to_seen():
     (f,), _ = feet_flags(m)
     assert f.worst["i"] == 4  # seen above 0 counts as in frame when there are no pixel counts
     assert feet_flags(feet_measure([(0.0, 0.0, None)] * 6 + [(0.0, 1.0, None)] * 6)) == ([], [])
+
+
+def test_feet_minimum_is_a_share_of_the_id_frame_not_a_pixel_count():
+    ref = [(0.0, 0.0, 0)] * 3 + [(0.06, 1.0, 12)] + [(0.0, 1.0, 12)] * 8  # 12 px of 640 x 360 is in frame
+    assert len(feet_flags(feet_measure(ref))[0]) == 1
+    assert feet_flags(feet_measure([(0.0, 0.0, 0)] * 3 + [(0.06, 1.0, 11)] + [(0.0, 1.0, 11)] * 8)) == ([], [])
+    for size, px, flagged in (([320, 180], 3, 1), ([320, 180], 2, 0), ([1280, 720], 48, 1), ([1280, 720], 47, 0)):
+        m = feet_measure([(0.0, 0.0, 0)] * 3 + [(0.06, 1.0, px)] + [(0.0, 1.0, px)] * 8)
+        m["vis_size"] = size
+        assert len(feet_flags(m)[0]) == flagged, (size, px)
+
+
+def test_feet_rows_are_copied_not_changed_by_the_share_reading():
+    m = feet_measure([0.0] * 4)
+    cc._foot_rows(m, "mira")
+    assert m["drawings"][0]["chars"]["mira"]["feet"]["mira_foot_L"][2] == 50
+
+
+def test_low_step_minimum_is_a_share_of_the_id_frame():
+    for size, px, flagged in (([640, 360], 12, 1), ([640, 360], 11, 0), ([320, 180], 3, 1), ([320, 180], 2, 0)):
+        m = step_measure(shown=px)
+        m["vis_size"] = size
+        assert len(steps(m)) == flagged, (size, px)
+    m = step_measure(shown=50)
+    del m["vis_size"]
+    assert steps(m) == []  # no frame size: the count cannot be judged
+
+
+def test_no_pixel_count_constant_in_clay_check():
+    """Every count threshold on the id pass is a share of the id frame; a new one must be declared as a share."""
+    assert [n for n in vars(cc) if n.endswith("_PX")] == []
+    assert cc._min_px({"vis_size": [320, 180]}, cc.FOOT_MIN_SHARE) == 3
+    assert cc._min_px({"vis_size": [1, 1]}, cc.FOOT_MIN_SHARE) == 1 and cc._min_px({}, 0.1) is None
 
 
 def test_feet_one_sunk_sample_does_not_move_the_floor():

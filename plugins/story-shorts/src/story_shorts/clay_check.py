@@ -52,12 +52,16 @@ LOW_STEP_MIN_M = 0.005
 LOW_STEP_MAX_M = 0.08
 LOW_STEP_REST_M = 0.02  # it stands on the ground when its bottom is within this of the ground's top
 LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to the space a mover sweeps
-LOW_STEP_MIN_PX = 12  # it shows on a drawing when this many of its pixels show or are covered (see FOOT_MIN_PX)
+# Every count threshold on the object-id pass is a share of the id frame, never a pixel count: the pass is drawn at
+# 640 px on the long side at most and a small film is drawn whole, so a pixel count would judge a different share of
+# the frame per film. A test fails on any module constant here whose name ends in the pixel suffix.
+_REF_FRAME_AREA = 640 * 360  # the frame the provisional shares below were first counted at
+LOW_STEP_MIN_SHARE = 12 / _REF_FRAME_AREA  # it shows on a drawing when this share of the frame is its pixels, shown or covered (12 px at 640 x 360)
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
 ENTRY_LIFT_M = 0.03  # a contact part first seen more than this above its support (the issue's "a few cm") is flagged
 ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole part (ENTRY_FULL_SEEN)
 ENTRY_FULL_SEEN = 0.9  # share of the part's own box inside the frame at entry that counts as a whole part
-FOOT_MIN_PX = 12  # a contact part is in frame when this many of its pixels show in the id pass (3 x 4 px at 640 x 360)
+FOOT_MIN_SHARE = 12 / _REF_FRAME_AREA  # a contact part is in frame when this share of the frame is its pixels in the id pass (3 x 4 px at 640 x 360)
 STEP_UP_M = 0.008  # a contact part is airborne above this height over its support ...
 STEP_DOWN_M = 0.004  # ... and has landed below this (the gap stops a chatter around one line)
 STEP_WINDOW_S = 1.0  # steps are counted in a window of this length
@@ -808,6 +812,15 @@ def _cover_row(d: dict, name: str):
     return row["held_px"], row["vis_px"], by, unc
 
 
+def _min_px(m: dict, share: float):
+    """The pixels that make `share` of the id frame, at least 1; None when the measure has no frame size (a file
+    from before the visible-area pass)."""
+    size = m.get("vis_size")
+    if not (isinstance(size, (list, tuple)) and len(size) == 2 and all(_count(v) for v in size)):
+        return None
+    return max(1, math.ceil(share * size[0] * size[1] - 1e-9))
+
+
 def _shown_px(row) -> float:
     """The pixels of a piece that show on a drawing, or would show with the movers at their first pose (the larger
     of the two passes). A file from before the held pass has the full count and what the movers cover of it."""
@@ -896,9 +909,10 @@ def _step_flags(m: dict, pieces: dict, step_s: float, sid: str) -> list:
         if gap > LOW_STEP_NEAR_M + _EPS:
             continue
         marks = []
+        need = _min_px(m, LOW_STEP_MIN_SHARE)
         for d in drawings:
             row = (d.get("cover") or {}).get(name)
-            marks.append(_shown_px(row) >= LOW_STEP_MIN_PX)
+            marks.append(need is not None and _shown_px(row) >= need)
         stats = run_stats(marks, m, step_s)
         if severity(stats["flagged"], stats["judged"], stats["longest_s"]) is None:
             continue
@@ -947,24 +961,31 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
 def _foot_rows(m: dict, name: str) -> dict:
     """{part: [row per drawing]} of one character's contact parts, a row being `[sole_z_m, seen, vis_px, support_z_m]`
     (the last two may be None or missing: older files have three numbers) or None where the part is not on that
-    drawing."""
+    drawing. After this, element 2 is the share of the id frame the part's pixels make (None where there is no
+    count or no frame size), which is what `_foot_in_frame` judges; the rows are copies."""
     drawings = m.get("drawings", [])
+    area = _min_px(m, 1.0)  # the frame's own pixel count
     parts: dict = {}
     for i, d in enumerate(drawings):
         feet = (_lower(d.get("chars")).get(name) or {}).get("feet")
         for part, row in (feet.items() if isinstance(feet, dict) else ()):
             if isinstance(row, (list, tuple)) and len(row) >= 2 and isinstance(row[0], (int, float)):
+                row = list(row)
+                if len(row) > 2:
+                    px = row[2]
+                    row[2] = px / area if area and _count(px) is not None else None
                 parts.setdefault(part, [None] * len(drawings))[i] = row
     return parts
 
 
 def _foot_in_frame(row) -> bool:
-    """True when the foot shows: `vis_px` pixels of it, or, when the pass did not count it, any of its box in frame."""
+    """True when the foot shows: its pixels make FOOT_MIN_SHARE of the frame (element 2 of a row from `_foot_rows`
+    is that share), or, when the pass did not count it, any of its box in frame."""
     if row is None:
         return False
     vis = row[2] if len(row) > 2 else None
     if isinstance(vis, (int, float)) and not isinstance(vis, bool):
-        return vis >= FOOT_MIN_PX
+        return vis >= FOOT_MIN_SHARE * (1 - 1e-9)
     return isinstance(row[1], (int, float)) and row[1] > 0
 
 
