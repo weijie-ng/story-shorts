@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from story_shorts import folders, shotfile
+from story_shorts.project import ProjectError
 
 CLIP_NAME = re.compile(r"^(S\w+?)_(T\d+)")
 MAX_FLAW = 80
@@ -40,14 +41,45 @@ def next_step(fix: str, shot: str, take: str, group: "str | None" = None) -> str
     }[fix]
 
 
-# The fix a logged entry of a kind already has, when it was logged without a typed fix. A kind not listed takes the
-# take's suggestion. A flaw "hidden by an edit" is one the editor's hand fix covers, so the take's flags say nothing
-# about it.
+# The fix a logged entry of a kind already has, when it was logged without a typed fix. A flaw "hidden by an edit" is
+# one the editor's hand fix covers, so the take's flags say nothing about it. Any other entry is a must-fix: it takes
+# the suggestion of the flags that touch it (suggested_for_entry), never the whole take's.
 ENTRY_KIND_FIX = {"hidden by an edit": "hand fix"}
+ENTRY_REACH_S = 1.0  # a flag touches a logged flaw when its time is within this of a time the flaw's text names
+_TIME_IN_TEXT = re.compile(r"(\d+(?:\.\d+)?)\s*s\b")
 
 
 def entry_default_fix(kind) -> "str | None":
     return ENTRY_KIND_FIX.get(kind)
+
+
+def _entry_fix(entry, report, seconds) -> "str | None":
+    """The suggested fix of a logged entry with no typed fix: its kind's fix, else the suggestion of the take's flags
+    that touch the entry (a non-low flag within ENTRY_REACH_S of a time its text names). A must-fix is never 'accept',
+    and a flag that says nothing about the entry gives it no fix: None means the reviewer chooses."""
+    default = entry_default_fix(entry.get("kind"))
+    if default:
+        return default
+    times = [float(x) for x in _TIME_IN_TEXT.findall(str(entry.get("text") or ""))]
+    flags = report.get("flags") if isinstance(report, dict) and isinstance(report.get("flags"), list) else []
+    near = [f for f in flags if isinstance(f, dict) and f.get("severity") != "low"
+            and isinstance(f.get("at"), (int, float)) and any(abs(f["at"] - t) <= ENTRY_REACH_S for t in times)]
+    if not near:
+        return None
+    from story_shorts import flaw_fixes
+
+    return flaw_fixes.suggest_for_flags(near, video_s(report) or seconds)
+
+
+def typed_fix(logged, shot: str, take: str) -> "str | None":
+    """The most demanding typed fix among the logged entries of a take that are still open; None when there is none.
+    It stands for the take's kept-reject line, so the line and the entry never show two fixes."""
+    from story_shorts import flaw_fixes
+
+    fixes = [normalize_fix(e.get("fix")) for e in logged
+             if e.get("shot") == shot and e.get("take") == take and not e.get("answer")]
+    fixes = [f for f in fixes if f]
+    return max(fixes, key=flaw_fixes.RANK.index) if fixes else None
 
 
 def display_kind(kind) -> str:
@@ -107,15 +139,29 @@ def _reject_of(report) -> "tuple | None":
     return review, [f for f in flags if isinstance(f, dict)]
 
 
-def video_s(report) -> "float | None":
+def _metric(report, key) -> "float | None":
     m = report.get("metrics") if isinstance(report, dict) else None
-    v = m.get("video_s") if isinstance(m, dict) else None
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    v = m.get(key) if isinstance(m, dict) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
-def _suggested(report) -> "str | None":
+def video_s(report) -> "float | None":
+    """The take's measured length (metrics.video_s) from a stored report; None for a report with no metrics."""
+    return _metric(report, "video_s")
+
+
+def take_seconds(report, notes: str = "", planned: "float | None" = None) -> "float | None":
+    """The length of the clip a take is, read for free, in the order of what is surest: the report's measured length
+    (metrics.video_s, then metrics.duration_s), what the take's row records for the generation itself
+    (shotfile.recorded_seconds), then the shot's planned length (`planned`). This is the clip an edit sends, never a
+    cut point of the cut. None when nothing says."""
+    return video_s(report) or _metric(report, "duration_s") or shotfile.recorded_seconds(notes) or planned
+
+
+def _suggested(report, seconds: "float | None" = None) -> "str | None":
     """The fix a stored check-clip or check-group report suggests for its take: the stored `suggested_fix` when it is
-    one of FIX_TYPES, else worked out from the stored flags (a report made before the field existed)."""
+    one of FIX_TYPES, else worked out from the stored flags (a report made before the field existed) against the take's
+    length: `seconds` when the report has no metrics."""
     if not isinstance(report, dict):
         return None
     stored = normalize_fix(report.get("suggested_fix")) if report.get("suggested_fix") else None
@@ -124,7 +170,7 @@ def _suggested(report) -> "str | None":
     from story_shorts import flaw_fixes
 
     flags = report.get("flags") if isinstance(report.get("flags"), list) else []
-    return flaw_fixes.suggest_for_flags([f for f in flags if isinstance(f, dict)], video_s(report))
+    return flaw_fixes.suggest_for_flags([f for f in flags if isinstance(f, dict)], video_s(report) or seconds)
 
 
 def take_report(root, shot: str, take: str) -> "dict | None":
@@ -136,9 +182,10 @@ def take_report(root, shot: str, take: str) -> "dict | None":
     return report if isinstance(report, dict) else None
 
 
-def suggested_for_take(root, shot: str, take: str) -> "str | None":
-    """The fix the take's stored check-clip report suggests; None when it has no report or no suggestion. Read only."""
-    return _suggested(take_report(root, shot, take))
+def suggested_for_entry(root, entry) -> "str | None":
+    """The fix suggested for a logged entry (a dict with shot, take, kind and text) that has no typed fix. Read only."""
+    report = take_report(root, entry.get("shot"), entry.get("take"))
+    return _entry_fix(entry, report, _length(root, entry.get("shot"), entry.get("take"), report))
 
 
 def _group_reject(root, shot, take, cache: dict) -> "dict | None":
@@ -183,11 +230,22 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     return {**one, "flaw": touching[0][0], "fix": fix}
 
 
-def _cost(root, fix, shot, take, report) -> str:
-    """The cost phrase of an item's fix (flaw_fixes.cost_of_fix); empty for no fix."""
+def _length(root, shot: str, take: str, report) -> "float | None":
+    """The take's clip length for the free fallbacks (take_seconds); None when the shot file cannot be read."""
+    try:
+        row = next((t for t in shotfile.takes(root, shot) if t.take == take), None)
+        return take_seconds(report, row.notes if row else "", shotfile.parse_shot(root, shot).duration)
+    except (OSError, ValueError, KeyError, ProjectError):
+        return take_seconds(report)
+
+
+def _costs(root, fix, shot, take, report) -> dict:
+    """An item's `cost` (the phrase of its fix, flaw_fixes.cost_of_fix; empty for no fix) and `options` (the other paid
+    fixes, each with its own estimate, so the user sees every route's price on the line)."""
     from story_shorts import flaw_fixes
 
-    return flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else ""
+    return {"cost": flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else "",
+            "options": flaw_fixes.option_costs(root, None, fix, shot, take, report)}
 
 
 def known_flaws(root, rows) -> list:
@@ -204,23 +262,25 @@ def known_flaws(root, rows) -> list:
             continue
         item = f"{m.group(1)}_{m.group(2)}"
         report = take_report(root, m.group(1), m.group(2))
-        suggested = _suggested(report)
+        seconds = _length(root, m.group(1), m.group(2), report)
+        suggested = _suggested(report, seconds)
+        chosen = typed_fix(logged, m.group(1), m.group(2))  # a typed fix of a logged flaw replaces the suggestion
         for e in logged:
             if e.get("shot") == m.group(1) and e.get("take") == m.group(2):
-                default = entry_default_fix(e.get("kind")) or suggested
+                default = _entry_fix(e, report, seconds)
                 found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
                               "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")) or default,
                               "fix_source": "typed" if normalize_fix(e.get("fix")) else "suggested",
                               "answer": e.get("answer") or None,
-                              "cost": _cost(root, normalize_fix(e.get("fix")) or default, m.group(1), m.group(2), report)})
+                              **_costs(root, normalize_fix(e.get("fix")) or default, m.group(1), m.group(2), report)})
         g = _group_reject(root, m.group(1), m.group(2), cache)
         if g:
             found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
                           "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"]),
-                          "fix": g["fix"], "fix_source": "suggested",
-                          "cost": _cost(root, g["fix"], m.group(1), m.group(2), g["report"])})
+                          "fix": chosen or g["fix"], "fix_source": "typed" if chosen else "suggested",
+                          **_costs(root, chosen or g["fix"], m.group(1), m.group(2), report)})
         got = _reject_of(report)
         if not got:
             continue
@@ -228,17 +288,21 @@ def known_flaws(root, rows) -> list:
         high = next((f.get("text") for f in flags if f.get("severity") == "high" and f.get("text")), None)
         found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                       "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given"),
-                      "fix": suggested, "fix_source": "suggested", "cost": _cost(root, suggested, m.group(1), m.group(2), report)})
+                      "fix": chosen or suggested, "fix_source": "typed" if chosen else "suggested",
+                      **_costs(root, chosen or suggested, m.group(1), m.group(2), report)})
     return found
 
 
 def _fix_note(x) -> str:
-    """' (fix: edit, US$0.50 for 4 s at 720p)' for a typed fix, with ', suggested' after the fix for one the flags
-    suggest, '' for none. The cost is an estimate worked out for free (flaw_fixes.cost_of_fix)."""
+    """' (fix: edit, US$0.50 for 4 s at 720p; also retake US$0.84 ...)' for a typed fix, with ', suggested' after the
+    fix for one the flags suggest. The estimates are worked out for free (flaw_fixes.cost_of_fix): the fix's own, then
+    each other paid fix's. A line with no fix lists the paid options alone; '' when there is nothing to say."""
+    options = x.get("options") or []
     if not x.get("fix"):
-        return ""
+        return f" (paid options: {'; '.join(options)})" if options else ""
     cost = f", {x['cost']}" if x.get("cost") else ""
-    return f" (fix: {x['fix']}{', suggested' if x.get('fix_source') == 'suggested' else ''}{cost})"
+    more = f"; also {'; '.join(options)}" if options else ""
+    return f" (fix: {x['fix']}{', suggested' if x.get('fix_source') == 'suggested' else ''}{cost}{more})"
 
 
 def format_known_flaws(items) -> list:
@@ -257,7 +321,9 @@ def format_known_flaws(items) -> list:
                                     "A fix marked suggested comes from "
                                     "the flags that raised the flaw: it is advice and a starting point, not a decision "
                                     "and not the user's answer; the fix the user chooses is logged with "
-                                    "story-shorts flaw --fix. story-shorts flaw printed the next step when a flaw was logged:")
+                                    "story-shorts flaw --fix when logging a flaw, or story-shorts flaw --set-fix N TYPE on "
+                                    "a numbered line (a typed fix replaces a kept reject's suggestion). "
+                                    "story-shorts flaw printed the next step when a flaw was logged:")
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"

@@ -20,7 +20,7 @@ from story_shorts.clay_compare import clay_drift
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
-                                 print_dry_run, stills, stills_at, video_seconds, write_report)
+                                 kept_issue_flags, print_dry_run, stills, stills_at, video_seconds, write_report)
 from story_shorts import records, shotfile
 from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk, wants_audio
 
@@ -386,7 +386,7 @@ MAX_DISSOLVE_FLAGS = 3
 # The image measures of a take, declared once. A new measure joins this table, and tests/test_check_clip.py fails when a
 # category `local_checks` raises from the picture is not in it, when a constant it names is missing from this module, or
 # when the reviewer skill's bullet does not give the figures and the basis it declares. Each entry: `category`, the
-# Flag category it raises; `constants`, every constant it owns; `quoted`, the ones whose value the skill's bullet gives;
+# Flag category it raises; `constants`, every constant it owns; `quoted`, the ones whose value the skill's bullet gives, each with the phrase (`{}` for the value) that states it there;
 # `basis`, the words the bullet uses for what the numbers were measured on; `real`, whether any real takes were used;
 # `flags`, False while the measure is only reported (its findings go to the report's `local` metrics, named in
 # `reported_in`, and no Flag is raised, because it has not been calibrated well enough to raise one); `bullet`, the skill's bullet that describes it.
@@ -397,35 +397,43 @@ MEASURES = {
     "jump": {"category": "jump", "bullet": "jump", "real": False, "flags": True,
              "basis": "No calibration figures were recorded",
              "constants": ["JUMP_FLOOR", "JUMP_RATIO", "JUMP_WINDOW_S", "MAX_JUMP_FLAGS"],
-             "quoted": ["JUMP_FLOOR", "JUMP_RATIO"]},
+             "quoted": {"JUMP_FLOOR": "a step above {} grey levels",
+                       "JUMP_RATIO": "at least {} times the steps around it"}},
     "dissolve": {"category": "dissolve", "bullet": "dissolve", "real": True, "flags": True,
                  "basis": "one film's 62 real takes",
                  "constants": ["DISSOLVE_WINDOWS_S", "DISSOLVE_LIGHT", "DISSOLVE_TIGHT", "DISSOLVE_ENDS", "DISSOLVE_CORR",
                                "DISSOLVE_RESIDUAL", "DISSOLVE_RAMP", "DISSOLVE_MIN_STD", "MAX_DISSOLVE_FLAGS"],
-                 "quoted": []},
+                 "quoted": {}},
     "pop": {"category": "pop", "bullet": "pop", "real": True, "flags": True, "basis": "one film's 83 takes",
             "constants": ["POP_STEP", "POP_RATIO", "POP_WINDOW", "POP_HOT_MAX", "POP_MOVE_BLOCKS", "POP_MIN_CLUSTER",
                           "POP_ISOLATION_S", "MAX_POP_FLAGS"],
-            "quoted": ["POP_WINDOW", "POP_MIN_CLUSTER"]},
+            "quoted": {"POP_WINDOW": "calm in the {} frames before and after",
+                       "POP_MIN_CLUSTER": "{} or more of the 8-by-8-pixel blocks"}},
     "snap": {"category": "snap", "bullet": "snap", "real": True, "flags": False, "reported_in": "snap_regions",
              "basis": "114 real takes of one 9:16 film",
              "constants": ["SNAP_BAND", "SNAP_BAND_STEP", "SNAP_MAX_SHIFT_FRAC", "SNAP_HIPASS", "SNAP_MIN_STD",
                            "SNAP_SEGMENTS", "SNAP_CLUSTER_TOL", "SNAP_CLUSTER_MIN", "SNAP_MOVE_MIN", "SNAP_REF_MIN",
                            "SNAP_MATCH_MAX", "SNAP_DROP", "SNAP_DROP_ALONE", "SNAP_SHARP", "SNAP_SHIFT_STEP",
                            "SNAP_NEIGHBOURS", "MAX_SNAP_FLAGS"],
-             "quoted": ["SNAP_MATCH_MAX", "SNAP_DROP", "SNAP_DROP_ALONE", "SNAP_SHIFT_STEP"]},
+             "quoted": {"SNAP_MATCH_MAX": "to {} or less", "SNAP_DROP": "falls {} or more below its neighbours",
+                       "SNAP_DROP_ALONE": "(or by {} or more in one)", "SNAP_SHIFT_STEP": "the move steps by {} px of 360"}},
     "snap_aligned": {"category": "snap", "bullet": "snap", "real": True, "flags": False,
                      "constants": ["ALIGN_STEP", "ALIGN_JOIN", "ALIGN_MAIN", "ALIGN_SPAN", "ALIGN_MIN_BLOCKS", "ALIGN_MOVE_PX",
                                    "ALIGN_STEADY_PX"],
-                     "quoted": ["ALIGN_STEP", "ALIGN_SPAN", "ALIGN_MIN_BLOCKS", "ALIGN_MOVE_PX"],
+                     "quoted": {"ALIGN_STEP": "changes by more than {} grey levels",
+                                "ALIGN_SPAN": "a band across at least {} of the frame's width or height",
+                                "ALIGN_MIN_BLOCKS": "(at least {} blocks of the small frame)",
+                                "ALIGN_MOVE_PX": "the fitted move stepping by {} px of 360"},
                      "basis": "114 real takes of one 9:16 film", "reported_in": "aligned_snap_regions"},
     "pop_aligned": {"category": "pop", "bullet": "pop", "real": True, "flags": False,
                     "constants": ["POP_STEP", "POP_RATIO", "POP_WINDOW", "POP_HOT_MAX", "POP_MOVE_BLOCKS",
                                   "POP_MIN_CLUSTER", "POP_ISOLATION_S", "MAX_POP_FLAGS"],
-                    "quoted": [], "basis": "114 real takes of one 9:16 film", "reported_in": "aligned_pop_regions"},
+                    "quoted": {}, "basis": "114 real takes of one 9:16 film", "reported_in": "aligned_pop_regions"},
     "tone": {"category": "tone", "bullet": "tone", "real": True, "flags": True, "basis": "114 real takes of one 9:16 film",
              "constants": ["TONE_STEP", "TONE_RATIO", "TONE_WINDOW", "TONE_CELLS", "MAX_TONE_FLAGS"],
-             "quoted": ["TONE_STEP", "TONE_RATIO", "TONE_CELLS"]},
+             "quoted": {"TONE_STEP": "a step of {} grey levels or more",
+                       "TONE_RATIO": "at least {} times the median step around it",
+                       "TONE_CELLS": "with at least {} of the 9 cells moving the same way"}},
 }
 
 # The flags `local_checks` raises from the file's own properties, not from a measure of the picture's change (so not in
@@ -1280,7 +1288,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("length", "high", f"length {video_s:.2f}s, short of the {planned_s:g}s it was trimmed to "
                           "(the clay's length): the restyle came back short"))
     elif abs(dur - planned_s) > 0.6:
-        flags.append(Flag("length", "medium", f"length {dur:.1f}s, planned {planned_s}s"))
+        # a take that runs long has the flaw after the planned end (`at`, so it can be trimmed off); a short one has no time
+        flags.append(Flag("length", "medium", f"length {dur:.1f}s, planned {planned_s}s", planned_s if dur > planned_s else None))
     if not media.aspect_ok(v["width"], v["height"], aspect):
         flags.append(Flag("shape", "high", f"not {aspect} ({v['width']}x{v['height']})"))
     try:
@@ -1833,23 +1842,35 @@ def write_ends_image(clip, out: Path) -> Path:
     return Path(out)
 
 
-def _snap_candidates(metrics: dict) -> list:
-    """Every set snap the take reports, flagged or not, once each: the band path's and the aligned path's (a path that
-    flags has its regions in both lists, the same dicts)."""
-    out = []
-    for r in metrics.get("snap_regions", []) + metrics.get("aligned_snap_regions", []):
-        if not any(r is o for o in out):
+def _unique(regions, key) -> list:
+    """`regions` without a second one for the same finding, as `key` names it: a path that flags has its regions in
+    both lists of the report, as separate copies."""
+    out, seen = [], set()
+    for r in regions:
+        k = key(r)
+        if k not in seen:
+            seen.add(k)
             out.append(r)
     return out
+
+
+def _snap_candidates(metrics: dict) -> list:
+    """Every set snap the take reports, flagged or not, once each: the band path's and the aligned path's (each path
+    is already limited to MAX_SNAP_FLAGS, so all of them are here)."""
+    return _unique(metrics.get("snap_regions", []) + metrics.get("aligned_snap_regions", []),
+                   lambda r: (r.get("step", r["t"]), r["axis"], tuple(r["band"])))
 
 
 def _pop_candidates(metrics: dict) -> list:
     """Every pop the take reports, flagged or not, once each: the first path's and the moving-camera path's."""
-    out = []
-    for r in metrics.get("pop_regions", []) + metrics.get("aligned_pop_regions", []):
-        if not any(r is o for o in out):
-            out.append(r)
-    return out
+    return _unique(metrics.get("pop_regions", []) + metrics.get("aligned_pop_regions", []),
+                   lambda r: (r.get("step", r["t"]), tuple(r["box"])))
+
+
+def _reported_pops(metrics: dict) -> list:
+    """The pops the take reports without a flag: the candidates that `pop_regions`, which holds the flagged ones, lacks."""
+    flagged = {(r.get("step", r["t"]), tuple(r["box"])) for r in metrics.get("pop_regions", [])}
+    return [r for r in _pop_candidates(metrics) if (r.get("step", r["t"]), tuple(r["box"])) not in flagged]
 
 
 PORTRAIT_ASPECT = 9 / 16
@@ -1885,7 +1906,7 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
             old.unlink()
         except OSError as e:  # held open elsewhere: the checks go ahead without removing it
             notes.append(f"old snap zoom not removed: {_one_line(e)}")
-    regions, written = _snap_candidates(metrics)[:MAX_SNAP_FLAGS], []
+    regions, written = _snap_candidates(metrics), []
     if not regions:
         return written
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1907,6 +1928,36 @@ def _write_snap_crops(root, clip, sid, take, metrics: dict, notes: list) -> list
         written.append((region, data))
         notes.append(f"snap zoom: {region['image']} (the band at {region['t']}s, the frame before beside the frame after)")
     return written
+
+
+def _write_pop_crops(root, clip, sid, take, metrics: dict, notes: list) -> None:
+    """Free, in both modes: write the before/after zoom of each pop that is reported without a flag (see
+    MEASURES["pop_aligned"]) to qc/clips/<sid>_<take>_pop_<t>.jpg, as the snap crops are, name it in the region's
+    "image" and in a note. The ones of an earlier run of this take are removed first. A reported pop is for the
+    reviewer's eyes; only a flagged one goes into the paid review."""
+    out_dir = Path(root) / "qc" / KIND
+    for old in out_dir.glob(f"{sid}_{take}_pop_*.jpg"):
+        try:
+            old.unlink()
+        except OSError as e:
+            notes.append(f"old pop zoom not removed: {_one_line(e)}")
+    regions = _reported_pops(metrics)
+    if not regions:
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clip_fps = fps_of(clip)
+    for region in regions:
+        try:
+            data = pop_zoom(clip, region, clip_fps, region.get("matrix"))
+            if not data:
+                raise ValueError("the clip ends before the step")
+            name = out_dir / f"{sid}_{take}_pop_{region['t']:.2f}.jpg"
+            name.write_bytes(data)
+        except Exception as e:  # a help for the reviewer; the checks go ahead without it
+            notes.append(f"pop zoom not written: {_one_line(e)}")
+            continue
+        region["image"] = name.relative_to(root).as_posix()
+        notes.append(f"pop zoom: {region['image']} (the patch at {region['t']}s, the frame before beside the frame after)")
 
 
 def _sent_text(inputs: GroupInputs) -> str:
@@ -1987,14 +2038,16 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     except Exception as e:  # a help for the reviewer; the checks go ahead without it
         extra["notes"].append(f"ends image not written: {_one_line(e)}")
     snap_images = _write_snap_crops(root, clip, sid, take, metrics, extra["notes"])
+    _write_pop_crops(root, clip, sid, take, metrics, extra["notes"])
     reported = [r for r in _snap_candidates(metrics) if not _snap_flagged(r)]
     if reported:  # reported, not flagged: see MEASURES["snap"] and MEASURES["snap_aligned"]
         extra["notes"].append("possible set snap under a camera move, reported only (not flagged): "
                               + ", ".join(f"{r['t']}s ({r['kind']})" for r in reported)
                               + "; step through the frames around it if it matters")
-    if metrics.get("aligned_pop_regions") and not MEASURES["pop_aligned"]["flags"]:  # see MEASURES["pop_aligned"]
+    reported_pops = _reported_pops(metrics)
+    if reported_pops:  # see MEASURES["pop_aligned"]
         extra["notes"].append("possible pop under a camera move, reported only (not flagged): "
-                              + ", ".join(f"{r['t']}s" for r in metrics["aligned_pop_regions"])
+                              + ", ".join(f"{r['t']}s" for r in reported_pops)
                               + "; step through the frames around it if it matters")
     shape_note = _shape_note(metrics)
     if shape_note:
@@ -2012,7 +2065,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         for t, data in stills_at(clip, close):  # where a measurement fired: a few frames apart, to see what happens
             images.append(data)
             layout.append(f"CLIP close-up frame at {t:.2f}s (a few frames apart, around a flagged moment)")
-        zooms, regions = 0, _pop_candidates(metrics)[:MAX_POP_FLAGS]
+        zooms, regions = 0, metrics.get("pop_regions", [])  # (a reported pop is for the reviewer's eyes, as a reported snap is)
         clip_fps = fps_of(clip) if regions else 0.0
         for region in regions:  # a pop's patch, before beside after
             try:
@@ -2127,6 +2180,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             extra["adjusted_verdict"], extra["verdict_change_reason"] = verdict, why
             extra["summary"] = f"{verdict} {review.get('score', '?')}/10 - {review.get('summary', '')}"
             qc_note = f"{verdict} {review.get('score', '?')}/10, {len(flags)} issues ({high} high)"
+    kept = ()  # the flags of a paid review kept by a free re-measure: they count towards the suggested fix
     if local_only:  # a free re-measure keeps the verdict a paid review gave this take (cut and export list it)
         try:
             old = json.loads((qc / f"{sid}_{take}.json").read_text(encoding="utf-8"))
@@ -2136,8 +2190,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             for key in ("review", "adjusted_verdict", "verdict_change_reason", "confirmation", "summary"):
                 if key in old:
                     extra[key] = old[key]
+            kept = kept_issue_flags(old)
             extra["notes"].append("the stored review verdict is kept; only the free measures were redone")
-    md = write_report(root, KIND, f"{sid}_{take}", flags, extra)
+    md = write_report(root, KIND, f"{sid}_{take}", flags, extra, kept)
     prev_text = f"{extra['previous']}, {extra['previous_kind']}" if extra["previous"] else "none"
     print(f"{clip.name}  (previous: {prev_text})")
     if extra.get("summary"):

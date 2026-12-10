@@ -57,7 +57,9 @@ def test_the_models_table_shows_every_size_and_limit_of_an_image_record(name):
     assert len(rows) == 1
     for size, usd in rec.sizes.items():
         assert f"{size} US${model_docs.money(usd)}" in rows[0], (name, size)
-    assert str(rec.max_refs) in rows[0] and all(a in rows[0] for a in rec.aspects)
+    assert (str(rec.max_refs) if rec.max_refs else "not known") in rows[0] and all(a in rows[0] for a in rec.aspects)
+    assert rec.sizes or "the flat [prices] image" in rows[0]
+    assert all(f"{a}x{b}" in rows[0] for by in rec.sizes_px.values() for sz in by.values() for a, b in sz)
 
 
 def test_a_price_is_written_with_a_cent_and_no_trailing_zero():
@@ -75,6 +77,37 @@ def test_a_doc_outside_the_markers_types_no_price_the_table_holds():
             text = text[:start] + text[end:]  # what is left is typed by hand
         found = {f for f in re.findall(r"US\$(\d+\.\d+)", text) if f in figures}
         assert not found, f"{path.name} types {sorted(found)} by hand: wrap it in a models block"
+
+
+# Lines whose figures look like a record's limit and are not:
+_NOT_A_RECORD_LIMIT = ("| Edits, Flow |", 'AI Studio page: "up to 6 reference images', "In Flow: ",
+                       "| Setup: who they are")  # a vendor's page, the Flow app, the story's beat lengths
+
+
+def test_a_doc_outside_the_markers_types_no_limit_a_record_holds():
+    """Clip lengths and image counts are written as 'N to M s', 'N-M s', 'above N s', 'runs to N s' and 'up to N'."""
+    recs = list(model_table.VIDEO_MODELS.values())
+    pairs = {(r.min_s, r.max_s) for r in recs} | {(r.min_s, r.max_two_frames_s) for r in recs}
+    seconds = {r.max_s for r in recs} | {r.max_two_frames_s for r in recs}
+    counts = {r.max_images for r in recs} | {r.max_refs for r in model_table.IMAGE_MODELS.values() if r.max_refs}
+    found = []
+    for path in model_docs.doc_files():
+        text = model_docs._norm(path.read_text(encoding="utf-8"))
+        for _, _, _, start, end in reversed(list(model_docs.blocks_in(text))):
+            text = text[:start] + text[end:]
+        for line in text.splitlines():
+            if any(q in line for q in _NOT_A_RECORD_LIMIT):
+                continue
+            for m in re.finditer(r"(\d+)(?: to |\s?[-\u2013]\s?)(\d+) ?s\b", line):
+                if (int(m[1]), int(m[2])) in pairs:
+                    found.append((path.name, m[0]))
+            for m in re.finditer(r"(?:above|over|than|runs to|up to|under|within|past) (\d+) ?s\b", line):
+                if int(m[1]) in seconds:
+                    found.append((path.name, m[0]))
+            for m in re.finditer(r"up to (\d+)\b", line):
+                if int(m[1]) in counts:
+                    found.append((path.name, m[0]))
+    assert not found, f"typed by hand, wrap each in a models block: {found}"
 
 
 def test_the_default_prices_are_the_ones_films_have_always_had():

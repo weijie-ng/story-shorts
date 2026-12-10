@@ -93,14 +93,11 @@ def run_checks(root: Path | None) -> list[Check]:
         if cfg is not None:
             try:
                 keys = model_table.keys_for(cfg.models)  # the key of every backend the film's models name
+                notes = model_table.unrecorded_notes(cfg.models)
             except model_table.UnknownModel as e:  # a "/" video model with no record
-                keys = []
+                keys, notes = [], []
                 checks.append(Check("[models] video", False, str(e)))
-            else:
-                for kind, has in (("image", model_table.has_image_record), ("video", model_table.has_video_record)):
-                    if not has(cfg.models[kind]):  # said, so a typo is visible
-                        read_as = "read as Omni" if kind == "video" else "read as a model with no size or reference table"
-                        checks.append(Check(f"[models] {kind} = {cfg.models[kind]!r}: no record: {read_as}", True, ""))
+            checks += [Check(note, True, "") for note in notes]  # said, so a typo is visible
             for key_env in keys:
                 if key_env == "GEMINI_API_KEY":
                     continue  # checked above: the TTS and the review need it whatever the models are
@@ -137,7 +134,9 @@ def image_probe_size(model: str) -> str:
     check (or measure) what the record lists; with no pixel list, the cheapest size it prices ("1K" for a model with none)."""
     rec = model_table.image_model(model)
     listed = {s: rec.sizes[s] for s in rec.sizes_px if s in rec.sizes} or rec.sizes
-    return min(listed, key=listed.get) if listed else "1K"
+    if listed:
+        return min(listed, key=listed.get)
+    return next(iter(rec.sizes_px), "1K")  # a pixel list with no prices: its first size, billed at the flat price
 
 
 def _probe_clip(aspect: str, out: Path, seconds: int, res: str) -> Path:
@@ -197,15 +196,17 @@ def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:
-        size = conformance.check_video(out, cfg.aspect).refused
+        result = conformance.check_video(out, cfg.aspect, model=rec, res=res)
+        size = result.refused
     except Exception:
-        size = "unreadable"
+        result, size = None, "unreadable"
     if size == "unreadable":
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}; {_CHANGED}")
     if size:  # the API took the request, and an edit's output shape varies from call to call
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}. The API accepted the request; an "
                                   f"{rec.family} edit sometimes comes back in the wrong shape, so one wrong shape does "
                                   "not show a change")
+    _print_px_note(rec, res, cfg.aspect, result)
     return Check(name, True, "")
 
 
@@ -257,26 +258,33 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:
-        size = conformance.check_video(out, cfg.aspect).refused
+        result = conformance.check_video(out, cfg.aspect, model=caps, res=res)
+        size = result.refused
     except Exception:
-        size = "unreadable"
+        result, size = None, "unreadable"
     if size:
         return Check(name, False, f"the video came back {size}, not {cfg.aspect}; {_CHANGED}")
+    _print_px_note(caps, res, cfg.aspect, result)
     return Check(name, True, "")
 
 
-def _print_px_note(rec, size: str, aspect: str, w: int, h: int, result) -> None:
-    """After a probe measured an image of `w` x `h`: say when the record's list of sizes does not cover it, and print
-    the entry that would record it. A note, never a failure: the list is the record's to correct."""
-    listed = model_table.listed_px(rec, size, aspect)
+def _print_px_note(rec, label: str, aspect: str, result) -> None:
+    """After a probe measured a result (an image at a size label, a video at a resolution): say when the record's list
+    of sizes does not cover what came back, and print the entry that would record it. A note, never a failure: the list
+    is the record's to correct. Says nothing for a record with no pixel list at all (a legacy name)."""
+    measured = result.got.get("size") if result is not None else None
+    if not measured or getattr(rec, "legacy", False):
+        return
+    listed = model_table.listed_px(rec, label, aspect)
     if listed and not result.got.get("size_unverified") and "size" not in result.off:
-        return  # the record lists this size and the image is one of them
+        return  # the record lists this size and the result is one of them
     if listed:
-        print(f"note: the {size} {aspect} image came back {w}x{h}; the record lists {' or '.join(f'{a}x{b}' for a, b in listed)} "
-              f"({rec.px_source}).")
+        print(f"note: the {label} {aspect} result came back {measured}; the record lists "
+              f"{' or '.join(f'{a}x{b}' for a, b in listed)} ({rec.px_source}).")
     else:
-        print(f"note: the record lists no {size} {aspect} size; the probe measured {w}x{h}.")
-    print(f"      To record it, set in model_table.py: sizes_px[{size!r}][{aspect!r}] = (({w}, {h}),)")
+        print(f"note: the record lists no {label} {aspect} size; the probe measured {measured}.")
+    w, h = measured.split("x")
+    print(f"      To record it, set in model_table.py: sizes_px[{label!r}][{aspect!r}] = (({w}, {h}),)")
 
 
 def _image_probe(root: Path, cfg, images, tmp: Path) -> Check:
@@ -317,7 +325,7 @@ def _image_probe(root: Path, cfg, images, tmp: Path) -> Check:
     if "shape" in result.off:
         return Check(name, False, f"the image came back {w}x{h}, not {cfg.aspect}; the job sets the shape, so the "
                                   f"request may have changed; check for a story-shorts update")
-    _print_px_note(rec, size, cfg.aspect, w, h, result)
+    _print_px_note(rec, size, cfg.aspect, result)
     return Check(name, True, "")
 
 
@@ -405,7 +413,7 @@ def film_routes(root: Path) -> list:
     from story_shorts import look_light
 
     spec = look_light.read_spec(root)
-    shots = [look_light.merged(spec, s["id"]) for s in spec["shots"] if isinstance(s.get("id"), str)]
+    shots = [look_light.merged(spec, sid) for sid in look_light.order(spec)]  # skips an item that is not a shot
     if not shots:
         return list(PROBES)
     used = {r for r, probe in PROBES.items() if probe.always}
@@ -472,9 +480,9 @@ def run(args) -> int:
     live, dry = getattr(args, "live", False), getattr(args, "dry_run", False)
     route = getattr(args, "route", None)
     if (dry or route) and not live:
-        flag = "--dry-run" if dry else "--route"
-        raise ProjectError(f"{flag} belongs to the paid probes; use `story-shorts doctor --live {flag}"
-                           f"{' ' + route if route else ''}`")
+        given = " ".join(([("--dry-run")] if dry else []) + ([f"--route {route}"] if route else []))
+        flags = " and ".join(f for f in ("--dry-run" if dry else "", "--route" if route else "") if f)
+        raise ProjectError(f"{flags} belongs to the paid probes; use `story-shorts doctor --live {given}`")
     try:
         root = find_root(layout=False)
     except ProjectError:

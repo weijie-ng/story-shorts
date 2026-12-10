@@ -156,7 +156,8 @@ def record_billed_failure(root, command: str, item: str, video, recover_hint: bo
         iid = getattr(video, "last_id", None)
         what = getattr(video, "billed_note", None) or "billed, no video"  # a backend may say how the sum is known
         spend.record(root, command, item, billed, f"{what}; interaction {iid}{shape_note(video)}" if iid
-                     else f"{what}; no interaction id{shape_note(video)}")
+                     else f"{what}; no interaction id{shape_note(video)}",
+                     extra={"no_video": True, "recoverable": bool(getattr(video, "recoverable", True))})
         if iid and recover_hint and getattr(video, "recoverable", True):
             sid, res = item.split("_")[0], item.split("_")[-1]
             print(f"recover it later, with no new spend: story-shorts shot {sid} --recover {iid} --res {res}")
@@ -310,43 +311,43 @@ def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_
                            f"failed, so no take was logged: {e}") from None
 
 
-class RetakeEstimate(NamedTuple):
-    lines: list                 # (label, usd) as the dry run prints them
-    total: float                # their sum: a take's generation (or restyle) and, with `check`, its review
-    alone_usd: "float | None"   # a shot of a group: what it costs alone; else None
-    group_usd: "float | None"   # a shot of a group: what the whole group costs again; else None
-    seconds: float              # the length that is priced
-
-
-def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, retry_shape=0) -> RetakeEstimate:
-    """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
-    Known flaws block also quote, so no two numbers differ. A Blender shot is priced as a restyle-model edit of its approved
-    clay's padded length (`padded_s`, else read from its clay.json); any other shot as a generation of its own length.
-    A shot of a group also gets the group's numbers, from the same function that prints the retake choice.
-    Free: a file read at most. Raises ProjectError for an unsupported resolution or a clay with no usable length."""
-    sid = shot.id
-    if shot.route == "blender":
-        padded_s = padded_s if padded_s is not None else _clay_lengths(root, cfg, sid)[1]
-        est, seconds = spend.estimate_edit(cfg, padded_s * count, res), padded_s
-        lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
-    else:
-        est, seconds = spend.estimate_video(cfg, shot.duration * count, res), shot.duration
-        lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
+class RetakeEstimate(NamedTuple):
+    lines: list                 # (label, usd) as the dry run prints them
+    total: float                # their sum: a take's generation (or restyle) and, with `check`, its review
+    alone_usd: "float | None"   # a shot of a group: what it costs alone; else None
+    group_usd: "float | None"   # a shot of a group: what the whole group costs again; else None
+    seconds: float              # the length that is priced
+
+
+def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, retry_shape=0) -> RetakeEstimate:
+    """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
+    Known flaws block also quote, so no two numbers differ. A Blender shot is priced as a restyle-model edit of its approved
+    clay's padded length (`padded_s`, else read from its clay.json); any other shot as a generation of its own length.
+    A shot of a group also gets the group's numbers, from the same function that prints the retake choice.
+    Free: a file read at most. Raises ProjectError for an unsupported resolution or a clay with no usable length."""
+    sid = shot.id
+    if shot.route == "blender":
+        padded_s = padded_s if padded_s is not None else _clay_lengths(root, cfg, sid)[1]
+        est, seconds = spend.estimate_edit(cfg, padded_s * count, res), padded_s
+        lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
+    else:
+        est, seconds = spend.estimate_video(cfg, shot.duration * count, res), shot.duration
+        lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
     if retry_shape:  # the worst case, shown as part of the total: every take of the run misses, every time
         lines.append(spend.retry_line(lines[0][0].rsplit(" x", 1)[0], est / count, count * retry_shape))
-    if check:  # check-clip reviews every new take
-        lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-    alone = group = None
-    if shot.group:
-        from story_shorts import group_take
-
-        got = group_take.group_estimate(root, cfg, shot, res)
-        alone, group = got.alone_usd[sid], got.group_usd
-    return RetakeEstimate(lines, sum(usd for _, usd in lines), alone, group, seconds)
-
-
-def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0) -> list:
-    """Make `count` takes of a Blender shot: its approved clay restyled by the restyle model with the shot's character
+    if check:  # check-clip reviews every new take
+        lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
+    alone = group = None
+    if shot.group:
+        from story_shorts import group_take
+
+        got = group_take.group_estimate(root, cfg, shot, res)
+        alone, group = got.alone_usd[sid], got.group_usd
+    return RetakeEstimate(lines, sum(usd for _, usd in lines), alone, group, seconds)
+
+
+def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0) -> list:
+    """Make `count` takes of a Blender shot: its approved clay restyled by the restyle model with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
     p, real_s, padded_s = _approved_clay(root, shot, cfg)
@@ -381,7 +382,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
 
     spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     media.require_ffmpeg()  # the length check, the trim and the clip check need it: stop before the paid call
-    if media.whole_seconds(p.mp4) != padded_s:  # the restyle takes whole seconds only (Omni does); this also raises when it isn't
+    if video_models.input_seconds(video_models.restyle_record(cfg), p.mp4) != padded_s:  # a model that takes whole seconds only also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
     video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend

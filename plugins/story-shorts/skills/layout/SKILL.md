@@ -91,7 +91,7 @@ One file per shot: `03_blender/shots/<shot>/<shot>.blend`, built by `03_blender/
 - **Append, never link,** the set and the stand-ins with `append_collection`: the clay must recolour every object, and a linked one cannot take its colour or grey. Append a character's own collection (its stand-in's, or a user model's, whatever it is called), then rename the appended collection to the character's folder name in the shot script: the measurement finds the character by that name, and a character it cannot find is a must-fix flag (one per name, even when several checks name it; the flag says whether the name is missing from the shot's `characters` list in `shots.json` or not found in the .blend). A `<name>_root` object or `<name>_...` objects also work. Never edit a user's file to rename anything. A set piece instanced from a collection is measured per instance and reported as `<instancer>/<object>`.
 - **Do not instance a collection with mixed values.** The clay draws everything an instance holds in one colour, so an instanced collection whose objects have different clay values is refused: append it instead.
 - **Body facing is measured.** It is the yaw of `<name>_facing` (an empty, local −Y forward) when the stand-in has one, else of `<name>_body`, `<name>_root` or the collection's first parentless object. A model that cannot carry its yaw gets an empty `<name>_facing`.
-- **24 fps, frames 1 to `dur` × 24** (a `"5s"` shot is 1–120). Whole seconds mean the clay needs no padding, which would freeze the last frame. Clips run 3–15 s, and `story-shorts shot` refuses clay outside that. If the action needs a different length, ask the director: the camera owns `dur`, and the cut is timed to the narration.
+- **24 fps, frames 1 to `dur` × 24** (a `"5s"` shot is 1–120). Whole seconds mean the clay needs no padding, which would freeze the last frame. Clips run <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length -->, and `story-shorts shot` refuses clay outside that. If the action needs a different length, ask the director: the camera owns `dur`, and the cut is timed to the narration.
 - **One scene camera per shot.** A camera switch inside the clip is a cut Omni cannot see; cuts belong between shots.
 - **Save on the first frame.** The clay maps the objects that render on the file's current frame.
 
@@ -232,7 +232,7 @@ Shot S__ clay self-check
 - [ ] Eyes and mouth read on every character; no fur, hair or particle fuzz; nothing pure white that shouldn't be
 - [ ] Props attached as in every other shot
 - [ ] Clean held frame at each end; the last pose matches the next shot where the plan chains or matches
-- [ ] Length: real_s equals the shot's dur, within 3-15 s
+- [ ] Length: real_s equals the shot's dur, within <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length -->
 ```
 
 Fix and re-render until every line passes. Then hand to the reviewer, with the paths.

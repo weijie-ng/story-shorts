@@ -481,3 +481,21 @@ def test_status_prints_no_paid_video_lines_for_a_film_that_paid_for_none(film, m
     assert main(["status"]) == 0
     out = capsys.readouterr().out
     assert "Paid videos" not in out and "Earlier versions" not in out
+
+
+@pytest.mark.parametrize("models,line", [
+    ('image = "plain-name"', "[models] image = 'plain-name': no record: read as a model with no size or reference table"),
+    ('video = "gemini-omni-9"', "[models] video = 'gemini-omni-9': no record: read as Omni"),
+    ('video = "acme/none"', "[models] video = 'acme/none': 'acme/none' is not a model story-shorts can run; use one of"),
+])
+def test_status_says_when_a_models_name_has_no_record(film, monkeypatch, capsys, models, line):
+    (film / "story-shorts.toml").write_text(f'title = "T"\n[models]\n{models}\n', encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert line in capsys.readouterr().out
+
+
+def test_status_is_quiet_about_models_that_have_records(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "no record" not in capsys.readouterr().out

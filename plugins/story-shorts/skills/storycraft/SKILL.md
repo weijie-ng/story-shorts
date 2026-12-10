@@ -67,7 +67,7 @@ Run the first setup and payoff audit before any clip exists. After a cut, and ag
 - Stage 1 also settles the narration voice (wordless, atmospheric or essential); stage 2's art designer records it in the voice file.
 - Stage 3, script: the beat sheet becomes the rows of `01_story/script.md`; the narration rules in `screenplay.md` set what each line may say.
 - Stage 3 also checks each action against the character's body (no mouth, no hands): write only what the design can do.
-- Stage 4, narration: the lines are recorded (`story-shorts narrate`) and timed (`story-shorts timing`) before any picture; their timing sets each shot's length, clamped to 3 to 15 s clips.
+- Stage 4, narration: the lines are recorded (`story-shorts narrate`) and timed (`story-shorts timing`) before any picture; their timing sets each shot's length, clamped to <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> clips.
 
 Keep the user's decisions in the director's own files. This skill gives the reasoning and the checks, and the director records the result.
 

@@ -2,7 +2,7 @@
 
 A check writes each flag with a kind. The Known flaws block shows the fix its kind suggests (the `suggested` mark). A take gets the most demanding fix among its high flags (among all its flags when none is high), because a dearer fix also covers a cheaper one's flaw. From cheapest: `accept`, `trim`, `hand fix`, `edit`, `retake`. A low flag is `accept`. The suggestion is advice and a starting point: the user's own `--fix` always wins, and a go-ahead never accepts a flaw.
 
-A flaw within 0.5 s of a take's head or tail is a `trim` for a kind marked edge. A kind marked "when high" has the second fix when its flag is high.
+A flaw within 0.5 s of a take's head or tail is a `trim` for a kind marked edge. A kind marked "when high" has the second fix when its flag is high. A `length` flag that gives a time means the take runs past its plan, so the stretch after it is trimmed off; one with no time (a short take) is a retake.
 
 The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps the two equal.
 
@@ -28,7 +28,7 @@ The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps th
 | `motion` | retake |
 | `shape` | retake |
 | `fps` | retake |
-| `length` | trim (`retake` when high) |
+| `length` | retake (`trim` when the flag gives a time: the take runs long) |
 | `frozen` | retake (edge: `trim` near the head or tail) |
 | `jump` | retake (edge: `trim` near the head or tail) |
 | `dissolve` | edit |

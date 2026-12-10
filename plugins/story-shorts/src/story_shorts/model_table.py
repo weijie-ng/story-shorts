@@ -9,6 +9,7 @@ GEMINI_KEY = "GEMINI_API_KEY"
 OPENROUTER_KEY = "OPENROUTER_API_KEY"
 UNVERIFIED = "unverified"  # a px_source: the list was not read from the vendor's docs or measured, so a miss is only noted
 PRICE_SIZE = "2K"  # the image size that the flat [prices] image stands for
+DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3"  # the image model a new film names; its PRICE_SIZE price is the template's [prices] image
 
 
 class UnknownModel(ValueError):
@@ -38,6 +39,7 @@ class VideoModel:
                                      # live test sets it (the model's longest clip then bounds a group)
     cut_tol_s: float = 0.5           # PROVISIONAL: a cut this far off its plan is reported; set from the live test
     cut_search_s: float = 1.0        # PROVISIONAL: the split looks this far either side of a planned cut
+    whole_seconds_in: bool = False   # the restyle role takes a clip input only in whole seconds (a clay is padded to them)
     sets_audio: bool = False         # the request can say whether the clip carries sound (generate_audio)
     backend: str = "gemini-omni"     # the id of the backend that runs it (a key of backends.BACKENDS)
     key_env: str = GEMINI_KEY        # the .env key that backend needs
@@ -54,7 +56,7 @@ class VideoModel:
 class ImageModel:
     backend: str            # the id of the backend that runs it
     key_env: str            # the .env key that backend needs
-    family: str             # the word in messages and the key for the prompt rules
+    family: str             # the word in messages (the prompt rules are keyed by `backend`, see prompt_checks.image_family)
     max_refs: int           # reference images one call takes; 0 when unknown (nothing is refused)
     aspects: tuple          # the aspects the model accepts; () when unknown (nothing is refused)
     sizes: dict = field(default_factory=dict)  # size label -> US$ per image; {} when unknown (the flat [prices] image is used)
@@ -69,7 +71,7 @@ PROVISIONAL_GROUP_MIN_SHOT_S = 3
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
                   "Omni's top resolution is 720p; use 360p or 720p.",
-             label="Omni", prices={"360p": 0.023, "720p": 0.07}, edit_prices={"360p": 0.036, "720p": 0.11},
+             whole_seconds_in=True, label="Omni", prices={"360p": 0.023, "720p": 0.07}, edit_prices={"360p": 0.036, "720p": 0.11},
              provisional=(("edit", "720p"),))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
@@ -89,12 +91,18 @@ VIDEO_MODELS = {
 _NB_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
 IMAGE_MODELS = {
     # Sizes: Google's output price per image. 14 reference images, from Google's docs.
-    "gemini-nano-banana-3": ImageModel("gemini-images", GEMINI_KEY, "Nano Banana", 14, _NB_ASPECTS,
+    DEFAULT_IMAGE_MODEL: ImageModel("gemini-images", GEMINI_KEY, "Nano Banana", 14, _NB_ASPECTS,
                                        {"1K": 0.0532, "2K": 0.07, "4K": 0.1326, "8K": 0.3598},
                                        # The one size the art-designer's notes document; Google's size table could not be read
                                        # when this was written, so a miss is noted, not judged. `doctor --live --route image`
                                        # measures the sizes and prints the line to paste here.
                                        sizes_px={"2K": {"9:16": ((1530, 2720),)}}, px_source=UNVERIFIED),
+    # Measured on about 228 images the film's model made at 2K: one size per shape. Its prices, reference limit and
+    # aspects are not known, so the flat [prices] image applies and nothing is refused; only the pixel size is judged.
+    "gemini-nano-banana-2.1": ImageModel("gemini-images", GEMINI_KEY, "Nano Banana", 0, (),
+                                         sizes_px={"2K": {"9:16": ((1536, 2752),), "16:9": ((2752, 1536),),
+                                                          "1:1": ((2048, 2048),)}},
+                                         px_source="measured on 228 images"),
 }
 
 # The prices no model record holds: (default, the comment the template toml carries).
@@ -188,15 +196,26 @@ def image_model(name: str) -> ImageModel:
 
 
 def image_price(name: str, size: str, flat: float) -> float:
-    """US$ for one image of `size`. `flat` is [prices] image, the price at PRICE_SIZE. A record with a price for the
-    size gives it; a film that set its own [prices] image (not the record's) keeps it as the PRICE_SIZE price and the
-    other sizes differ from it as the record's do. No price for the size, or no record: `flat`."""
+    """US$ for one image of `size`. `flat` is [prices] image, the price at PRICE_SIZE. A film that changed nothing has
+    the template's value (the default model's own price), so a record with a price for the size gives it. A film that
+    set its own [prices] image (any other value) keeps it as the PRICE_SIZE price, and the other sizes differ from it
+    as the record's do. No price for the size, or no record: `flat`."""
     sizes = image_model(name).sizes
     if size not in sizes or PRICE_SIZE not in sizes:
         return flat
-    if abs(flat - sizes[PRICE_SIZE]) < 1e-9:
+    if abs(flat - IMAGE_MODELS[DEFAULT_IMAGE_MODEL].sizes[PRICE_SIZE]) < 1e-9:
         return sizes[size]
     return round(max(0.0, flat + sizes[size] - sizes[PRICE_SIZE]), 4)
+
+
+def unrecorded_notes(models: dict) -> list:
+    """One line for each of [models] image and video whose name has no record, so a typo is visible: the legacy reading
+    it gets. A video name with a "/" and no record raises UnknownModel (its text lists the known ones)."""
+    video_model(models["video"])  # raises for a "/" name with no record
+    reads = {"image": (has_image_record, "read as a model with no size or reference table"),
+             "video": (has_video_record, "read as Omni")}
+    return [f"[models] {kind} = {models[kind]!r}: no record: {read_as}"
+            for kind, (has, read_as) in reads.items() if not has(models[kind])]
 
 
 def keys_for(models: dict) -> list:

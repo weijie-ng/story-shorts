@@ -11,10 +11,14 @@ This module only reads: nothing is sent and nothing is spent."""
 from dataclasses import dataclass
 
 from story_shorts import shotfile
-from story_shorts.known_flaws import FIX_TYPES, video_s
+from story_shorts.known_flaws import FIX_TYPES, take_seconds, video_s
 from story_shorts.project import ProjectError, load_config
 
-EDGE_REACH_S = 0.5  # a flaw this close to a take's head or tail can be trimmed off
+# a flaw this close to a take's head or tail can be trimmed off. Calibrated on one film's 9:16 reports: of 47 high jump
+# flags, 4 lay within 0.5 s of an end and none between 0.25 s and 0.5 s (so 0.5 s drops nothing a smaller reach keeps),
+# 36 were more than 1 s from either end; 83 of 85 frozen flags lay within 0.5 s of an end. A report with no measured
+# length counts the tail by the free length fallback (known_flaws.take_seconds).
+EDGE_REACH_S = 0.5
 # cheapest first: a dearer fix also covers a cheaper one's flaw
 TAKE_REPORT_KINDS = ("clips", "groups")  # the qc/<kind> folders whose reports carry a suggested fix
 RANK = ("accept", "trim", "hand fix", "edit", "retake")
@@ -25,6 +29,7 @@ class FixRule:
     fix: "str | None"  # the default fix; None: no suggestion, the reviewer chooses
     edge_trim: bool = False  # a flag within EDGE_REACH_S of the take's head or tail is a trim
     high: "str | None" = None  # the fix instead of `fix` when the flag is high
+    trim_at: bool = False  # a flag with an `at` is a trim: the flaw is a stretch at that time that can be cut off
 
 
 FIX_FOR_KIND: dict = {
@@ -36,7 +41,7 @@ FIX_FOR_KIND: dict = {
     "screen_direction": FixRule("retake"), "other": FixRule(None),
     # what the free measures see
     "layout": FixRule("retake"), "timing": FixRule("retake"), "motion": FixRule("retake"),
-    "shape": FixRule("retake"), "fps": FixRule("retake"), "length": FixRule("trim", high="retake"),
+    "shape": FixRule("retake"), "fps": FixRule("retake"), "length": FixRule("retake", trim_at=True),
     "frozen": FixRule("retake", edge_trim=True), "jump": FixRule("retake", edge_trim=True),
     "dissolve": FixRule("edit"), "pop": FixRule("edit"), "snap": FixRule("edit"), "tone": FixRule("edit"),
     "audio": FixRule("hand fix"),
@@ -67,8 +72,10 @@ def suggest_fix(flag, video_s: "float | None" = None) -> "str | None":
         return None
     fix = rule.high if severity == "high" and rule.high else rule.fix
     at = _get(flag, "at")
-    if rule.edge_trim and isinstance(at, (int, float)) and not isinstance(at, bool):
-        if at <= EDGE_REACH_S or (video_s is not None and video_s - at <= EDGE_REACH_S):
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        if rule.trim_at and severity != "high":
+            fix = "trim"
+        elif rule.edge_trim and (at <= EDGE_REACH_S or (video_s is not None and video_s - at <= EDGE_REACH_S)):
             fix = "trim"
     return fix if fix in FIX_TYPES else None
 
@@ -91,6 +98,8 @@ def table_lines() -> list:
             text += f" (`{rule.high}` when high)"
         if rule.edge_trim:
             text += " (edge: `trim` near the head or tail)"
+        if rule.trim_at:
+            text += " (`trim` when the flag gives a time: the take runs long)"
         rows.append(f"| `{kind}` | {text} |")
     return rows
 
@@ -102,11 +111,9 @@ FREE_TEXT = "free, no paid call"
 
 
 def _take_seconds(report, row, shot) -> float:
-    """The take's length, read for free: the report's metrics, else the Takes row's trim, else the shot's length."""
-    v = video_s(report)
-    if v is not None and v > 0:
-        return v
-    return float(row.trim if row is not None and row.trim else shot.duration)
+    """The length of the clip an edit sends, read for free (known_flaws.take_seconds): never the cut trim of the cut,
+    which is a cut point. It is the length `edit --dry-run` reads from the file."""
+    return take_seconds(report, row.notes if row is not None else "", shot.duration)
 
 
 def _edit_cost(root, cfg, shot, row, report) -> str:
@@ -133,6 +140,15 @@ def _retake_cost(root, cfg, shot, row, report) -> str:
 
 
 PAID_FIXES: dict = {"edit": _edit_cost, "retake": _retake_cost}
+
+
+def option_costs(root, cfg, fix, shot_id, take_id, report=None) -> list:
+    """The other paid fixes of a take, each with its estimate ("edit US$0.30 for 3 s at 360p"), worked out like
+    cost_of_fix: every paid route the user could choose has its price shown, not only the suggested one. A route that
+    cannot be priced (an edit of a clip that is not whole seconds) is no option, so it is left out; the fix's own
+    cost_of_fix says why when it is the one that fails."""
+    costs = {other: cost_of_fix(root, cfg, other, shot_id, take_id, report) for other in PAID_FIXES if other != fix}
+    return [f"{other} {cost}" for other, cost in costs.items() if cost.startswith("US$")]
 
 
 def cost_of_fix(root, cfg, fix, shot_id, take_id, report=None) -> str:

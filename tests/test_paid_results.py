@@ -185,3 +185,37 @@ def test_status_prints_the_ledger_through_the_cli(film, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Paid videos: 1 refused video" in out
     assert "06_generations/_raw/S01_T01_720p.mp4" in out and "Do not delete it" in out
+
+
+def test_an_unconfirmed_call_is_a_billed_call_with_a_recover_command_before_and_after_recovery(film):
+    detail = "unconfirmed: still running when story-shorts stopped waiting; interaction job-123"
+    _log(film, {"item": "S01_T03_480p", "detail": detail, "no_video": True, "recoverable": True})
+    v = _by_item(film)["S01_T03_480p"]
+    assert v.state == "billed, no video"
+    assert "--recover job-123 --res 480p" in "\n".join(pr.lines(film))
+    _takes(film, "S01", "T04 | 480p | ✓ | recovered from job-123")
+    _mp4(film, "S01_T04_480p.mp4")
+    assert [(v.item, v.state) for v in pr.ledger(film).videos] == [("S01_T04_480p", "recovered")]
+
+
+def test_a_line_written_before_the_marker_is_still_a_billed_call(film):
+    _log(film, {"item": "S01_T03_480p", "detail": "unconfirmed: still running; interaction job-9"})
+    assert _by_item(film)["S01_T03_480p"].state == "billed, no video"
+
+
+def test_a_billed_call_the_backend_could_not_recover_offers_no_recover_command(film):
+    _log(film, {"item": "S01_T01_720p", "detail": "billed, no video; interaction j1", "no_video": True,
+                "recoverable": False})
+    text = "\n".join(pr.lines(film))
+    assert "cannot be recovered" in text and "--recover" not in text
+
+
+def test_the_stamp_pattern_matches_what_versions_writes(tmp_path):
+    from story_shorts import versions
+    f = tmp_path / "S01_T01_720p.mp4"
+    f.write_bytes(b"x")
+    first = versions.stamped(f)
+    first.write_bytes(b"x")
+    for name in (first.name, versions.stamped(f).name):
+        m = pr._STAMP.match(name)
+        assert m and m.group(1) == f.stem and m.group(2) == ".mp4"

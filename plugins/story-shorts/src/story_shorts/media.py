@@ -84,11 +84,12 @@ def clip_fps(clip) -> float:
     ProjectError when it has no video stream."""
     require_ffmpeg()
     out = _probe(["-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate", "-of",
-                  "csv=p=0", str(clip)]).strip()
+                  "default=nw=1", str(clip)]).strip()
     if not out:
         raise ProjectError(f"no video stream in {Path(clip).name}")
-    avg, _, base = out.partition(",")
-    rate = _rate(avg) or _rate(base)
+    # ffprobe prints the fields in its own order, so they are read by key: the average, else the nominal rate.
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    rate = _rate(fields.get("avg_frame_rate", "")) or _rate(fields.get("r_frame_rate", ""))
     if not rate:
         raise ProjectError(f"could not read the frame rate of {Path(clip).name}")
     return rate
@@ -131,13 +132,13 @@ def clip_duration(clip) -> float:
     raise ProjectError(f"could not read the length of {Path(clip).name}")
 
 
-def whole_seconds(clip, tol: float = 0.1) -> int:
+def whole_seconds(clip, tol: float = 0.1, family: str = "Omni") -> int:
     """The clip's length as whole seconds; ProjectError when it is more than `tol` from a whole number.
-    Omni refuses an edit input that isn't whole seconds."""
+    A restyle model that takes whole seconds only (`family` names it) refuses an input that isn't."""
     seconds = clip_duration(clip)
     n = round(seconds)
     if n < 1 or abs(seconds - n) > tol:
-        raise ProjectError(f"{Path(clip).name} is {seconds:.2f} s; Omni takes whole seconds only (±{tol:g} s), "
+        raise ProjectError(f"{Path(clip).name} is {seconds:.2f} s; {family} takes whole seconds only (±{tol:g} s), "
                            "so pad it to whole seconds first")
     return n
 
