@@ -1887,7 +1887,7 @@ def test_reviewer_names_a_fix_type():
         assert f"`{word}`" in reviewer, word
     assert "--fix <type>" in reviewer and "Each Fix item starts with its type word" in reviewer
     assert "A kept reject line shows the fix its flags suggest, marked `suggested`" in reviewer and "references/flaw-fixes.md" in reviewer
-    assert "each with an optional fix type (`--fix`, or `--set-fix N TYPE`" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "each with an optional fix type (`--fix`, or `--set-fix N TYPE` on one already logged" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
 
 
 def test_editor_calls_ffmpeg_work_a_hand_fix():

@@ -137,7 +137,7 @@ OTHER_OUTPUTS = {
     ("backends/openrouter.py", "_download"): "a downloaded clip",
     ("backends/gemini_tts.py", "_write_wav"): "a narration line's audio, written whole",
     ("check_clip.py", "_write_snap_crops"): "downloaded frames",
-    ("check_clip.py", "_write_pop_crops"): "downloaded frames: the pop zoom crops",
+    ("check_clip.py", "_write_pop_crops"): "reviewer crops cut from the clip, rewritten whole at each check",
     ("clay.py", "_write_measure_spec"): "rewritten whole at each render, read by no writer",
     ("clay.py", "run_clay"): "the clay clip, swapped in whole",
     ("clay_check.py", "write_report"): "the .md next to the report; the .json goes through records",
