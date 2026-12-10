@@ -12,10 +12,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import conformance, spend, versions
+from story_shorts import conformance, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
-from story_shorts.backends.gemini_images import IMAGE_MODELS
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
 from story_shorts.variables import expand, read_md_section, refs_of, resolve_variables
@@ -118,6 +117,16 @@ def is_edit_job(job: dict, prompt: str) -> bool:
     if "edit" in job:
         return bool(job["edit"])
     return bool(job.get("refs")) and re.match(r"\s*edit\b", prompt, re.I) is not None
+
+
+def final_prompt(job: dict, variables: dict, style: str) -> tuple[str, bool]:
+    """(the prompt the model is sent, whether the job runs as an edit) for an image job with a prompt: the expanded
+    prompt, then the locked style where the engine appends it (not on an edit unless `"use_style": true`)."""
+    prompt = expand(job["prompt"], variables)
+    edit = is_edit_job(job, prompt)
+    if style and job.get("use_style", not edit):
+        prompt += " " + style
+    return prompt, edit
 
 
 def _removes(clause: str, pattern: str) -> bool:
@@ -245,7 +254,7 @@ def _build_local(root: Path, job: dict):
     return lu.compose(root, job, Image)
 
 
-def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model: str = "") -> str | None:
+def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model: str = "", size: str = "") -> str | None:
     """Why a job is refused before any call (no prompt, more references than the model takes, a character named
     without a reference), else None. Only the job itself is judged: its inputs are not looked at."""
     if any(k in job for k in LOCAL_KEYS):
@@ -253,10 +262,15 @@ def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model
     if "prompt" not in job:
         return "no prompt"
     prompt = expand(job["prompt"], variables)
-    known = IMAGE_MODELS.get(job.get("model", model))
-    limit = known.max_refs if known else None
-    if limit and len(job.get("refs", [])) > limit:
-        return f"{len(job['refs'])} references, but {job.get('model', model)} takes at most {limit}; send fewer"
+    name = job.get("model", model)
+    record = model_table.image_model(name)
+    if record.max_refs and len(job.get("refs", [])) > record.max_refs:
+        return f"{len(job['refs'])} references, but {name} takes at most {record.max_refs}; send fewer"
+    if record.aspects and "aspect" in job and job["aspect"] not in record.aspects:
+        return f"aspect {job['aspect']!r}, but {name} takes {', '.join(record.aspects)}"
+    size = job.get("size", size)
+    if record.sizes and size and size not in record.sizes:
+        return f"size {size!r}, but {name} takes {', '.join(record.sizes)} (with a capital K)"
     if character_refs and not is_edit_job(job, prompt) and not job.get("no_character_refs"):
         lacking = missing_character_refs(root, job, prompt)
         if lacking:
@@ -284,7 +298,7 @@ def _late_note(job: dict, late: dict) -> str:
 
 
 def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool, character_refs: bool,
-                     model: str = "") -> tuple:
+                     model: str = "", size: str = "") -> tuple:
     """(viable, failing) for a dry run, in the order of the jobs, as a real run goes. `viable` are the outputs a
     real run would make: the job is not refused and each of its inputs exists or is made by a job listed earlier
     that is itself viable. `failing` maps the output of every other job that would make none to why, so a
@@ -298,7 +312,7 @@ def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool,
         out = root / job["out"]
         if skipped(job):
             continue
-        why = _refusal(root, job, variables, character_refs, model)
+        why = _refusal(root, job, variables, character_refs, model, size)
         late = _late_producers(root, job, jobs, at)
         if why:
             failing[out] = why
@@ -330,7 +344,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
     size = spec.get("image_size", cfg.image_size)
     variables = spec.get("variables", {})
     style = spec.get("style_suffix", "")
-    backends: dict[bool, ImageBackend] = {}
+    backends: dict[str, ImageBackend] = {}  # by the backend id of the record
     results: list[JobResult] = []
     estimate: list[tuple[str, float]] = []
 
@@ -339,17 +353,20 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if line:
             print(line)
 
+    for line in prompt_checks.image_warnings(root, spec, jobs, default_model, force, command):  # advice first, before any refusal or call
+        print(line)
+
     if not dry_run and backend is None:  # preflight: a missing key stops the run before any work or spend
         for job in jobs:
             if any(k in job for k in LOCAL_KEYS) or "prompt" not in job:
                 continue
             if (root / job["out"]).exists() and not force:
                 continue
-            kind = "/" in job.get("model", default_model)
+            kind = model_table.image_model(job.get("model", default_model)).backend
             if kind not in backends:
                 backends[kind] = image_backend_for(job.get("model", default_model), root)
 
-    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model) if dry_run else (set(), {})
+    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model, size) if dry_run else (set(), {})
     made_by = {root / j["out"]: j["id"] for j in jobs}
 
     for at, job in enumerate(jobs):
@@ -383,7 +400,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             continue
         prompt = expand(job["prompt"], variables) if not local else ""
         edit = not local and is_edit_job(job, prompt)
-        refusal = _refusal(root, job, variables, character_refs, job_model)
+        refusal = _refusal(root, job, variables, character_refs, job_model, size)
         if refusal:
             finish(job, "fail", refusal, line=f"FAIL   {job['id']}: {refusal}")
             continue
@@ -393,7 +410,7 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if dry_run:
             finish(job, "planned", line=f"plan   {job['out']} ({'local' if local else job_model})")
             if not local:
-                estimate.append((job["id"], cfg.prices["image"]))
+                estimate.append((job["id"], spend.estimate_image(cfg, job_model, job.get("size", size))))
             continue
 
         if local:
@@ -407,14 +424,13 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 finish(job, "built", line=f"built  {job['out']}")
             continue
 
-        if style and job.get("use_style", not edit):  # an edit keeps the look of the image it edits
-            prompt += " " + style
+        prompt, _ = final_prompt(job, variables, style)  # an edit keeps the look of the image it edits
         if backend is not None:
             active = backend
         else:
-            active = backends["/" in job_model]  # built by the preflight
+            active = backends[model_table.image_model(job_model).backend]  # built by the preflight
         # one reservation per job: it covers the retries, and stays until the spend line is written
-        with spend.reserve(root, cfg, cfg.prices["image"], job["id"]):
+        with spend.reserve(root, cfg, spend.estimate_image(cfg, job_model, job.get("size", size)), job["id"]):
             data, usd, note = None, 0.0, ""
             aspect = job.get("aspect", cfg.aspect)  # a job without one has the film's shape
             for attempt in range(1, ATTEMPTS + 1):
@@ -433,8 +449,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             try:
                 img = Image.open(io.BytesIO(data))
                 dims = f"{img.width}x{img.height}"
-                extra = conformance.check_image(img.width, img.height, aspect).fields(
-                    "image", job_model, str(job.get("size", size)))
+                result = conformance.check_image(img.width, img.height, aspect, model_table.image_model(job_model),
+                                                 str(job.get("size", size)))
+                extra = result.fields("image", job_model, str(job.get("size", size)))
                 if edit and inputs and not job.get("allow_unchanged"):
                     delta = _edit_difference(inputs[0], img)
                 if delta is not None and delta < UNCHANGED_BELOW:
@@ -460,6 +477,8 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 continue
             spend.record(root, command, job["id"], usd, detail=job_model, extra=extra)
         price = f", US${usd:.3f}" if usd else ""
+        if "size" in (extra or {}).get("off", ()):  # the backend's size for this label is not the one the record lists
+            dims += " (expected " + " or ".join(extra["asked"]["expected_px"]) + ")"
         finish(job, "saved", usd=usd, line=f"saved  {job['out']} ({job_model}, {dims}{price})")
         if on_saved is not None:
             on_saved(job)

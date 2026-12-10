@@ -21,6 +21,7 @@ class Flag:
     severity: str  # "high", "medium" or "low"
     text: str
     at: "float | None" = None
+    fix: "str | None" = None  # the fix the kind suggests (flaw_fixes); written into reports of takes and groups only
 
 
 class Reviewer(Protocol):
@@ -241,10 +242,23 @@ def _keep_paid(folder: Path, item: str, data: dict) -> None:
 def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
     """Write qc/<kind>/<item>.json and .md; returns the .md path.
 
-    `extra` is merged into the JSON; its "notes" (list of str) and "summary" (str) also show in the .md."""
+    `extra` is merged into the JSON; its "notes" (list of str) and "summary" (str) also show in the .md.
+    A report of a take or a group (`kind` in flaw_fixes.TAKE_REPORT_KINDS) also gives each flag its suggested `fix` and
+    the take's `suggested_fix`; other reports are unchanged."""
+    from story_shorts import flaw_fixes
+
+    suggested = None
+    if kind in flaw_fixes.TAKE_REPORT_KINDS:
+        video_s = flaw_fixes.video_s(extra)
+        for f in flags:
+            if f.fix is None:
+                f.fix = flaw_fixes.suggest_fix(f, video_s)
+        suggested = flaw_fixes.suggest_for_flags(flags, video_s)
     folder = Path(root) / "qc" / kind
     folder.mkdir(parents=True, exist_ok=True)
     data = {"item": item, **extra, "flags": [asdict(f) for f in flags]}
+    if kind in flaw_fixes.TAKE_REPORT_KINDS:
+        data["suggested_fix"] = suggested
     _keep_paid(folder, item, data)
     (folder / f"{item}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     lines = [f"# {item}", ""]
@@ -258,7 +272,10 @@ def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
         lines.append("No flags.")
     for f in sorted(flags, key=lambda x: SEVERITIES.index(x.severity) if x.severity in SEVERITIES else 3):
         when = f" at {f.at:g}s" if f.at is not None else ""
-        lines.append(f"- **{f.severity.upper()}** [{f.category}]{when}: {f.text}")
+        fix = f" (suggested fix: {f.fix})" if f.fix else ""
+        lines.append(f"- **{f.severity.upper()}** [{f.category}]{when}: {f.text}{fix}")
+    if suggested:
+        lines += ["", f"Suggested fix for the take: {suggested} (a starting point; the user decides)."]
     md = folder / f"{item}.md"
     md.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return md

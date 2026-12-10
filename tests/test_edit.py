@@ -129,9 +129,9 @@ def test_interaction_id_in_notes(kept):
     v = FakeVideo()
     orig = v.edit
 
-    def edit(*a):
+    def edit(*a, **k):
         v.last_id = "iid-9"
-        return orig(*a)
+        return orig(*a, **k)
 
     v.edit = edit
     run_edit(kept, "S01", "T04", instruction="x", video=v)
@@ -257,6 +257,19 @@ def test_ref_refusals(kept):
         assert v.calls == [] and spend_lines(kept) == []
 
 
+@pytest.mark.parametrize("ref", ["style/colour-script/cold-night", "locations/attic/color-keys", "style/style-guide"])
+def test_a_ref_made_for_review_is_refused_with_its_reason(kept, ref):
+    _png(kept / "02_references" / f"{ref}.png")
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="made for the reviewer|made for people"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, refs=[ref])
+    assert v.calls == [] and spend_lines(kept) == []
+    p = kept / "qc" / "clips" / "x.png"
+    _png(p)
+    with pytest.raises(ProjectError, match="QC render"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, refs=[str(p)])
+
+
 def test_missing_src_file(kept):
     with pytest.raises(ProjectError, match="no clip"):
         run_edit(kept, "S01", "B01", instruction="x", video=FakeVideo(), src=kept / "nope.mp4")
@@ -314,7 +327,7 @@ def test_edit_spend_line_records_what_was_asked_and_got(kept):
     run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo())
     line = spend_lines(kept)[-1]
     assert line["task"] == "edit" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
-    assert line["asked"] == {"aspect": "9:16", "seconds": 3.0} and line["got"]["size"] == "180x320"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 3.0, "fps": 24, "audio": True} and line["got"]["size"] == "180x320"
     assert line["off"] == ["length"]  # the fake clip is 2 s, 3 s asked: recorded, not refused
     assert "frame_sentence" not in line and "prompt_words" not in line
     with pytest.raises(ProjectError):
@@ -401,3 +414,79 @@ def test_edit_uses_the_omni_model_on_a_happywan_film(film, monkeypatch, capsys):
     assert seen == ["gemini-omni-1.2-flash"]
     assert "with gemini-omni-1.2-flash:" in capsys.readouterr().out
     assert spend_lines(film)[-1]["model"] == "gemini-omni-1.2-flash"
+
+
+def test_a_typed_instruction_is_read_before_the_estimate(kept, capsys):
+    run_edit(kept, "S01", "T04", instruction="Remove the <IMAGE_REF_1> lamp and never show the door.", dry_run=True)
+    out = capsys.readouterr().out
+    assert "warn  S01: the edit instruction has a negative" in out and "reword it (" in out
+    assert "warn  S01: the edit instruction has a control tag" in out
+    assert out.index("warn  S01") < out.index("Estimate")
+
+
+def test_a_named_instruction_is_read_too_and_a_clean_one_is_quiet(kept, capsys):
+    _add_edits(kept, {"fix": "Never show the door.", "ok": "Make the lamp blue."})
+    run_edit(kept, "S01", "T04", named="fix", dry_run=True)
+    assert 'warn  S01: edit "fix" has a negative' in capsys.readouterr().out
+    run_edit(kept, "S01", "T04", named="ok", dry_run=True)
+    assert "warn" not in capsys.readouterr().out
+
+
+def test_edit_reads_resolutions_lengths_and_the_image_cap_from_the_restyle_record(film, monkeypatch):
+    import dataclasses
+
+    from helpers import make_clip
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, max_images=1, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+    build_film(film)
+    happywan_film(film, "acme/zed")
+    keep(film, "S01", "T01", res="540p")
+    make_clip(film / "06_generations" / "S01_T01_540p.mp4", seconds=4.0)
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="--res must be 540p or 1080p, not '360p'"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v, res="360p")
+    with pytest.raises(ProjectError, match="Zed takes at most 1 reference images; got 2"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v, refs=["a", "b"])
+    with pytest.raises(ProjectError, match="a Zed edit takes a clip of 5-8 s"):
+        run_edit(film, "S01", "T01", instruction="Add rain.", video=v)
+    make_clip(film / "06_generations" / "S01_T01_540p.mp4", seconds=6.0)
+    run_edit(film, "S01", "T01", instruction="Add rain.", video=v, dry_run=True)
+    assert v.calls == [] and spend_lines(film) == []
+
+
+def test_an_edit_records_frame_rate_and_sound_and_passes_the_shots_plan(kept):
+    f = kept / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec["shots"][0]["audio"] = {"mute": True}
+    f.write_text(json.dumps(spec), encoding="utf-8")
+    v = FakeVideo(fps=12, audio=False)
+    run_edit(kept, "S01", "T04", instruction="x", video=v)
+    line = spend_lines(kept)[-1]
+    assert v.calls[0]["audio"] is False
+    assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is False
+    assert line["got"]["fps"] == 12.0 and line["off"] == ["length", "fps"]  # the fake clip is 2 s, 3 s asked
+
+
+def test_edit_retry_shape_reruns_inside_the_quoted_worst_case(kept, capsys):
+    v = FakeVideo(sizes=[(320, 180), (180, 320)])
+    assert run_edit(kept, "S01", "T04", instruction="x", video=v, retry_shape=1) == "T06"
+    assert len(v.calls) == 2
+    assert [l["retry"] for l in spend_lines(kept)[-2:]] == [0, 1]
+    assert [t.take for t in takes(kept, "S01")] == ["T04", "T06"]
+    assert "rerunning (retry 1 of 1)" in capsys.readouterr().out
+
+
+def test_edit_retry_shape_stops_when_the_rerun_misses_too(kept):
+    v = FakeVideo(size=(320, 180))
+    with pytest.raises(ProjectError, match="after 1 rerun"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v, retry_shape=1)
+    assert len(v.calls) == 2 and len(takes(kept, "S01")) == 1
+
+
+def test_edit_retry_shape_dry_run_adds_the_worst_case(kept, capsys):
+    run_edit(kept, "S01", "T04", instruction="x", dry_run=True, retry_shape=2)
+    assert "retry of a wrong shape, only if it happens x2" in capsys.readouterr().out

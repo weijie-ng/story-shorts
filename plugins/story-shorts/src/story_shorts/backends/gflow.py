@@ -50,7 +50,7 @@ class GflowBackend:
 
     # -- public interface -------------------------------------------------------------------
 
-    def generate(self, prompt, images, roles, res, duration, out):
+    def generate(self, prompt, images, roles, res, duration, out, audio=True):
         self.billed = None
         self.last_id = None
         out = Path(out)
@@ -102,7 +102,7 @@ class GflowBackend:
             return None
         return 0.0
 
-    def edit(self, clip, instruction, res, out, refs=()):
+    def edit(self, clip, instruction, res, out, refs=(), audio=True):
         raise ProjectError("video edits need the api backend")
 
     # -- internals --------------------------------------------------------------------------

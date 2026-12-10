@@ -1,5 +1,6 @@
 """Writers for the look and light tests: a colour script, a location with light states, refs.json and style.md."""
 import json
+from pathlib import Path
 
 
 def colour_script(root, rows, keys):
@@ -38,3 +39,26 @@ def style_md(root):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("# Style: Test\n\n## Locked style\n> Soft clay look.\n", encoding="utf-8")
     return path
+
+
+COLOUR_SCRIPT = "02_references/style/colour-script.md"
+WARM = "Warm amber grade, lifted blacks, soft grain."
+COLD = "Cold blue grade, deep blacks, fine grain."
+DUSK = "Low orange light from the window."
+NIGHT = "Blue moon light, lamp off."
+
+
+def image_film(project, shots, jobs, **extra):
+    location(project, "attic", {"Dusk": DUSK, "Night": NIGHT})
+    colour_script(project, [("S01", "warm-attic", "start", ""), ("S03", "cold-night", "change", "turn")], {"warm-attic": WARM, "cold-night": COLD})
+    refs(project, {"DUSK": "@02_references/locations/attic/location.md#Dusk",
+                   "NIGHT": "@02_references/locations/attic/location.md#Night",
+                   "MOOD_WARM_ATTIC": f"@{COLOUR_SCRIPT}#warm-attic"})
+    from helpers import _shots
+    _shots(project, shots, **extra)
+    path = project / "04_frames/frames.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"variables_from": "02_references/refs.json", "jobs": jobs}), encoding="utf-8")
+    from story_shorts.jobs import load_spec
+    return load_spec(project, Path("04_frames/frames.json"))
+

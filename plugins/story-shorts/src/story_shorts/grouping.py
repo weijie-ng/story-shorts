@@ -11,7 +11,7 @@ import io
 import re
 from pathlib import Path
 
-from story_shorts import characters, folders, image_names, look_light, shotfile
+from story_shorts import characters, folders, image_names, look_light, shotfile, video_inputs
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import Member
 from story_shorts.variables import expand
@@ -136,10 +136,6 @@ def group_attach(spec: dict, gid: str) -> list:
     return sorted(names, key=lambda n: "/characters/" not in "/" + n.replace("\\", "/"))  # stable: characters first
 
 
-def _is_set_ref(name: str) -> bool:
-    return f"/{folders.LOCATIONS_DIR}/" in "/" + name.replace("\\", "/")
-
-
 def _cuts_text(windows: list) -> str:
     cuts = [f"{w.end} s" for w in windows[:-1]]
     if len(cuts) == 1:
@@ -258,12 +254,12 @@ def _inputs_match(spec: dict, gid: str, parsed) -> bool:
 def single_in_group(root, gid: str, sid: str) -> tuple:
     """(prompt, attach) for a lone retake of shot `sid` that sends the group's references: the group prompt for that one
     shot, and the group's reference paths relative to the project (with .png, as a prompt file lists them), never a
-    location reference."""
+    location reference or an image made for review only (video_inputs)."""
     spec = load_spec(root)
     one = [m for m in members_of(spec, gid) if m["id"] == sid]
     if not one:
         raise ProjectError(f"{sid} is not in group {gid}")
-    attach = [f"{folders.REFERENCES}/{n}.png" for n in group_attach(spec, gid) if not _is_set_ref(n)]
+    attach = [f"{folders.REFERENCES}/{n}.png" for n in video_inputs.split(group_attach(spec, gid))[0]]
     return build_prompt(root, spec, gid, members=one), attach
 
 

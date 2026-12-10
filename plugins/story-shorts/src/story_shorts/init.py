@@ -4,7 +4,7 @@ import json
 from importlib.resources import files
 from pathlib import Path
 
-from story_shorts import __version__
+from story_shorts import __version__, model_docs
 from story_shorts.project import CONFIG_NAME, ProjectError, _slugify
 
 _TEXT_SUFFIXES = (".md", ".toml", ".txt")
@@ -66,7 +66,10 @@ def _copy_tree(src, dest: Path, subs: dict, written: list, skipped: list | None 
             text_subs = subs
             if name.endswith(".toml"):  # the title lands in a TOML string: quote and escape it
                 text_subs = {**subs, "title": json.dumps(subs["title"], ensure_ascii=False)}
-            _write(target, _substitute(node.read_text(encoding="utf-8"), text_subs))
+            text = node.read_text(encoding="utf-8")
+            if name.endswith(".toml"):  # the marker comments are for this repo's maintainers, not the film
+                text = model_docs.strip_markers(text)
+            _write(target, _substitute(text, text_subs))
         else:
             target.write_bytes(node.read_bytes())
         written.append(target)
