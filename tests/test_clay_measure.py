@@ -1105,6 +1105,18 @@ def test_a_still_camera_while_a_door_opens_over_floor_is_a_reveal(door_still):
     assert [f.id for f in _reveal_flags(m)] == ["S01:reveal:set_floor"]
 
 
+def test_far_and_edge_are_recorded_for_what_a_door_uncovers_and_never_exceed_it(door_still, door_shut):
+    for i in range(1, 6):
+        row = door_still["drawings"][i]["cover"]["set_floor"]
+        unc = row["unc"]["set_door"]
+        for field in ("far", "edge"):
+            assert row.get(field, {}).get("set_door", 0) <= unc
+        assert set(row.get("far", {})) <= set(row["unc"]) and set(row.get("edge", {})) <= set(row["unc"])
+    # a door that has not moved uncovers nothing, so it has no far or edge count
+    assert all("far" not in d["cover"]["set_floor"] and "edge" not in d["cover"]["set_floor"]
+               for d in door_shut["drawings"][:5] if "set_floor" in d.get("cover", {}))
+
+
 def test_a_moving_camera_while_a_door_opens_over_floor_is_a_reveal(door_dolly):
     m = door_dolly
     assert m["camera_names"] == ["CamA"]

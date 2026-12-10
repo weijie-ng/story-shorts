@@ -47,8 +47,10 @@ characters hidden. Held and full pass share the view, so a camera move changes b
 motion tells them apart. Every drawing then holds `cover`: `{name: {"vis_px": pixels of the object that show in the
 full pass, "held_px": the same in the held pass, "by": {mover: pixels where the held pass shows the object and the
 full pass shows the mover (it covers them)}, "unc": {mover: pixels where the full pass shows the object and the held
-pass shows the mover (it uncovered them)}}}` for each still set piece (a mass or a piece of ground) with a pixel in
-either pass. The third number of each contact part is its
+pass shows the mover (it uncovered them)}, "far": {mover: the part of "unc" more than 2% of the frame's long side from
+every pixel the mover shows in the full pass}, "edge": {mover: the part of "unc" within 2 px of a boundary between two
+other objects in the full pass}}}` for each still set piece (a mass or a piece of ground) with a pixel in either pass
+(`far` and `edge` hold only a mover with a non-zero count). The third number of each contact part is its
 visible pixels, and `vis_size` [w, h] is put in measure.json. A failure is recorded as `vis_error` and the rest of
 the measurement is kept. Workbench draws everything a collection instance holds in the instancer's one colour, so the
 passes draw each instance as a plain stand-in object of its own (a proxy sharing the source's mesh, or a copy of its
@@ -874,15 +876,19 @@ def _visible_areas(ctx) -> None:
             _held_renders(ctx, idscene, views, tmp, path)
         ids = dict(idscene.ids)
         top = max(ids.values(), default=0)
-        seen = []  # per drawing: (counts per id in the full pass, the same in the held pass or None, covered, uncovered)
+        seen = []  # per drawing: (counts per id in the full pass, the same in the held pass or None, covered, uncovered, {(piece, mover): (far, edge)})
         for i in range(len(ctx.drawings)):
             full = np.load(os.path.join(tmp, f"full_{i}.npy"))
             if held:
                 held_img = np.load(os.path.join(tmp, f"held_{i}.npy"))
+                uncovered = clay_ids.cover_counts(full, held_img, top)
+                radius = clay_ids.far_radius(full.shape[:2])
+                apart = {pair: (clay_ids.far_counts(full, held_img, *pair, radius),
+                                clay_ids.edge_counts(full, held_img, *pair)) for pair in uncovered}
                 seen.append((clay_ids.id_counts(full, top), clay_ids.id_counts(held_img, top),
-                             clay_ids.cover_counts(held_img, full, top), clay_ids.cover_counts(full, held_img, top)))
+                             clay_ids.cover_counts(held_img, full, top), uncovered, apart))
             else:
-                seen.append((clay_ids.id_counts(full, top), None, {}, {}))
+                seen.append((clay_ids.id_counts(full, top), None, {}, {}, {}))
     finally:
         idscene.close()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -893,7 +899,7 @@ def _visible_areas(ctx) -> None:
     for found, (counts, *_rest) in zip(feet, seen):  # all or nothing: only when every drawing counted
         for name, vals in found:
             vals[2] = counts[id_of(name)] if id_of(name) else None
-    for d, (counts, held_counts, covered, uncovered) in zip(ctx.drawings, seen):
+    for d, (counts, held_counts, covered, uncovered, apart) in zip(ctx.drawings, seen):
         cover = {}
         for name in pieces if held else ():
             under = id_of(name)
@@ -905,6 +911,11 @@ def _visible_areas(ctx) -> None:
             by, unc = {k: v for k, v in by.items() if v}, {k: v for k, v in unc.items() if v}
             if counts[under] or held_counts[under] or by or unc:
                 cover[name] = {"vis_px": counts[under], "held_px": held_counts[under], "by": by, "unc": unc}
+                for field, at in (("far", 0), ("edge", 1)):
+                    got = {mv: apart[(under, m_id)][at] for mv, m_id in mover_ids.items()
+                           if m_id and unc.get(mv) and apart.get((under, m_id), (0, 0))[at]}
+                    if got:
+                        cover[name][field] = got
         if cover:
             d["cover"] = cover
     wanted = (pieces + movers if held else []) + sorted({n for found in feet for n, _v in found})

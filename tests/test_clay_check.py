@@ -1,5 +1,6 @@
 """clay_check: intents, severity, the size check, the report, state and gate, check-clay (pure, no Blender)."""
 from pathlib import Path
+from dataclasses import asdict
 import math
 import hashlib
 import json
@@ -1108,6 +1109,44 @@ def test_reveal_judges_every_drawing_and_says_nothing_about_the_camera():
     assert [f.id for f in flags] == ["S04:reveal:plank"] and notes == []
     assert "1.0% of the frame covered and 2.0% uncovered" in flags[0].message
     assert reveal(reveal_measure([0] * 10)) == ([], [])  # a held pass equal to the full one: nothing changed
+
+
+def _with_apart(m, far=None, edge=None, name="plank", mover="door_leaf"):
+    for d in m["drawings"]:
+        row = (d.get("cover") or {}).get(name)
+        if row and row["unc"]:
+            if far:
+                row["far"] = {mover: far}
+            if edge:
+                row["edge"] = {mover: edge}
+    return m
+
+
+def test_reveal_reports_what_a_mover_uncovers_away_from_itself_and_along_an_edge_without_flagging():
+    rows = [0] * 4 + [(0, share(0.0005))] * 6  # the net change is too small to flag
+    plain = reveal_measure(rows)
+    m = _with_apart(reveal_measure(rows), far=share(0.01), edge=share(0.004))
+    assert reveal(plain) == ([], [])
+    flags, notes = reveal(m)
+    assert flags == []
+    assert notes == ["reveal (not calibrated): door_leaf uncovers 1.0% of the frame of plank away from itself, 0.4% "
+                     "along an edge. It is not a flag yet."]
+
+
+def test_reveal_note_leaves_flags_exit_code_and_gate_as_they_were():
+    rows = [0] * 4 + [(0, share(0.02))] * 6
+    before = cc.evaluate_flags(reveal_measure(rows), cc.parse_intents(None, "w"), ctx())
+    after = cc.evaluate_flags(_with_apart(reveal_measure(rows), far=share(0.02), edge=share(0.02)),
+                              cc.parse_intents(None, "w"), ctx())
+    assert [asdict(f) for f in before[0]] == \
+        [asdict(f) for f in after[0]]
+    assert before[2] == after[2]
+
+
+def test_reveal_note_is_silent_below_the_minimum_share_or_with_no_counts():
+    rows = [0] * 4 + [(0, share(0.02))] * 6
+    assert reveal(_with_apart(reveal_measure(rows), far=share(0.001), edge=share(0.001)))[1] == []
+    assert reveal(reveal_measure(rows))[1] == []
 
 
 def test_reveal_judges_the_net_change_not_the_sum_of_cover_and_uncover():

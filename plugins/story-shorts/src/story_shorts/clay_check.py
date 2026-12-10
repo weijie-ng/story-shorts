@@ -45,6 +45,9 @@ OBJECT_MOVE_MIN = 0.10  # frame widths a set object must cross for the travel to
 REVEAL_CHANGE = 0.20  # what moving objects hide of a still set piece grows or shrinks by more than this share of the piece (#41) ...
 REVEAL_FRAME_SHARE = 0.02  # ... or this share of the frame, whichever is less: a big floor is judged by the frame
 REVEAL_MIN_SHARE = 0.002  # of the frame, at least: about 21 x 21 px at 640 x 360; a smaller patch draws no new geometry
+# What a mover uncovers away from itself (more than clay_ids.FAR_SHARE of the frame's long side from its own pixels)
+# and along a newly shown edge (within clay_ids.EDGE_REACH px of a boundary) is reported from REVEAL_MIN_SHARE of the
+# frame, as a note that is not calibrated: it never makes a flag, changes the exit code or the approval gate.
 # A low step is a still piece standing on the ground that is taller than a painted line and lower than anything built
 # to be seen as solid: above LOW_STEP_MIN_M (a flat floor object has no height) and up to LOW_STEP_MAX_M (a sill, a
 # mat edge, a kerb, a low platform; a restyle draws a lower one as a flat line and a higher one as a solid either way,
@@ -929,6 +932,30 @@ def _reveal_flag(m: dict, name: str, area: float, step_s: float, sid: str):
                 stats["ranges"], worst, text, fix)
 
 
+def _apart_notes(m: dict, pieces: dict, area: float) -> list:
+    """One note per still piece that a mover uncovers REVEAL_MIN_SHARE of the frame or more of away from itself, or
+    along a newly shown edge (the `far` and `edge` counts of the pass), on the drawing where it is most. Information
+    only: the numbers are not calibrated on labelled takes, so no flag is made from them. A file without the counts
+    says nothing."""
+    notes = []
+    for name in sorted(pieces):
+        best = None  # (px, drawing's far total, edge total, mover far most)
+        for d in m.get("drawings", []):
+            row = (d.get("cover") or {}).get(name)
+            if not isinstance(row, dict):
+                continue
+            far, edge = ({k: v for k, v in (row.get(f) or {}).items() if _count(v)} for f in ("far", "edge"))
+            tot = (sum(far.values()), sum(edge.values()))
+            if max(tot) >= REVEAL_MIN_SHARE * area - _EPS and (best is None or max(tot) > max(best[:2])):
+                mover = max(far or edge, key=lambda k: ((far or edge)[k], k))
+                best = (*tot, mover)
+        if best:
+            far_px, edge_px, mover = best
+            notes.append(f"reveal (not calibrated): {mover} uncovers {far_px / area:.1%} of the frame of {name} away "
+                         f"from itself, {edge_px / area:.1%} along an edge. It is not a flag yet.")
+    return notes
+
+
 def _box_gap(a, b) -> float:
     """The distance between two world boxes [x0, y0, z0, x1, y1, z1]; 0 when they touch or overlap."""
     return math.sqrt(sum(max(0.0, b[k] - a[k + 3], a[k] - b[k + 3]) ** 2 for k in range(3)))
@@ -1008,6 +1035,7 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
                        and set_objects[n].get("kind") in ("moving", "mass", "ground"))
     notes = [f"reveal: not fully checked; {', '.join(uncounted[:3])} has no id in the pass, so what it covers or "
              "uncovers is not measured. Check it by eye."] if uncounted else []
+    notes += _apart_notes(m, pieces, area)
     return flags + _step_flags(m, pieces, step_s, sid), notes, []
 
 
