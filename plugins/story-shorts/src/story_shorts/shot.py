@@ -278,7 +278,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
     p, real_s, padded_s = _approved_clay(root, shot, cfg)
-    if video_models.on_openrouter(cfg.models["video"]):  # the film's video model is on OpenRouter; a restyle is an Omni edit
+    if not video_models.restyles(cfg.models["video"]):  # the film's video model cannot restyle; a restyle runs on the model that can
         print(f"note: {sid} is a Blender shot: its clay restyle runs on Omni ({video_models.edit_model(cfg)}), "
               f"not on {cfg.models['video']}")
     est = spend.estimate_edit(cfg, padded_s * count, res)  # Omni gets the padded clay; also rejects an unsupported res
@@ -428,7 +428,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     shot = parse_shot(root, sid)
     caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is an Omni restyle; also refuses gflow + HappyWan
     res = res or caps.test_res
-    if caps is video_models.OMNI and video_models.on_openrouter(cfg.models["video"]) and res not in caps.resolutions:
+    if caps is video_models.OMNI and not video_models.restyles(cfg.models["video"]) and res not in caps.resolutions:
         raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
     retake_note = ""

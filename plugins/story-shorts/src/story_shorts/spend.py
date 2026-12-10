@@ -255,8 +255,15 @@ def estimate_edit(cfg: Config, seconds: float, res: str) -> float:
     return seconds * cfg.prices[f"edit_{res}_per_s"]
 
 
-def estimate_images(cfg: Config, n: int) -> float:
-    return n * cfg.prices["image"]
+def estimate_image(cfg: Config, model: str, size: str) -> float:
+    """One image of `model` at `size`: the price in the model's record (see `model_table.image_price`)."""
+    from story_shorts import model_table
+
+    return model_table.image_price(model, size, cfg.prices["image"])
+
+
+def estimate_images(cfg: Config, n: int, model: str = "", size: str = "") -> float:
+    return n * estimate_image(cfg, model or cfg.models["image"], size or cfg.image_size)
 
 
 def format_estimate(lines: list[tuple[str, float]], root: Path | None = None, cfg: Config | None = None) -> str:

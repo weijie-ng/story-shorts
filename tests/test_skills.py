@@ -639,10 +639,12 @@ def test_planning_lengths_name_happywan_45_s():
     assert "45" in dur and "45" in _paragraph(camera, "**Lengths.**")
 
 
-def test_image_size_note_keeps_the_2k_price():
+def test_image_size_note_prices_each_size_from_the_record():
     text = " ".join(section(skill_md("art-designer"), "The image model").split())
     assert "so raise it before a 4K or 8K run" not in text
-    assert "Keep `[prices] image` at the 2K price" in text and "cap_usd" in text
+    assert "leave about US$0.06" not in text and "count only the 2K price" not in text
+    assert "price of each size" in text and "cap_usd" in text and "own size" in text
+    assert "keeps it as the 2K price" in text and "refused before any call" in text
 
 
 def test_happywan_docs_use_the_config_key():

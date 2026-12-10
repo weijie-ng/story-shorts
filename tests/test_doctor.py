@@ -529,3 +529,15 @@ def test_live_gflow_with_a_slash_model_fails_the_happywan_line(film):
     checks = doctor.live_probes(film, video=FakeVideo(), tts=FakeTts(), happywan=hw)
     assert not checks[0].ok and "runs Omni only" in checks[0].fix and hw.calls == []
     assert len(spend_lines(film)) == 1  # the TTS probe only
+
+
+def test_the_key_checks_follow_the_records_of_the_films_models(film):
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nimage = "plain-name"\n', encoding="utf-8")
+    names = [c.name for c in run_checks(film)]
+    assert "OPENROUTER_API_KEY" not in names  # no record: the legacy record of a name without "/" is on Gemini
+    assert any("no record" in n and "'plain-name'" in n for n in names)
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "gemini-omni-9"\n', encoding="utf-8")
+    assert any("video = 'gemini-omni-9': no record: read as Omni" in c.name and c.ok for c in run_checks(film))
+    (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/none"\n', encoding="utf-8")
+    (c,) = [c for c in run_checks(film) if c.name == "[models] video"]
+    assert not c.ok and "use one of" in c.fix

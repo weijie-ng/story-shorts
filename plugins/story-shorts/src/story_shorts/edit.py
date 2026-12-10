@@ -113,7 +113,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         media.whole_seconds(src)  # Omni refuses edit inputs that are not whole seconds
     except ProjectError:
         if row is not None and row.res not in video_models.OMNI.resolutions:
-            family = video_models.video_model(cfg.models["video"]).family if video_models.on_openrouter(cfg.models["video"]) else "the take"
+            family = video_models.video_model(cfg.models["video"]).family if not video_models.restyles(cfg.models["video"]) else "the take"
             raise ProjectError(f"{family}'s clip is not a whole number of seconds; Omni edits need that") from None
         raise
     seconds = media.clip_frames(src) / media.FPS

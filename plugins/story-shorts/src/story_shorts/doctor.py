@@ -5,7 +5,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import __version__, video_models
+from story_shorts import __version__, model_table, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -89,13 +89,26 @@ def run_checks(root: Path | None) -> list[Check]:
             cfg = load_config(root)
         except ProjectError:
             cfg = None
-        if cfg is not None and any(video_models.on_openrouter(cfg.models[k]) for k in ("image", "video")):  # a model on OpenRouter
+        if cfg is not None:
             try:
-                load_key(root, "OPENROUTER_API_KEY")
-                ok = True
-            except ProjectError:
-                ok = False
-            checks.append(Check("OPENROUTER_API_KEY", ok, "add OPENROUTER_API_KEY=... to the project's .env file"))
+                keys = model_table.keys_for(cfg.models)  # the key of every backend the film's models name
+            except model_table.UnknownModel as e:  # a "/" video model with no record
+                keys = []
+                checks.append(Check("[models] video", False, str(e)))
+            else:
+                for kind, has in (("image", model_table.has_image_record), ("video", model_table.has_video_record)):
+                    if not has(cfg.models[kind]):  # said, so a typo is visible
+                        read_as = "read as Omni" if kind == "video" else "read as a model with no size or reference table"
+                        checks.append(Check(f"[models] {kind} = {cfg.models[kind]!r}: no record: {read_as}", True, ""))
+            for key_env in keys:
+                if key_env == "GEMINI_API_KEY":
+                    continue  # checked above: the TTS and the review need it whatever the models are
+                try:
+                    load_key(root, key_env)
+                    ok = True
+                except ProjectError:
+                    ok = False
+                checks.append(Check(key_env, ok, f"add {key_env}=... to the project's .env file"))
         checks.append(_stage_table_check(root))
         checks.append(_layout_check(root))
     return checks
@@ -259,7 +272,7 @@ def live_probes(root: Path, *, video=None, tts=None, happywan=None) -> list[Chec
     cfg = load_config(root)
     with tempfile.TemporaryDirectory(prefix="story-shorts-doctor-") as d:
         tmp = Path(d)
-        probes = [_generation_probe(root, cfg, happywan, tmp)] if video_models.on_openrouter(cfg.models["video"]) else []
+        probes = [_generation_probe(root, cfg, happywan, tmp)] if not video_models.restyles(cfg.models["video"]) else []
         if cfg.backend == "api":
             probes.append(_omni_probe(root, cfg, video, tmp))
         else:
@@ -274,7 +287,7 @@ def live_estimate(root: Path) -> str:
     cfg = load_config(root)
     lines = []
     if cfg.backend == "api":
-        if video_models.on_openrouter(cfg.models["video"]):
+        if not video_models.restyles(cfg.models["video"]):
             caps = video_models.video_model(cfg.models["video"])
             lines.append((f"{caps.family.lower()} probe, {caps.min_s} s at {caps.test_res} ({cfg.models['video']})",
                           spend.estimate_video(cfg, caps.min_s, caps.test_res)))
