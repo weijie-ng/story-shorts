@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PLUGIN, VENDORED_PREFIXES
-from story_shorts import cli
+from story_shorts import cli, model_docs
 from story_shorts.clay_values import PALETTE, check_spec, is_colour_film, luma
 from story_shorts.prompts import FIELDS
 from story_shorts.status import STAGES
@@ -21,7 +21,7 @@ COMMAND = re.compile(r"(?<![\w-])story-shorts\s+([A-Za-z][\w-]*)(.*)")
 
 
 def skill_md(name: str) -> str:
-    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    return model_docs.visible((SKILLS / name / "SKILL.md").read_text(encoding="utf-8"))
 
 
 def all_docs() -> dict:
@@ -239,6 +239,15 @@ def test_camera_checks_cannot_and_attaches_the_line_up():
     assert "height_cm" in stage9 and "size chart only" in stage9 and "last reference" in stage9
 
 
+def test_camera_never_attaches_an_image_made_for_review_only():
+    text = _flat(skill_md("camera"))
+    assert "**Never an image made for review only.**" in text
+    for name in ("`style/colour-script/<key>.png`", "`color-keys.png`", "the style guide", "`qc/`", "`03_blender/`"):
+        assert name in text, name
+    assert "`story-shorts shot` leaves one out of the call, with a note" in text
+    assert "`story-shorts prompts` warns when a shot's or a group's `attach` lists it" in text
+
+
 def test_director_rechecks_the_script_against_cannot():
     text = skill_md("director")
     assert "## Cannot" in section(text, "6 References")
@@ -303,9 +312,11 @@ def _scripts_md() -> str:
 
 
 def test_set_template_builds_only_view_cameras():
-    """A frames shot's camera (labelled with its shot id) is a note, so the set template skips it."""
+    """A frames shot's camera (labelled with its shot id) is a note: a full blockout skips it, and a single-camera
+    blockout builds it only when it is listed."""
     build = _scripts_md().split("## Set gate")[0]
-    assert "if not VIEW_CAMERA.match(c[\"label\"])" in build
+    assert "VIEW_CAMERA.match(c[\"label\"])" in build and "c[\"label\"] in ONLY" in build
+    assert "a single-camera blockout builds it when it is listed" in skill_md("layout")
     layout = skill_md("layout")
     assert "each plan camera" not in layout and "Put the plan's cameras in it" not in layout
     assert "plan cameras that" not in layout
@@ -495,7 +506,7 @@ def _happywan_prompting() -> str:
 
 def _happywan_facts() -> str:
     assert HAPPYWAN_FACTS.is_file(), "no skills/camera/references/happywan-facts.md"
-    return HAPPYWAN_FACTS.read_text(encoding="utf-8")
+    return model_docs.visible(HAPPYWAN_FACTS.read_text(encoding="utf-8"))
 
 
 def _rows(text: str, heading: str, first_column: str = "Item") -> list:
@@ -639,10 +650,12 @@ def test_planning_lengths_name_happywan_45_s():
     assert "45" in dur and "45" in _paragraph(camera, "**Lengths.**")
 
 
-def test_image_size_note_keeps_the_2k_price():
+def test_image_size_note_prices_each_size_from_the_record():
     text = " ".join(section(skill_md("art-designer"), "The image model").split())
     assert "so raise it before a 4K or 8K run" not in text
-    assert "Keep `[prices] image` at the 2K price" in text and "cap_usd" in text
+    assert "leave about US$0.06" not in text and "count only the 2K price" not in text
+    assert "price of each size" in text and "cap_usd" in text and "own size" in text
+    assert "keeps it as the 2K price" in text and "refused before any call" in text
 
 
 def test_happywan_docs_use_the_config_key():
@@ -1004,7 +1017,7 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
         assert need in pop, need
     for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
         assert gone not in pop, gone
-    assert "around each `jump`, `dissolve`, `pop`, `snap` or `tone` time, at most 12" in takes
+    assert "around each `jump`, `dissolve`, `pop` or `tone` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
 
@@ -1013,11 +1026,11 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     """Issue 47: the set redrawn in one frame during a camera move."""
     takes = section(skill_md("reviewer"), "Takes (stage 11)")
     snap = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `snap`"))
-    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "one measurement"):
+    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "114 real takes of one 9:16 film", "only report"):
         assert need in snap, need
-    assert "motion, pops, set snaps and exposure or colour jumps (medium)" in takes
+    assert "motion, pops and exposure or colour jumps (medium); a set snap is only reported" in takes
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
-    assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
+    assert "step through every such time at full frame rate" in setline and "`snap`" in setline
     assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
     assert "9 bands across" in snap and "8 bands across" not in snap and "does not make up" in snap
     assert "set_moving_steps" in snap and "S04_T02_snap_<t>.jpg" in skill_md("reviewer")
@@ -1884,7 +1897,7 @@ def test_editor_calls_ffmpeg_work_a_hand_fix():
 
 def test_stage_11_budgets_one_wrong_shape_retry_per_blender_keeper():
     director = skill_md("director")
-    assert "one retry for each `blender` keeper" in director and "US$13.20" in director and "US$4.32" in director
+    assert "one retry for each keeper whose call cannot set its output shape" in director and "US$13.20" in director and "US$4.32" in director
     assert "usually does" in director and "3 of 7" in director
 
 
@@ -1893,10 +1906,10 @@ def test_camera_retries_a_blender_wrong_shape_once_and_never_a_frames_one():
     rules = section(camera, "Rules for the take log")
     rule = next(ln for ln in rules.splitlines() if ln.startswith("- A wrong-shape refusal"))
     assert "`frames` take" in rule and "do not retry" in rule
-    assert "one retry" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
+    assert "one retry" in rule and "--retry-shape 1" in rule and "second wrong shape in a row" in rule and "`frames` route" in rule
     assert "portrait-frame sentence" in camera
     assert "or `story-shorts edit` the failure" not in rule
-    assert "`story-shorts edit`) is not retried" in rule
+    assert "an edit is not retried" in rule and "story-shorts edit ... --retry-shape 1" in rule
     assert "request can set the shape" in rule
     assert "recorded and left to `story-shorts check-clip`" in rule
 
@@ -2010,9 +2023,10 @@ def test_art_designer_owns_the_base_grade_the_keys_and_the_weather():
     assert "Use positive wording" in text
     assert "rain streaks the round window; the floorboards by the door are wet" in text
     assert "The panels run left to right in the order of the `### <State>` headings" in text
-    assert "The key images and `color-keys.png` go to the reviewer only, never to the video model" in text
+    assert "The key images, `color-keys.png` and the style guide go to the reviewer only, never to any video model" in text
     standards = _flat((SKILLS / "art-designer" / "references" / "STANDARDS.md").read_text(encoding="utf-8"))
     assert "Colour script keys" in standards and "`style/colour-script/<key>.png`" in standards
+    assert "for the reviewer, never for a video model" in standards
     assert "the base grade" in standards and "weather and atmosphere" in standards
 
 
@@ -2298,6 +2312,7 @@ def test_group_docs_name_no_model_in_their_rules():
 def test_frame_jobs_and_the_frame_checklist_carry_the_shots_look_and_light():
     camera, reviewer = skill_md("camera"), skill_md("reviewer")
     assert "A frame job for a shot with a mood key pastes the key's `{MOOD_<KEY>}` variable" in camera
+    assert "warn, as advice only, when any image job built for a shot (its start frame, its end frame, or an edit of either)" in camera
     assert "No video model gets them" in camera
     assert "- **Look and light:** the frame's grade against the shot's mood key image" in reviewer
     assert "colour key panel for each light state the shot pastes, in order" in reviewer
@@ -2324,3 +2339,26 @@ def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_mod
             assert figure not in text, (where, figure)
     assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
     assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]
+
+
+def test_any_frames_location_can_get_a_single_camera_blockout():
+    """The frame-from-render procedure is not tied to camera motion: a location whose frames shots hold a still
+    camera may have a single-camera blockout, and the four skills that spoke of 'no blockout' now say so."""
+    for name in ("layout", "director", "art-designer", "camera"):
+        text = skill_md(name)
+        assert "single-camera blockout" in text, name
+        assert "gets none" not in text and "needs no blockout, and its frames" not in text, name
+        assert "gets no set; its frame jobs" not in text, name
+    assert "-- attic C1" in _scripts_md()
+
+
+def test_the_docs_send_a_wrong_shape_take_to_the_probe_of_its_own_route():
+    """The camera skill names the probe of a take's route, and the director's stage 0 says doctor probes each route the
+    film uses; the routes named are the ones `doctor --live --route` takes."""
+    from story_shorts import doctor
+
+    camera, director = skill_md("camera"), skill_md("director")
+    assert "`story-shorts doctor --live --route frames`" in camera and "`--route image`" in camera
+    assert "probes each route the film uses" in director
+    for route in doctor.PROBES:
+        assert f"`{route}`" in director, f"the director's stage 0 does not name the {route} probe"

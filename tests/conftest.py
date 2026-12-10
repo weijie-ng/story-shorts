@@ -89,3 +89,11 @@ def spend_lines(root):
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "story-shorts"
 # Skill folders vendored unchanged from upstream (scenario-labs/skills, EL4CTEO/blender-skills; both MIT)
 VENDORED_PREFIXES = ("scenario-blender-", "blender-")
+
+
+@pytest.fixture(autouse=True)
+def _every_prompt_check_message_is_declared(monkeypatch):
+    """A prompt-check message must be a Finding of a declared check (prompt_checks.DECLARED) in every test."""
+    from story_shorts import prompt_checks
+
+    monkeypatch.setattr(prompt_checks, "STRICT", True)

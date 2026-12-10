@@ -12,6 +12,7 @@ SUBCOMMANDS: dict[str, str] = {
     "migrate": "story_shorts.migrate",
     "doctor": "story_shorts.doctor",
     "status": "story_shorts.status",
+    "off-spec": "story_shorts.off_spec",
     "refs": "story_shorts.refs_cmd",
     "approve": "story_shorts.approve_cmd",
     "frames": "story_shorts.frames_cmd",

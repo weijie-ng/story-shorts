@@ -344,3 +344,225 @@ def test_cli_over_prints_the_overlay_path(film, monkeypatch, capsys):
     except SystemExit:
         pass
     assert "--over" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- the render a frame is checked against
+
+def _shots(root, shots, defaults=None):
+    folder = root / "05_prompts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "shots.json").write_text(json.dumps({"defaults": defaults or {"route": "frames"}, "shots": shots}),
+                                       encoding="utf-8")
+
+
+def _stills(root, sid, *, record=True, last=True):
+    from story_shorts import clay
+    s = clay.stills_paths(root, sid)
+    s.dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (540, 960), (60, 90, 60)).save(s.first)
+    if last:
+        Image.new("RGB", (540, 960), (90, 60, 60)).save(s.last)
+    if record:
+        s.json.write_text("{}", encoding="utf-8")
+    return s
+
+
+def test_render_for_follows_the_shots_frames_list_not_the_name(film):
+    _shots(film, [{"id": "S05", "frames": ["opening", "closing"]}, {"id": "S06", "frames": ["lone"]}])
+    s5, s6 = _stills(film, "S05"), _stills(film, "S06")
+    assert cf.render_for(film, "opening") == s5.first
+    assert cf.render_for(film, "closing") == s5.last
+    assert cf.render_for(film, "lone") == s6.first  # a shot with one frame has a first still only
+    assert cf.render_for(film, "in_no_shot") is None
+
+
+def test_a_chained_shot_has_only_its_end_frame_as_an_input(film):
+    _shots(film, [{"id": "S05", "frames": ["a", "b"]}, {"id": "S06", "chain": True, "frames": ["ignored", "tail"]}])
+    s6 = _stills(film, "S06")
+    assert cf.render_for(film, "tail") == s6.last
+    assert cf.render_for(film, "ignored") is None
+
+
+def test_render_for_is_none_without_stills_json_or_the_png_and_for_a_blender_shot(film):
+    _shots(film, [{"id": "S05", "frames": ["a", "b"]}, {"id": "S07", "route": "blender"}])
+    s = _stills(film, "S05", record=False)
+    assert cf.render_for(film, "a") is None  # no stills.json: not a finished render
+    s.json.write_text("{}", encoding="utf-8")
+    s.last.unlink()
+    assert cf.render_for(film, "a") == s.first and cf.render_for(film, "b") is None
+    assert cf.render_for(film, "S07") is None
+
+
+def test_check_frame_lays_the_frame_over_its_render_when_over_is_not_given(film):
+    _frame(film, job="opening")
+    _shots(film, [{"id": "S05", "frames": ["opening", "closing"]}])
+    _stills(film, "S05")
+    cf.check_frame(film, "opening")
+    data = _report(film, "opening")
+    assert data["overlay"] == "qc/frames/opening_over.png"
+    assert any(n.startswith("render: 03_blender/shots/S05/stills/S05_first.png") and "shot S05" in n
+               for n in data["notes"])
+
+
+def test_check_frame_says_when_there_is_no_render_and_over_still_overrides(film):
+    _frame(film, job="opening")
+    _shots(film, [{"id": "S05", "frames": ["opening"]}])
+    cf.check_frame(film, "opening")
+    data = _report(film, "opening")
+    assert "overlay" not in data
+    assert any("no render to measure this frame against" in n and "single-camera blockout" in n for n in data["notes"])
+    _stills(film, "S05")
+    other = film / "other.png"
+    Image.new("RGB", (540, 960), (10, 10, 10)).save(other)
+    cf.check_frame(film, "opening", over="other.png")
+    assert not any(n.startswith("render:") for n in _report(film, "opening")["notes"])
+    assert "overlay" in _report(film, "opening")
+
+
+def test_a_frame_in_no_shot_gets_no_render_note(film):
+    _frame(film)
+    cf.check_frame(film, "S01_start")
+    assert not any("render" in n for n in _report(film, "S01_start")["notes"])
+
+
+# ---------------------------------------------------------------- the shift against the render
+
+def _pair(film, pct=0.0, job="S01_start"):
+    """A frame job that is a repainted copy of a synthetic render, laid `pct` % of the width left of it, and the render."""
+    import cv2
+    from test_alignment import _restyled, _set_render
+
+    render = _set_render()
+    frame = _restyled(_set_render(shift_x=-render.shape[1] * pct / 100))
+    out = film / "04_frames" / f"{job}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out), frame)
+    (film / "04_frames" / "frames.json").write_text(
+        json.dumps({"jobs": [{"id": job, "out": f"04_frames/{job}.png", "prompt": "x"}]}), encoding="utf-8")
+    path = film / "03_blender" / "shots" / "S01" / "stills" / "S01_first.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), render)
+    return path
+
+
+def test_over_measures_the_shift_and_writes_it_to_the_report_and_the_overlay_keeps_its_size(film):
+    render = _pair(film, 3.0)
+    cf.check_frame(film, "S01_start", over=str(render))
+    data = _report(film, "S01_start")
+    sh = data["shift"]
+    assert sh["enough"] and abs(sh["median_dx"] - 3.0) < 0.7 and sh["against"].endswith("S01_first.png")
+    assert sh["flagged"] is False and sh["worst"] and all(p["used"] for p in sh["patches"])
+    assert "shift" not in {f["category"] for f in data["flags"]}  # measured, not yet a flag
+    assert any("measured, not yet a flag" in n for n in data["notes"])
+    assert "Shift of set pieces" in (film / "qc" / "frames" / "S01_start.md").read_text(encoding="utf-8")
+    with Image.open(film / "qc" / "frames" / "S01_start_over.png") as im:
+        assert im.size == (3 * 450, 800 + 16)
+        arrows = sum(1 for x in range(900, 1350) for y in range(16, 816, 3) if im.convert("RGB").getpixel((x, y)) in
+                     ((255, 200, 0), (60, 230, 90)))
+    assert arrows > 20  # the arrows are drawn on the blend
+
+
+def test_the_shift_is_measured_against_the_found_render_without_over(film):
+    _shots(film, [{"id": "S01", "frames": ["opening"]}])
+    _stills(film, "S01")  # (flat stills, then the render the frame was made from replaces the first)
+    _pair(film, 0.0, job="opening")
+    cf.check_frame(film, "opening")
+    assert _report(film, "opening")["shift"]["enough"]
+
+
+@pytest.mark.parametrize("pct, severity", [(3.0, "medium"), (7.0, "high")])
+def test_a_shift_is_a_flag_once_the_measure_is_flagged(film, monkeypatch, pct, severity):
+    render = _pair(film, pct)
+    cf.check_frame(film, "S01_start", over=str(render))
+    assert not _report(film, "S01_start")["flags"] or all(f["category"] != "shift" for f in _report(film, "S01_start")["flags"])
+    monkeypatch.setattr(cf, "SHIFT_FLAGGED", True)
+    cf.check_frame(film, "S01_start", over=str(render))
+    flags = [f for f in _report(film, "S01_start")["flags"] if f["category"] == "shift"]
+    assert [f["severity"] for f in flags] == [severity]
+
+
+def test_a_frame_in_its_place_has_no_shift_flag_even_when_flagged(film, monkeypatch):
+    monkeypatch.setattr(cf, "SHIFT_FLAGGED", True)
+    render = _pair(film, 0.0)
+    cf.check_frame(film, "S01_start", over=str(render))
+    assert not [f for f in _report(film, "S01_start")["flags"] if f["category"] == "shift"]
+
+
+def test_a_picture_with_too_few_features_says_so_and_never_flags(film, monkeypatch):
+    monkeypatch.setattr(cf, "SHIFT_FLAGGED", True)
+    _frame(film)
+    render = _render(film)
+    cf.check_frame(film, "S01_start", over=str(render))
+    data = _report(film, "S01_start")
+    assert data["shift"]["enough"] is False and data["shift"]["median_dx"] is None
+    assert any("not enough set features to measure" in n for n in data["notes"]) and not data["flags"]
+
+
+def test_ignore_leaves_the_patches_inside_a_box_out_and_a_bad_box_is_refused(film):
+    render = _pair(film, 3.0)
+    cf.check_frame(film, "S01_start", over=str(render))
+    every = _report(film, "S01_start")["shift"]["n_used"]
+    cf.check_frame(film, "S01_start", over=str(render), ignore=["hero=0,0,100,50"])
+    sh = _report(film, "S01_start")["shift"]
+    assert sh["n_used"] < every and sh["ignored"] == ["hero"] and all(p["box"][3] > 50 for p in sh["patches"])
+    with pytest.raises(ProjectError, match="not valid"):
+        cf.check_frame(film, "S01_start", over=str(render), ignore=["nope"])
+
+
+def test_the_cli_prints_the_shift_line_and_takes_ignore(film, monkeypatch, capsys):
+    render = _pair(film, 3.0)
+    monkeypatch.chdir(film)
+    assert main(["check-frame", "S01_start", "--over", str(render), "--ignore", "hero=0,0,100,10"]) == 0
+    out = capsys.readouterr().out
+    assert "shift against 03_blender/shots/S01/stills/S01_first.png: median +3" in out and "(measured, not yet a flag)" in out
+
+
+def test_an_unreadable_pair_keeps_the_error(film):
+    _frame(film)
+    bad = film / "bad.png"
+    bad.write_bytes(b"not an image")
+    with pytest.raises(ProjectError, match="is not an image"):
+        cf.check_frame(film, "S01_start", over=str(bad))
+
+
+def test_the_reviewer_skill_quotes_the_shift_limits_and_says_whether_it_flags():
+    from pathlib import Path
+    text = " ".join((Path(cf.__file__).parents[2] / "skills" / "reviewer" / "SKILL.md").read_text(encoding="utf-8").split())
+    frame_pair = text[text.index("**Frame pair"):]
+    frame_pair = frame_pair[:frame_pair.index(" - **", 5)]
+    for const in (cf.SHIFT_SHOULD_FIX_PCT, cf.SHIFT_MUST_FIX_PCT, cf.SHIFT_MIN_PATCHES):
+        assert f"{const:g}" in frame_pair
+    assert cf.SHIFT_BASIS in frame_pair
+    assert ("only reports" if not cf.SHIFT_FLAGGED else "is a flag") in frame_pair
+
+
+def test_check_frame_prints_the_size_advisory_only_when_the_spend_line_says_off_size(film, capsys):
+    _frame(film)
+    log = film / ".story-shorts" / "spend.jsonl"
+    log.parent.mkdir(exist_ok=True)
+
+    def line(off):
+        return json.dumps({"command": "frames", "item": "S01_start", "usd": 0.1, "detail": "m", "task": "image",
+                           "model": "m", "asked": {"aspect": "9:16", "size": "2K", "expected_px": ["1536x2752"]},
+                           "got": {"size": "1080x1920"}, "off": off}) + "\n"
+    log.write_text(line([]), encoding="utf-8")
+    cf.check_frame(film, "S01_start")
+    assert not any(n.startswith(cf.SIZE_NOTE) for n in _report(film, "S01_start")["notes"])
+    log.write_text(line([]) + line(["size"]), encoding="utf-8")
+    cf.check_frame(film, "S01_start")
+    (note,) = [n for n in _report(film, "S01_start")["notes"] if n.startswith(cf.SIZE_NOTE)]
+    assert "1536x2752" in note and "doctor --live --route image" in note
+    assert _report(film, "S01_start")["flags"] == []  # advice, not a flag
+
+
+def test_the_cli_prints_the_size_advisory_before_the_flags_and_the_shift_line(film, monkeypatch, capsys):
+    render = _pair(film, 3.0)
+    log = film / ".story-shorts" / "spend.jsonl"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(json.dumps({"command": "frames", "item": "S01_start", "usd": 0.1, "detail": "m", "task": "image",
+                               "model": "m", "asked": {"aspect": "9:16", "size": "2K", "expected_px": ["1536x2752"]},
+                               "got": {"size": "1080x1920"}, "off": ["size"]}) + "\n", encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["check-frame", "S01_start", "--over", str(render)]) == 0
+    out = capsys.readouterr().out
+    assert out.index(cf.SIZE_NOTE) < out.index("shift against") < out.index("Overlay:") < out.index("Report:")

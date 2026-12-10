@@ -18,8 +18,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from story_shorts import blender, clay_values, folders
-from story_shorts.approvals import _input_hash, _read_json, _sha256, _write_json, character_keys, record_inputs, review_reasons
+from story_shorts import blender, clay_values, folders, records
+from story_shorts.approvals import _input_hash, _read_json, _sha256, character_keys, record_inputs, review_reasons
 from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -79,6 +79,16 @@ def _load(root, p: ClayPaths) -> dict | None:
         return _read_json(p.json)
     except ProjectError as e:
         raise ProjectError(f"{_rel(root, p.json)}: {e}") from None
+
+
+def _update(root, p: ClayPaths, change) -> dict:
+    """Apply `change(old)` to clay.json as it is on disk now ({} when there is none) and write what it returns,
+    under the file's lock, so a render and an approval running together keep each other's fields."""
+    _load(root, p)  # a clay.json that is not valid JSON is named, never replaced
+    try:
+        return records.update_json(p.json, change, default={}, kind=dict)
+    except OSError as e:
+        raise ProjectError(f"could not write {_rel(root, p.json)} ({e}); the new version is in {p.json.name}.part") from None
 
 
 # ---------------------------------------------------------------- state and approval
@@ -240,13 +250,18 @@ def approve_clay(root, sid: str, override: str | None = None) -> str:
         raise ProjectError(result.message)
     for line in result.warnings:
         print(f"warn  {line}")
-    data["approved_hash"] = digest
-    data["inputs"] = clay_inputs(root, sid)
-    if override and result.overridden:
-        data["check_override"] = clay_check.override_record(result, override)
-    else:
-        data.pop("check_override", None)
-    _write_json(p.json, data)
+    inputs = clay_inputs(root, sid)
+    override_record = clay_check.override_record(result, override) if override and result.overridden else None
+
+    def approve(cur: dict) -> None:
+        cur["approved_hash"] = digest
+        cur["inputs"] = inputs
+        if override_record is not None:
+            cur["check_override"] = override_record
+        else:
+            cur.pop("check_override", None)
+
+    _update(root, p, approve)
     return f"approved {sid}:clay: {_rel(root, p.mp4)}"
 
 
@@ -405,10 +420,17 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
         real.unlink(missing_ok=True)
         new.unlink(missing_ok=True)
     contact_sheet(images, p.sheet, letterbox=cfg.letterbox)
-    old = _load(root, p) or {}
+    sha = _sha256(p.mp4)
+    data = _update(root, p, lambda old: _rendered_record(root, sid, p, old, real_s, padded_s, frames, info, sha))
+    _record_measurement(root, sid, p, data)
+    return p.mp4
+
+
+def _rendered_record(root, sid: str, p: ClayPaths, old: dict, real_s, padded_s, frames, info: dict, sha) -> dict:
+    """The clay.json of a fresh render: the render's own fields, with the approval of `old` that still holds."""
     data = {"shot": sid, "real_s": real_s, "padded_s": padded_s, "fps": FPS, "frames": frames,
             "renderer": info["renderer"], "lighting": info.get("lighting", "studio"),
-            "clay_kind": clay_kind(info), "sha256": _sha256(p.mp4)}
+            "clay_kind": clay_kind(info), "sha256": sha}
     if old.get("approved_hash"):
         data["approved_hash"] = old["approved_hash"]
         if "inputs" in old:  # the record goes with the approval it belongs to, so the two never disagree
@@ -425,9 +447,7 @@ def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
                 data["inputs"] = {**data["inputs"], **record_inputs(root, mine)}
                 if "check_override" in old:  # the same clay, so the user's acceptance of its flags still holds
                     data["check_override"] = old["check_override"]
-    _write_json(p.json, data)
-    _record_measurement(root, sid, p, data)
-    return p.mp4
+    return data
 
 
 # ---------------------------------------------------------------- CLI

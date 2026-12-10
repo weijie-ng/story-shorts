@@ -60,10 +60,11 @@ GEMINI_API_KEY=your-key-here
 
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
-something on the machine changes) and, once per film, `story-shorts doctor --live` (two small paid calls, about
-US$0.11, that show a changed Omni or TTS request before a film depends on it; a film on HappyWan adds a third
-call, a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime). Each session starts with
-`story-shorts status`, which shows the stage you are at.
+something on the machine changes) and, once per film, `story-shorts doctor --live` (small paid calls, one for each route the film uses; about <!-- models:begin doctor-live-cost -->US$0.25<!-- models:end doctor-live-cost --> for every route, that show a changed request before a film
+depends on it; a film on HappyWan sends its own model's clip, <!-- models:begin doctor-clip-probe -->a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime<!-- models:end doctor-clip-probe -->, in place of the
+Omni one; a film with no `blender` shot skips the restyle call; `--route <!-- models:begin doctor-routes -->restyle|frames|image|tts<!-- models:end doctor-routes -->` probes one route). A
+wrong-shape take points at the probe of its own route. Each session starts with
+`story-shorts status`, which shows the stage you are at, the paid videos the film holds (takes, untrimmed restyles, refused videos, group runs, billed calls with no video, each with the command that deals with it) and every `_old/` folder with what it keeps. `story-shorts off-spec <film> <film> ...` pools the Off spec counts of several films' spend logs (free, read-only), because one film makes too few calls to judge a change.
 
 ## The stages
 
@@ -96,24 +97,24 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 |---|---|---|---|---|
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
-| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model served through OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
-| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs | the cost gate and the cap; never delete the log, never edit either file by hand |
+| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
+| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/`, one lock file per record file, so parallel runs do not lose each other's updates (safe to ignore) | the cost gate, the cap and the record writers; never delete the log, never edit these files by hand |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
 | `02_references/` | 2, 6, 7 | art designer | `style/` (with `colour-script.md`: the colour plan and its keys), `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
 | `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `stills/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
 | `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json` | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve` |
-| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for | `check-clip`, `cut` |
+| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for | `check-clip`, `cut` |
 | `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
 | `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
 
-Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log and the cap's reservations), `08_exports/` and
+Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log, the cap's reservations and the `locks/` folder of lock files, all kept by the tools), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
 style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`, each with an optional fix type (`--fix`); when none is typed, the block shows the fix the take's flags suggest, marked `suggested` (a check-clip or check-group report stores it as `suggested_fix`, and an older report has it worked out on reading; it is advice, never a decision); each fix line also shows its estimated cost, worked out for free from the take's length and resolution with the same functions the paid commands quote with (no network; `--dry-run` is the quote); `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). A paid result that a re-run replaces is never lost: `story-shorts refs --force` and
-`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up.
+`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
 
 ## What it costs
 
@@ -122,6 +123,22 @@ Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
 and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run 2 to 45 s, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
+
+Every model story-shorts has a record for, with its limits and estimated prices (a model with no record is read as Omni, and `story-shorts doctor` says so):
+
+<!-- models:begin video-models-table -->
+| Video model | Backend | Roles | Clip length | With a start and an end frame | Images in a call | Resolutions | Generation, per second | Edit, per second |
+|---|---|---|---|---|---|---|---|---|
+| `gemini-omni-1.2-flash` | gemini-omni | frames, restyle | 3 to 15 s | 3 to 10 s | 6 | 360p tests, 720p keepers | US$0.023 at 360p, US$0.07 at 720p | US$0.036 at 360p, US$0.11 at 720p |
+| `alibaba/happywan` | openrouter-video | frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.05 at 480p, US$0.10 at 720p | none |
+| `alibaba/happywan-prime` | openrouter-video | frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.068 at 480p, US$0.14 at 720p | none |
+<!-- models:end video-models-table -->
+
+<!-- models:begin image-models-table -->
+| Image model | Backend | Reference images | Aspects | US$ per image, by size | Pixel sizes the backend returns |
+|---|---|---|---|---|---|
+| `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 | 2K 9:16 1530x2720 (unverified) |
+<!-- models:end image-models-table -->
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
@@ -149,6 +166,8 @@ The plugin does not ship this connection.
   shows what it would do first); the director skill has the steps.
 
 ## Contributing
+
+A figure about a model (a price, a clip length, a size) is typed once, in its record in `plugins/story-shorts/src/story_shorts/model_table.py`. The docs show it between `<!-- models:begin ... -->` markers: after changing a record, run `uv run --project plugins/story-shorts python -m story_shorts.model_docs --write` to rewrite them. A test fails when a block differs from the table.
 
 Run the tests from the repository root (no paid API is called; tests that need ffmpeg or Blender skip without them):
 

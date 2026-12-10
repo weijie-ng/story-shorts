@@ -29,12 +29,13 @@ def _size(clip, short=360) -> tuple:
     return max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)
 
 
-def _edges(frame):
+def _edges(frame, blur: float = 8):
+    """The Canny edge map of a BGR frame softened by a Gaussian of `blur` px (None for a blank frame)."""
     import cv2
     e = cv2.Canny(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), 60, 140).astype("float32") / 255.0
     if e.sum() < MIN_EDGE_PX:
         return None
-    return cv2.GaussianBlur(e, (0, 0), 8)  # a restyle moves thin lines several px: compare softened edge maps
+    return cv2.GaussianBlur(e, (0, 0), blur)  # a restyle moves thin lines several px: compare softened edge maps
 
 
 def _corr(a, b) -> float:

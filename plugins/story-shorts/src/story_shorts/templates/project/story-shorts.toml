@@ -12,25 +12,27 @@ aspect = "9:16"
 backend = "api"
 
 [models]
-# Model that paints stills and frames.
+# models:begin toml-image-models
+# Model that paints stills and frames. Known: "gemini-nano-banana-3" (the model table lists each model's sizes, prices and limits).
+# models:end toml-image-models
 image = "gemini-nano-banana-3"
 # Resolution of generated stills: 1K, 2K, 4K or 8K (8K is about 67 MP and slow). Use capital K.
 image_size = "2K"
-# Model that makes video clips. "alibaba/happywan" or "alibaba/happywan-prime" runs a Frames shot on OpenRouter
-# (key: OPENROUTER_API_KEY in .env); a Blender shot still restyles on Omni.
+# models:begin toml-video-models
+# Model that makes video clips. Known: "gemini-omni-1.2-flash", "alibaba/happywan", "alibaba/happywan-prime" (the model table lists each model's backend, roles, limits and prices). A model on another backend needs
+# its own key in .env. A Blender shot restyles on a model with the restyle role; if the video model has none,
+# the first model that has it restyles.
+# models:end toml-video-models
 video = "gemini-omni-1.2-flash"
 # Model that reviews stills and clips.
 review = "gemini-4-hydrogen"
 
 [prices]
-# Estimated US$ per second of 360p video.
+# models:begin toml-prices
+# Estimated US$ per second of Omni 360p video.
 video_360p_per_s = 0.023
-# Estimated US$ per second of 720p video.
+# Estimated US$ per second of Omni 720p video.
 video_720p_per_s = 0.07
-# Estimated US$ per second of an Omni edit at 360p (a blender take's clay restyle, or `story-shorts edit`).
-edit_360p_per_s = 0.036
-# Estimated US$ per second of an Omni edit at 720p (provisional: not yet measured).
-edit_720p_per_s = 0.11
 # Estimated US$ per second of HappyWan 480p video.
 video_happywan_480p_per_s = 0.05
 # Estimated US$ per second of HappyWan 720p video.
@@ -39,16 +41,23 @@ video_happywan_720p_per_s = 0.10
 video_happywan_prime_480p_per_s = 0.068
 # Estimated US$ per second of HappyWan Prime 720p video.
 video_happywan_prime_720p_per_s = 0.14
-# Estimated US$ per generated still at 2K (4K about 0.13, 8K about 0.36).
+# Estimated US$ per second of Omni edit at 360p (a blender take's clay restyle, or `story-shorts edit`).
+edit_360p_per_s = 0.036
+# Estimated US$ per second of Omni edit at 720p (a blender take's clay restyle, or `story-shorts edit`; provisional: not yet measured).
+edit_720p_per_s = 0.11
+# Estimated US$ per generated still at 2K. The model's own price per size applies unless you change this line; then the other sizes keep their steps from it.
 image = 0.07
 # Estimated US$ per review call.
 review_call = 0.01
 # Estimated US$ per input token for video.
 omni_in_per_token = 1.5e-6
 # Estimated US$ per output token for video.
-omni_out_per_token = 12e-6
+omni_out_per_token = 1.2e-5
 # Estimated US$ per thinking token for video.
 omni_think_per_token = 9e-6
+# Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens).
+tts_per_s = 0.00025
+# models:end toml-prices
 
 [budget]
 # An optional spend cap in US$. Every paid call is refused before it is made when it would take the film

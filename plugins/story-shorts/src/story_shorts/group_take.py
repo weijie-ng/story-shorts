@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import conformance, folders, grouping, media, records, shotfile, spend, timing, video_models
+from story_shorts import conformance, folders, grouping, media, records, shotfile, spend, timing, video_inputs, video_models
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
@@ -269,6 +269,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
         clip, take = chain
         images.insert(0, _chain_start(root, gid, g.chain_from, clip, take))
     made = []
+    audio = shotfile.wants_audio(root, *(m.id for m in g.members))
     for i in range(count):
         rid = shotfile.next_free_run(root, gid)
         raw = shotfile.group_clip(root, gid, rid, res)
@@ -278,12 +279,13 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
                 "run it in the background" if caps.long_wait else "this can take a few minutes")
         print(f"{gid} run {i + 1}: sending {g.total} s to the {cfg.backend} backend ({wait})", flush=True)
         with spend.reserve(root, cfg, est.group_usd, item):  # one run's price, the whole group against the cap
-            cost = video.generate(g.prompt, images, roles, res, g.total, raw)
+            video_inputs.guard(root, images)
+            cost = video.generate(g.prompt, images, roles, res, g.total, raw, audio=audio)
             if cost is None:
                 record_billed_failure(root, "shot", item, video)
                 print(f"{gid} run {i + 1}: no video; stopping ({len(made)} of {count} run(s) made)")
                 break
-            result = conformance.check_video(raw, cfg.aspect, g.total)
+            result = conformance.check_video(raw, cfg.aspect, g.total, audio=audio, task="frames", model=caps, res=res)
             size = result.refused
             # money first: one spend line for the whole group, before the split and any row
             cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
@@ -412,6 +414,10 @@ def retake_options(root, cfg, caps, shot, res) -> str:
 
 def run(args) -> int:
     gid = args.shot
+    if args.retry_shape:  # a group is one frames call: its request sets the shape
+        from story_shorts import shot as shot_cmd
+
+        shot_cmd.check_retry(args.retry_shape, "frames")
     if args.alone or args.with_refs:
         raise ProjectError(f"--alone and --with-refs are for one shot; {gid} is a group")
     if args.recover:

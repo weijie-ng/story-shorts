@@ -1035,7 +1035,7 @@ def test_blender_shot_sends_clay_and_refs(film, capsys):
     (call,) = fake.calls
     r = film / "02_references"
     assert call["clip"] == p.mp4 and call["res"] == "360p"
-    assert set(call) == {"edit", "clip", "res", "out", "refs"}  # one request shape: no task, no duration
+    assert set(call) == {"edit", "clip", "res", "out", "refs", "audio"}  # one request shape: no task, no duration
     assert call["edit"] == parse_shot(film, "S04").prompt  # the prompt file's words, nothing added
     assert call["refs"] == [r / "characters/hero/character-sheet.png", r / "characters/fox/character-sheet.png",
                             r / "props/key/hero.png", r / "props/hat/hero.png", r / "props/cup/hero.png",
@@ -1310,25 +1310,17 @@ def test_recover_of_a_frames_shot_on_a_happywan_film_uses_the_openrouter_backend
 
 
 @pytest.mark.ffmpeg
-def test_recover_of_a_blender_shot_uses_omni(film, monkeypatch):
-    import story_shorts.backends.omni_api as omni_api
+def test_recover_of_a_blender_shot_uses_the_restyle_models_backend_on_the_api(film, monkeypatch):
     from story_shorts.shot import recover_take
 
     _blender_film(film)
     _fake_clay(film, real_s=4.5, padded_s=5)
     happywan_film(film)
-    made = []
-
-    class Omni(FakeVideo):
-        def __init__(self, key, model, prices, aspect):
-            super().__init__(seconds=10.0)
-            made.append((key, model))
-
-    monkeypatch.setattr(omni_api, "OmniAPI", Omni)
+    seen = []
     monkeypatch.setattr(shot_mod, "video_backend_for",
-                        lambda cfg, root: pytest.fail("a Blender recovery is an Omni call"))
+                        lambda cfg, root: (seen.append((cfg.models["video"], cfg.backend)), FakeVideo(seconds=10.0))[1])
     assert recover_take(film, "S04", "int-7", res="360p", check=False) == "T01"
-    assert made == [("test-key", "gemini-omni-1.2-flash")]
+    assert seen == [("gemini-omni-1.2-flash", "api")]  # an id comes from the model's provider, whatever the toml's backend
 
 
 # --- refusals before any estimate or call -----------------------------------------------------------
@@ -1769,7 +1761,7 @@ def test_restyle_spend_line_records_what_was_asked_and_got(film):
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     (line,) = spend_lines(film)
     assert line["task"] == "restyle" and line["model"] == "gemini-omni-1.2-flash" and line["res"] == "360p"
-    assert line["asked"] == {"aspect": "9:16", "seconds": 5} and line["got"]["size"] == "180x320"
+    assert line["asked"] == {"aspect": "9:16", "seconds": 5, "fps": 24, "audio": True} and line["got"]["size"] == "180x320"
     assert line["off"] == []
     assert isinstance(line["prompt_words"], int) and line["prompt_words"] > 0
     assert line["detail"] == "api, clay restyle 5s, edit task, uploaded clip"
@@ -1823,3 +1815,210 @@ def test_frame_sentence_flag_follows_the_prompt(film, capsys):
     run_shot(film, "S04", video=FakeVideo(seconds=5.0))
     assert note in capsys.readouterr().out
     assert spend_lines(film)[-1]["frame_sentence"] is False
+
+
+# --- a second model with the restyle role: its record drives the Blender route ---------------------
+
+def _zed(monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    rec = dataclasses.replace(model_table.OMNI, family="Zed", min_s=5, max_s=8, max_images=2, resolutions=("540p", "1080p"),
+                              test_res="540p", keeper_res="1080p", price_slug="zed_", label="Zed",
+                              prices={"540p": 0.5, "1080p": 1.0}, edit_prices={"540p": 0.7, "1080p": 1.4})
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "acme/zed", rec)
+
+
+def test_blender_shot_reads_resolution_length_and_price_from_the_restyle_record(film, monkeypatch, capsys):
+    _zed(monkeypatch)
+    _blender_film(film)
+    _fake_clay(film, clip=False)  # a 5 s clay
+    happywan_film(film, "acme/zed")
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="runs on Zed, so its resolution is 540p or 1080p, not 360p"):
+        run_shot(film, "S04", res="360p", video=fake, dry_run=True)
+    run_shot(film, "S04", dry_run=True, video=fake)  # the default is the record's cheap resolution
+    out = capsys.readouterr().out
+    assert "540p" in out and "US$3.50" in out and "runs on" not in out  # 5 s x US$0.70
+    assert fake.calls == []
+
+
+def test_blender_clay_length_is_checked_against_the_restyle_record(film, monkeypatch):
+    _zed(monkeypatch)
+    _blender_film(film)
+    _fake_clay(film, real_s=3.5, padded_s=4, clip=False)
+    happywan_film(film, "acme/zed")
+    with pytest.raises(ProjectError, match="but clips run 5-8 s: lengthen"):
+        run_shot(film, "S04", dry_run=True, video=FakeVideo())
+
+
+def test_the_note_on_a_film_whose_model_cannot_restyle_names_the_family_from_the_record(film, monkeypatch, capsys):
+    _zed(monkeypatch)
+    monkeypatch.setattr("story_shorts.model_table.first_with_role", lambda role: "acme/zed")
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    happywan_film(film)
+    run_shot(film, "S04", dry_run=True, video=FakeVideo())
+    assert "its clay restyle runs on Zed (acme/zed), not on alibaba/happywan" in capsys.readouterr().out
+
+
+def test_a_frames_shot_names_its_models_family_in_its_warnings(film_with_shots, monkeypatch, capsys):
+    _zed(monkeypatch)
+    happywan_film(film_with_shots, "acme/zed")
+    with open(film_with_shots / "story-shorts.toml", "a", encoding="utf-8") as f:
+        f.write("[prices]\nvideo_zed_540p_per_s = 0.5\n")
+    run_shot(film_with_shots, "S02", dry_run=True, video=FakeVideo())
+    out = capsys.readouterr().out
+    assert "warning: S02 sends no reference images, so Zed sees only the frame(s)" in out and "Omni" not in out
+
+
+def _mute(root, sid):
+    f = root / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    next(r for r in spec["shots"] if r["id"] == sid)["audio"] = {"mute": True}
+    f.write_text(json.dumps(spec), encoding="utf-8")
+
+
+@pytest.mark.ffmpeg
+def test_a_frames_take_records_frame_rate_and_sound_from_the_shots_plan(film_with_shots):
+    fake = FakeVideo(seconds=6.0)
+    run_shot(film_with_shots, "S01", video=fake)
+    (line,) = spend_lines(film_with_shots)
+    assert fake.calls[0]["audio"] is True
+    assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is True
+    assert line["got"]["fps"] == 24.0 and line["got"]["audio"] is True and line["off"] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_muted_shot_asks_for_no_sound_and_a_track_that_comes_back_is_off_only_where_the_request_sets_it(film_with_shots):
+    _mute(film_with_shots, "S01")
+    fake = FakeVideo(seconds=6.0)
+    run_shot(film_with_shots, "S01", video=fake)
+    (line,) = spend_lines(film_with_shots)
+    assert fake.calls[0]["audio"] is False and line["asked"]["audio"] is False
+    assert line["off"] == []  # an Omni frames take cannot set sound: a surprise track is harmless (the cut mutes it)
+    happywan_film(film_with_shots)
+    run_shot(film_with_shots, "S01", video=FakeVideo(seconds=6.0), res="480p")
+    assert spend_lines(film_with_shots)[-1]["off"] == ["audio"]  # HappyWan sets it: the track is a miss
+
+
+@pytest.mark.ffmpeg
+def test_a_wanted_track_that_does_not_come_back_and_a_wrong_rate_are_recorded_not_refused(film_with_shots):
+    run_shot(film_with_shots, "S01", video=FakeVideo(seconds=6.0, fps=12, audio=False))
+    (line,) = spend_lines(film_with_shots)
+    assert line["off"] == ["fps", "audio"] and "wrong shape" not in line["detail"]
+    assert len(takes(film_with_shots, "S01")) == 1  # the take is kept in the film, only recorded
+
+
+@pytest.mark.ffmpeg
+def test_a_clay_restyle_records_frame_rate_and_sound(film):
+    _blender_film(film)
+    _fake_clay(film)
+    fake = FakeVideo(seconds=5.0)
+    run_shot(film, "S04", video=fake)
+    (line,) = spend_lines(film)
+    assert fake.calls[0]["audio"] is True
+    assert line["task"] == "restyle" and line["asked"]["fps"] == 24 and line["got"]["audio"] is True
+
+
+# --- --retry-shape: a rerun of a wrong-shape restyle, inside the quoted budget ---------------------------
+
+TALL = (180, 320)
+
+
+def _restyle_film(film):
+    _blender_film(film)
+    _fake_clay(film)
+    return film
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_reruns_a_wrong_shape_and_logs_both_calls(film, capsys):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, sizes=[WIDE, TALL])
+    assert run_shot(film, "S04", video=fake, retry_shape=1, check=False) == ["T02"]
+    assert len(fake.calls) == 2
+    first, second = spend_lines(film)
+    assert "wrong shape" in first["detail"] and first["retry"] == 0 and second["retry"] == 1
+    assert _raw_names(film) == ["S04_T01_360p.mp4", "S04_T02_360p.mp4"]
+    assert [t.take for t in takes(film, "S04")] == ["T02"]  # one row, for the call that came back right
+    assert "wrong shape, rerunning (retry 1 of 1)" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_stops_after_the_last_rerun_misses(film, capsys, monkeypatch):
+    _restyle_film(film)
+    monkeypatch.chdir(film)
+    fake = FakeVideo(seconds=5.0, size=WIDE)
+    monkeypatch.setattr(shot_mod, "video_backend_for", lambda cfg, root: fake)
+    assert main(["shot", "S04", "--retry-shape", "1", "--no-check"]) == 1
+    assert len(fake.calls) == 2 and len(spend_lines(film)) == 2 and takes(film, "S04") == []
+    assert "1 rerun(s) used" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_without_retry_shape_the_first_wrong_shape_stops(film):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, sizes=[WIDE, TALL])
+    assert run_shot(film, "S04", video=fake, check=False) == []
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_does_not_rerun_a_missing_video(film):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, fail=True)
+    assert run_shot(film, "S04", video=fake, retry_shape=2, check=False) == []
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_counts_takes_made_and_retries_each_slot(film):
+    _restyle_film(film)
+    fake = FakeVideo(seconds=5.0, sizes=[WIDE, TALL, TALL])
+    assert run_shot(film, "S04", count=2, video=fake, retry_shape=1, check=False) == ["T02", "T03"]
+    assert len(fake.calls) == 3
+
+
+def test_retry_shape_is_refused_where_the_request_sets_the_shape(film_with_shots):
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="--retry-shape.*do not retry.*doctor --live"):
+        run_shot(film_with_shots, "S01", video=fake, retry_shape=1)
+    with pytest.raises(ProjectError, match="--retry-shape is 0 to 2"):
+        run_shot(film_with_shots, "S01", video=fake, retry_shape=3)
+    assert fake.calls == []
+
+
+def test_retry_shape_is_refused_for_a_group_and_a_recovery(film_with_shots, monkeypatch, capsys):
+    monkeypatch.chdir(film_with_shots)
+    assert main(["shot", "G01", "--retry-shape", "1"]) == 2
+    assert "--retry-shape" in capsys.readouterr().err
+    assert main(["shot", "S01", "--retry-shape", "1", "--recover", "abc", "--res", "360p"]) == 2
+    assert "--retry-shape does not go with --recover" in capsys.readouterr().err
+
+
+def test_retry_shape_dry_run_quotes_the_worst_case_and_sends_nothing(film, capsys):
+    _blender_film(film)
+    _fake_clay(film, clip=False)
+    fake = FakeVideo()
+    run_shot(film, "S04", count=2, dry_run=True, retry_shape=1, video=fake, check=False)
+    out = capsys.readouterr().out
+    assert "retry of a wrong shape, only if it happens x2" in out
+    base = re.search(r"clay restyle 5s x2: US\$([\d.]+)", out)
+    total = re.search(r"Total US\$([\d.]+)", out)
+    assert float(total.group(1)) == pytest.approx(2 * float(base.group(1)), abs=0.011)
+    assert fake.calls == []
+
+
+@pytest.mark.ffmpeg
+def test_retry_shape_refuses_before_any_call_when_the_worst_case_passes_the_cap(film):
+    from test_budget import set_cap
+
+    _restyle_film(film)
+    set_cap(film, 0.25)  # one 5 s restyle is US$0.18, two are US$0.36
+    fake = FakeVideo(seconds=5.0)
+    with pytest.raises(ProjectError, match="worst case.*Nothing was paid"):
+        run_shot(film, "S04", video=fake, retry_shape=1, check=False)
+    assert fake.calls == [] and spend_lines(film) == []
+    assert run_shot(film, "S04", video=fake, check=False) == ["T01"]  # without the rerun it fits

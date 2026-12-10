@@ -2,7 +2,7 @@
 A group of shots (G01) is one call, made by group_take.py and split back into takes of its shots.
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
-approved clay to an Omni edit with its character and prop references; each result is trimmed back to the clay's
+approved clay to the restyle model (an edit) with its character and prop references; each result is trimmed back to the clay's
 real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/."""
 import dataclasses
 import json
@@ -11,19 +11,16 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_models
+from story_shorts import (approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_inputs,
+                          video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
-from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, next_take_id, parse_shot
+from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, next_take_id, parse_shot, wants_audio
 
 RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
-
-
-def _is_set_ref(name: str) -> bool:
-    return f"/{folders.LOCATIONS_DIR}/" in "/" + name.replace("\\", "/")
 
 
 def _rel(root: Path, path: Path) -> str:
@@ -50,8 +47,10 @@ def _plan(root: Path, shot, caps):
     elif shot.mode == "i2v":
         files = list(shot.frames)
     else:
-        files = list(shot.attach)
-        sets = [n for n in files if _is_set_ref(n)]
+        files, _, review = video_inputs.split(shot.attach, keep_sets=True)  # review-only images are never sent
+        if review:
+            print(video_inputs.review_note(sid, review))
+        sets = [n for n in files if video_inputs.is_set(n)]
         if sets and caps.set_ref_refusal:
             raise ProjectError(f"{sid}: {', '.join(sets)} is a set reference, {caps.set_ref_refusal}; take it out of the shot's "
                                f"\"attach\" in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
@@ -110,12 +109,13 @@ def _frame_refs(root: Path, shot, n_frames: int, caps) -> tuple:
     """The references a Frames shot sends after its frames: (paths, names left out for the cap).
 
     These are its Attach images, characters first. Set (location) references are left out: the frames already
-    fix the set, and a set reference makes Omni drift or dissolve toward its view. The frames count toward the
+    fix the set, and a set reference makes the model drift or dissolve toward its view. The frames count toward the
     cap of caps.max_images images. A missing file stops the shot, like a missing frame."""
-    sets = [n for n in shot.attach if _is_set_ref(n)]
+    names, sets, review = video_inputs.split(shot.attach)
     if sets:
         print(f"note: {shot.id} never sends a set reference, so these are left out: " + ", ".join(sets))
-    names = [n for n in shot.attach if not _is_set_ref(n)]
+    if review:
+        print(video_inputs.review_note(shot.id, review))
     names.sort(key=lambda n: "/characters/" not in "/" + n.replace("\\", "/"))  # stable: characters first
     paths = [Path(root) / n for n in names]
     for p, n in zip(paths, names):
@@ -187,6 +187,41 @@ def keep_wrong_shape(root: Path, label: str, clip: Path, size: str, aspect: str)
     return keep
 
 
+RETRY_MAX = 2  # reruns of one call that --retry-shape allows
+
+
+@dataclasses.dataclass
+class Attempt:
+    """One paid call of a retry loop: the take id it was made under, what it cost, and `size` (None when the shape
+    is right; else what came back, as `Result.refused` says)."""
+    tid: str
+    cost: float
+    size: "str | None"
+
+
+def check_retry(retries: int, task: str) -> None:
+    """Refuse `--retry-shape` before any call: out of range, or a task whose request sets the shape (so a miss means
+    the request changed and a rerun would only pay again for the same fault). One rule for every command."""
+    if not 0 <= retries <= RETRY_MAX:
+        raise ProjectError(f"--retry-shape is 0 to {RETRY_MAX}, not {retries}")
+    if retries and not conformance.can_retry(task):
+        raise ProjectError(f"--retry-shape: {conformance.retry_refusal(task)}")
+
+
+def retry_shape_loop(retries: int, label: str, call) -> "tuple[Attempt | None, int]":
+    """Run `call(n)` (n = 0 for the first call, 1.. for reruns) until it comes back in the right shape, up to
+    `retries` reruns. `call` does its own spend line and keeps a wrong-shape video; it returns an Attempt, or None
+    when there was no video (stop at once: that is not a shape miss). A video that cannot be read is not a chance
+    miss either (it may be a broken download), so it is not rerun. Returns the last attempt and how many reruns
+    were made. The one implementation of the rule for every command that pays for such a call."""
+    for n in range(retries + 1):
+        attempt = call(n)
+        if attempt is None or not attempt.size or attempt.size == "unreadable" or n == retries:
+            return attempt, n
+        print(f"{label} {attempt.tid}: wrong shape, rerunning (retry {n + 1} of {retries})", flush=True)
+    raise AssertionError("unreachable")
+
+
 def _check_take(root: Path, sid: str, tid: str) -> None:
     """Check a new take (check-clip). The take is paid for and kept: a failed check must not lose it or the rest."""
     try:
@@ -197,11 +232,11 @@ def _check_take(root: Path, sid: str, tid: str) -> None:
 
 # ---------------------------------------------------------------- the Blender route
 
-def _clay_lengths(root: Path, sid: str) -> tuple:
+def _clay_lengths(root: Path, cfg, sid: str) -> tuple:
     """(real_s, padded_s) from the shot's clay.json: its real length and the whole seconds it was padded to.
 
-    The length comes from the animation, so it is checked here against the clips Omni makes (3-15 s), before any
-    estimate, call or recovery."""
+    The length comes from the animation, so it is checked here against the clip lengths of the restyle model's
+    record, before any estimate, call or recovery."""
     p = clay.clay_paths(root, sid)
     try:
         data = json.loads(p.json.read_text(encoding="utf-8"))
@@ -211,10 +246,10 @@ def _clay_lengths(root: Path, sid: str) -> tuple:
     if not (padded_s.is_integer() and 0 < real_s <= padded_s):
         raise ProjectError(f"{_rel(root, p.json)} has no usable real_s and padded_s; "
                            f"run `story-shorts clay {sid}` again")
-    omni = video_models.OMNI  # a clay always goes to Omni
-    if not omni.min_s <= padded_s <= omni.max_s:
+    rec = video_models.restyle_record(cfg)  # a clay goes to the restyle model
+    if not rec.min_s <= padded_s <= rec.max_s:
         raise ProjectError(f"{sid}'s clay is {real_s:g}s (sent as {padded_s:g}s), but clips run "
-                           f"{omni.min_s}-{omni.max_s} s: {'lengthen' if padded_s < omni.min_s else 'shorten'} the "
+                           f"{rec.min_s}-{rec.max_s} s: {'lengthen' if padded_s < rec.min_s else 'shorten'} the "
                            f"shot in Blender ({_rel(root, p.blend)}) and run `story-shorts clay {sid}` again")
     return real_s, int(padded_s)
 
@@ -238,12 +273,13 @@ def _approved_clay(root: Path, shot, cfg) -> tuple:
     if state == "stale":
         raise ProjectError(f"{sid}'s clay changed after it was approved: check the new clay ({_rel(root, p.sheet)}) "
                            f"and, after the user's yes, run `story-shorts approve {sid}:clay`")
-    real_s, padded_s = _clay_lengths(root, sid)
+    real_s, padded_s = _clay_lengths(root, cfg, sid)
     return p, real_s, padded_s
 
 
-def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
-    """After the cap note: a warning for each dropped image of a prop that the action names. Advice only."""
+def _dropped_prop_warnings(root: Path, shot, dropped: list, family: str) -> None:
+    """After the cap note: a warning for each dropped image of a prop that the action names. Advice only. `family`
+    is the word for the model the images were left out of."""
     named = {d.name for d in shot_props(root, shot)}
     folders_ = {d.name: d for d in prop_dirs(root)}
     for n in dropped:
@@ -253,10 +289,10 @@ def _dropped_prop_warnings(root: Path, shot, dropped: list) -> None:
         name = f"props/{parts[1]}"
         if described_in(root, folders_[parts[1]], shot.prompt):
             print(f"warning: {shot.id} leaves out the image of {name}, which its action names; only its words "
-                  "reach Omni")
+                  f"reach {family}")
         else:
             print(f"warning: {shot.id} leaves out the image of {name}, which its action names but does not "
-                  "describe; Omni will draw it from the words alone. Put it earlier in \"attach\" (props are cut "
+                  f"describe; {family} will draw it from the words alone. Put it earlier in \"attach\" (props are cut "
                   "last-listed first), drop a character sheet, or paste its description (see `story-shorts prompts`)")
 
 
@@ -266,7 +302,7 @@ def _ref_name(root: Path, path: Path) -> str:
 
 
 def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
-    """Cut a restyle back to the clay's real length: Omni gets the padded clay, and has returned double length."""
+    """Cut a restyle back to the clay's real length: the model gets the padded clay, and Omni has returned double length."""
     try:
         media.trim(raw, target, real_s)
     except ProjectError as e:
@@ -274,58 +310,61 @@ def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_
                            f"failed, so no take was logged: {e}") from None
 
 
-class RetakeEstimate(NamedTuple):
-    lines: list                 # (label, usd) as the dry run prints them
-    total: float                # their sum: a take's generation (or restyle) and, with `check`, its review
-    alone_usd: "float | None"   # a shot of a group: what it costs alone; else None
-    group_usd: "float | None"   # a shot of a group: what the whole group costs again; else None
-    seconds: float              # the length that is priced
-
-
-def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None) -> RetakeEstimate:
-    """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
-    Known flaws block also quote, so no two numbers differ. A Blender shot is priced as an Omni edit of its approved
-    clay's padded length (`padded_s`, else read from its clay.json); any other shot as a generation of its own length.
-    A shot of a group also gets the group's numbers, from the same function that prints the retake choice.
-    Free: a file read at most. Raises ProjectError for an unsupported resolution or a clay with no usable length."""
-    sid = shot.id
-    if shot.route == "blender":
-        padded_s = padded_s if padded_s is not None else _clay_lengths(root, sid)[1]
-        est, seconds = spend.estimate_edit(cfg, padded_s * count, res), padded_s
-        lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
-    else:
-        est, seconds = spend.estimate_video(cfg, shot.duration * count, res), shot.duration
-        lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
-    if check:  # check-clip reviews every new take
-        lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
-    alone = group = None
-    if shot.group:
-        from story_shorts import group_take
-
-        got = group_take.group_estimate(root, cfg, shot, res)
-        alone, group = got.alone_usd[sid], got.group_usd
-    return RetakeEstimate(lines, sum(usd for _, usd in lines), alone, group, seconds)
-
-
-def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs) -> list:
-    """Make `count` takes of a Blender shot: its approved clay restyled by an Omni edit with the shot's character
+class RetakeEstimate(NamedTuple):
+    lines: list                 # (label, usd) as the dry run prints them
+    total: float                # their sum: a take's generation (or restyle) and, with `check`, its review
+    alone_usd: "float | None"   # a shot of a group: what it costs alone; else None
+    group_usd: "float | None"   # a shot of a group: what the whole group costs again; else None
+    seconds: float              # the length that is priced
+
+
+def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, retry_shape=0) -> RetakeEstimate:
+    """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
+    Known flaws block also quote, so no two numbers differ. A Blender shot is priced as a restyle-model edit of its approved
+    clay's padded length (`padded_s`, else read from its clay.json); any other shot as a generation of its own length.
+    A shot of a group also gets the group's numbers, from the same function that prints the retake choice.
+    Free: a file read at most. Raises ProjectError for an unsupported resolution or a clay with no usable length."""
+    sid = shot.id
+    if shot.route == "blender":
+        padded_s = padded_s if padded_s is not None else _clay_lengths(root, cfg, sid)[1]
+        est, seconds = spend.estimate_edit(cfg, padded_s * count, res), padded_s
+        lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
+    else:
+        est, seconds = spend.estimate_video(cfg, shot.duration * count, res), shot.duration
+        lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
+    if retry_shape:  # the worst case, shown as part of the total: every take of the run misses, every time
+        lines.append(spend.retry_line(lines[0][0].rsplit(" x", 1)[0], est / count, count * retry_shape))
+    if check:  # check-clip reviews every new take
+        lines.append((f"{sid} check-clip review x{count}", count * cfg.prices["review_call"]))
+    alone = group = None
+    if shot.group:
+        from story_shorts import group_take
+
+        got = group_take.group_estimate(root, cfg, shot, res)
+        alone, group = got.alone_usd[sid], got.group_usd
+    return RetakeEstimate(lines, sum(usd for _, usd in lines), alone, group, seconds)
+
+
+def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0) -> list:
+    """Make `count` takes of a Blender shot: its approved clay restyled by the restyle model with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
     p, real_s, padded_s = _approved_clay(root, shot, cfg)
-    if video_models.on_openrouter(cfg.models["video"]):  # the film's video model is on OpenRouter; a restyle is an Omni edit
-        print(f"note: {sid} is a Blender shot: its clay restyle runs on Omni ({video_models.edit_model(cfg)}), "
+    rec = video_models.restyle_record(cfg)
+    if video_models.restyle_model(cfg) != cfg.models["video"]:  # the film's video model cannot restyle; a restyle runs on the model that can
+        print(f"note: {sid} is a Blender shot: its clay restyle runs on {rec.family} ({video_models.restyle_model(cfg)}), "
               f"not on {cfg.models['video']}")
-    estimate = retake_estimate(root, cfg, shot, res, count, check, padded_s)  # Omni gets the padded clay; also rejects an unsupported res
+    estimate = retake_estimate(root, cfg, shot, res, count, check, padded_s, retry_shape)  # the model gets the padded clay; also rejects an unsupported res
     est = estimate.lines[0][1]
-    ref_paths, dropped = _frame_refs(root, shot, 0, video_models.OMNI) if refs else ([], [])
+    ref_paths, dropped = _frame_refs(root, shot, 0, rec) if refs else ([], [])
     if refs and not ref_paths:
-        print(f"warning: {sid} sends no reference images, so Omni restyles the clay from the words alone and will "
+        print(f"warning: {sid} sends no reference images, so {rec.family} restyles the clay from the words alone and will "
               "drift off-model; add its characters' and props' references to its \"attach\" list in "
               f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
     if dropped:
-        print(f"note: {sid} sends at most {video_models.OMNI.max_images} reference images, so these are left out: "
+        print(f"note: {sid} sends at most {rec.max_images} reference images, so these are left out: "
               + ", ".join(dropped))
-        _dropped_prop_warnings(root, shot, dropped)
+        _dropped_prop_warnings(root, shot, dropped, rec.family)
     if shot.duration != padded_s:
         print(f"note: {folders.PROMPTS}/{sid}.md says {shot.duration}s, but the clay is {real_s:g}s (sent as {padded_s}s); "
               "the take follows the clay")
@@ -340,41 +379,54 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         print("dry run: nothing sent")
         return []
 
+    spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     media.require_ffmpeg()  # the length check, the trim and the clip check need it: stop before the paid call
-    if media.whole_seconds(p.mp4) != padded_s:  # Omni takes whole seconds only; this also raises when it isn't
+    if media.whole_seconds(p.mp4) != padded_s:  # the restyle takes whole seconds only (Omni does); this also raises when it isn't
         raise ProjectError(f"{_rel(root, p.mp4)} is not the {padded_s} s that {_rel(root, p.json)} records; "
                            f"run `story-shorts clay {sid}` again")
-    video = video or video_backend_for(video_models.omni_cfg(cfg), root)  # a missing key stops here, before any spend
+    video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend
     dest = root / folders.GENERATIONS
     (dest / RAW).mkdir(parents=True, exist_ok=True)
     ref_note = ", ".join(_ref_name(root, r) for r in ref_paths) or "none"
     made = []
+    audio = wants_audio(root, sid)
     for i in range(count):
-        tid = next_free_take(root, sid)
-        item = f"{sid}_{tid}_{res}"
-        raw, target = dest / RAW / f"{item}.mp4", dest / f"{item}.mp4"
-        print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
-              flush=True)
-        with spend.reserve(root, cfg, est / count, item):  # one take's share of the estimate
-            cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths)
-            if cost is None:
-                record_billed_failure(root, "shot", item, video)
-                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
-                break
-            result = conformance.check_video(raw, cfg.aspect, padded_s)  # the raw restyle, before the trim
-            size = result.refused
-            # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
-            spend.record(root, "shot", item, cost,
-                         result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
-                         extra={**result.fields("restyle", video_models.edit_model(cfg), res),
-                                "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
-                                "prompt_words": len(shot.prompt.split())})
+        def call(n, i=i):
+            tid = next_free_take(root, sid)  # a kept wrong-shape raw is counted, so a rerun gets a new id
+            item = f"{sid}_{tid}_{res}"
+            raw = dest / RAW / f"{item}.mp4"
+            print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
+                  flush=True)
+            with spend.reserve(root, cfg, est / count, item):  # one call's share of the estimate
+                video_inputs.guard(root, ref_paths)
+                cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, audio=audio)
+                if cost is None:
+                    record_billed_failure(root, "shot", item, video)
+                    return None
+                result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
+                                                 model=rec, res=res)  # the raw restyle, before the trim
+                # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
+                spend.record(root, "shot", item, cost,
+                             result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
+                             extra={**result.fields("restyle", video_models.restyle_model(cfg), res),
+                                    "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
+                                    "prompt_words": len(shot.prompt.split()), "retry": n})
+            if result.refused:
+                keep_wrong_shape(root, f"{sid} {tid}", raw, result.refused, cfg.aspect)
+            return Attempt(tid, cost, result.refused)
+
+        got, used = retry_shape_loop(retry_shape, sid, call)
+        if got is None:
+            print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+            break
+        tid, cost, size = got.tid, got.cost, got.size
+        raw, target = dest / RAW / f"{sid}_{tid}_{res}.mp4", dest / f"{sid}_{tid}_{res}.mp4"
         if size:
-            keep_wrong_shape(root, f"{sid} {tid}", raw, size, cfg.aspect)
-            print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
+            used_note = f"; {used} rerun(s) used" if retry_shape else ""
+            print(f"{sid} take {i + 1}: wrong shape{used_note}; stopping ({len(made)} of {count} take(s) made)")
             break
         _trim_to_clay(root, sid, tid, raw, target, real_s)
-        notes = (f"{cfg.backend} US${cost:.3f}, {video_models.edit_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
+        notes = (f"{cfg.backend} US${cost:.3f}, {video_models.restyle_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
                  f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
         made.append(tid)
@@ -434,14 +486,14 @@ def _alone_in_group(root, shot, with_refs: bool) -> str:
 
 def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check=True,
              video: "VideoBackend | None" = None, refs=True, allow_unapproved=False, alone=False,
-             with_refs=False) -> list:
+             with_refs=False, retry_shape=0) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
 
     A shot that belongs to a group is refused with both ways to retake it (and its costs) unless `alone` says to
     retake it as a single call: from the chain frame of the piece before it, or, with `with_refs`, from the
     group's references.
 
-    A Blender shot (the default route) restyles its approved clay with an Omni edit, on the api backend only, and
+    A Blender shot (the default route) restyles its approved clay with the restyle model's edit, on the api backend only, and
     sends its character and prop references with it. A Frames shot on the Gemini API also sends its character and
     prop references after its frames. Flow's Frames mode can't take them, so the gflow backend never sends them.
     `refs=False` sends no references.
@@ -449,6 +501,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     its approval, or was approved before an input it was built from changed (a character rule or a reference
     image); a Blender shot whose clay was approved before an input changed (a rule, a stand-in, the .blend or a
     build script). `allow_unapproved=True` only warns about all of these.
+
+    `retry_shape` reruns a call that came back in the wrong shape, that many times, for a call whose request cannot
+    set the shape (a restyle); refused for any other (see conformance.can_retry). The dry run quotes the worst case.
 
     Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
     root = Path(root)
@@ -458,12 +513,13 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     if backend:
         cfg = dataclasses.replace(cfg, backend=backend)
     shot = parse_shot(root, sid)
-    caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is an Omni restyle; also refuses gflow + HappyWan
+    caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is a restyle; also refuses gflow with a model that is not Omni
     res = res or caps.test_res
-    if caps is video_models.OMNI and video_models.on_openrouter(cfg.models["video"]) and res not in caps.resolutions:
-        raise ProjectError(f"{sid} is a Blender shot, which runs on Omni, so its resolution is "
+    if shot.route == "blender" and res not in caps.resolutions:
+        raise ProjectError(f"{sid} is a Blender shot, which runs on {caps.family}, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
     retake_note = ""
+    check_retry(retry_shape, "restyle" if shot.route == "blender" else "frames")  # a group member is a frames call too
     if with_refs and not alone:
         raise ProjectError("--with-refs goes with --alone: it sends the group's references in a single-shot retake")
     if alone and not shot.group:
@@ -478,12 +534,12 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         retake_note = _alone_in_group(root, shot, with_refs)
     left = sorted(set(VARIABLE.findall(shot.prompt)))
     if left:
-        raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach Omni as written: add the "
+        raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach {caps.family} as written: add the "
                            f"variable to {folders.REFERENCES}/refs.json (the art designer's), then run `story-shorts prompts`")
     if shot.route == "blender":
         _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
-                             refs=refs)
+                             refs=refs, retry_shape=retry_shape)
     estimate = retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
     est = estimate.lines[0][1]
     chain, files = _plan(root, shot, caps)
@@ -519,13 +575,13 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         elif refs:
             ref_paths, dropped = _frame_refs(root, shot, n_frames, caps)
         if cfg.backend != "gflow" and refs and caps.frames_with_refs and not ref_paths and not dropped:
-            print(f"warning: {sid} sends no reference images, so Omni sees only the frame(s) and the words and "
+            print(f"warning: {sid} sends no reference images, so {caps.family} sees only the frame(s) and the words and "
                   "will exaggerate them; add its characters' and props' references to its \"attach\" list in "
                   f"{folders.PROMPTS}/shots.json (or pass --no-refs to silence this)")
         if dropped:
             print(f"note: {sid} sends at most {caps.max_images} images, so these references are left out: "
                   + ", ".join(dropped))
-            _dropped_prop_warnings(root, shot, dropped)
+            _dropped_prop_warnings(root, shot, dropped, caps.family)
         roles = frame_roles(n_frames, len(ref_paths))
     names = ([f"last frame of kept {shot.chain_from} take"] if chain else []) + [p.name for p in files]
     names += [f"ref {_ref_name(root, p)}" for p in ref_paths]  # by path: two characters' sheets share a name
@@ -551,6 +607,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     dest = Path(root) / folders.GENERATIONS
     dest.mkdir(parents=True, exist_ok=True)
     made = []
+    audio = wants_audio(root, sid)
     for i in range(count):
         tid = next_free_take(root, sid)
         target = dest / f"{sid}_{tid}_{res}.mp4"
@@ -559,12 +616,13 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
         # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
         with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
-            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target)
+            video_inputs.guard(root, images)
+            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target, audio=audio)
             if cost is None:
                 record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
-            result = conformance.check_video(target, cfg.aspect, shot.duration)
+            result = conformance.check_video(target, cfg.aspect, shot.duration, audio=audio, task="frames", model=caps, res=res)
             size = result.refused
             # money first: the spend line is written before the take row, so a failure after the call never loses it
             cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
@@ -596,7 +654,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
     caps = video_models.video_model_for(cfg, shot.route)
     spend._check_res(res, caps)  # rejects an unsupported res
-    real_s = _clay_lengths(root, sid)[0] if shot.route == "blender" else None
+    real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None
     tid = next_free_take(root, sid)
     target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     out = target.parent / RAW / target.name if real_s else target
@@ -609,13 +667,9 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         return None
     if real_s:
         media.require_ffmpeg()  # for the trim
-    if video is None and caps is video_models.OMNI:  # an Omni id comes from the Gemini API, whatever backend the toml names
-        from story_shorts.backends.omni_api import OmniAPI
-        from story_shorts.project import load_key
-
-        video = OmniAPI(load_key(root), video_models.edit_model(cfg), cfg.prices, cfg.aspect)
-    elif video is None:  # a Frames shot on HappyWan: an OpenRouter job id
-        video = video_backend_for(cfg, root)
+    if video is None:  # an id comes from the model's own provider, whatever backend the toml names
+        own = video_models.restyle_cfg(cfg) if shot.route == "blender" else cfg
+        video = video_backend_for(dataclasses.replace(own, backend="api"), root)
     out.parent.mkdir(parents=True, exist_ok=True)
     if not video.recover(interaction_id, out):
         raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
@@ -653,6 +707,9 @@ def register(sub) -> None:
     p.add_argument("--alone", action="store_true", help="retake one shot of a group as a single call")
     p.add_argument("--with-refs", action="store_true",
                    help="with --alone: send the group's references instead of the chain frame")
+    p.add_argument("--retry-shape", type=int, default=0, metavar="N",
+                   help=f"rerun a call that comes back in the wrong shape, up to N times (0 to {RETRY_MAX}), for a call "
+                        "whose request cannot set the shape (a Blender shot's restyle); the dry run quotes the worst case")
     p.add_argument("--skip-test", action="store_true",
                    help="a group: go to the keeper resolution with no test run")
     p.add_argument("--recover", metavar="INTERACTION_ID",
@@ -671,6 +728,8 @@ def run(args) -> int:
     if args.skip_test:
         raise ProjectError(f"--skip-test is for a group; {args.shot} is a shot")
     if args.recover:
+        if args.retry_shape:
+            raise ProjectError("--retry-shape does not go with --recover: a recovery makes no new call to rerun")
         if not args.res:
             raise ProjectError("--recover needs --res: the resolution the lost take was made at")
         if args.count != 1 or args.backend == "gflow":
@@ -679,5 +738,6 @@ def run(args) -> int:
         return 0
     made = run_shot(find_root(), args.shot, res=args.res, count=args.count, backend=args.backend,
                     dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
-                    allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs)
+                    allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs,
+                    retry_shape=args.retry_shape)
     return 1 if not args.dry_run and len(made) < args.count else 0

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from helpers import _refs, _shot, _shots, make_color_clip
-from helpers_look import colour_script, location, refs, style_md
+from helpers_look import DUSK, NIGHT, colour_script, image_film as _image_film, location, refs, style_md
 from story_shorts import look_light as ll, prompt_checks, prompts
 from story_shorts.project import ProjectError
 
@@ -598,3 +598,113 @@ def test_the_review_text_names_a_return_to_a_state():
     from story_shorts.check_clip import _states_sentence
 
     assert '"Dusk", then "Night", then "Dusk"' in _states_sentence(["Dusk", "Night", "Dusk"])
+
+
+# --- the same rule for every image job built for a shot ---
+
+def _job(jid, prompt="A quiet attic.", **kw):
+    return {"id": jid, "out": f"04_frames/{jid}.png", "prompt": prompt, **kw}
+
+
+def _frames(project, spec, command="frames"):
+    return prompt_checks.image_warnings(project, spec, spec["jobs"], "gemini-3-pro-image-preview", command=command)
+
+
+def _keyed(sid="S01", **kw):
+    fields = {"mood": "warm-attic", "lighting": "{DUSK} From 3.0 s, {NIGHT}", "scene": "attic",
+              "frames": [f"{sid}_start", f"{sid}_end"], **kw}
+    return _shot(sid, **fields)
+
+
+def test_frame_job_shots_by_frames_list_edits_and_prefix(project):
+    spec = _spec(project, [_keyed("S01"), _shot("S02", frames=["-", "S02_b"])])
+    jobs = [_job("S01_start"), _job("S01_end"), _job("S02_b"),
+            _job("a", out="04_frames/S01_end2.png", refs=["04_frames/S01_start.png"], prompt="Edit of the first: x."),
+            _job("b", refs=["04_frames/a.png"], prompt="Edit of the first: y."),
+            _job("c", refs=["02_references/x.png", "04_frames/S01_start.png"], prompt="Edit of the first: z."),
+            _job("S02-extra"), _job("hero_sheet"), _job("S99_start")]
+    jobs[3]["out"] = "04_frames/a.png"
+    found = ll.frame_job_shots(project, spec, jobs)
+    assert found["S01_start"] == ("S01", "start") and found["S01_end"] == ("S01", "end")
+    assert found["S02_b"] == ("S02", "end")
+    assert found["a"] == ("S01", "start") and found["b"] == ("S01", "start")  # an edit of an edit
+    assert "c" not in found  # the source is not its first ref
+    assert found["S02-extra"] == ("S02", None)
+    assert "hero_sheet" not in found and "S99_start" not in found
+
+
+def test_frame_job_shots_never_raises_on_odd_input(project):
+    assert ll.frame_job_shots(project, {"shots": []}, [{"id": 3}, "x", {"id": "S01_a"}]) == {}
+
+
+def test_image_job_without_the_key_or_the_state_warns(project):
+    spec = _image_film(project, [_keyed()], [_job("S01_start"), _job("S01_end")])
+    out = _frames(project, spec)
+    assert len(out) == 4
+    assert any("S01_start" in m and 'mood "warm-attic"' in m and "{MOOD_WARM_ATTIC}" in m for m in out)
+    assert any("S01_start" in m and '"Dusk"' in m and "{DUSK}" in m for m in out)
+    assert any("S01_end" in m and '"Night"' in m and "{NIGHT}" in m for m in out)
+
+
+def test_image_job_with_the_key_and_the_state_is_quiet(project):
+    spec = _image_film(project, [_keyed()], [_job("S01_start", prompt="Room. {DUSK} {MOOD_WARM_ATTIC}"),
+                                              _job("S01_end", prompt="Room. {NIGHT} {MOOD_WARM_ATTIC}")])
+    assert _frames(project, spec) == []
+
+
+def test_the_end_frame_needs_the_last_state_not_the_first(project):
+    spec = _image_film(project, [_keyed()], [_job("S01_end", prompt="Room. {DUSK} {MOOD_WARM_ATTIC}")])
+    out = _frames(project, spec)
+    assert len(out) == 1 and "ends in" in out[0] and '"Night"' in out[0]
+
+
+def test_a_shot_that_returns_to_a_state_needs_it_at_both_ends(project):
+    shot = _keyed(lighting="{DUSK} From 2.0 s, {NIGHT} From 4.0 s, {DUSK}")
+    spec = _image_film(project, [shot], [_job("S01_start", prompt="{DUSK} {MOOD_WARM_ATTIC}"),
+                                          _job("S01_end", prompt="{DUSK} {MOOD_WARM_ATTIC}")])
+    assert _frames(project, spec) == []
+    spec = _image_film(project, [shot], [_job("S01_end", prompt="{NIGHT} {MOOD_WARM_ATTIC}")])
+    assert len(_frames(project, spec)) == 1
+
+
+def test_a_job_tied_to_a_shot_but_not_a_frame_accepts_any_state(project):
+    spec = _image_film(project, [_keyed()], [_job("S01-plate", prompt="{NIGHT} {MOOD_WARM_ATTIC}")])
+    assert _frames(project, spec) == []
+
+
+def test_an_edit_of_a_frame_is_read_and_use_style_does_not_hide_a_missing_key(project):
+    spec = _image_film(project, [_keyed()],
+                       [_job("S01_start", prompt="{DUSK} {MOOD_WARM_ATTIC}"),
+                        _job("S01_end", prompt="Edit of the first attached image: change only the lamp. Keep everything else the same.",
+                             refs=["04_frames/S01_start.png"])])
+    out = _frames(project, spec)
+    assert any("S01_end" in m and '"use_style": true' in m for m in out)
+
+
+def test_whitespace_in_the_pasted_paragraph_does_not_matter(project):
+    spec = _image_film(project, [_keyed()],
+                       [_job("S01_start", prompt=f"{{DUSK}}\n{WARM.replace(' ', '  ')}")], style_suffix="")
+    assert _frames(project, spec) == []
+
+
+def test_a_shot_with_no_mood_and_no_lighting_variable_gets_nothing(project):
+    spec = _image_film(project, [_shot("S01", frames=["S01_start"], lighting="Soft.")], [_job("S01_start")])
+    assert _frames(project, spec) == []
+
+
+def test_the_key_in_the_locked_style_suffix_counts(project):
+    spec = _image_film(project, [_keyed()], [_job("S01_start", prompt="{DUSK}")])
+    spec["style_suffix"] = WARM
+    assert _frames(project, spec) == []
+
+
+def test_refs_jobs_are_not_read_for_a_shot(project):
+    spec = _image_film(project, [_keyed()], [_job("S01_start")])
+    assert _frames(project, spec, command="refs") == []
+
+
+def test_state_variables_names_the_variables_of_a_state():
+    refs_ = {"A": "@02_references/locations/attic/location.md#Dusk", "B": "@02_references/locations/barn/location.md#Dusk",
+             "C": "@02_references/locations/attic/location.md#Night"}
+    assert ll.state_variables(refs_, "attic", ["dusk"]) == ["A"]
+    assert ll.state_variables(refs_, "attic", ["Dusk", "Night"]) == ["A", "C"]

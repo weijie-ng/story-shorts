@@ -1,19 +1,9 @@
 """Image generation on the Gemini API (Nano Banana)."""
-from dataclasses import dataclass
 from pathlib import Path
 
+from story_shorts import model_table
+
 TIMEOUT_MS = 300_000  # 4K and 8K stills at high thinking can take several minutes
-
-
-@dataclass(frozen=True)
-class ImageModel:
-    """What a Gemini image model takes and charges. A model with no record has no reference check and no size pricing,
-    and logs [prices] image as it is."""
-    max_refs: int          # reference images one call takes, from Google's docs
-    size_extra: dict       # Google's output price per size minus the 2K price, US$ per image
-
-
-IMAGE_MODELS = {"gemini-nano-banana-3": ImageModel(14, {"1K": -0.0168, "2K": 0.0, "4K": 0.0626, "8K": 0.2898})}
 
 
 def _first_image(parts):
@@ -25,7 +15,7 @@ def _first_image(parts):
 class GeminiImages:
     def __init__(self, key: str, price: float = 0.07):
         self.key = key
-        self.price = price  # US$ per image, from [prices] image
+        self.price = price  # US$ per image at the 2K size, from [prices] image; the model's record prices the other sizes
         self._client = None
 
     def _make_client(self):
@@ -56,4 +46,4 @@ class GeminiImages:
             reason = resp.candidates[0].finish_reason if resp.candidates else "no candidates"
             text = " ".join(p.text for p in parts if p.text and not getattr(p, "thought", False))[:200]
             raise RuntimeError(f"no image ({reason}) {text}")
-        return data, round(max(0.0, self.price + (IMAGE_MODELS.get(model) or ImageModel(0, {})).size_extra.get(size, 0.0)), 4)
+        return data, model_table.image_price(model, size, self.price)

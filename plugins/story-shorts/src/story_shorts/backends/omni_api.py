@@ -52,7 +52,7 @@ class OmniAPI:
 
     # -- public interface -------------------------------------------------------------------
 
-    def generate(self, prompt, images, roles, res, duration, out):
+    def generate(self, prompt, images, roles, res, duration, out, audio=True):  # the request cannot set sound
         images = list(images)
         if len(images) > MAX_IMAGES:
             raise ProjectError(f"Omni takes at most {MAX_IMAGES} images, got {len(images)}")
@@ -64,7 +64,7 @@ class OmniAPI:
         return self._request(items, {"type": "video", "aspect_ratio": self.aspect, "resolution": res,
                                      "duration": f"{duration}s"}, Path(out))
 
-    def edit(self, clip, instruction, res, out, refs=()):
+    def edit(self, clip, instruction, res, out, refs=(), audio=True):
         """Restyle `clip` per `instruction`, with up to MAX_IMAGES reference images, written to `out`.
 
         One request shape serves every edit (`shot` on a clay, and `edit`): the clip is uploaded with the Files

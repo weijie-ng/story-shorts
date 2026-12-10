@@ -2527,12 +2527,41 @@ def _snap_flags(clip):
 
 
 @pytest.mark.ffmpeg
-def test_a_sideways_truck_with_the_set_redrawn_in_one_frame_is_a_snap_flag(tmp_path):
+def test_a_sideways_truck_with_the_set_redrawn_in_one_frame_is_a_snap_flag(tmp_path, monkeypatch):
+    from story_shorts import check_clip as cc
+
+    monkeypatch.setitem(cc.MEASURES["snap"], "flags", True)  # (the measure is report-only until calibrated)
     clip = _encode(tmp_path / "x.mp4", _snap_frames(redraw_from=68))
     snaps, flags, metrics = _snap_flags(clip)
     assert [(f.severity, f.category) for f in snaps] == [("medium", "snap")]
     assert abs(snaps[0].at - 68 / FPS) <= 0.1 and metrics["snaps_s"] == [snaps[0].at]
     assert not any(f.category == "pop" for f in flags)
+
+
+@pytest.mark.ffmpeg
+def test_a_set_snap_the_band_path_finds_is_reported_and_not_flagged_while_the_measure_is_uncalibrated(tmp_path):
+    from story_shorts import check_clip as cc
+
+    clip = _encode(tmp_path / "x.mp4", _snap_frames(redraw_from=68))
+    snaps, flags, metrics = _snap_flags(clip)
+    assert not cc.MEASURES["snap"]["flags"] and snaps == []
+    assert len(metrics["snap_regions"]) == 1 and abs(metrics["snap_regions"][0]["t"] - 68 / FPS) <= 0.1
+    assert not cc._snap_flagged(metrics["snap_regions"][0])
+
+
+def test_the_tone_and_snap_limits_can_be_swept_without_patching_the_module():
+    import numpy as np
+    from story_shorts import check_clip as cc
+
+    tones = np.full((60, 3, 3, 3), 100.0, np.float32)
+    tones[30:] += 4.5  # 4.5 grey levels over the whole frame, in one frame
+    assert len(cc.find_tone_jumps(tones, 24.0)) == (1 if 4.5 >= cc.TONE_STEP else 0)
+    assert cc.find_tone_jumps(tones, 24.0, step=4.0) == cc.find_tone_jumps(tones, 24.0, step=4.0, ratio=4.0)
+    assert len(cc.find_tone_jumps(tones, 24.0, step=4.0)) == 1 and cc.find_tone_jumps(tones, 24.0, step=5.0) == []
+    flat = np.zeros((20, 9, 360), np.float32), np.zeros((20, 5, 320), np.float32)
+    assert cc.find_set_snaps(*flat, 24.0, drop=0.05, drop_alone=0.3, match_max=0.95, ref_min=0.85) == []
+    with pytest.raises(TypeError):
+        cc.find_set_snaps(*flat, 24.0, nonsense=1.0)
 
 
 @pytest.mark.ffmpeg
@@ -2712,6 +2741,32 @@ def test_a_step_that_snaps_on_both_axes_writes_one_crop_each(tmp_path, monkeypat
     assert [p.name for p in (tmp_path / "qc" / "clips").glob("*.jpg")] == ["S01_T01_snap_2.83.jpg"]
 
 
+def test_a_reported_aligned_snap_gets_its_crop_and_a_flagging_path_does_not_write_it_twice(tmp_path, monkeypatch):
+    from story_shorts import check_clip
+
+    monkeypatch.setattr(check_clip, "fps_of", lambda clip: 24.0)
+    monkeypatch.setattr(check_clip, "snap_zoom", lambda clip, region, fps: b"crop")
+    aligned = {"t": 1.5, "axis": "x", "band": [0, 96], "bands": 0, "kind": "aligned"}
+    metrics, notes = {"snap_regions": [], "aligned_snap_regions": [aligned]}, []
+    written = check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", metrics, notes)
+    assert aligned["image"] == "qc/clips/S01_T01_snap_1.50.jpg" and len(written) == 1
+    both = {"snap_regions": [aligned], "aligned_snap_regions": [aligned]}  # a path that flags lists it twice
+    assert check_clip._snap_candidates(both) == [aligned]
+    assert check_clip._pop_candidates({"pop_regions": [{"t": 1}], "aligned_pop_regions": [{"t": 2}]}) == [{"t": 1}, {"t": 2}]
+
+
+def test_a_finding_of_a_measure_set_on_9x16_takes_in_a_clip_of_another_shape_says_so():
+    from story_shorts import check_clip
+
+    found = {"snap_regions": [], "aligned_snap_regions": [{"t": 1.0, "axis": "x", "band": [0, 96], "kind": "aligned"}],
+             "tones_s": [], "aligned_pop_regions": []}
+    assert "not 9:16" in check_clip._shape_note({**found, "size": "1280x720"})
+    assert "not 9:16" in check_clip._shape_note({**found, "size": "1920x804"})  # a letterboxed film
+    assert check_clip._shape_note({**found, "size": "720x1280"}) is None
+    nothing = {"snap_regions": [], "aligned_snap_regions": [], "tones_s": [], "aligned_pop_regions": []}
+    assert check_clip._shape_note({**nothing, "size": "1280x720"}) is None  # nothing found: nothing to qualify
+
+
 def test_an_old_snap_crop_that_cannot_be_removed_is_a_note_not_a_crash(tmp_path, monkeypatch):
     from pathlib import Path
 
@@ -2729,6 +2784,573 @@ def test_an_old_snap_crop_that_cannot_be_removed_is_a_note_not_a_crash(tmp_path,
     notes = []
     check_clip._write_snap_crops(tmp_path, "x.mp4", "S01", "T01", _crop_regions("x"), notes)
     assert any(n.startswith("old snap zoom not removed: ") and "in use" in n for n in notes)
+
+
+# ---- set snap on any camera move (#72) ----
+
+ALIGN_N = 96
+ALIGN_K = 40  # the frame that is redrawn
+ALIGN_MOVES = ["shift", "zoom", "push in off centre", "crane arc"]  # a pan with parallax, a dolly, a push-in off centre, an arc
+
+
+def _scene_frames(move, n=ALIGN_N, seed=1):
+    from test_alignment import MOVES, _render, _scene
+
+    layers = _scene(seed)
+    return [_render(layers, MOVES[move], i) for i in range(n)]
+
+
+def _redraw(frames, move, k=ALIGN_K, band=(200, 392), blip=True):
+    """Frame k (and, for good, the frames after it when not `blip`) shows another arrangement of the set in a band
+    across 30% of the frame: the same camera move over a different scene."""
+    from test_alignment import MOVES, _render, _scene
+
+    other = _scene(7)
+    for i in range(k, k + 1 if blip else len(frames)):
+        frames[i][band[0]:band[1]] = _render(other, MOVES[move], i)[band[0]:band[1]]
+    return frames
+
+
+def _aligned_clip(tmp_path, frames, crf=20, gop=None, name="a.mp4"):
+    return _encode(tmp_path / name, frames, crf=crf, gop=gop)
+
+
+def _snap_times(clip):
+    """(times of the `snap` flags, times of the aligned candidates in the report, the metrics)."""
+    from story_shorts.check_clip import local_checks
+
+    flags, metrics = local_checks(clip, ALIGN_N / FPS)
+    return [f.at for f in flags if f.category == "snap"], [r["t"] for r in metrics["aligned_snap_regions"]], metrics
+
+
+def _found(clip):
+    """Every set snap the take reports, whichever path found it and whether or not it raised a flag."""
+    from story_shorts.check_clip import _snap_candidates
+
+    flagged, candidates, metrics = _snap_times(clip)
+    return sorted(set(flagged + candidates + [r["t"] for r in _snap_candidates(metrics)]))
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("crf", [20, 28])
+@pytest.mark.parametrize("move", ALIGN_MOVES)
+def test_a_one_frame_redraw_of_a_band_under_any_camera_move_is_found_once(tmp_path, move, crf):
+    clip = _aligned_clip(tmp_path, _redraw(_scene_frames(move), move), crf=crf)
+    found = _found(clip)
+    assert len(found) == 1 and abs(found[0] - ALIGN_K / FPS) <= 0.1
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("move", ["zoom", "crane arc"])
+def test_a_redraw_that_stays_is_found_too(tmp_path, move):
+    clip = _aligned_clip(tmp_path, _redraw(_scene_frames(move), move, blip=False))
+    found = _found(clip)
+    assert found and abs(found[0] - ALIGN_K / FPS) <= 0.1
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("gop", [None, 12])
+@pytest.mark.parametrize("crf", [20, 28])
+@pytest.mark.parametrize("move", ALIGN_MOVES)
+def test_a_camera_move_with_nothing_redrawn_is_not_a_snap(tmp_path, move, crf, gop):
+    assert _found(_aligned_clip(tmp_path, _scene_frames(move), crf=crf, gop=gop)) == []
+
+
+@pytest.mark.ffmpeg
+def test_the_snap_flag_follows_the_declared_calibration(tmp_path, monkeypatch):
+    """A candidate of the aligned path is a flag only where the table says it has been calibrated to raise one."""
+    from story_shorts import check_clip
+
+    clip = _aligned_clip(tmp_path, _redraw(_scene_frames("zoom"), "zoom"))
+    for flags in (False, True):
+        monkeypatch.setitem(check_clip.MEASURES["snap_aligned"], "flags", flags)
+        flagged, candidates, metrics = _snap_times(clip)
+        assert len(candidates) == 1 and (len(flagged) == 1) is flags
+        if flags:
+            assert flagged[0] == candidates[0]
+    assert metrics["camera_kind"] == "dolly or zoom" and metrics["unfit_steps"] <= 3
+
+
+@pytest.mark.ffmpeg
+def test_a_one_frame_hitch_in_a_zoom_that_the_next_frame_makes_up_is_not_a_snap(tmp_path):
+    from test_alignment import MOVES, _render, _scene
+
+    frames = _scene_frames("zoom")
+    frames[ALIGN_K] = _render(_scene(1), MOVES["zoom"], ALIGN_K + 5)  # one frame early, then back on the move
+    assert _found(_aligned_clip(tmp_path, frames)) == []
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("what", ["dropped", "repeated"])
+def test_a_dropped_or_repeated_frame_in_a_dolly_is_not_a_snap(tmp_path, what):
+    frames = _scene_frames("zoom", ALIGN_N + 1)
+    frames = (frames[:ALIGN_K] + frames[ALIGN_K + 1:] if what == "dropped"
+              else frames[:ALIGN_K] + [frames[ALIGN_K - 1]] + frames[ALIGN_K:])[:ALIGN_N]
+    assert _found(_aligned_clip(tmp_path, frames)) == []
+
+
+@pytest.mark.ffmpeg
+def test_a_character_crossing_a_dolly_is_not_a_snap(tmp_path):
+    frames = _scene_frames("zoom")
+    for i, f in enumerate(frames):
+        x = 20 + 3 * i % 300
+        f[300:460, x:x + 70] = 25 + (i % 2) * 10
+    assert _found(_aligned_clip(tmp_path, frames)) == []
+
+
+@pytest.mark.ffmpeg
+def test_a_hard_cut_in_a_dolly_is_a_jump_and_not_a_snap(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    other = _scene_frames("zoom", seed=9)
+    frames = _scene_frames("zoom")
+    frames = frames[:ALIGN_K] + other[ALIGN_K:]
+    flags, metrics = local_checks(_aligned_clip(tmp_path, frames), ALIGN_N / FPS)
+    assert [f.category for f in flags if f.category == "jump"] and not [f for f in flags if f.category == "snap"]
+    assert metrics["aligned_snaps_s"] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_still_camera_gets_no_aligned_snap_the_pop_measure_owns_it(tmp_path):
+    from test_alignment import MOVES, _render, _scene
+
+    layers = _scene()
+    frames = [_render(layers, MOVES["shift"], 5) for _ in range(ALIGN_N)]
+    _redraw(frames, "shift", band=(100, 400))
+    for i in range(ALIGN_N):  # (a little noise, as a take has)
+        frames[i] = frames[i] + __import__("numpy").random.RandomState(i).normal(0, 1.0, frames[i].shape)
+    flagged, candidates, metrics = _snap_times(_aligned_clip(tmp_path, frames))
+    assert candidates == [] and flagged == [] and metrics["camera_kind"] == "still"
+
+
+@pytest.mark.ffmpeg
+def test_a_blank_wall_is_unfit_and_says_so_instead_of_being_silently_unjudged(tmp_path):
+    import numpy as np
+
+    frames = [np.full((H, W), 120.0) + np.random.RandomState(i).normal(0, 0.6, (H, W)) for i in range(ALIGN_N)]
+    flagged, candidates, metrics = _snap_times(_aligned_clip(tmp_path, frames))
+    assert metrics["unfit_steps"] > ALIGN_N // 2 and metrics["camera_kind"] in ("unfit", "still")
+    assert flagged == [] and candidates == []
+    assert metrics["aligned_fit_steps"] + metrics["unfit_steps"] == ALIGN_N - 1
+
+
+# the aligned path as a pure function of the per-step fits and blocks
+
+def _fits(moves):
+    from story_shorts import alignment
+
+    return [alignment.Fit(None if m is None else m, 80, 0.9) for m in moves]
+
+
+def _shift_matrix(dx, dy=0.0, zoom=1.0):
+    import numpy as np
+
+    return np.array([[zoom, 0.0, dx], [0.0, zoom, dy]])
+
+
+def _moves(steps):
+    return _fits([_shift_matrix(float(d)) for d in steps])
+
+
+def test_a_step_of_the_move_that_stays_is_a_move_snap_and_a_step_that_is_made_up_is_not():
+    import numpy as np
+
+    from story_shorts.check_clip import find_aligned_snaps
+
+    n = 60
+    blocks = np.ones((n, 40, 22), np.float32)
+    steady = [3.0] * n
+    stepped = list(steady)
+    stepped[30] = 9.0
+    found = find_aligned_snaps(blocks, _moves(stepped), 24)
+    assert [(r["kind"], r["step"]) for r in found] == [("move", 30)] and found[0]["move_px"] >= 8.9
+    made_up = list(steady)
+    made_up[30], made_up[31] = 9.0, -3.0  # a repeated frame is made up by the next step
+    assert find_aligned_snaps(blocks, _moves(made_up), 24) == []
+    dropped = list(steady)
+    dropped[30], dropped[31] = 0.0, 6.0
+    assert find_aligned_snaps(blocks, _moves(dropped), 24) == []
+    twos = [0.0, 6.0] * 30
+    twos[30] = 18.0
+    assert find_aligned_snaps(blocks, _moves(twos), 24) == []  # a move on twos is not steady: not judged
+    assert find_aligned_snaps(blocks, _moves([0.0] * n), 24) == []  # a still camera
+    one_hitch = list(steady)
+    one_hitch[30] = 5.0
+    assert find_aligned_snaps(blocks, _moves(one_hitch), 24) == []  # under ALIGN_MOVE_PX
+
+
+def test_an_unfit_step_is_never_judged_and_a_clip_that_is_all_unfit_finds_nothing():
+    import numpy as np
+
+    from story_shorts.check_clip import find_aligned_snaps
+
+    n = 60
+    blocks = np.ones((n, 40, 22), np.float32)
+    moves = [_shift_matrix(3.0)] * n
+    moves[30] = None
+    blocks[30, 5:30, :] = 90.0  # (it would look like a redraw, but there is no fit to take the move out)
+    assert find_aligned_snaps(blocks, _fits(moves), 24) == []
+    assert find_aligned_snaps(blocks, _fits([None] * n), 24) == []
+
+
+def _band_blocks(n=60, steps=(30,), rows=(12, 22), value=80.0, seed=0):
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    blocks = rs.uniform(0.5, 3.0, (n, 40, 22)).astype(np.float32)
+    for s in steps:
+        blocks[s, rows[0]:rows[1], 1:21] = value
+    return blocks
+
+
+def test_a_band_across_the_frame_that_changes_in_one_step_is_an_aligned_snap_with_its_band():
+    from story_shorts.check_clip import find_aligned_snaps
+
+    found = find_aligned_snaps(_band_blocks(), _moves([3.0] * 60), 24)
+    assert len(found) == 1
+    r = found[0]
+    assert r["kind"] == "aligned" and r["axis"] == "x" and r["step"] == 30 and r["t"] == round(31 / 24, 2)
+    assert r["band"] == [12 * 16, 22 * 16] and r["residual"] > 60 and r["ref_residual"] < 5
+
+
+def test_a_patch_a_cut_a_pop_a_second_change_and_a_still_camera_are_not_aligned_snaps():
+    import numpy as np
+
+    from story_shorts.check_clip import find_aligned_snaps
+
+    moves = _moves([3.0] * 60)
+    patch = _band_blocks()
+    patch[30, :, 8:] = patch[0, :, 8:]  # only a small piece changes
+    patch[30, 12:22, 1:6] = 80.0
+    assert find_aligned_snaps(patch, moves, 24) == []
+    cut = _band_blocks(rows=(0, 40))  # the whole frame: a cut or a flash
+    assert find_aligned_snaps(cut, moves, 24) == []
+    assert find_aligned_snaps(_band_blocks(), moves, 24, jumps=[round(31 / 24, 2)]) == []
+    assert find_aligned_snaps(_band_blocks(), moves, 24, pop_times=[round(31 / 24, 2) + 0.05]) == []
+    assert find_aligned_snaps(_band_blocks(steps=(30, 36)), moves, 24) == []  # another sharp change within 0.25 s
+    assert find_aligned_snaps(_band_blocks(), _moves([0.0] * 60), 24) == []
+    steady = _band_blocks(steps=range(5, 55))  # a band that changes every step is the picture, not a snap
+    assert find_aligned_snaps(steady, moves, 24) == []
+    nan = _band_blocks()
+    nan[:, :, 0] = np.nan  # blocks the warp left empty count as no change
+    assert len(find_aligned_snaps(nan, moves, 24)) == 1
+
+
+def test_a_column_band_that_changes_is_an_aligned_snap_on_the_y_axis():
+    import numpy as np
+
+    from story_shorts.check_clip import find_aligned_snaps
+
+    blocks = np.random.RandomState(0).uniform(0.5, 3.0, (60, 40, 22)).astype(np.float32)
+    blocks[30, 1:39, 8:14] = 80.0
+    found = find_aligned_snaps(blocks, _moves([3.0] * 60), 24)
+    assert [(r["axis"], r["band"]) for r in found] == [("y", [8 * 16, 14 * 16])]
+
+
+def test_a_redraw_in_and_out_in_two_steps_is_one_snap_at_the_first_changed_frame():
+    from story_shorts.check_clip import find_aligned_snaps
+
+    found = find_aligned_snaps(_band_blocks(steps=(30, 31)), _moves([3.0] * 60), 24)
+    assert [r["step"] for r in found] == [30]
+
+
+@pytest.mark.ffmpeg
+def test_the_aligned_snap_crop_is_written_for_a_move_with_a_band(tmp_path):
+    import cv2
+    import numpy as np
+
+    from story_shorts import check_clip
+    from story_shorts.check_clip import local_checks
+
+    clip = _aligned_clip(tmp_path, _redraw(_scene_frames("zoom"), "zoom"))
+    _, metrics = local_checks(clip, ALIGN_N / FPS)
+    region = metrics["aligned_snap_regions"][0]
+    pair = check_clip.snap_zoom(clip, region, FPS)
+    assert pair is not None and cv2.imdecode(np.frombuffer(pair, np.uint8), 1).shape[1] >= 500
+    move = {"step": 30, "axis": "x", "band": [0, 640], "kind": "move"}
+    assert check_clip.snap_box(move) == (0, 0, 40, 23)  # the whole frame
+
+
+@pytest.mark.ffmpeg
+def test_the_alignment_adds_little_time_to_the_local_checks_of_a_take(tmp_path):
+    import subprocess
+    import time
+
+    import cv2
+    import numpy as np
+
+    from story_shorts import check_clip
+
+    frames = _scene_frames("zoom", 168)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "720x1280", "-r", str(FPS), "-i", "-",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", str(tmp_path / "big.mp4")]
+    data = b"".join(cv2.resize(f, (720, 1280)).tobytes() for f in frames)
+    assert subprocess.run(cmd, input=data, capture_output=True).returncode == 0
+    clip = tmp_path / "big.mp4"
+    t0 = time.perf_counter()
+    check_clip.frame_series(clip, pictures=True, blocks=[], profiles=[], tones=[])
+    plain = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    steps = []
+    check_clip.frame_series(clip, pictures=True, blocks=[], profiles=[], tones=[], aligned=steps)
+    with_fit = time.perf_counter() - t0
+    assert len(steps) == 167 and with_fit - plain < 4.0
+    assert np.isfinite([b[~np.isnan(b)].mean() for _, b in steps]).all()
+
+
+# ---- pop on a moving camera (#73) ----
+
+POP_BOX = (250, 120, 346, 216)  # y0, x0, y1, x1 of the patch on the 360x640 frame: 6 x 6 blocks of the small frame
+
+
+def _patch(frames, move, k=ALIGN_K, box=POP_BOX, vanish=False, solid=False, seed=7):
+    """The patch of the set shows another picture from frame k (until frame k when `vanish`: it is there from the start
+    and gone at k): the same camera move over a different scene, or a plain bright piece when `solid`. A thing
+    appears in place in the world, so it moves with the camera."""
+    from test_alignment import MOVES, _render, _scene
+
+    other = _scene(seed)
+    y0, x0, y1, x1 = box
+    for i in range(k) if vanish else range(k, len(frames)):
+        frames[i][y0:y1, x0:x1] = 250 if solid else _render(other, MOVES[move], i)[y0:y1, x0:x1]
+    return frames
+
+
+def _pop_times(clip, flagged=True, monkeypatch=None):
+    """(times of the `pop` flags, the aligned candidates in the report, the metrics)."""
+    from story_shorts import check_clip
+    from story_shorts.check_clip import local_checks
+
+    if monkeypatch is not None:
+        monkeypatch.setitem(check_clip.MEASURES["pop_aligned"], "flags", flagged)
+    flags, metrics = local_checks(clip, ALIGN_N / FPS)
+    return [f.at for f in flags if f.category == "pop"], [r["t"] for r in metrics["aligned_pop_regions"]], metrics
+
+
+def _check_the_one_pop(clip, monkeypatch):
+    from story_shorts.check_clip import local_checks
+
+    popped, candidates, _ = _pop_times(clip, True, monkeypatch)
+    assert len(popped) == 1 and abs(popped[0] - ALIGN_K / FPS) <= 0.1
+    flags, metrics = local_checks(clip, ALIGN_N / FPS)
+    flag = next(f for f in flags if f.category == "pop")
+    region = metrics["pop_regions"][0]
+    assert flag.severity == "medium" and ("while the camera moves" in flag.text) is bool(region.get("aligned"))
+    r0, c0, r1, c1 = region["box"]  # the patch is 6 x 6 blocks at rows 15.6-21.6, columns 7.5-13.5
+    assert r0 <= 18 <= r1 and c0 <= 10 <= c1
+    return region
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("crf", [20, 28])
+@pytest.mark.parametrize("move", ALIGN_MOVES)
+def test_a_piece_that_appears_in_place_under_any_camera_move_is_one_medium_pop_with_its_box(tmp_path, monkeypatch, move, crf):
+    clip = _aligned_clip(tmp_path, _patch(_scene_frames(move), move, solid=True), crf=crf)
+    _check_the_one_pop(clip, monkeypatch)  # (found by the raw rule or this one, never twice)
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("crf", [20, 28])
+@pytest.mark.parametrize("move", ["shift", "crane arc"])
+def test_a_textured_patch_that_appears_under_a_move_is_found_by_the_aligned_rule(tmp_path, monkeypatch, move, crf):
+    """On a textured set the move changes every block of the raw difference, and only the aligned rule sees it."""
+    clip = _aligned_clip(tmp_path, _patch(_scene_frames(move), move), crf=crf)
+    region = _check_the_one_pop(clip, monkeypatch)
+    assert region["aligned"] is True and "matrix" in region
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("move", ["shift", "crane arc"])
+def test_a_patch_that_vanishes_in_place_is_a_pop_too(tmp_path, monkeypatch, move):
+    clip = _aligned_clip(tmp_path, _patch(_scene_frames(move), move, vanish=True))
+    popped, _, _ = _pop_times(clip, True, monkeypatch)
+    assert popped and abs(popped[0] - ALIGN_K / FPS) <= 0.1
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("crf", [20, 28])
+@pytest.mark.parametrize("move", ALIGN_MOVES)
+def test_a_camera_move_with_nothing_appearing_is_not_a_pop(tmp_path, monkeypatch, move, crf):
+    popped, candidates, _ = _pop_times(_aligned_clip(tmp_path, _scene_frames(move), crf=crf), True, monkeypatch)
+    assert popped == [] and candidates == []
+
+
+@pytest.mark.ffmpeg
+def test_a_block_entering_from_the_edge_and_a_character_crossing_a_dolly_are_not_pops(tmp_path, monkeypatch):
+    frames = _scene_frames("zoom")
+    for i, f in enumerate(frames):
+        x = 20 + 3 * i % 300
+        f[300:460, x:x + 70] = 25 + (i % 2) * 10  # crossing
+        left = W - 4 * i
+        if left < W:
+            f[100:196, max(left, 0):W] = 240  # entering from the right edge
+    popped, candidates, _ = _pop_times(_aligned_clip(tmp_path, frames), True, monkeypatch)
+    assert popped == [] and candidates == []
+
+
+@pytest.mark.ffmpeg
+def test_a_pop_within_a_quarter_second_of_another_sharp_change_is_not_flagged(tmp_path, monkeypatch):
+    frames = _patch(_scene_frames("zoom"), "zoom")
+    frames = _patch(frames, "zoom", k=ALIGN_K + 3, box=(420, 40, 516, 136), seed=9)  # a second change, 3 frames on
+    popped, candidates, _ = _pop_times(_aligned_clip(tmp_path, frames), True, monkeypatch)
+    assert popped == [] and candidates == []
+
+
+@pytest.mark.ffmpeg
+def test_a_cut_in_a_moving_clip_is_a_jump_and_not_a_pop(tmp_path, monkeypatch):
+    other = _scene_frames("zoom", seed=9)
+    frames = _scene_frames("zoom")
+    frames = frames[:ALIGN_K] + other[ALIGN_K:]
+    popped, candidates, metrics = _pop_times(_aligned_clip(tmp_path, frames), True, monkeypatch)
+    assert metrics["jumps_s"] and popped == [] and candidates == []
+
+
+@pytest.mark.ffmpeg
+def test_on_a_still_camera_the_pops_are_the_same_with_the_aligned_path_on_or_off(tmp_path, monkeypatch):
+    clip = _encode(tmp_path / "x.mp4", _still_frames(paint=_appears_at(45)))
+    on, candidates, m_on = _pop_times(clip, True, monkeypatch)
+    off, _, m_off = _pop_times(clip, False, monkeypatch)
+    assert on == off == m_on["pops_s"] == m_off["pops_s"] and len(on) == 1 and candidates == []
+    assert m_on["pop_regions"] == m_off["pop_regions"]
+
+
+@pytest.mark.ffmpeg
+def test_the_pop_flag_of_the_aligned_path_follows_the_declared_calibration(tmp_path, monkeypatch):
+    clip = _aligned_clip(tmp_path, _patch(_scene_frames("shift"), "shift"))
+    for flags in (False, True):
+        popped, candidates, metrics = _pop_times(clip, flags, monkeypatch)
+        assert len(candidates) == 1 and (len(popped) == 1) is flags
+        assert metrics["aligned_pops_s"] == candidates
+
+
+def _pop_blocks(n=60, steps=(30,), rows=(15, 21), cols=(8, 14), value=80.0, seed=0):
+    import numpy as np
+
+    rs = np.random.RandomState(seed)
+    blocks = rs.uniform(0.5, 3.0, (n, 40, 22)).astype(np.float32)
+    for s in steps:
+        blocks[s, rows[0]:rows[1], cols[0]:cols[1]] = value
+    return blocks
+
+
+def test_find_pop_regions_ignores_blocks_the_warp_left_empty():
+    import numpy as np
+
+    from story_shorts.check_clip import find_pop_regions
+
+    blocks = _pop_blocks()
+    blocks[:, :, 0] = np.nan
+    blocks[30, 15:21, 0] = np.nan
+    found = find_pop_regions(blocks, 24)
+    assert [(r["step"], r["box"]) for r in found] == [(30, (15, 8, 21, 14))]
+    assert find_pop_regions(np.full((20, 40, 22), np.nan), 24) == []
+
+
+def test_the_aligned_pop_rule_is_taken_only_where_the_camera_moved_around_the_step():
+    from story_shorts.check_clip import find_aligned_pops, find_pop_regions
+
+    blocks = _pop_blocks()
+    still = find_aligned_pops(blocks, _moves([0.0] * 60), 24)
+    assert still == [] and len(find_pop_regions(blocks, 24)) == 1  # a still camera: the raw rule has it
+    moving = find_aligned_pops(blocks, _moves([3.0] * 60), 24)
+    assert [(r["step"], r["t"], r["box"], r["aligned"]) for r in moving] == [(30, round(31 / 24, 2), (15, 8, 21, 14), True)]
+    assert len(moving[0]["matrix"]) == 2 and moving[0]["matrix"][0][2] == 3.0
+    late = find_aligned_pops(blocks, _moves([3.0 if i < 20 or i > 40 else 0.0 for i in range(60)]), 24)
+    assert late == []  # it moved, but not within POP_WINDOW steps of the pop
+    unfit = [3.0] * 60
+    unfit[30] = None
+    assert find_aligned_pops(blocks, _fits([None if m is None else _shift_matrix(m) for m in unfit]), 24) == []
+    assert find_aligned_pops(blocks, _moves([3.0] * 59), 24) == []  # blocks and fits that do not match
+
+
+def test_the_aligned_pop_leaves_what_the_raw_pop_and_a_cut_have_to_those_measures():
+    from story_shorts.check_clip import find_aligned_pops
+
+    blocks, moves = _pop_blocks(), _moves([3.0] * 60)
+    t = round(31 / 24, 2)
+    assert find_aligned_pops(blocks, moves, 24, pop_times=[t]) == []
+    assert find_aligned_pops(blocks, moves, 24, pop_times=[t + 0.05]) == []
+    assert find_aligned_pops(blocks, moves, 24, jumps=[t]) == []
+    assert len(find_aligned_pops(blocks, moves, 24, pop_times=[t + 1.0], jumps=[t + 2.0])) == 1
+    wide = _pop_blocks(rows=(0, 40), cols=(0, 22))  # the whole frame: a cut or a flash
+    assert find_aligned_pops(wide, moves, 24) == []
+    assert find_aligned_pops(_pop_blocks(steps=(30, 33)), moves, 24) == []  # another sharp change within 0.25 s
+    small = _pop_blocks(rows=(15, 17), cols=(8, 10))
+    assert find_aligned_pops(small, moves, 24) == []  # under POP_MIN_CLUSTER blocks
+
+
+@pytest.mark.ffmpeg
+def test_the_pop_zoom_of_a_pop_under_a_move_is_a_picture_of_the_same_size_with_the_frame_before_moved(tmp_path):
+    import cv2
+    import numpy as np
+
+    from story_shorts import check_clip
+    from story_shorts.check_clip import local_checks
+
+    clip = _aligned_clip(tmp_path, _patch(_scene_frames("shift"), "shift"))
+    _, metrics = local_checks(clip, ALIGN_N / FPS)
+    region = metrics["aligned_pop_regions"][0]
+    plain = check_clip.pop_zoom(clip, region, FPS)
+    moved = check_clip.pop_zoom(clip, region, FPS, region["matrix"])
+    a, b = (cv2.imdecode(np.frombuffer(x, np.uint8), 1) for x in (plain, moved))
+    assert a.shape == b.shape and not np.array_equal(a, b)
+    identity = check_clip.pop_zoom(clip, region, FPS, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    assert identity == plain  # no move: today's picture
+
+
+# ---- every image measure is declared, with what its numbers rest on (#72) ----
+
+def _spellings(value):
+    words = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+    out = {f"{value:g}", f"{value:.2f}", f"{value:.1f}"}
+    if isinstance(value, (int, float)) and value in words:
+        out.add(words[int(value)])
+    return out
+
+
+def test_every_image_measure_a_take_is_flagged_on_is_declared_in_the_table():
+    from story_shorts import check_clip as cc
+
+    declared = {m["category"] for m in cc.MEASURES.values()}
+    picture = {"jump", "dissolve", "pop", "snap", "tone"}
+    assert picture <= declared
+    for name, m in cc.MEASURES.items():
+        assert set(m) >= {"category", "constants", "quoted", "basis", "real", "flags", "bullet"}, name
+        assert isinstance(m["flags"], bool) and set(m["quoted"]) <= set(m["constants"]), name
+        for c in m["constants"]:
+            assert hasattr(cc, c), f"{name} names {c}, which check_clip does not define"
+
+
+def test_the_flag_categories_the_local_checks_raise_from_a_picture_are_all_declared(tmp_path):
+    from story_shorts import check_clip as cc
+
+    src = __import__("inspect").getsource(cc.local_checks)
+    raised = set(__import__("re").findall(r'Flag\("(\w+)"', src))
+    other = set(cc.FILE_FLAGS)  # read from the file or a plain statistic, not measured from the picture's change
+    assert raised >= {"fps", "audio"} and not set(cc.FILE_FLAGS) & {m["category"] for m in cc.MEASURES.values()}
+    for category in raised - other:
+        assert any(m["category"] == category for m in cc.MEASURES.values()), f"{category} is not in MEASURES"
+
+
+def test_the_reviewer_bullet_of_each_measure_gives_its_basis_and_the_values_of_the_constants_it_quotes():
+    from story_shorts import check_clip as cc
+
+    for name, m in cc.MEASURES.items():
+        bullet = _plain(_reviewer_bullet(m["bullet"]))
+        assert m["basis"] in bullet, f"{name}: the `{m['bullet']}` bullet does not say its basis: {m['basis']}"
+        for c in m["quoted"]:
+            assert any(s in bullet for s in _spellings(getattr(cc, c))), f"{name}: {c}={getattr(cc, c)} is not in the bullet"
+
+
+def test_a_measure_that_is_only_reported_says_so_and_names_where_its_findings_are():
+    from story_shorts import check_clip as cc
+
+    for name, m in cc.MEASURES.items():
+        if not m["flags"]:
+            bullet = _plain(_reviewer_bullet(m["bullet"]))
+            assert "only reports" in bullet and f"local.{m['reported_in']}" in bullet, name
+        else:
+            assert "reported_in" not in m, name
 
 
 # ---- the tone check: a whole-frame exposure or colour jump in one frame, on a still or a moving camera ----
@@ -3193,3 +3815,40 @@ def test_a_piece_plans_a_hold_only_where_the_group_call_started_from_a_frame_or_
     assert (last.head, last.tail) == (False, False)  # this group has no end frame
     build_group_film(film)
     assert not any(group_inputs(film, GroupPiece("G01", "R01", i, 3)).head for i in (1, 2, 3))
+
+
+@pytest.mark.ffmpeg
+def test_a_clip_off_the_films_frame_rate_raises_an_fps_flag_and_one_at_it_does_not(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    slow, _ = local_checks(make_clip(tmp_path / "s.mp4", seconds=4.0, fps=12), 4.0)
+    (flag,) = [f for f in slow if f.category == "fps"]
+    assert flag.severity == "medium" and "12.00 fps" in flag.text and "24 fps" in flag.text
+    ok, _ = local_checks(make_clip(tmp_path / "o.mp4", seconds=4.0), 4.0)
+    assert [f for f in ok if f.category == "fps"] == []
+
+
+@pytest.mark.ffmpeg
+def test_a_muted_shot_is_not_flagged_for_missing_sound_and_an_unmuted_one_is(tmp_path):
+    from story_shorts.check_clip import local_checks
+
+    silent = make_clip(tmp_path / "s.mp4", seconds=4.0, audio=False)
+    assert [f for f in local_checks(silent, 4.0)[0] if f.category == "audio"][0].text == "no audio track"
+    assert [f for f in local_checks(silent, 4.0, audio_wanted=False)[0] if f.category == "audio"] == []
+
+
+@pytest.mark.ffmpeg
+def test_check_clip_reads_the_shots_mute_flag(film_with_shots):
+    _take(film_with_shots, seconds=6.0)
+    clip = film_with_shots / "06_generations" / "S01_T01_360p.mp4"
+    make_clip(clip, seconds=6.0, audio=False)
+    cats = lambda: [f["category"] if isinstance(f, dict) else f.category
+                    for f in json.loads(next((film_with_shots / "qc" / "clips").glob("S01_T01.json")).read_text(encoding="utf-8"))["flags"]]
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "audio" in cats()
+    f = film_with_shots / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec["shots"][0]["audio"] = {"mute": True}
+    f.write_text(json.dumps(spec), encoding="utf-8")
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "audio" not in cats()

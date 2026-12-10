@@ -587,3 +587,10 @@ def test_the_pieces_are_ordinary_takes(gfilm, monkeypatch):
     restore_file(gfilm, "06_generations/S02_T01_480p.mp4")
     assert media.clip_frames(clip2) == 105  # the piece as it was cut (4.375 s) is back
     assert flaw_cmd.log_flaw(gfilm, "S02", "T01", "face drifts after the cut") is not None
+
+
+def test_the_group_spend_line_records_frame_rate_and_sound(gfilm):
+    run_group(gfilm)
+    (line,) = spend_lines(gfilm)
+    assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is True
+    assert line["got"]["fps"] == 24.0 and line["got"]["audio"] is True and line["off"] == []
