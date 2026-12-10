@@ -13,6 +13,7 @@ A size given as a percentage of the frame (camera skill: never from memory) is n
 `Rules.job(job, prompt, edit)` returns the messages for one image job. Advice only: they never change the exit code."""
 import re
 
+from story_shorts.folders import CHARACTERS, FRAMES, PROPS
 from story_shorts.prompt_check_types import Check, Finding
 
 CAPS = re.compile(r"\b[A-Z]{3,}\b(?:[ \t]+\b[A-Z]{3,}\b)+")  # two or more ALL-CAPS words of three letters or more in a row
@@ -27,29 +28,29 @@ NOT_SENT = re.compile(
 GREY_BACKGROUND = re.compile(
     r"\bgr[ae]y\b(?:[- ]\w+){0,2}[- ](?:background|backdrop|ground|studio|seamless)|"
     r"\b(?:background|backdrop|ground)\b[^.;\n]{0,40}\bgr[ae]y\b", re.I)
-SHEET_FOLDERS = ("characters/", "props/")  # under 02_references: a sheet or hero image has a plain light-grey ground
+SHEET_FOLDERS = tuple(f"{p.rsplit('/', 1)[1]}/" for p in (CHARACTERS, PROPS))  # in the references: a sheet or hero image has a plain light-grey ground
 
 CHECKS = [
     Check("I1", "image", "any",
           "art-designer sheet rule 3: never write panel names in CAPITALS in a prompt, or the model prints them",
-          "documented", {"id": "J1", "out": "04_frames/J1.png", "prompt": "A sheet with FRONT VIEW and SIDE VIEW panels."}),
+          "documented", {"id": "J1", "out": f"{FRAMES}/J1.png", "prompt": "A sheet with FRONT VIEW and SIDE VIEW panels."}),
     Check("I2", "image", "any",
           'camera skill: without the "Edit" opening or "edit": true a job is not an edit job (it gets the style and is '
           "not compared with its source)", "documented",
-          {"id": "J2", "out": "04_frames/J2.png", "refs": ["04_frames/a.png"],
+          {"id": "J2", "out": f"{FRAMES}/J2.png", "refs": [f"{FRAMES}/a.png"],
            "prompt": "Keep its exact framing; change only the lamp. Keep everything else the same."}),
     Check("I3", "image", "any",
           'camera skill: an edit changes one thing and ends with "Keep everything else the same."; an edit that never '
           "says what stays comes back unchanged (jobs.UNCHANGED_BELOW catches that only after the call is billed)",
-          "documented", {"id": "J3", "out": "04_frames/J3.png", "refs": ["04_frames/a.png"],
+          "documented", {"id": "J3", "out": f"{FRAMES}/J3.png", "refs": [f"{FRAMES}/a.png"],
                          "prompt": "Edit of the first attached image: make it brighter."}),
     Check("I4", "image", "any",
           "art-designer skill, Do not use yet: transparent backgrounds, layers, mask editing, upscaling to 8K and "
           "search grounding are not sent by the plugin", "documented",
-          {"id": "J4", "out": "04_frames/J4.png", "prompt": "A lamp on a transparent background."}),
+          {"id": "J4", "out": f"{FRAMES}/J4.png", "prompt": "A lamp on a transparent background."}),
     Check("I5", "image", "any",
           "art-designer sheet rule 1: character and prop images have a plain light-grey background (any plain grey ground the prompt words is read as asking for it)",
-          "documented", {"id": "J5", "out": "02_references/characters/mira/sheet.png", "prompt": "A turnaround of Mira."}),
+          "documented", {"id": "J5", "out": f"{CHARACTERS}/mira/sheet.png", "prompt": "A turnaround of Mira."}),
 ]
 
 

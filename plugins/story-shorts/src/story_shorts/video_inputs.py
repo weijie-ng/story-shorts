@@ -32,7 +32,7 @@ REVIEW_ONLY = (
     Row(f"{folders.STYLE}/colour-script/*", "a colour-script key image, made for the reviewer",
         "style/colour-script/cold-night"),
     Row(f"{folders.LOCATIONS}/*/color-keys", "a location's colour keys, made for the reviewer",
-        "locations/attic/color-keys"),
+        f"{folders.LOCATIONS_DIR}/attic/color-keys"),
     Row(f"{folders.STYLE}/style-guide", "the style guide, a palette and material sheet made for people",
         "style/style-guide"),
     Row(f"{folders.QC}/*", "a QC render, overlay or contact sheet, made for the reviewer", f"../{folders.QC}/clips/S01_T01"),

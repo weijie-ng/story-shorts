@@ -463,11 +463,11 @@ CHECKS = [
     Check("L4", "image", "any",
           "the camera skill, look and light on a frame job: an image job built for a shot pastes the shot's mood key; "
           "the take opens on that frame, so a frame in the base grade makes it drift (issue 82)",
-          "documented", {"id": "S01_start", "out": "04_frames/S01_start.png", "prompt": "A quiet attic."}, True),
+          "documented", {"id": "S01_start", "out": f"{folders.FRAMES}/S01_start.png", "prompt": "A quiet attic."}, True),
     Check("L5", "image", "any",
           "the camera skill, look and light on a frame job: an image job built for a shot pastes the light state "
           "of its role, the first for a start frame and the last for an end frame (issue 82)",
-          "documented", {"id": "S01_start", "out": "04_frames/S01_start.png", "prompt": "A quiet attic."}, True),
+          "documented", {"id": "S01_start", "out": f"{folders.FRAMES}/S01_start.png", "prompt": "A quiet attic."}, True),
 ]
 
 
