@@ -217,12 +217,24 @@ def video_models_table(_: str) -> str:
                    "Resolutions", "Generation, per second", "Edit, per second"], rows)
 
 
+def px_list(rec) -> str:
+    """'2K 9:16 1530x2720 (unverified)': the pixel sizes a record lists, or 'none listed'."""
+    parts = [f"{label} {aspect} {' or '.join(f'{w}x{h}' for w, h in sizes)}"
+             for label, by_aspect in rec.sizes_px.items() for aspect, sizes in by_aspect.items()]
+    return f"{', '.join(parts)} ({rec.px_source})" if parts else "none listed"
+
+
+def image_pixel_sizes(_: str) -> str:
+    return px_list(_default_image())
+
+
 def image_models_table(_: str) -> str:
     rows = []
     for name, r in model_table.IMAGE_MODELS.items():
         rows.append([f"`{name}`", r.backend, str(r.max_refs), ", ".join(r.aspects),
-                     ", ".join(f"{s} {_usd(u)}" for s, u in r.sizes.items())])
-    return _table(["Image model", "Backend", "Reference images", "Aspects", "US$ per image, by size"], rows)
+                     ", ".join(f"{s} {_usd(u)}" for s, u in r.sizes.items()), px_list(r)])
+    return _table(["Image model", "Backend", "Reference images", "Aspects", "US$ per image, by size",
+                   "Pixel sizes the backend returns"], rows)
 
 
 BLOCKS = {
@@ -240,6 +252,7 @@ BLOCKS = {
     "image-size-prices": image_size_prices,
     "image-size-rounded": image_size_rounded,
     "image-max-refs": image_max_refs,
+    "image-pixel-sizes": image_pixel_sizes,
     "tts-rate": tts_rate,
     "review-call": review_call,
     "film-length": film_length,

@@ -333,7 +333,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
             result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
-                                             model=rec)  # the raw restyle, before the trim
+                                             model=rec, res=res)  # the raw restyle, before the trim
             size = result.refused
             # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
             spend.record(root, "shot", item, cost,
@@ -539,7 +539,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
                 record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
                 print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
                 break
-            result = conformance.check_video(target, cfg.aspect, shot.duration, audio=audio, task="frames", model=caps)
+            result = conformance.check_video(target, cfg.aspect, shot.duration, audio=audio, task="frames", model=caps, res=res)
             size = result.refused
             # money first: the spend line is written before the take row, so a failure after the call never loses it
             cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate

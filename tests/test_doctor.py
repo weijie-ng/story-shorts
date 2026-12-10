@@ -782,3 +782,10 @@ def test_restyle_probe_reads_the_restyle_record_for_its_name_length_resolution_a
     (film / "story-shorts.toml").write_text('title = "T"\n[models]\nvideo = "acme/zed"\n', encoding="utf-8")
     text = doctor.live_estimate(film, "restyle")
     assert "zed edit probe, 5 s at 540p (acme/zed)" in text and "3.50" in text
+
+def test_the_image_probe_prints_the_entry_to_record_when_the_record_lists_no_size(film, capsys):
+    by = _live(film, route="image", image=FakeImages())
+    assert by["image"].ok
+    out = capsys.readouterr().out
+    assert "lists no 1K 9:16 size; the probe measured 90x160" in out
+    assert "sizes_px['1K']['9:16'] = ((90, 160),)" in out

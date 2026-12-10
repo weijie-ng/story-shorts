@@ -136,9 +136,9 @@ Every model story-shorts has a record for, with its limits and estimated prices 
 <!-- models:end video-models-table -->
 
 <!-- models:begin image-models-table -->
-| Image model | Backend | Reference images | Aspects | US$ per image, by size |
-|---|---|---|---|---|
-| `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 |
+| Image model | Backend | Reference images | Aspects | US$ per image, by size | Pixel sizes the backend returns |
+|---|---|---|---|---|---|
+| `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 | 2K 9:16 1530x2720 (unverified) |
 <!-- models:end image-models-table -->
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused

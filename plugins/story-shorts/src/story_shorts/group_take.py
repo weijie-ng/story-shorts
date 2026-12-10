@@ -284,7 +284,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
                 record_billed_failure(root, "shot", item, video)
                 print(f"{gid} run {i + 1}: no video; stopping ({len(made)} of {count} run(s) made)")
                 break
-            result = conformance.check_video(raw, cfg.aspect, g.total, audio=audio, task="frames", model=caps)
+            result = conformance.check_video(raw, cfg.aspect, g.total, audio=audio, task="frames", model=caps, res=res)
             size = result.refused
             # money first: one spend line for the whole group, before the split and any row
             cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate

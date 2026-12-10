@@ -91,3 +91,17 @@ def test_image_price_by_size_and_with_a_film_override():
     assert model_table.image_price(name, "512", 0.07) == 0.07  # no price for that size: the flat one
     assert model_table.image_price(name, "4K", 0.13) == pytest.approx(0.13 + 0.0626)  # a film's own 2K price keeps its steps
     assert model_table.image_price(name, "1K", 0.01) == 0.0
+
+
+def test_every_pixel_list_lies_inside_what_its_record_declares():
+    """sizes_px names only labels and aspects the record has a price and an aspect for, with a source; a new list cannot drift."""
+    for name, rec in model_table.IMAGE_MODELS.items():
+        assert rec.px_source, name
+        for label, by_aspect in rec.sizes_px.items():
+            assert label in rec.sizes, (name, label)
+            for aspect, sizes in by_aspect.items():
+                assert aspect in rec.aspects and sizes and all(len(s) == 2 for s in sizes), (name, label, aspect)
+    for name, rec in model_table.VIDEO_MODELS.items():
+        assert rec.px_source, name
+        for res, by_aspect in rec.sizes_px.items():
+            assert res in rec.resolutions, (name, res)

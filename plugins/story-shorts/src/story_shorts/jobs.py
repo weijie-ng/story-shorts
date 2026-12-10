@@ -437,8 +437,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             try:
                 img = Image.open(io.BytesIO(data))
                 dims = f"{img.width}x{img.height}"
-                extra = conformance.check_image(img.width, img.height, aspect).fields(
-                    "image", job_model, str(job.get("size", size)))
+                result = conformance.check_image(img.width, img.height, aspect, model_table.image_model(job_model),
+                                                 str(job.get("size", size)))
+                extra = result.fields("image", job_model, str(job.get("size", size)))
                 if edit and inputs and not job.get("allow_unchanged"):
                     delta = _edit_difference(inputs[0], img)
                 if delta is not None and delta < UNCHANGED_BELOW:
@@ -464,6 +465,8 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
                 continue
             spend.record(root, command, job["id"], usd, detail=job_model, extra=extra)
         price = f", US${usd:.3f}" if usd else ""
+        if "size" in (extra or {}).get("off", ()):  # the backend's size for this label is not the one the record lists
+            dims += " (expected " + " or ".join(extra["asked"]["expected_px"]) + ")"
         finish(job, "saved", usd=usd, line=f"saved  {job['out']} ({job_model}, {dims}{price})")
         if on_saved is not None:
             on_saved(job)

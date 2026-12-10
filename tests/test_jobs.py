@@ -869,10 +869,24 @@ def test_image_spend_line_records_the_shape_asked_and_got(project):
     jobs = write_jobs(project, [img_job("a"), {**img_job("b"), "aspect": "16:9"}])
     run_jobs(project, jobs, backend=FakeImages())
     a, b = spend_lines(project)
-    assert a["task"] == "image" and a["asked"] == {"aspect": "9:16"} and a["got"] == {"size": "90x160"}
+    assert a["task"] == "image" and a["asked"]["aspect"] == "9:16" and a["got"]["size"] == "90x160"
     assert a["off"] == [] and a["model"] and a["res"]
-    assert b["off"] == ["shape"] and b["asked"] == {"aspect": "16:9"}  # recorded; the image is still saved
+    assert b["off"] == ["shape"] and b["asked"]["aspect"] == "16:9"  # recorded; the image is still saved
     assert (project / "out/b.png").exists()
+
+
+def test_an_image_of_an_unlisted_size_is_saved_and_its_spend_line_says_off_size(project, monkeypatch, capsys):
+    from dataclasses import replace
+
+    from story_shorts import model_table
+    rec = model_table.image_model("gemini-nano-banana-3")
+    monkeypatch.setitem(model_table.IMAGE_MODELS, "gemini-nano-banana-3",
+                        replace(rec, sizes_px={"2K": {"9:16": ((1536, 2752),)}}, px_source="measured on 3 images"))
+    run_jobs(project, write_jobs(project, [img_job("a")]), backend=FakeImages())
+    (line,) = spend_lines(project)
+    assert line["off"] == ["size"] and line["asked"]["expected_px"] == ["1536x2752"] and line["got"]["size"] == "90x160"
+    assert (project / "out/a.png").exists()  # recorded, never refused
+    assert "(expected 1536x2752)" in capsys.readouterr().out
 
 
 def test_a_job_for_a_model_whose_record_says_openrouter_builds_that_backend(project, monkeypatch):

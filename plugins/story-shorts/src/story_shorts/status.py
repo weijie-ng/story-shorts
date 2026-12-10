@@ -134,9 +134,9 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset] | None":
+def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset, str] | None":
     """(task, model, resolution, what is off or None when unreadable, portrait sentence sent, the properties the
-    call recorded as asked) for a spend line of a
+    call recorded as asked, a note on its pixel size: "unknown", "unverified" or "") for a spend line of a
     paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
     doctor probes). Rows written before `task` existed are read from their detail text, which
     `conformance.Result.detail` writes: change both together."""
@@ -145,8 +145,11 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozen
         off = entry.get("off")
         off = off if isinstance(off, list) and "unreadable" not in off else None
         asked = entry.get("asked")
+        got = entry.get("got")
+        got = got if isinstance(got, dict) else {}
+        note = "unknown" if got.get("size_known") is False else "unverified" if got.get("size_unverified") else ""
         return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
-            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {})
+            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {}), note
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
@@ -154,9 +157,9 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozen
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
         task = "restyle" if command == "shot" else "edit"
         if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
-            return task, "unknown model", _resolution(entry), None, False, frozenset()
+            return task, "unknown model", _resolution(entry), None, False, frozenset(), ""
         return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False, \
-            frozenset(["shape"])
+            frozenset(["shape"]), ""
     return None
 
 
@@ -220,6 +223,12 @@ def spec_lines(root) -> list[str]:
                 lines.append(f"  With the portrait sentence: {sum('shape' in o for o in with_s)} of {len(with_s)} "
                              f"wrong shape. " + (f"Without it: {sum('shape' in o for o in without)} of {len(without)}."
                                                  if without else "Without it: none sent."))
+        for note, text in (("unknown", "had no pixel size to be judged against: the model's record lists none for this size and shape"),
+                           ("unverified", "came back outside the record's unverified size list (noted, not judged); "
+                                          "run story-shorts doctor --live --route image to measure the sizes")):
+            n = sum(c[3] == note for c in read)
+            if n:
+                lines.append(f"  {n} result{'' if n == 1 else 's'} {text}.")
         unread = len(calls) - len(read)
         if unread:  # with nothing read, the first line already says so
             lines.append(f"  {unread} result{'' if unread == 1 else 's'} could not be read and "

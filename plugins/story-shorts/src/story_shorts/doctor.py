@@ -262,6 +262,20 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
     return Check(name, True, "")
 
 
+def _print_px_note(rec, size: str, aspect: str, w: int, h: int, result) -> None:
+    """After a probe measured an image of `w` x `h`: say when the record's list of sizes does not cover it, and print
+    the entry that would record it. A note, never a failure: the list is the record's to correct."""
+    if result.got.get("size_known", True) and not result.got.get("size_unverified") and "size" not in result.off:
+        return  # the record lists this size and the image is one of them
+    listed = model_table.listed_px(rec, size, aspect)
+    if listed:
+        print(f"note: the {size} {aspect} image came back {w}x{h}; the record lists {' or '.join(f'{a}x{b}' for a, b in listed)} "
+              f"({rec.px_source}).")
+    else:
+        print(f"note: the record lists no {size} {aspect} size; the probe measured {w}x{h}.")
+    print(f"      To record it, set in model_table.py: sizes_px[{size!r}][{aspect!r}] = (({w}, {h}),)")
+
+
 def _image_probe(root: Path, cfg, images, tmp: Path) -> Check:
     """One cheapest-size image from the film's image model, as an image job sends it. Its spend line is written first,
     before the image is read, since the call is paid either way. A shape that is not the film's fails the line: the job
@@ -295,9 +309,12 @@ def _image_probe(root: Path, cfg, images, tmp: Path) -> Check:
             spend.record(root, "doctor", "image-probe", usd, f"{model}, probe, {w}x{h}")
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
-    if conformance.check_image(w, h, cfg.aspect).off:
+    rec = model_table.image_model(model)
+    result = conformance.check_image(w, h, cfg.aspect, rec, size)
+    if "shape" in result.off:
         return Check(name, False, f"the image came back {w}x{h}, not {cfg.aspect}; the job sets the shape, so the "
                                   f"request may have changed; check for a story-shorts update")
+    _print_px_note(rec, size, cfg.aspect, w, h, result)
     return Check(name, True, "")
 
 

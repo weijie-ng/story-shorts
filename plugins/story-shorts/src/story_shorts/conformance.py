@@ -1,7 +1,7 @@
 """One check for every paid media result: does it match what the call asked for?
 
 Every paid video or image passes through `check_video` or `check_image`. The result says what was asked, what came
-back, and which properties are off (the keys of PROPS: shape, length, fps, audio; or "unreadable"). `Result.fields`
+back, and which properties are off (the keys of PROPS: shape, length, fps, audio, size; or "unreadable"). `Result.fields`
 is the one record every spend line carries, so `status` rates the calls the same way for any model and task.
 
 PROPS is the one table of what a paid video is judged on, and SETTABLE says, per task, whether the request can set
@@ -12,6 +12,9 @@ One rule for what happens next:
   command stops. The shape is the one property that cannot be fixed later for free.
 - A property that is only off (a length, a frame rate, missing sound, an image's shape) is recorded and left to
   check-clip or check-frame, which rate it. The result is still usable, so it is never refused or retried.
+- A pixel size is judged against the model record's own list (`sizes_px`: label, aspect, sizes the backend returns),
+  for any model that has one: a miss is recorded as off "size" and never refused. A list marked "unverified" only notes
+  a miss, and a model with no list for the label is "size not known", not judged.
 - Retry: a request that can set the property (a frames take or an image job carries the aspect ratio) did set it,
   so a miss means the request changed: do not retry, run the doctor probe of the route the call took
   (`probe_command`). A request that cannot set it
@@ -22,10 +25,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import check_frame, media
+from story_shorts import check_frame, media, model_table
 from story_shorts.project import ProjectError
 
 SECONDS_TOL = 0.5  # a video this much longer or shorter than asked is off in length
+PX_TOL = 2  # a size this many pixels off a listed one, in each side, is the listed one (media rounds to even sizes)
 FPS_TOL = 0.5  # a frame rate this far from the film's is off (a variable-rate take of 23.8 fps average is not)
 TASKS = ("restyle", "edit", "frames", "image")  # what a spend line's `task` can say
 # The paid route each task runs on, which is the name of its `doctor --live --route` probe (doctor.PROBES). A new task
@@ -53,6 +57,7 @@ class Prop:
     miss: Callable
     optional: bool = False
     newer: bool = False
+    advice: str = ""  # the retry note of a property that is not refused, when it is not the plain "recorded only" (`{command}` is the probe)
 
 
 def _shape_miss(aspect, size, can_set) -> bool:
@@ -71,17 +76,21 @@ PROPS = {
     "fps": Prop("frame rate", "fps", "fps", False, lambda c: round(media.clip_fps(c), 2),
                 lambda asked, got, can_set: abs(got - asked) > FPS_TOL, optional=True, newer=True),
     "audio": Prop("sound", "audio", "audio", False, media.has_audio, _audio_miss, optional=True, newer=True),
+    # No probe: the pixel size is the shape's `size`, judged against the model record's list by `_judge_px`.
+    "size": Prop("pixel size", "size", "size", False, None, lambda asked, got, can_set: False,
+                 advice="The backend returns its own sizes for a size label, so a miss means it changed them or the "
+                        "label is wrong: do not retry; run {command}, which measures what it returns now."),
 }
 
 # Whether a request of each task can SET each property: True, False, MODEL when the video model's record says
 # (VideoModel.sets_audio), or None when the property does not apply to the task (an image has no length, frame rate or
-# sound). A restyle or an edit takes everything from the clip it is sent; no backend has a frame-rate parameter. A new task or property joins here: the test fails until it does.
+# sound). The pixel size is the backend's to decide, so no request sets it. A restyle or an edit takes everything from the clip it is sent; no backend has a frame-rate parameter. A new task or property joins here: the test fails until it does.
 MODEL = "model"
 SETTABLE = {
-    "restyle": {"shape": False, "length": False, "fps": False, "audio": False},
-    "edit": {"shape": False, "length": False, "fps": False, "audio": False},
-    "frames": {"shape": True, "length": True, "fps": False, "audio": MODEL},
-    "image": {"shape": True, "length": None, "fps": None, "audio": None},
+    "restyle": {"shape": False, "length": False, "fps": False, "audio": False, "size": False},
+    "edit": {"shape": False, "length": False, "fps": False, "audio": False, "size": False},
+    "frames": {"shape": True, "length": True, "fps": False, "audio": MODEL, "size": False},
+    "image": {"shape": True, "length": None, "fps": None, "audio": None, "size": False},
 }
 
 
@@ -113,6 +122,8 @@ def retry_note(task: str, prop: str = "shape") -> str:
     is recorded and left to check-clip, whatever the task."""
     if PROPS[prop].refuse:
         return _SHAPE_RETRY[task]
+    if PROPS[prop].advice:
+        return PROPS[prop].advice.format(command=probe_command(task))
     return f"A {PROPS[prop].label} miss is recorded only: check-clip rates it, and it is never refused or retried."
 
 
@@ -146,12 +157,13 @@ class Result:
 
 
 def check_video(clip, aspect: str, seconds: "float | None" = None, lenient: bool = False, *,
-                audio: "bool | None" = None, task: "str | None" = None, model=None) -> Result:
+                audio: "bool | None" = None, task: "str | None" = None, model=None, res: str = "") -> Result:
     """Check a paid video against what the call asked for: the film's `aspect`, the `seconds` when given, the film's
     frame rate, and `audio` (True: sound wanted, False: muted) when given. A video that cannot be read is "unreadable"
     (nothing shows its shape is right), unless `lenient`: that is for recovering a take with no ffmpeg on the machine,
     where it prints a warning and lets the video through. `task` and `model` (the VideoModel) say whether the request
-    could set the sound; without `task` nothing is assumed settable. Only the shape refuses (see the module docstring)."""
+    could set the sound; without `task` nothing is assumed settable. `res` is the resolution label: when the model's
+    record lists the sizes it returns for it, the size is judged against the list. Only the shape refuses (see the module docstring)."""
     asked = {"aspect": aspect, **({"seconds": seconds} if seconds is not None else {})}
     if not lenient:
         asked["fps"] = media.FPS
@@ -161,7 +173,7 @@ def check_video(clip, aspect: str, seconds: "float | None" = None, lenient: bool
         got: dict = {}
         off = []
         for name, prop in PROPS.items():
-            if prop.asked not in asked:
+            if prop.probe is None or prop.asked not in asked:
                 continue
             try:
                 got[prop.got] = prop.probe(clip)
@@ -171,6 +183,7 @@ def check_video(clip, aspect: str, seconds: "float | None" = None, lenient: bool
                 continue
             if prop.miss(asked[prop.asked], got[prop.got], bool(task) and settable(task, name, model)):
                 off.append(name)
+        _judge_px(model, res, aspect, got.get("size"), asked, got, off)
         return Result(asked, got, off)
     except ProjectError as e:
         if lenient:
@@ -179,9 +192,33 @@ def check_video(clip, aspect: str, seconds: "float | None" = None, lenient: bool
         return Result(asked, {}, ["unreadable"])
 
 
-def check_image(width: int, height: int, aspect: str) -> Result:
+def _judge_px(rec, label: str, aspect: str, size: "str | None", asked: dict, got: dict, off: list) -> None:
+    """Judge a result's pixel `size` ("WxH") against the sizes the model record `rec` lists for the size or resolution
+    `label` at `aspect` (see the module docstring). Nothing happens without a record, a label or a size, so a model
+    with no list at all keeps the shape-only check (so does a legacy record). Fills `asked`, `got` and `off` in place."""
+    if rec is None or not label or not size or not rec.sizes_px or getattr(rec, "legacy", False):
+        return
+    asked["size"] = label
+    listed = model_table.listed_px(rec, label, aspect)
+    if not listed:
+        got["size_known"] = False
+        return
+    asked["expected_px"] = [f"{w}x{h}" for w, h in listed]
+    w, h = (int(n) for n in size.split("x"))
+    if any(abs(w - lw) <= PX_TOL and abs(h - lh) <= PX_TOL for lw, lh in listed):
+        return
+    if rec.px_source == model_table.UNVERIFIED:
+        got["size_unverified"] = True  # a list nobody has measured only notes a miss
+    else:
+        off.append("size")
+
+
+def check_image(width: int, height: int, aspect: str, model=None, size: str = "") -> Result:
     """Check a paid image against the `aspect` asked for. A wrong shape is recorded, not refused: the image is
     saved, and check-frame flags it. Image models return their own native sizes (572 x 1024 for 9:16), so the shape
-    rule is check-frame's, a few percent of slack, not a video's 1 px."""
+    rule is check-frame's, a few percent of slack, not a video's 1 px. `model` (the ImageModel record) and the `size`
+    label ("2K") also judge the pixel size against the sizes the record lists (see `_judge_px`)."""
     off = [] if check_frame.has_shape((width, height), aspect) else ["shape"]
-    return Result({"aspect": aspect}, {"size": f"{width}x{height}"}, off, refuse=False)
+    asked, got = {"aspect": aspect}, {"size": f"{width}x{height}"}
+    _judge_px(model, size, aspect, got["size"], asked, got, off)
+    return Result(asked, got, off, refuse=False)

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 
 GEMINI_KEY = "GEMINI_API_KEY"
 OPENROUTER_KEY = "OPENROUTER_API_KEY"
+UNVERIFIED = "unverified"  # a px_source: the list was not read from the vendor's docs or measured, so a miss is only noted
 PRICE_SIZE = "2K"  # the image size that the flat [prices] image stands for
 
 
@@ -45,6 +46,8 @@ class VideoModel:
     prices: dict = field(default_factory=dict)       # resolution -> estimated US$ per second of a generation
     edit_prices: dict = field(default_factory=dict)  # resolution -> estimated US$ per second of a restyle or edit; {} without the role
     provisional: tuple = ()          # ("edit", "720p"): prices not yet measured, named so in the docs
+    sizes_px: dict = field(default_factory=dict)     # resolution -> aspect -> tuple of (w, h) the backend returns; {} when not known
+    px_source: str = UNVERIFIED      # where sizes_px came from: "google docs", "measured on N videos" or UNVERIFIED
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,8 @@ class ImageModel:
     aspects: tuple          # the aspects the model accepts; () when unknown (nothing is refused)
     sizes: dict = field(default_factory=dict)  # size label -> US$ per image; {} when unknown (the flat [prices] image is used)
     legacy: bool = False    # no record: read through the fallback
+    sizes_px: dict = field(default_factory=dict)  # size label -> aspect -> tuple of (w, h) the backend returns; {} when not known
+    px_source: str = UNVERIFIED  # where sizes_px came from: "google docs", "measured on N images" or UNVERIFIED
 
 
 # Provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md).
@@ -85,7 +90,11 @@ _NB_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", 
 IMAGE_MODELS = {
     # Sizes: Google's output price per image. 14 reference images, from Google's docs.
     "gemini-nano-banana-3": ImageModel("gemini-images", GEMINI_KEY, "Nano Banana", 14, _NB_ASPECTS,
-                                       {"1K": 0.0532, "2K": 0.07, "4K": 0.1326, "8K": 0.3598}),
+                                       {"1K": 0.0532, "2K": 0.07, "4K": 0.1326, "8K": 0.3598},
+                                       # The one size the art-designer's notes document; Google's size table could not be read
+                                       # when this was written, so a miss is noted, not judged. `doctor --live --route image`
+                                       # measures the sizes and prints the line to paste here.
+                                       sizes_px={"2K": {"9:16": ((1530, 2720),)}}, px_source=UNVERIFIED),
 }
 
 # The prices no model record holds: (default, the comment the template toml carries).
@@ -131,6 +140,12 @@ def default_prices(default_image: str) -> dict:
 def first_with_role(role: str) -> str:
     """The name of the first video record that has `role`: the model a film falls back to for work its own cannot do."""
     return next(name for name, rec in VIDEO_MODELS.items() if role in rec.roles)
+
+
+def listed_px(rec, label: str, aspect: str) -> tuple:
+    """The (w, h) sizes the record `rec` (video or image) lists for a resolution or size `label` at `aspect`; () when
+    the record lists none for them (the size is then not known, and nothing judges it)."""
+    return tuple(rec.sizes_px.get(label, {}).get(aspect, ()))
 
 
 def has_video_record(name: str) -> bool:

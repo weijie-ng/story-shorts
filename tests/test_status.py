@@ -429,3 +429,36 @@ def test_status_says_nothing_of_old_rows_when_every_call_recorded_every_property
 
     _log(film, _row("S01_T01_360p", False, task="frames"), _row("S01_T02_360p", False, task="frames"))
     assert spec_lines(film) == [f"Off spec, frames on {M} at 360p: none in 2 calls."]
+
+
+def _image_row(item, off, **got):
+    return {"command": "refs", "item": item, "detail": "m", "task": "image", "model": "gemini-nano-banana-3",
+            "res": "2K", "asked": {"aspect": "9:16", "size": "2K", "expected_px": ["1536x2752"]},
+            "got": {"size": "1530x2720", **got}, "off": off}
+
+
+def test_status_counts_an_image_size_miss_and_says_not_to_retry(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _image_row("a", ["size"]), _image_row("b", []))
+    (line,) = spec_lines(film)
+    assert line.startswith("Off spec, image on gemini-nano-banana-3 at 2K: 1 of 2 calls (50%; pixel size 1).")
+    assert "do not retry" in line and "doctor --live --route image" in line
+
+
+def test_status_says_sizes_with_no_list_or_an_unverified_list_were_not_judged(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, _image_row("a", [], size_known=False), _image_row("b", [], size_unverified=True))
+    lines = spec_lines(film)
+    assert lines[0].endswith("none in 2 calls.")
+    assert any(l.startswith("  1 result had no pixel size to be judged") for l in lines)
+    assert any("unverified size list" in l for l in lines)
+
+
+def test_status_reads_image_lines_written_before_the_size_check(film):
+    from story_shorts.status import spec_lines
+
+    _log(film, {"command": "refs", "item": "a", "detail": "m", "task": "image", "model": "m", "res": "2K",
+                "asked": {"aspect": "9:16"}, "got": {"size": "90x160"}, "off": []})
+    assert spec_lines(film) == ["Off spec, image on m at 2K: none in 1 call."]
