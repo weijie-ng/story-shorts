@@ -37,19 +37,19 @@ Read 2026-12-09. A `frames` shot gives HappyWan its frames or its references. Wh
 
 ## Grouped takes
 
-Several shots can be one call when a model's record says it can cut within a take. The record lives in `video_models.py`; behaviour comes from it, never from a model's name. The group prompt's form and the live test's steps are not model facts: they are in [grouped-takes.md](grouped-takes.md) and [grouped-takes-test.md](grouped-takes-test.md). The test sets every value below marked provisional.
+Several shots can be one call when a model's record says it can cut within a take. The record lives in `model_table.py`; behaviour comes from it, never from a model's name. The group prompt's form and the live test's steps are not model facts: they are in [grouped-takes.md](grouped-takes.md) and [grouped-takes-test.md](grouped-takes-test.md). The test sets every value below marked provisional.
 
 | Field | Value | Where |
 |---|---|---|
-| `cuts_in_take` | true for both HappyWan models, false for Omni | `video_models.py` |
-| `group_max_shots` | 4, provisional (`PROVISIONAL_GROUP_SHOTS`): more shots warn | `video_models.py` |
-| `group_min_shot_s` | 3, provisional (`PROVISIONAL_GROUP_MIN_SHOT_S`): a shorter shot warns | `video_models.py` |
-| `group_max_s` | 0 until the live test sets it: a longer group warns | `video_models.py` |
-| `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `video_models.py` |
-| `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `video_models.py` |
+| `cuts_in_take` | true for both HappyWan models, false for Omni | `model_table.py` |
+| `group_max_shots` | 4, provisional (`PROVISIONAL_GROUP_SHOTS`): more shots warn | `model_table.py` |
+| `group_min_shot_s` | 3, provisional (`PROVISIONAL_GROUP_MIN_SHOT_S`): a shorter shot warns | `model_table.py` |
+| `group_max_s` | 0 until the live test sets it: a longer group warns | `model_table.py` |
+| `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `model_table.py` |
+| `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `model_table.py` |
 | the cut finder | `PROVISIONAL_CUT_MIN_STEP` (8.0 grey levels) and `PROVISIONAL_CUT_RATIO` (3.0): the smallest frame change that counts as a cut, and its ratio to the change around it | `group_take.py` |
 | light and colour jump at a cut | `look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`; these belong to the look and light checks, and their calibration owns the numbers | `look_light.py` |
-| longest group | the record's `max_s` (<!-- models:begin max-length alibaba/happywan -->45 s<!-- models:end max-length alibaba/happywan -->); with a start and an end frame, `max_two_frames_s` | `video_models.py` |
+| longest group | the record's `max_s` (<!-- models:begin max-length alibaba/happywan -->45 s<!-- models:end max-length alibaba/happywan -->); with a start and an end frame, `max_two_frames_s` | `model_table.py` |
 
 - **Price.** The price is per second of output, so one call and several calls of the same seconds cost the same.
 - **Retake.** A retake is where they differ. A bad shot inside a group costs the whole call to redo the group: <!-- models:begin max-clip-cost -->a 45 s clip at 720p costs US$4.50 on HappyWan and US$6.30 on HappyWan Prime<!-- models:end max-clip-cost -->. Alone it costs only its own seconds.
@@ -59,7 +59,7 @@ Several shots can be one call when a model's record says it can cut within a tak
 
 ## Edit and extend
 
-Read 2026-12-09. OpenRouter documents both: `task` set to edit or extend, with the source as one `video_url`, or the `previous_job_id` of a completed job. A video file must be a public https URL on HappyWan (no data URL), so a clay video on disk cannot be sent as it is. story-shorts therefore sends no edit or extend through OpenRouter, and a blender-route shot keeps running on Omni. Extend adds 2 to 45 s and returns only the new part; edit keeps the source's length. A clay restyle on HappyWan is unproven. `reference_task_type` is a passthrough field whose values are undocumented.
+Read 2026-12-09. OpenRouter documents both: `task` set to edit or extend, with the source as one `video_url`, or the `previous_job_id` of a completed job. A video file must be a public https URL on HappyWan (no data URL), so a clay video on disk cannot be sent as it is. story-shorts therefore sends no edit or extend through OpenRouter, and a blender-route shot keeps running on Omni. Extend adds <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan --> and returns only the new part; edit keeps the source's length. A clay restyle on HappyWan is unproven. `reference_task_type` is a passthrough field whose values are undocumented.
 
 ## Not documented
 

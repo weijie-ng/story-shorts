@@ -36,7 +36,7 @@ Each row quotes, word for word, a vendored rule that contradicts ours, and gives
 
 | Vendored skill and place | What it says | Our rule |
 |---|---|---|
-| `blender-animation` SKILL.md | "author at 30 (or 24) and let engines resample" | 24 fps, always: a shot runs frames 1 to dur × 24, in whole seconds, and clips run 3–15 s. Set the scene to 24 fps before any key or simulation. |
+| `blender-animation` SKILL.md | "author at 30 (or 24) and let engines resample" | 24 fps, always: a shot runs frames 1 to dur × 24, in whole seconds, and clips run <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length -->. Set the scene to 24 fps before any key or simulation. |
 | `blender-animation` SKILL.md | "switch to `BEZIER`, fix spacing in the Graph Editor" | Blocking stays stepped, and the clay draws on twos (local frames 1, 3, 5 and so on), so key poses go on drawn frames. Spline only as `scenario-blender-animation` says (pillars, the body only), never a whole-shot Bezier conversion. |
 | `scenario-blender-blockout` SKILL.md | "One camera per shot, bound to a `CUT_` marker on its first frame" | One scene camera per clip, with one move: a camera switch inside a clip is a cut Omni cannot see. Cuts go only between shots, each its own clip, so build no `CUT_` markers. |
 | `scenario-blender-blockout` references/cast.md | "A capsule bobs once per step and sways once per stride" | No walk bob: a body that rocks and bobs in clay reads to Omni as walking legs and comes back as a different body. Walks go to the frames route: tell the director, and never key a walk with `K.walk_path`. |

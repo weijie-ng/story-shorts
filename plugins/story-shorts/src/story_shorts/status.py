@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, conformance, migrate, paid_results, spend
+from story_shorts import __version__, approvals, clay, conformance, migrate, model_table, paid_results, spend
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -293,6 +293,15 @@ def _print_latest_cut_flaws(root) -> None:
             print(line)
 
 
+def model_lines(cfg) -> list:
+    """The film's [models] names that have no record, in the words doctor uses; a "/" video name with no record says
+    which models it can use. Advice only."""
+    try:
+        return model_table.unrecorded_notes(cfg.models)
+    except model_table.UnknownModel as e:
+        return [f"[models] video = {cfg.models['video']!r}: {e}"]
+
+
 def run(args) -> int:
     root = find_root(layout=False)
     try:
@@ -307,8 +316,11 @@ def run(args) -> int:
         return 0
     unapproved, changed = approvals.frame_states(root)
     review = clay.review_clay(root) + approvals.frame_review(root)
-    for line in format_status(load_config(root).title, prod, clay.stale_clay(root), unapproved, changed, review,
+    cfg = load_config(root)
+    for line in format_status(cfg.title, prod, clay.stale_clay(root), unapproved, changed, review,
                               spec_lines(root) + paid_results.lines(root)):
+        print(line)
+    for line in model_lines(cfg):
         print(line)
     problem = migrate.layout_report(root)
     if problem:

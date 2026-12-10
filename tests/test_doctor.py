@@ -230,7 +230,7 @@ def test_a_new_probe_row_is_run_listed_and_always_used_by_its_own_declaration(fi
         assert f"{r}: " in helps["route"]
 
 
-@pytest.mark.parametrize("text", [None, "{not json", '{"shots": "x"}', '{"shots": []}', "[]"])
+@pytest.mark.parametrize("text", [None, "{not json", '{"shots": "x"}', '{"shots": []}', "[]", '{"shots": ["S01"]}', '{"shots": [5, null]}'])
 def test_a_film_with_no_readable_shots_probes_every_route(film, text):
     if text is not None:
         (film / "05_prompts").mkdir(exist_ok=True)
@@ -493,6 +493,8 @@ def test_dry_run_without_live_is_an_error(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["doctor", "--dry-run"]) != 0
     assert "--live" in capsys.readouterr().err
+    assert main(["doctor", "--dry-run", "--route", "restyle"]) != 0
+    assert "`story-shorts doctor --live --dry-run --route restyle`" in capsys.readouterr().err
 
 
 def test_route_without_live_is_an_error(film, monkeypatch, capsys):
@@ -846,3 +848,33 @@ def test_the_image_probe_of_a_record_with_no_pixel_list_says_the_record_lists_no
     out = capsys.readouterr().out
     assert "lists no 1K 9:16 size; the probe measured 90x160" in out
     assert "sizes_px['1K']['9:16'] = ((90, 160),)" in out
+
+
+@pytest.mark.parametrize("route", ["frames", "restyle"])
+def test_a_video_probe_measures_the_size_the_record_lists_and_prints_the_entry_to_record(film, capsys, monkeypatch, route):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    omni = model_table.OMNI
+    listed = dataclasses.replace(omni, sizes_px={"360p": {"9:16": ((640, 1136),)}}, px_source="measured on 3 videos")
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "gemini-omni-1.2-flash", listed)
+    by = _live(film, route=route)
+    assert by[route].ok  # a size is a note, never a failure
+    out = capsys.readouterr().out
+    assert "the 360p 9:16 result came back 360x640; the record lists 640x1136 (measured on 3 videos)" in out
+    assert "sizes_px['360p']['9:16'] = ((360, 640),)" in out
+
+
+@pytest.mark.parametrize("route", ["frames", "restyle"])
+def test_a_video_probe_of_a_record_with_no_pixel_list_says_so_and_a_listed_size_says_nothing(film, capsys, monkeypatch, route):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    assert _live(film, route=route)[route].ok
+    assert "lists no 360p 9:16 size; the probe measured 360x640" in capsys.readouterr().out
+    listed = dataclasses.replace(model_table.OMNI, sizes_px={"360p": {"9:16": ((360, 640),)}}, px_source="measured on 3 videos")
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "gemini-omni-1.2-flash", listed)
+    assert _live(film, route=route)[route].ok
+    assert "note:" not in capsys.readouterr().out

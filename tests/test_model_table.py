@@ -20,9 +20,11 @@ def test_every_default_model_has_a_record():
 
 def test_every_listed_size_and_resolution_has_a_price():
     for name, rec in model_table.IMAGE_MODELS.items():
-        assert rec.sizes and model_table.PRICE_SIZE in rec.sizes, name
+        # a record prices every size it prices; one with no prices at all must list pixel sizes (the flat price applies)
+        assert rec.sizes or rec.sizes_px, name
+        assert not rec.sizes or model_table.PRICE_SIZE in rec.sizes, name
         assert all(isinstance(p, float) and p > 0 for p in rec.sizes.values()), name
-        assert rec.aspects and rec.max_refs > 0, name
+        assert bool(rec.aspects) == (rec.max_refs > 0), name  # both known or both left unknown
     for name, rec in model_table.VIDEO_MODELS.items():
         for res in rec.resolutions:
             assert f"video_{rec.price_slug}{res}_per_s" in DEFAULT_PRICES, (name, res)
@@ -45,7 +47,7 @@ def test_a_name_with_no_video_record_is_read_as_omni():
 
 
 def test_a_name_with_no_image_record_gets_a_legacy_record():
-    plain, vendor = model_table.image_model("gemini-nano-banana-2.1"), model_table.image_model("acme/img")
+    plain, vendor = model_table.image_model("gemini-nano-banana-9"), model_table.image_model("acme/img")
     assert plain.legacy and plain.backend == "gemini-images" and plain.max_refs == 0 and not plain.sizes
     assert vendor.legacy and vendor.backend == "openrouter-images" and vendor.key_env == model_table.OPENROUTER_KEY
     assert model_table.image_price("acme/img", "4K", 0.13) == 0.13
@@ -94,14 +96,42 @@ def test_image_price_by_size_and_with_a_film_override():
 
 
 def test_every_pixel_list_lies_inside_what_its_record_declares():
-    """sizes_px names only labels and aspects the record has a price and an aspect for, with a source; a new list cannot drift."""
+    """sizes_px names only labels and aspects the record has a price and an aspect for, with a source; a new list cannot drift. A record with no prices or aspects (not known yet) has no label to check."""
     for name, rec in model_table.IMAGE_MODELS.items():
         assert rec.px_source, name
         for label, by_aspect in rec.sizes_px.items():
-            assert label in rec.sizes, (name, label)
+            assert not rec.sizes or label in rec.sizes, (name, label)  # a record may list pixels and no prices
             for aspect, sizes in by_aspect.items():
-                assert aspect in rec.aspects and sizes and all(len(s) == 2 for s in sizes), (name, label, aspect)
+                assert (not rec.aspects or aspect in rec.aspects) and sizes and all(len(s) == 2 for s in sizes), (name, label, aspect)
     for name, rec in model_table.VIDEO_MODELS.items():
         assert rec.px_source, name
         for res, by_aspect in rec.sizes_px.items():
             assert res in rec.resolutions, (name, res)
+
+
+def _second_image_record(monkeypatch):
+    rec = model_table.ImageModel("gemini-images", model_table.GEMINI_KEY, "Acme", 4, ("9:16",),
+                                 {"1K": 0.02, "2K": 0.04, "4K": 0.08})
+    monkeypatch.setattr(model_table, "IMAGE_MODELS", {**model_table.IMAGE_MODELS, "acme-img": rec})
+
+
+def test_a_second_image_records_own_prices_apply_to_a_film_that_changed_nothing(monkeypatch, film):
+    """[prices] image is the default model's 2K price in every new film: on another record it is not an override."""
+    from story_shorts import spend
+    from story_shorts.project import load_config
+
+    _second_image_record(monkeypatch)
+    default = DEFAULT_PRICES["image"]
+    assert [model_table.image_price("acme-img", s, default) for s in ("1K", "2K", "4K")] == [0.02, 0.04, 0.08]
+    assert model_table.image_price("acme-img", "4K", 0.10) == pytest.approx(0.10 + 0.04)  # a film's own price keeps the record's steps
+    cfg = load_config(film)
+    assert [spend.estimate_image(cfg, "acme-img", s) for s in ("1K", "2K", "4K")] == [0.02, 0.04, 0.08]  # a job-level model
+    cfg.models["image"] = "acme-img"
+    assert spend.estimate_image(cfg, cfg.models["image"], "4K") == 0.08
+
+
+def test_a_record_with_pixel_sizes_and_no_prices_uses_the_flat_price():
+    rec = model_table.image_model("gemini-nano-banana-2.1")
+    assert not rec.legacy and not rec.sizes and rec.sizes_px
+    assert model_table.image_price("gemini-nano-banana-2.1", "2K", 0.07) == 0.07
+    assert model_table.image_price("gemini-nano-banana-2.1", "4K", 0.13) == 0.13

@@ -189,6 +189,21 @@ def test_blender_shot_takes_no_frames_or_chain(project, extra):
     assert not (project / "05_prompts" / "S01.md").exists()
 
 
+def test_the_blender_refusal_names_the_restyle_models_family(project, monkeypatch):
+    import dataclasses
+
+    from story_shorts import model_table
+
+    _refs(project)
+    _shots(project, [_clay_shot("S01", chain=True)])
+    with pytest.raises(ProjectError, match="S01 is a Blender shot .*: Omni restyles its clay"):
+        build_prompts(project)
+    zed = dataclasses.replace(model_table.OMNI, family="Zed")
+    monkeypatch.setitem(model_table.VIDEO_MODELS, "gemini-omni-1.2-flash", zed)
+    with pytest.raises(ProjectError, match="Zed restyles its clay"):
+        build_prompts(project)
+
+
 def test_route_in_defaults(project):
     """An older shot list moves to the Frames route with one line in "defaults"."""
     _refs(project)

@@ -53,7 +53,7 @@ A twelve-shot lighthouse short, one beat per row:
   the arithmetic stays honest.
 - **Dur**: an estimate of the clip length in seconds, until the narration is
   recorded. The recorded narration sets the final shot lengths, clamped to
-  3 to 15 s clips.
+  <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> clips.
 - **Beat**: what happens, written as the internal beats that become the shot.
   Three per row here; the count follows the story, not a house rule.
 - **Narration**: the scratch voiceover line for this slot, if any.
@@ -92,7 +92,7 @@ Do the arithmetic before any spend.
   hook and the final image room; let quick inserts be short.
 - Narration budget: about 2 to 3 spoken words per second of clip, to estimate
   each slot. The narration is recorded first and its real timing sets each
-  shot's length, clamped to 3 to 15 s. A line that pushes a shot past 15 s means
+  shot's length, clamped to <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length -->. A line that pushes a shot past <!-- models:begin restyle-max-length -->15 s<!-- models:end restyle-max-length --> means
   splitting the shot into two, not cramming the line.
 
 If the total runs long or a shot bulges, fix it here by trimming the story,
@@ -139,6 +139,6 @@ as a missing entry.
 - Every clip of 12 seconds or more carries an internal timestamp plan.
 - The runtime arithmetic is honest: clips summed, cards added separately.
 - Durations are marked as estimates; the recorded narration sets the final
-  lengths (3 to 15 s), and a line over 15 s splits its shot.
+  lengths (<!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length -->), and a line over <!-- models:begin restyle-max-length -->15 s<!-- models:end restyle-max-length --> splits its shot.
 - The theme ladder is traced and every rung advances the controlling idea.
 - Every setup has a payoff and every payoff has a setup; constraint audits pass.
