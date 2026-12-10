@@ -1203,17 +1203,32 @@ def test_reveal_old_report_without_cover_data_is_silent_and_a_vis_error_is_one_n
     assert reveal(m) == ([], ["reveal: not checked; the visible-area pass failed (RuntimeError: boom)"])
 
 
-def test_reveal_says_when_a_mover_sits_inside_a_collection_instance():
-    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+def test_an_instanced_mover_with_cover_data_is_judged_like_a_plain_one_and_needs_no_note():
+    m = reveal_measure([0] * 4 + [(0, share(0.02))] * 6, mover="doors/leaf")
     flags, notes = reveal(m)
-    assert len(notes) == 1 and "doors/leaf moves inside a collection instance" in notes[0]
-    assert reveal(reveal_measure([0] * 4 + [share(0.02)] * 6))[1] == []
+    assert [f.id for f in flags] == ["S04:reveal:plank"] and notes == []
+    assert "doors/leaf" in flags[0].message
+
+
+def test_reveal_names_what_the_pass_gave_no_id_and_an_old_report_is_silent():
+    m = reveal_measure([0] * 4 + [share(0.02)] * 6, mover="doors/leaf")
+    m["vis_uncounted"] = ["doors/leaf", "mira_foot_L"]  # a foot is not a set object: the reveal does not name it
+    flags, notes = reveal(m)
+    assert len(notes) == 1 and "doors/leaf has no id in the pass" in notes[0] and "mira_foot_L" not in notes[0]
+    assert "inside a collection instance" not in notes[0]
+    del m["vis_uncounted"]
+    assert reveal(m)[1] == []  # a report written before the list existed
+    m["vis_uncounted"] = ["unknown"]
+    assert reveal(m)[1] == []
 
 
 def test_build_report_keeps_cover_vis_size_and_vis_error():
     m = reveal_measure([0] * 4 + [share(0.02)] * 6)
     r = cc.build_report("S04", m, clay_sha256="a" * 64)
-    assert r["vis_size"] == [640, 360] and "vis_error" not in r
+    assert r["vis_size"] == [640, 360] and "vis_error" not in r and "vis_uncounted" not in r
+    m["vis_uncounted"] = ["x/y"]
+    assert cc.build_report("S04", m, clay_sha256="a" * 64)["vis_uncounted"] == ["x/y"]
+    del m["vis_uncounted"]
     assert r["drawings"][4]["cover"]["plank"]["by"] == {"door_leaf": share(0.02)}
     assert r["drawings"][4]["cover"]["plank"]["held_px"] == share(0.03)
     flags, _n, _f = cc.evaluate_flags(r, cc.parse_intents(None, "w"), ctx())  # the check runs on the built report

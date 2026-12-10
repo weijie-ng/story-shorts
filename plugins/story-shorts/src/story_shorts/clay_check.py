@@ -1002,12 +1002,12 @@ def check_reveal(m: dict, intents: dict, ctx: dict):
     area = size[0] * size[1]
     pieces = _still_pieces(m)
     flags = [f for f in (_reveal_flag(m, n, area, step_s, sid) for n in sorted(pieces)) if f is not None]
-    # an object a collection instance draws is keyed `<instancer>/<object>`; the pass cannot hide it, so what it
-    # covers is not measured
-    inside = sorted(n for n, v in (m.get("set_objects") or {}).items()
-                    if isinstance(v, dict) and v.get("kind") == "moving" and "/" in n)
-    notes = [f"reveal: not fully checked; {', '.join(inside[:3])} moves inside a collection instance, so what it "
-             "covers or uncovers is not measured. Check it by eye, or make it a plain object in the shot."] if inside else []
+    # an object the pass gave no id (a report from before the pass counted instances has no list) is not measured
+    set_objects = m.get("set_objects") if isinstance(m.get("set_objects"), dict) else {}
+    uncounted = sorted(n for n in (m.get("vis_uncounted") or []) if isinstance(set_objects.get(n), dict)
+                       and set_objects[n].get("kind") in ("moving", "mass", "ground"))
+    notes = [f"reveal: not fully checked; {', '.join(uncounted[:3])} has no id in the pass, so what it covers or "
+             "uncovers is not measured. Check it by eye."] if uncounted else []
     return flags + _step_flags(m, pieces, step_s, sid), notes, []
 
 
@@ -1396,7 +1396,7 @@ def build_report(sid: str, measure: dict, *, clay_sha256: str, blend_sha256: "st
               "unit_scale": measure.get("unit_scale", 1.0), "camera_names": measure.get("camera_names", []),
               "characters": measure.get("characters", {}), "set_objects": measure.get("set_objects", {}),
               "drawings": _round(drawings)}
-    for key in ("vis_size", "vis_error"):  # the visible-area pass (#41): the size its counts are at, or why not
+    for key in ("vis_size", "vis_error", "vis_uncounted"):  # the visible-area pass (#41): its size, why not, who has no id
         if key in measure:
             report[key] = measure[key]
     report["summary"] = _round(_summary(report))

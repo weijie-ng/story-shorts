@@ -29,7 +29,9 @@ stay in the per-drawing `set` samples: `{box, seen, depth_range [near, far], beh
 place: a turn or a scale about a fixed centre shows here, not in `moved_m`), `world_box` ([x0, y0, z0, x1, y1, z1] in
 metres: the box of its bound_box corners over every drawing, so for a still object its box and for a moving one the
 space it sweeps) and `sampled` (False for a mass past the MAX_MASSES most-seen). An object a collection instance puts in the shot is
-measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there.
+measured at the instance, under the key `<instancer>/<object>`, and its source object is not measured there. The
+instances of a drawing are listed once (`ctx.instances`) and every reader (the set samples, the support under a
+foot, the id passes) reads that one list.
 
 `visible_areas(ctx)` runs after the clay is drawn and renders each drawing once more, every object in its own flat
 colour (an id), at most 640 px on the long side (clay_ids.py). When the shot has a moving set object it renders the
@@ -43,7 +45,11 @@ full pass shows the mover (it covers them)}, "unc": {mover: pixels where the ful
 pass shows the mover (it uncovered them)}}}` for each still set piece (a mass or a piece of ground) with a pixel in
 either pass. The third number of each contact part is its
 visible pixels, and `vis_size` [w, h] is put in measure.json. A failure is recorded as `vis_error` and the rest of
-the measurement is kept. An object an instancer draws has no id of its own and is not counted.
+the measurement is kept. Workbench draws everything a collection instance holds in the instancer's one colour, so the
+passes draw each instance as a plain stand-in object of its own (a proxy sharing the source's mesh, or a copy of its
+evaluated mesh when it has modifiers or shape keys), placed where the instance stands, with the instancers hidden:
+an object inside an instance has an id like any other, and the held pass puts it at its base pose. A still piece,
+mover or foot that still gets no id (more objects than MAX_ID, or no mesh to draw) is listed as `vis_uncounted`.
 """
 import fnmatch
 import json
@@ -98,7 +104,11 @@ class Ctx:
         self.set_track: dict = {}  # object name -> its record (see _track); None for one that is no candidate
         self.cast_objects: "set | None" = None
         self.set_objects: "dict | None" = None  # classify's result, once made
+        self.instances: list = []  # (key, original object, copied world matrix) of the drawing being sampled
+        self.instance_lists: list = []  # the same, per drawing
+        self.instance_keys: set = set()  # every instance key seen on any drawing
         self.vis_size = None  # [w, h] of the id render, once visible_areas has run
+        self.vis_uncounted: list = []  # still pieces, movers and feet that got no id in the passes
         self.vis_error = None
 
 
@@ -323,22 +333,25 @@ def _support(ctx, point, own):
     """`(height, [x, y])` of the first surface under `point` (a world point, the centre of a part's sole), in metres:
     a ray straight down from RAY_RISE_M above it, tried against each rendered mesh object except `own` (name_fulls,
     the character's own parts), so a sole resting exactly on the floor still finds the floor. The height is world z;
-    the pair is the point in the space of the object hit with its scale left out, so it is in metres. An object an instancer draws is not tried.
+    the pair is the point in the space of the object hit with its scale left out, so it is in metres. An object a
+    collection instance draws is tried at the instance, as it stands.
     `(None, None)` when nothing is under the point."""
     sc = ctx.unit_scale
     origin = Vector((point[0], point[1], point[2] + RAY_RISE_M / sc))
     best = None
-    for o in ctx.rendered_list:
+    tries = [(o, None) for o in ctx.rendered_list] + [(o, matrix) for _key, o, matrix in ctx.instances]
+    for o, placed in tries:
         if o.type != "MESH" or o.name_full in own:
             continue
         ev = o.evaluated_get(ctx.dg)
-        inv = ev.matrix_world.inverted()
+        matrix = placed if placed is not None else ev.matrix_world
+        inv = matrix.inverted()
         hit, loc, _n, _i = ev.ray_cast(inv @ origin, (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
         if not hit:
             continue
-        world = ev.matrix_world @ loc
+        world = matrix @ loc
         if best is None or world.z > best[0].z:
-            pos, rot, _scale = ev.matrix_world.decompose()
+            pos, rot, _scale = matrix.decompose()
             best = (world, Matrix.LocRotScale(pos, rot, None).inverted() @ Vector(point), o)
     if best is None:
         return None, None
@@ -426,7 +439,7 @@ def sample_set_objects(ctx) -> dict:
         rec = _track(ctx, o)
         if rec is not None and not rec["excluded"]:
             out[o.name] = _set_row(ctx, rec, _corners(o, ctx.dg))
-    for key, o, matrix in _instances(ctx):
+    for key, o, matrix in ctx.instances:
         rec = _track(ctx, o, key)
         if rec is not None and not rec["excluded"]:
             out[key] = _set_row(ctx, rec, _corners(o, ctx.dg, matrix))
@@ -558,6 +571,9 @@ def sample(ctx, local) -> dict:
     ctx.dg = bpy.context.evaluated_depsgraph_get()
     ctx.rendered = {o.name_full for o in clay_scene.rendered_objects(scene)}
     ctx.rendered_list = clay_scene.rendered_objects(scene, direct=True)  # instanced ones are measured as instances
+    ctx.instances = list(_instances(ctx))
+    ctx.instance_lists.append(ctx.instances)
+    ctx.instance_keys.update(key for key, _o, _m in ctx.instances)
     _camera_state(ctx)
     row = {"i": len(ctx.drawings), "frame": scene.frame_current, "t": round((local - 1) / FPS, 4),
            "camera": ctx.cam["name"],
@@ -596,23 +612,31 @@ def finish(ctx) -> dict:
         data["vis_size"] = ctx.vis_size
     if ctx.vis_error is not None:
         data["vis_error"] = ctx.vis_error
+    if ctx.vis_uncounted:
+        data["vis_uncounted"] = list(ctx.vis_uncounted)
     return data
 
 
 # ---------------------------------------------------------------- the visible-area pass
 
+def _id_key(ctx, name):
+    """The key `name` (a part, or a set key) has in the id table: the instance key for an object a collection instance
+    draws, else the object's name_full; None when it names neither."""
+    if name in ctx.instance_keys:
+        return name
+    o = bpy.data.objects.get(name)
+    return o.name_full if o is not None else None
+
+
 def _foot_targets(ctx) -> list:
-    """Per drawing, `[(part name, its [sole_z, seen, vis_px] list)]` of the feet the pass counts. A part an instancer
-    draws has no object of its own and is left out."""
-    return [[(part, vals) for entry in d["chars"].values() for part, vals in (entry.get("feet") or {}).items()
-             if bpy.data.objects.get(part) is not None] for d in ctx.drawings]
+    """Per drawing, `[(part name, its [sole_z, seen, vis_px] list)]` of the feet the pass counts."""
+    return [[(part, vals) for entry in d["chars"].values() for part, vals in (entry.get("feet") or {}).items()]
+            for d in ctx.drawings]
 
 
 def _still_pieces(objs: dict) -> list:
-    """Names of the still set pieces the pass counts: the masses kept in the samples and the pieces of ground. An
-    object an instancer draws has no object of its own and is left out."""
-    return [k for k, v in objs.items() if (v["kind"] == "ground" or (v["kind"] == "mass" and v.get("sampled", True)))
-            and bpy.data.objects.get(k) is not None]
+    """Names of the still set pieces the pass counts: the masses kept in the samples and the pieces of ground."""
+    return [k for k, v in objs.items() if v["kind"] == "ground" or (v["kind"] == "mass" and v.get("sampled", True))]
 
 
 def _render_ids(path):
@@ -645,13 +669,90 @@ def _set_view(helper, view) -> None:
     helper.matrix_world = view["matrix"]
 
 
-def _paint_ids(scene, ids: dict) -> None:
-    """Give every object the scene renders now its id colour (a new object gets the next id)."""
-    for o in clay_scene.rendered_objects(scene, direct=True):
-        if o.name_full not in ids:
-            ids[o.name_full] = len(ids) + 1 if len(ids) < clay_ids.MAX_ID else 0
-        r, g = clay_ids.id_rgb(ids[o.name_full]) if ids[o.name_full] else (0, 0)
+PROXY_COLLECTION = "story_shorts_id_proxies"
+
+
+class _IdScene:
+    """The scene as the id passes draw it. Workbench draws every object a collection instance holds in the
+    instancer's one colour, so for the passes each instancer is hidden from render and each instance is drawn as a
+    proxy: a plain object of its own, in a temporary collection, placed where the instance stands. A proxy shares
+    the source's mesh, or holds a copy of its evaluated mesh when the source has modifiers or shape keys (or is not
+    a mesh). `ids` maps an id key (a plain object's name_full, or an instance key) to its id; 0 is past MAX_ID, drawn
+    black and not counted. `close` removes everything made and puts the instancers back."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.ids: dict = {}
+        self.proxies: dict = {}  # instance key -> proxy object
+        self.copies: dict = {}  # instance key -> the mesh copy its proxy holds
+        self.instancers = [(o, o.hide_render) for o in bpy.data.objects
+                           if o.instance_type == "COLLECTION" and o.instance_collection is not None]
+        self.coll = bpy.data.collections.new(PROXY_COLLECTION)
+        ctx.scene.collection.children.link(self.coll)
+
+    def _mesh(self, dg, key, o):
+        """The mesh a proxy of `o` draws, or None when there is none to draw."""
+        if o.type == "MESH" and not o.modifiers and not o.data.shape_keys:
+            return o.data
+        try:
+            return bpy.data.meshes.new_from_object(o.evaluated_get(dg), depsgraph=dg)
+        except (RuntimeError, TypeError, ValueError):
+            return None
+
+    def _place(self, dg, instances, hide: set) -> None:
+        live = set()
+        for key, o, matrix in instances:
+            mesh = self._mesh(dg, key, o)
+            if mesh is None:
+                continue
+            p = self.proxies.get(key)
+            old = self.copies.get(key)
+            if p is None:
+                p = bpy.data.objects.new(f"story_shorts_id_{len(self.proxies)}", mesh)
+                self.coll.objects.link(p)
+                self.proxies[key] = p
+            elif p.data is not mesh:
+                p.data = mesh
+            if mesh is not o.data:
+                self.copies[key] = mesh
+            if old is not None and old is not mesh:
+                bpy.data.meshes.remove(old)
+            p.matrix_world = matrix
+            p.hide_render = o.name_full in hide
+            live.add(key)
+        for key, p in self.proxies.items():
+            if key not in live:
+                p.hide_render = True
+
+    def _paint(self, key, o) -> None:
+        if key not in self.ids:
+            self.ids[key] = len(self.ids) + 1 if len(self.ids) < clay_ids.MAX_ID else 0
+        r, g = clay_ids.id_rgb(self.ids[key]) if self.ids[key] else (0, 0)
         o.color = (*clay_values.linear_rgb((r / 255.0, g / 255.0, 0.0)), 1.0)
+
+    def draw(self, i: int, cast_hidden: bool = False) -> None:
+        """Make drawing `i`'s frame ready to render (the frame is already set): the instancers hidden, each proxy where
+        its instance stands on that drawing (those of the cast hidden with `cast_hidden`), every object given its id."""
+        ctx = self.ctx
+        for o, _was in self.instancers:  # after the frame is set, so a keyed hide_render cannot undo it
+            o.hide_render = True
+        hide = _cast_objects(ctx) if cast_hidden else set()
+        self._place(bpy.context.evaluated_depsgraph_get(), ctx.instance_lists[i], hide)
+        mine = {p.name for p in self.proxies.values()}
+        for o in clay_scene.rendered_objects(ctx.scene, direct=True):
+            if o.name not in mine:
+                self._paint(o.name_full, o)
+        for key, p in self.proxies.items():
+            self._paint(key, p)
+
+    def close(self) -> None:
+        for o, was in self.instancers:
+            o.hide_render = was
+        for p in self.proxies.values():
+            bpy.data.objects.remove(p)
+        for mesh in self.copies.values():
+            bpy.data.meshes.remove(mesh)
+        bpy.data.collections.remove(self.coll)
 
 
 def _segments(drawings: list) -> list:
@@ -670,10 +771,11 @@ def _cast_parts(ctx) -> list:
             for o in inst["objects"]()]
 
 
-def _held_renders(ctx, ids: dict, views: list, tmp: str, path: str) -> None:
+def _held_renders(ctx, idscene, views: list, tmp: str, path: str) -> None:
     """Per drawing, render the ids from that drawing's own view with the scene at the base frame of its camera
-    segment (every moving set object at its base pose) and the characters hidden, into `tmp/held_<i>.npy`. The
-    frame is set once per segment; only a helper camera, which has no animation, moves between renders."""
+    segment (every moving set object at its base pose, an instanced one included) and the characters hidden, into
+    `tmp/held_<i>.npy`. The frame is set once per segment; only a helper camera, which has no animation, moves
+    between renders."""
     scene = ctx.scene
     helper = bpy.data.objects.new("story_shorts_held_view", bpy.data.cameras.new("story_shorts_held_view"))
     scene.collection.objects.link(helper)
@@ -685,7 +787,7 @@ def _held_renders(ctx, ids: dict, views: list, tmp: str, path: str) -> None:
             m.camera = None
         for seg in _segments(ctx.drawings):
             scene.frame_set(ctx.drawings[seg[0]]["frame"])
-            _paint_ids(scene, ids)
+            idscene.draw(seg[0], cast_hidden=True)
             hidden = [(o, o.hide_render) for o in cast]
             try:
                 for o, _was in hidden:
@@ -713,27 +815,28 @@ def _visible_areas(ctx) -> None:
     objs = _classified(ctx)  # prunes the set rows to the masses first
     feet = _foot_targets(ctx)
     pieces = _still_pieces(objs)
-    movers = [k for k, v in objs.items() if v["kind"] == "moving" and bpy.data.objects.get(k) is not None]
+    movers = [k for k, v in objs.items() if v["kind"] == "moving"]
     held = bool(pieces and movers)
     if not (any(feet) or held):
         return
-    ids: dict = {}  # object name_full -> id (0: past MAX_ID, drawn black and not counted)
     size = None
     views = []
     tmp = tempfile.mkdtemp(prefix="story_shorts_ids_")
+    idscene = _IdScene(ctx)
     try:
         path = os.path.join(tmp, "ids.png")
         clay_scene.use_id_look(scene)
         scene.render.filepath = path
         for i, d in enumerate(ctx.drawings):
             scene.frame_set(d["frame"])
-            _paint_ids(scene, ids)
+            idscene.draw(i)
             if held:
                 views.append(_camera_view(scene, bpy.context.evaluated_depsgraph_get()))
             full, size = _render_ids(path)
             np.save(os.path.join(tmp, f"full_{i}.npy"), full)
         if held:
-            _held_renders(ctx, ids, views, tmp, path)
+            _held_renders(ctx, idscene, views, tmp, path)
+        ids = dict(idscene.ids)
         top = max(ids.values(), default=0)
         seen = []  # per drawing: (counts per id in the full pass, the same in the held pass or None, covered, uncovered)
         for i in range(len(ctx.drawings)):
@@ -745,18 +848,22 @@ def _visible_areas(ctx) -> None:
             else:
                 seen.append((clay_ids.id_counts(full, top), None, {}, {}))
     finally:
+        idscene.close()
         shutil.rmtree(tmp, ignore_errors=True)
+
+    def id_of(name):
+        return ids.get(_id_key(ctx, name))
+
     for found, (counts, *_rest) in zip(feet, seen):  # all or nothing: only when every drawing counted
         for name, vals in found:
-            n = bpy.data.objects[name].name_full
-            vals[2] = counts[ids[n]] if ids.get(n) else None
+            vals[2] = counts[id_of(name)] if id_of(name) else None
     for d, (counts, held_counts, covered, uncovered) in zip(ctx.drawings, seen):
         cover = {}
         for name in pieces if held else ():
-            under = ids.get(bpy.data.objects[name].name_full)
+            under = id_of(name)
             if not under:
                 continue
-            mover_ids = {mv: ids.get(bpy.data.objects[mv].name_full) for mv in movers}
+            mover_ids = {mv: id_of(mv) for mv in movers}
             by = {mv: covered.get((under, m_id), 0) for mv, m_id in mover_ids.items() if m_id}
             unc = {mv: uncovered.get((under, m_id), 0) for mv, m_id in mover_ids.items() if m_id}
             by, unc = {k: v for k, v in by.items() if v}, {k: v for k, v in unc.items() if v}
@@ -764,6 +871,8 @@ def _visible_areas(ctx) -> None:
                 cover[name] = {"vis_px": counts[under], "held_px": held_counts[under], "by": by, "unc": unc}
         if cover:
             d["cover"] = cover
+    wanted = (pieces + movers if held else []) + sorted({n for found in feet for n, _v in found})
+    ctx.vis_uncounted = sorted({n for n in wanted if not id_of(n)})
     ctx.vis_size = size
 
 
@@ -776,4 +885,5 @@ def visible_areas(ctx) -> None:
         _visible_areas(ctx)
     except Exception as e:
         ctx.vis_size = None
+        ctx.vis_uncounted = []
         ctx.vis_error = f"{type(e).__name__}: {e}"
