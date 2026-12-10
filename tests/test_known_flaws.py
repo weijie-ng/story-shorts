@@ -318,3 +318,50 @@ def test_flaw_prints_the_group_choice_only_for_a_grouped_shot(film, monkeypatch,
     assert "S03 is in group G01: retake it alone" in capsys.readouterr().out
     assert main(["flaw", "S04", "T01", "x", "--fix", "retake"]) == 0
     assert "in group" not in capsys.readouterr().out
+
+
+# --- a reject of the group review ---
+
+def _group_report(root, item="G01_R01", **data):
+    f = root / "qc" / "groups" / f"{item}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"item": item, **data}), encoding="utf-8")
+
+
+def _piece_take(root, sid, take="T01", run="R01"):
+    f = root / "05_prompts" / f"{sid}.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"# {sid}\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
+                 f"| {take} | 720p | ✓ | group G01 {run} piece 2 of 3, from 4s to 8s of the group take (planned 4s to 8s) |\n",
+                 encoding="utf-8")
+
+
+def _group_rows():
+    return [{"id": s, "start": 4.0 * i, "clip": f"06_generations/{s}_T01_720p.mp4"} for i, s in enumerate(("S01", "S02", "S03"))]
+
+
+def test_a_group_reject_is_listed_for_every_piece_and_a_piece_keep_does_not_hide_it(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+        _report(tmp_path, f"{s}_T01", adjusted_verdict="keep")
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 2, "summary": "her face drifts"},
+                  flags=[{"severity": "high", "text": "her face drifts late in the take", "category": "identity"}])
+    got = known_flaws(tmp_path, _group_rows())
+    assert [x["id"] for x in got] == ["S01", "S02", "S03"]
+    assert all(x["group"] == "G01 R01" and x["score"] == 2 for x in got)
+    assert "(the group call G01 R01)" in format_known_flaws(got)[1]
+
+
+def test_a_group_reject_across_one_cut_lists_only_the_shots_it_names(tmp_path):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3},
+                  flags=[{"severity": "high", "text": "(between S02/S03) she leaves left, enters left"}])
+    assert [x["id"] for x in known_flaws(tmp_path, _group_rows())] == ["S02", "S03"]
+
+
+def test_a_group_keep_or_a_missing_group_report_lists_nothing(tmp_path):
+    _piece_take(tmp_path, "S01")
+    assert known_flaws(tmp_path, _group_rows()[:1]) == []
+    _group_report(tmp_path, adjusted_verdict="keep", review={"verdict": "reject"})
+    assert known_flaws(tmp_path, _group_rows()[:1]) == []

@@ -1,4 +1,5 @@
-"""List the known flaws in a cut: kept takes the check-clip review rejected (qc/clips/<SHOT>_<TAKE>.json) and the
+"""List the known flaws in a cut: kept takes the check-clip review rejected (qc/clips/<SHOT>_<TAKE>.json), the group review's reject for each
+shot of a group call (qc/groups/<GROUP>_<RUN>.json) and the
 flaws logged with `story-shorts flaw` (qc/flaws.json).
 
 The take is the one the cut's edit list names (shots[].clip), so it is the take really in the file. This only
@@ -8,10 +9,11 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import folders, shotfile
 
 CLIP_NAME = re.compile(r"^(S\w+?)_(T\d+)")
 MAX_FLAW = 80
+_BETWEEN = re.compile(r"^\(between ([^)]*)\)")
 FLAWS_FILE = "qc/flaws.json"
 FIX_TYPES = ("edit", "retake", "trim", "hand fix", "accept")
 
@@ -84,10 +86,50 @@ def _seconds(x) -> float:
         return 0.0
 
 
+def _reject_of(report) -> "tuple | None":
+    """(review, flags) of a stored report whose verdict is reject; None for any other report or an odd one."""
+    if not isinstance(report, dict):
+        return None
+    review = report.get("review") if isinstance(report.get("review"), dict) else {}
+    if (report.get("adjusted_verdict") or review.get("verdict")) != "reject":
+        return None
+    flags = report.get("flags") if isinstance(report.get("flags"), list) else []
+    return review, [f for f in flags if isinstance(f, dict)]
+
+
+def _group_reject(root, shot, take, cache: dict) -> "dict | None":
+    """The reject of the group run a take is a piece of (qc/groups/<group>_<run>.json), as
+    {group, run, review, flaw, shots}: `shots` is the set of shots it touches, or None for every piece of the run.
+    None when the take is no group piece, or its run's report is missing or not a reject."""
+    piece = next((t.group for t in shotfile.takes(root, shot) if t.take == take and t.group), None)
+    if piece is None:
+        return None
+    key = (piece.group, piece.run)
+    if key not in cache:
+        cache[key] = None
+        try:
+            report = json.loads((Path(root) / "qc" / "groups" / f"{piece.group}_{piece.run}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            report = None
+        got = _reject_of(report)
+        if got:
+            review, flags = got
+            high = [f for f in flags if f.get("severity") == "high" and f.get("text")]
+            pairs = [_BETWEEN.match(str(f["text"])) for f in high]
+            shots = None
+            if high and all(pairs):  # every high flag lies across a cut: only the shots it names are affected
+                shots = {sid for m in pairs for sid in re.findall(shotfile.SHOT_ID, m.group(1))}
+            cache[key] = {"group": piece.group, "run": piece.run, "review": review, "shots": shots,
+                          "flaw": (high[0]["text"] if high else None) or review.get("summary") or "no reason given"}
+    one = cache[key]
+    return one if one and (one["shots"] is None or shot in one["shots"]) else None
+
+
 def known_flaws(root, rows) -> list:
     """For each edit-list row whose clip's stored check-clip verdict is reject: id, take, start (s), score, flaw.
-    A missing, unreadable or odd report is skipped."""
-    found = []
+    A take cut from a group call also lists the group review's reject when it touches that shot (its `group` key
+    names the run). A missing, unreadable or odd report is skipped."""
+    found, cache = [], {}
     logged = read_flaws(root)
     for r in rows:
         if not isinstance(r, dict) or not isinstance(r.get("clip"), str):
@@ -101,18 +143,20 @@ def known_flaws(root, rows) -> list:
                 found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
                               "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")), "answer": e.get("answer") or None})
+        g = _group_reject(root, m.group(1), m.group(2), cache)
+        if g:
+            found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
+                          "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
+                          "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"])})
         try:
             report = json.loads((Path(root) / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not isinstance(report, dict):
+        got = _reject_of(report)
+        if not got:
             continue
-        review = report.get("review") if isinstance(report.get("review"), dict) else {}
-        if (report.get("adjusted_verdict") or review.get("verdict")) != "reject":
-            continue
-        flags = report.get("flags") if isinstance(report.get("flags"), list) else []
-        high = next((f.get("text") for f in flags if isinstance(f, dict) and f.get("severity") == "high"
-                     and f.get("text")), None)
+        review, flags = got
+        high = next((f.get("text") for f in flags if f.get("severity") == "high" and f.get("text")), None)
         found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                       "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given")})
     return found
@@ -135,7 +179,8 @@ def format_known_flaws(items) -> list:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"
         if x.get("kind", "reject") == "reject" and "n" not in x:  # a check-clip reject (a logged entry has its n)
-            lines.append(f"{head} reject {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}")
+            of = f" (the group call {x['group']})" if x.get("group") else ""
+            lines.append(f"{head} reject{of} {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}")
         else:
             state = f"[answered: {_text(x['answer'], 120)}]" if x.get("answer") else "[open]"
             fix = f" (fix: {x['fix']})" if x.get("fix") else ""
