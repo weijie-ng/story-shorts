@@ -214,3 +214,60 @@ def test_skill_form_runs_a_vendored_script_live():
 
     bl.run_blender(None, path, None, [], runner=capture)
     assert done["p"].returncode == 0 and "@@JSON@@" in done["p"].stdout
+
+
+def _set_template() -> str:
+    text = (PLUGIN / "skills" / "layout" / "references" / "scripts.md").read_text(encoding="utf-8")
+    block = text.split("## Set blockout: `build_set.py`")[1].split("```python")[1].split("```")[0]
+    return block
+
+
+def _build_set(tmp_path, monkeypatch, *extra):
+    """Run the set template headless on a synthetic plan and return the names of the objects it built."""
+    import json
+    plan = tmp_path / "02_references" / "locations" / "attic" / "floor-plan.json"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(json.dumps({
+        "room": {"width": 800, "depth": 600},
+        "cameras": [{"label": "C1", "x": 400, "y": 550, "aim": 0, "fov": 50},
+                    {"label": "C2", "x": 50, "y": 300, "aim": 90, "fov": 50},
+                    {"label": "S04", "x": 100, "y": 100, "aim": 90, "fov": 30}],
+        "items": [{"key": "chest", "x": 350, "y": 100, "w": 100, "d": 60},        # ahead of C1
+                  {"key": "shelf", "x": 700, "y": 400, "w": 60, "d": 150}],      # far right, outside C1's view
+    }), encoding="utf-8")
+    script = tmp_path / "build_set.py"
+    script.write_text(_set_template(), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    code = bl.run_blender(None, script, None, ["attic", *extra])
+    out = tmp_path / "03_blender" / "locations" / "attic.blend"
+    if code != 0 or not out.is_file():
+        return code, None
+    probe = tmp_path / "probe.py"
+    probe.write_text("import sys, bpy, json\n"
+                     "open(sys.argv[sys.argv.index('--') + 1], 'w').write(json.dumps(sorted(o.name for o in bpy.data.objects)))\n",
+                     encoding="utf-8")
+    names = tmp_path / "names.json"
+    assert bl.run_blender(None, probe, out, [str(names)]) == 0
+    return code, json.loads(names.read_text(encoding="utf-8"))
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_set_template_builds_a_single_camera_blockout_for_a_camera_list(tmp_path, monkeypatch):
+    _, every = _build_set(tmp_path, monkeypatch)
+    assert {"C1", "C2", "set_attic_chest", "set_attic_shelf"} <= set(every) and "S04" not in every
+    _, one = _build_set(tmp_path, monkeypatch, "C1")
+    assert "C1" in one and "C2" not in one
+    assert "set_attic_chest" in one and "set_attic_shelf" not in one  # the shelf is outside C1's view
+    assert "set_attic_floor" in one and "set_attic_wall_top" in one
+    _, both = _build_set(tmp_path, monkeypatch, "C1,C2")
+    assert {"C1", "C2", "set_attic_chest"} <= set(both)
+    _, shot = _build_set(tmp_path, monkeypatch, "S04")  # a frames shot's own camera is built and culls like a view
+    assert "S04" in shot and "C1" not in shot and "set_attic_chest" in shot and "set_attic_shelf" not in shot
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_set_template_refuses_a_camera_the_plan_does_not_have(tmp_path, monkeypatch):
+    code, names = _build_set(tmp_path, monkeypatch, "C9")
+    assert code != 0 and names is None

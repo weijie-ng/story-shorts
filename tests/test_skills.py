@@ -312,9 +312,11 @@ def _scripts_md() -> str:
 
 
 def test_set_template_builds_only_view_cameras():
-    """A frames shot's camera (labelled with its shot id) is a note, so the set template skips it."""
+    """A frames shot's camera (labelled with its shot id) is a note: a full blockout skips it, and a single-camera
+    blockout builds it only when it is listed."""
     build = _scripts_md().split("## Set gate")[0]
-    assert "if not VIEW_CAMERA.match(c[\"label\"])" in build
+    assert "VIEW_CAMERA.match(c[\"label\"])" in build and "c[\"label\"] in ONLY" in build
+    assert "a single-camera blockout builds it when it is listed" in skill_md("layout")
     layout = skill_md("layout")
     assert "each plan camera" not in layout and "Put the plan's cameras in it" not in layout
     assert "plan cameras that" not in layout
@@ -1015,7 +1017,7 @@ def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_throu
         assert need in pop, need
     for gone in ("busy", "pop-like", "synthetic clips and have not been checked"):
         assert gone not in pop, gone
-    assert "around each `jump`, `dissolve`, `pop`, `snap` or `tone` time, at most 12" in takes
+    assert "around each `jump`, `dissolve`, `pop` or `tone` time, at most 12" in takes
     assert "step through that gap frame by frame with ffmpeg" in takes
     assert "from the frame edge, from behind something along a path, or appeared in place" in takes
 
@@ -1024,11 +1026,11 @@ def test_reviewer_names_the_snap_flag_and_the_full_frame_rate_step_through():
     """Issue 47: the set redrawn in one frame during a camera move."""
     takes = section(skill_md("reviewer"), "Takes (stage 11)")
     snap = next(ln for ln in takes.splitlines() if ln.lstrip().startswith("- `snap`"))
-    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "one measurement"):
+    for need in ("never a verdict", "still camera", "`pop` covers", "0.10 or more", "114 real takes of one 9:16 film", "only report"):
         assert need in snap, need
-    assert "motion, pops, set snaps and exposure or colour jumps (medium)" in takes
+    assert "motion, pops and exposure or colour jumps (medium); a set snap is only reported" in takes
     setline = next(ln for ln in takes.splitlines() if ln.startswith("- **Set (REQUIRED"))
-    assert "step through every flagged time at full frame rate" in setline and "`snap`" in setline
+    assert "step through every such time at full frame rate" in setline and "`snap`" in setline
     assert "snap_regions" in setline and "crop=iw*(hi-lo)/360:ih" in setline
     assert "9 bands across" in snap and "8 bands across" not in snap and "does not make up" in snap
     assert "set_moving_steps" in snap and "S04_T02_snap_<t>.jpg" in skill_md("reviewer")
@@ -2337,6 +2339,17 @@ def test_the_neutral_group_text_names_the_records_resolutions_and_caps_not_a_mod
             assert figure not in text, (where, figure)
     assert "test_res" in neutral["camera steps"] and "test_res" in neutral["test procedure"]
     assert "keeper_res" in neutral["director"] and "group_max_shots" in neutral["README"]
+
+
+def test_any_frames_location_can_get_a_single_camera_blockout():
+    """The frame-from-render procedure is not tied to camera motion: a location whose frames shots hold a still
+    camera may have a single-camera blockout, and the four skills that spoke of 'no blockout' now say so."""
+    for name in ("layout", "director", "art-designer", "camera"):
+        text = skill_md(name)
+        assert "single-camera blockout" in text, name
+        assert "gets none" not in text and "needs no blockout, and its frames" not in text, name
+        assert "gets no set; its frame jobs" not in text, name
+    assert "-- attic C1" in _scripts_md()
 
 
 def test_the_docs_send_a_wrong_shape_take_to_the_probe_of_its_own_route():

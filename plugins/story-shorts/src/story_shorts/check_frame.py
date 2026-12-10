@@ -21,6 +21,21 @@ SCALE_TOLERANCE = 10.0  # percent: a measured height ratio further than this fro
 MOSTLY_INSIDE = 0.5  # a box with at least this share of its area inside a zone is a medium flag, not a low one
 SHAPE_TOLERANCE = 0.02  # a frame whose ratio is within 2% of the film's has its shape (models' native sizes)
 LETTERBOX_RATIO = 2.39
+# The shift of a frame's set pieces from where the image it was made from has them (alignment.patch_shifts), in percent
+# of the frame's width. The two limits are the reviewer's rule from before it was measured (a set piece 2 to 5% from its
+# place is a should-fix, more than 5% a must-fix). The measure is NOT calibrated: on 192 first and last pairs of 96
+# restyled takes of one 9:16 film against the clay drawings they were made from, the shift it found was 13% in the
+# median pair for pairs the film's own layout check passed and for pairs it flagged alike, because a restyle redraws
+# the set (the material's own texture, different background pieces) so far that the patches mostly match something else;
+# a shift of 3, 6 and 10% put on the same pairs came back as 13% too. The same measure on a picture against a shifted copy of itself reads
+# the shift to a tenth of a percent. So it only reports (SHIFT_FLAGGED False) until it is tuned on frames an image model
+# made from a render, which this film has none of. Change these here only; the reviewer skill quotes them.
+SHIFT_SHOULD_FIX_PCT = 2.0
+SHIFT_MUST_FIX_PCT = 5.0
+SHIFT_MIN_PATCHES = 6  # fewer patches with a trusted match: "not enough set features to measure", no flag
+SHIFT_MIN_AGREE = 2  # patches over a limit, in one frame, for it to be flagged at that level (one stray patch is not a move)
+SHIFT_FLAGGED = False  # whether a shift over a limit is a Flag; False: the numbers are only reported
+SHIFT_BASIS = "192 first and last pairs of one 9:16 film's takes against their clay drawings"
 _BOX_FORM = ("NAME=LEFT,TOP,RIGHT,BOTTOM (percentages of the frame, 0 to 100, LEFT < RIGHT and TOP < BOTTOM), "
              "for example hero=30,20,60,80")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -125,6 +140,47 @@ def _read_json(path: Path):
 def _frame_jobs(root: Path) -> list[dict]:
     data = _read_json(root / FRAMES)
     return [j for j in (data or {}).get("jobs", []) if isinstance(j, dict) and "id" in j and "out" in j]
+
+
+def frame_slot(root: Path, name: str) -> "tuple[str, str] | None":
+    """(shot id, "first" or "last") for the frame a shot of 05_prompts/shots.json lists, or None when no shot
+    does. `name` is a job id of 04_frames/frames.json or, for an image that is no job, its report name. The job
+    to shot table is `look_light.frame_job_shots`: a job counts by its id or by the stem of its `out`, and an
+    edit of a frame counts as that frame. A shot's `frames` list is its start frame then its end frame; a chained
+    shot starts from the last picture of the shot before it, so only its end frame is an input."""
+    from story_shorts import look_light
+
+    spec = _read_json(root / folders.PROMPTS / "shots.json")
+    if not isinstance(spec, dict):
+        return None
+    jobs = _frame_jobs(root)
+    if not any(j["id"] == name for j in jobs):
+        jobs = [*jobs, {"id": name, "out": ""}]
+    try:
+        sid, role = look_light.frame_job_shots(root, spec, jobs).get(name) or (None, None)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if role is None:
+        return None
+    shot = look_light.merged(spec, sid)
+    if shot.get("route") == "blender" or (role == "start" and shot.get("chain")):
+        return None
+    return sid, "first" if role == "start" else "last"
+
+
+def render_for(root: Path, name: str) -> "Path | None":
+    """The clay still (`clay <shot> --stills`) that the frame `name` was made to match: the first still for a
+    shot's start frame, the last for its end frame. None when no shot lists the frame, or its stills are not
+    rendered (a location with no blockout for that camera has none). Any frames shot has this, still camera or
+    moving."""
+    from story_shorts import clay
+    slot = frame_slot(root, name)
+    if slot is None:
+        return None
+    sid, which = slot
+    s = clay.stills_paths(root, sid)
+    path = s.first if which == "first" else s.last
+    return path if s.json.is_file() and path.is_file() else None
 
 
 def resolve_frame(root: Path, frame: str) -> tuple[str, Path]:
@@ -267,12 +323,18 @@ PANEL_LONG = 800  # the long side of each overlay panel, in pixels
 LABEL_H = 16  # the label strip above each panel
 
 
-def draw_overlay(frame: Path, other: Path, out: Path) -> bool:
+def _arrow_colour(shift: float) -> tuple:
+    return (255, 60, 60) if shift > SHIFT_MUST_FIX_PCT else (255, 200, 0) if shift > SHIFT_SHOULD_FIX_PCT else (60, 230, 90)
+
+
+def draw_overlay(frame: Path, other: Path, out: Path, patches=()) -> bool:
     """Write `out`: the frame, the other image (scaled to the frame's size) and their 50/50 blend side by side,
     each with a label strip above; the blend has the grid of draw_grid, so a shift is counted in percent of the
     width. An image of another shape is scaled to fit inside the frame, centred on black, never stretched, so a
-    set piece keeps its proportions and a distance read on the grid stays true. Returns whether the two images
-    have the same shape within SHAPE_TOLERANCE."""
+    set piece keeps its proportions and a distance read on the grid stays true. `patches` (from shift_report) are
+    drawn on the blend as an arrow from where each trusted patch sits in the frame to where it matches in the
+    other image, green within SHIFT_SHOULD_FIX_PCT, amber within SHIFT_MUST_FIX_PCT, red beyond, the three largest
+    labelled in percent. Returns whether the two images have the same shape within SHAPE_TOLERANCE."""
     from PIL import Image, ImageDraw
 
     with Image.open(frame) as a, Image.open(other) as b:
@@ -290,6 +352,7 @@ def draw_overlay(frame: Path, other: Path, out: Path) -> bool:
     panel = (max(1, round(one.size[0] * k)), max(1, round(one.size[1] * k)))
     panels = [im.resize(panel, Image.LANCZOS) for im in (one, two, blend)]
     _draw_grid_on(panels[2])
+    _draw_shifts(panels[2], patches)
     sheet = Image.new("RGB", (panel[0] * 3, panel[1] + LABEL_H), (0, 0, 0))
     draw = ImageDraw.Draw(sheet)
     for i, (im, label) in enumerate(zip(panels, ("frame", "render", "blend"))):
@@ -300,6 +363,79 @@ def draw_overlay(frame: Path, other: Path, out: Path) -> bool:
     return same
 
 
+def _draw_shifts(img, patches) -> None:
+    """The arrows of `draw_overlay` on one panel, in place."""
+    from PIL import ImageDraw
+
+    used = [p for p in patches if p["used"]]
+    if not used:
+        return
+    draw = ImageDraw.Draw(img)
+    w, h = img.size
+    biggest = sorted(used, key=lambda p: -p["shift_pct"])[:3]
+    for p in used:
+        l, t, r, b = p["box"]
+        x, y = (l + r) / 200 * w, (t + b) / 200 * h
+        end = (x + p["dx_pct"] / 100 * w, y + p["dy_pct"] / 100 * h)
+        colour = _arrow_colour(p["shift_pct"])
+        draw.line([(x, y), end], fill=colour, width=2)
+        draw.ellipse([x - 3, y - 3, x + 3, y + 3], fill=colour)
+        if p in biggest:
+            at = (min(end[0] + 4, w - 40), min(max(end[1], 2), h - 14))
+            draw.rectangle(draw.textbbox(at, f"{p['shift_pct']:.1f}%"), fill=(0, 0, 0))
+            draw.text(at, f"{p['shift_pct']:.1f}%", fill=colour)
+
+
+# ---------------------------------------------------------------- the shift against a render
+
+def _read_bgr(path: Path):
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(path) as im:
+        return np.array(im.convert("RGB"))[:, :, ::-1].copy()
+
+
+def shift_report(frame: Path, other: Path, ignore=()) -> dict:
+    """How far the frame's set pieces sit from where `other` has them (alignment.patch_shifts, which reads the
+    pictures as draw_overlay lays them): {"patches", "n_textured", "n_used", "enough", "median_dx", "median_dy",
+    "median_pct", "p90_pct", "over_should", "over_must", "worst" (the three largest of the trusted patches)}.
+    `ignore` are boxes of parse_box whose patches are left out. The medians are None without a trusted patch."""
+    import numpy as np
+
+    from story_shorts.alignment import patch_shifts
+
+    boxes = [(b["left"], b["top"], b["right"], b["bottom"]) for b in ignore]
+    patches, _ = patch_shifts(_read_bgr(frame), _read_bgr(other), ignore=boxes)
+    used = [p for p in patches if p["used"]]
+    sh = np.array([p["shift_pct"] for p in used]) if used else np.zeros(0)
+    some = bool(used)
+    return {"patches": patches, "n_textured": len(patches), "n_used": len(used), "enough": len(used) >= SHIFT_MIN_PATCHES,
+            "median_dx": round(float(np.median([p["dx_pct"] for p in used])), 2) if some else None,
+            "median_dy": round(float(np.median([p["dy_pct"] for p in used])), 2) if some else None,
+            "median_pct": round(float(np.median(sh)), 2) if some else None,
+            "p90_pct": round(float(np.percentile(sh, 90)), 2) if some else None,
+            "over_should": int((sh > SHIFT_SHOULD_FIX_PCT).sum()), "over_must": int((sh > SHIFT_MUST_FIX_PCT).sum()),
+            "worst": sorted(used, key=lambda p: -p["shift_pct"])[:3]}
+
+
+def shift_flags(report: dict) -> list:
+    """The flags of a shift report: medium when SHIFT_MIN_AGREE or more trusted patches are over SHIFT_SHOULD_FIX_PCT,
+    high when that many are over SHIFT_MUST_FIX_PCT, none when the measure is not enough (too few patches) or is not
+    flagged yet (SHIFT_FLAGGED)."""
+    if not SHIFT_FLAGGED or not report["enough"]:
+        return []
+    where = ", ".join(f"({p['box'][0]:.0f}%, {p['box'][1]:.0f}%) {p['shift_pct']:.1f}%" for p in report["worst"][:2])
+    if report["over_must"] >= SHIFT_MIN_AGREE:
+        return [Flag("shift", "high", f"{report['over_must']} set-piece patches are more than {SHIFT_MUST_FIX_PCT:g}% of the "
+                                      f"frame width from their place in the render (worst, left and top of the patch: {where}): "
+                                      "remake the frame")]
+    if report["over_should"] >= SHIFT_MIN_AGREE:
+        return [Flag("shift", "medium", f"{report['over_should']} set-piece patches are more than {SHIFT_SHOULD_FIX_PCT:g}% of the "
+                                        f"frame width from their place in the render (worst, left and top of the patch: {where})")]
+    return []
+
+
 # ---------------------------------------------------------------- the check
 
 def _table(head: list[str], rows: list[list]) -> list[str]:
@@ -307,25 +443,47 @@ def _table(head: list[str], rows: list[list]) -> list[str]:
     return lines + ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
 
 
-def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | None" = None) -> Path:
+def _shift_notes(report: dict, ignored: list) -> list[str]:
+    n = report["n_used"]
+    if not report["enough"]:
+        return [f"shift: not enough set features to measure ({n} patches with a trusted match, at least "
+                f"{SHIFT_MIN_PATCHES} are needed): a plain, blurred or redrawn picture has too few"]
+    status = ("flagged over the limits" if SHIFT_FLAGGED else
+              f"measured, not yet a flag: the limits are only the reviewer's rule, not tuned (on {SHIFT_BASIS} the "
+              "shift of an untouched pair was 13% in the median, so a restyled picture's number is a lead, not a verdict)")
+    out = [f"shift: median {report['median_dx']:+.1f}% of the width right and {report['median_dy']:+.1f}% of the height down "
+           f"over {n} of {report['n_textured']} textured patches; {report['over_should']} over {SHIFT_SHOULD_FIX_PCT:g}%, "
+           f"{report['over_must']} over {SHIFT_MUST_FIX_PCT:g}%; {status}",
+           "shift: it measures where set pieces sit, not how they are drawn, and a character the render does not have "
+           "(or one that moved) differs as well: leave one out with --ignore NAME=LEFT,TOP,RIGHT,BOTTOM"]
+    if ignored:
+        out.append(f"shift: left out: {', '.join(ignored)}")
+    return out
+
+
+def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | None" = None, ignore=()) -> Path:
     """Measure a frame, write qc/frames/<name>.json and .md (and `<name>_grid.png` with `grid`, `<name>_over.png`
-    with `over`, a job id or an image in the film to lay the frame over); returns the .md."""
+    with `over`, a job id or an image in the film to lay the frame over, or the render it was made from, found by
+    render_for). With an image to lay it over, the shift of the frame's set pieces from theirs is measured too
+    (shift_report; `ignore` are boxes, as `boxes`, left out of it, for a character the render does not have);
+    returns the .md."""
     from PIL import Image
 
     root = Path(root)
+    skip = [parse_box(b) for b in ignore]
     parsed = [parse_box(b) for b in boxes]
     names = [b["name"].lower() for b in parsed]
     if len(set(names)) != len(names):
         raise ProjectError("two boxes have the same name: give each --box its own NAME")
-    name, path = resolve_frame(root, frame)
-    name = _slug(name)
+    frame_name, path = resolve_frame(root, frame)
+    name = _slug(frame_name)
     cfg = load_config(root)
     try:
         with Image.open(path) as im:
             size = im.size
     except OSError:
         raise ProjectError(f"{path.name} is not an image") from None
-    flags, notes = [], []
+    flags, notes, summary = [], [], []
     shape_ok = has_shape(size, cfg.aspect)
     notes.append(f"image {size[0]} x {size[1]}; the film is {cfg.aspect}: "
                  f"{'the frame has its shape' if shape_ok else 'the frame does NOT have its shape'}")
@@ -348,21 +506,47 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | 
         draw_grid(path, out)
         result["grid"] = out.relative_to(root).as_posix()
         notes.append(f"grid: {result['grid']} (a labelled line every 10% of the width and height, short ticks on the edges every 2%)")
+    render = None
     if over:
         _, other = resolve_frame(root, over)
+    else:
+        slot = frame_slot(root, frame_name)
+        render = render_for(root, frame_name)
+        if render is not None:
+            other = render
+            notes.append(f"render: {render.relative_to(root).as_posix()} (found for shot {slot[0]}, "
+                         f"{slot[1]} frame); the overlay below is laid over it")
+        elif slot is not None:
+            notes.append("no render to measure this frame against: the location has no blockout for this shot's "
+                         "camera; layout can build a single-camera blockout (free) and `story-shorts clay "
+                         f"{slot[0]} --stills` renders the stills, so the frame can be checked")
+    if over or render is not None:
         out = root / OUT / f"{name}_over.png"
         try:
-            same = draw_overlay(path, other, out)
+            shift = shift_report(path, other, skip)
+            same = draw_overlay(path, other, out, shift["patches"])
         except OSError:
-            raise ProjectError(f"{over} is not an image") from None
+            raise ProjectError(f"{over or other.name} is not an image") from None
         result["overlay"] = out.relative_to(root).as_posix()
         notes.append(f"overlay: {result['overlay']} (the frame, the image it was made from, and a 50/50 blend; "
                      "a set piece in a different place or drawn differently shows double)")
+        shown = {k: v for k, v in shift.items() if k != "patches"}
+        shown.update(against=other.relative_to(here).as_posix() if other.is_relative_to(here) else str(other),
+                     flagged=SHIFT_FLAGGED, ignored=[b["name"] for b in skip],
+                     patches=[p for p in shift["patches"] if p["used"]])
+        result["shift"] = shown
+        flags += shift_flags(shift)
+        notes += _shift_notes(shift, [b["name"] for b in skip])
+        if shift["worst"]:
+            summary += ["Shift of set pieces from the render (percent of the frame width):", ""]
+            summary += _table(["Patch (left, top, right, bottom %)", "Right", "Down", "Shift", "Match"],
+                              [[", ".join(f"{v:.0f}" for v in p["box"]), f"{p['dx_pct']:+.1f}% of width",
+                                f"{p['dy_pct']:+.1f}% of height", f"{p['shift_pct']:.1f}%", f"{p['conf']:.2f}"]
+                               for p in shift["worst"]]) + [""]
         if not same:
             notes.append("the two images differ in shape: the overlay fits the second inside the frame, centred on black, "
                          "so only the area they share can be compared")
     measured = [measure(b, size) for b in parsed]
-    summary = []
     if measured:
         summary += _table(["Box", "Height", "Width", "Left", "Top", "Right", "Bottom"], [
             [m["name"], f"{m['height']:.3f} ({m['height_px']} px)", f"{m['width']:.3f} ({m['width_px']} px)",
@@ -419,6 +603,9 @@ def register(sub) -> None:
                    help="a box in percentages of the frame (repeatable); names that match the scale line-up are "
                         "compared with its height_cm (box height) or, for a thing sized only by width_cm, its "
                         "width_cm (box width)")
+    p.add_argument("--ignore", action="append", default=[], metavar="NAME=LEFT,TOP,RIGHT,BOTTOM",
+                   help="a box in percentages of the frame (repeatable) left out of the shift measure, for a character "
+                        "the render does not have; same form as --box")
     p.add_argument("--over", metavar="IMAGE",
                    help="also write qc/frames/<name>_over.png: this frame, IMAGE and a 50/50 blend side by side; "
                         "IMAGE is a job id or an image in the film, for example the stills render the frame was made from")
@@ -426,7 +613,7 @@ def register(sub) -> None:
 
 def run(args) -> int:
     root = find_root()
-    md = check_frame(root, args.frame, grid=args.grid, boxes=args.box, over=args.over)
+    md = check_frame(root, args.frame, grid=args.grid, boxes=args.box, over=args.over, ignore=args.ignore)
     data = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
     print(f"{args.frame}: {data['size'][0]} x {data['size'][1]}, "
           f"{'has' if data['shape_ok'] else 'does NOT have'} the film's shape ({data['aspect']})")
@@ -447,6 +634,14 @@ def run(args) -> int:
               "the same distance from the camera, upright and uncropped)")
     for f in data["flags"]:
         print(f"  {f['severity'].upper()} [{f['category']}] {f['text']}")
+    sh = data.get("shift")
+    if sh:
+        if sh["enough"]:
+            print(f"  shift against {sh['against']}: median {sh['median_dx']:+.1f}% right, {sh['median_dy']:+.1f}% down; "
+                  f"{sh['over_should']} of {sh['n_used']} patches over {SHIFT_SHOULD_FIX_PCT:g}%, {sh['over_must']} over "
+                  f"{SHIFT_MUST_FIX_PCT:g}%{'' if sh['flagged'] else ' (measured, not yet a flag)'}")
+        else:
+            print(f"  shift against {sh['against']}: not enough set features to measure ({sh['n_used']} patches)")
     if data.get("grid"):
         print(f"Grid: {data['grid']}")
     if data.get("overlay"):
