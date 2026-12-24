@@ -443,8 +443,8 @@ class Moves:
 # ---------------------------------------------------------------- what is what
 
 def _safe(name: str) -> str:
-    """An object's name as a mask folder's; a `.001` stays, so two of a kind stay two."""
-    return re.sub(r"[^A-Za-z0-9_-]+", "_", name) or "object"
+    """An object's name as a mask folder's; letters of any script and a `.001` stay, so two things stay two."""
+    return re.sub(r"[^\w-]+", "_", name) or "object"
 
 
 def characters(scene, names: list) -> dict:

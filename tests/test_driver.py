@@ -484,3 +484,18 @@ def test_a_move_shifts_a_whole_character_once_and_in_world_metres(copy, tmp_path
     before = measured()
     _override(copy, move={"mira*": {"offset": [0.2, 0, 0]}})  # the root, its parts and the parts' parts all match
     assert measured() - before == pytest.approx(np.array([[0.2, 0, 0], [0.2, 0, 0]]), abs=1e-3)
+
+
+TWO_NAMES = COMMON + """
+box("\u676f", 0.1, 0.1, 0.1, x=-0.2, y=-0.4)
+box("\u706f", 0.1, 0.1, 0.1, x=0.2, y=-0.4)
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_things_named_in_another_script_stay_apart(copy, tmp_path):
+    run_in_blender(tmp_path, TWO_NAMES, copy, clay.clay_paths(copy, "S01").blend)
+    driver.run_measure(copy, "S01")
+    entities = _measure(copy)["entities"]
+    assert entities["\u676f"]["parts"] == ["\u676f"] and entities["\u706f"]["parts"] == ["\u706f"]
