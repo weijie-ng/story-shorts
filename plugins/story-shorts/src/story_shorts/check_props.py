@@ -61,6 +61,8 @@ def take_box(frame, mask) -> tuple:
         return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (side, side))
 
     core = cv2.erode(planned, disc(0.5))
+    if not core.any():  # a ring, a thin diagonal stick, a prop cut in two: a fair box with no middle to read
+        return None, "too thin to measure: use --box"
     guess = np.full(planned.shape, cv2.GC_PR_BGD, np.uint8)
     guess[cv2.dilate(planned, disc(0.3)) > 0] = cv2.GC_PR_FGD
     guess[core > 0] = cv2.GC_FGD
