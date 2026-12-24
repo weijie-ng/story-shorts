@@ -26,6 +26,7 @@ from story_shorts.project import ProjectError, find_root, load_config
 MUSIC_DB = -18.0
 SEAM_S = 2.0  # a short music track repeats with a crossfade this long ...
 SILENT_END = 10 ** (-50 / 20)  # ... from which its silent head and tail are taken off (both provisional)
+SHORT_END_S = 5.0  # music that stops this little before the film does is not repeated (provisional)
 EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
 
@@ -133,13 +134,16 @@ def _duck_envelope(n: int, spans):
 
 
 def loop_bed(bed, n: int) -> tuple:
-    """(n samples of the music `bed`, the seconds at which it starts over). A track shorter than n samples loses its
-    silent ends and repeats, each repeat crossfaded into the one before at equal power."""
+    """(n samples of the music `bed`, the seconds at which it starts over). A track whose sound stops at most
+    SHORT_END_S, and at most a tenth of n, before n samples keeps its own ending, with silence after it. A shorter one
+    loses its silent ends and repeats, each repeat crossfaded into the one before at equal power."""
     import numpy as np
 
     if len(bed) >= n:
         return bed[:n], []
     loud = np.nonzero(np.abs(bed).max(axis=1) >= SILENT_END)[0]
+    if len(loud) and n - loud[-1] <= min(SHORT_END_S * SR, n // 10):
+        return np.pad(bed, ((0, n - len(bed)), (0, 0))), []
     if len(loud) and loud[-1] - loud[0] >= SR:  # less than a second of sound is left as it is
         bed = bed[loud[0]:loud[-1] + 1]
     x = min(round(SEAM_S * SR), len(bed) // 4)
@@ -157,8 +161,9 @@ def loop_bed(bed, n: int) -> tuple:
 
 
 def mix_music(cut: Path, music: Path, spans):
-    """The cut's own sound plus the music (looped or cut to length, faded out over the last second) at MUSIC_DB,
-    ducked by DUCK_DB under each narration span; stereo float samples at SR. Says where a repeated track starts over."""
+    """The cut's own sound plus the music (looped or cut to length, faded out over its last second) at MUSIC_DB,
+    ducked by DUCK_DB under each narration span; stereo float samples at SR. Says where a repeated track starts over,
+    or that a slightly short one ends before the film."""
     import numpy as np
     base = read_audio(cut)
     n = max(len(base), round(clip_duration(cut) * SR))
@@ -172,8 +177,12 @@ def mix_music(cut: Path, music: Path, spans):
         times = ", ".join(f"{t:.1f}s" for t in seams[:6]) + (f" and {len(seams) - 6} more" if len(seams) > 6 else "")
         print(f"music: {len(track) / SR:.1f}s of music for a {n / SR:.1f}s film: repeated with a crossfade at {times}; "
               "listen there")
-    fade = min(n, SR)
-    bed[n - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    end = n if seams else min(n, len(track))
+    if end < n:
+        print(f"music: {len(track) / SR:.1f}s of music for a {n / SR:.1f}s film: not repeated, so it ends before the "
+              "film does; listen there")
+    fade = min(end, SR)
+    bed[end - fade:end] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
     mix += bed * np.float32(10 ** (MUSIC_DB / 20)) * _duck_envelope(n, spans)[:, None]
     return mix
 
@@ -291,8 +300,8 @@ def _loudness(text: str) -> "float | None":
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
     p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
-    p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration; a short one "
-                                   "repeats with a crossfade")
+    p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration; one far "
+                                   "shorter than the film repeats with a crossfade")
     p.add_argument("--loudness", type=_loudness, default=LUFS, metavar="LUFS|off",
                    help=f"the loudness of the finished film (default {LUFS:g}); off leaves the sound at its own level")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")

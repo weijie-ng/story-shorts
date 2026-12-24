@@ -78,7 +78,7 @@ def run_music(root, *, mood=None, seconds=None, dry_run=False, backend=None) -> 
     if film_s < MIN_S:
         print(f"Lyria makes about {MIN_S} s at least; export cuts the track to the film")
     elif film_s > MAX_S:
-        print(f"Lyria makes {MAX_S} s at most; export repeats a track shorter than the film")
+        print(f"Lyria makes {MAX_S} s at most; export repeats a track far shorter than the film")
     print(f"prompt: {prompt}")
     print("the prompt's wording and how closely the length is kept are provisional")
     if dry_run:

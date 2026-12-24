@@ -311,6 +311,35 @@ def test_a_short_track_loses_its_silent_ends_and_repeats_with_a_crossfade():
     assert none == [] and (same == bed[: 5 * sr]).all()
 
 
+def test_a_track_a_little_short_of_the_film_is_not_repeated():
+    from story_shorts.export import loop_bed
+
+    sr = 48000
+    for seconds, tail in ((59, 0), (59, 1), (56, 0)):  # the film is 60 s; `tail` s of the track are silent
+        bed = np.zeros((seconds * sr, 2), np.float32)
+        bed[: (seconds - tail) * sr] = 0.5
+        out, seams = loop_bed(bed, 60 * sr)
+        assert seams == [] and len(out) == 60 * sr
+        assert (out[: len(bed)] == bed).all() and not out[len(bed):].any()
+    assert loop_bed(np.full((54 * sr, 2), 0.5, np.float32), 60 * sr)[1]  # 6 s short: repeated
+    assert loop_bed(np.full((8 * sr, 2), 0.5, np.float32), 10 * sr)[1]  # a fifth of a short film: repeated
+
+
+@pytest.mark.ffmpeg
+def test_a_slightly_short_track_is_faded_at_its_own_end(tmp_path, capsys):
+    from story_shorts.export import mix_music
+
+    sr = 48000
+    cut = _sound_cut(tmp_path, "0", seconds=20.0)
+    track = tmp_path / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=19", str(track)],
+                   check=True)
+    mix = np.abs(mix_music(cut, track, [])[:, 0])
+    assert mix[17 * sr] > 0.03
+    assert mix[19 * sr - 100: 19 * sr].max() < 0.001 and mix[19 * sr:].max() < 0.001  # faded out, not cut off
+    assert "not repeated, so it ends before the film does" in capsys.readouterr().out
+
+
 def _sound_cut(root, expr, seconds=6.0):
     """A cut in 07_edit whose sound is the aevalsrc expression `expr`, the same on both sides."""
     out = root / "07_edit" / "roughcut_v1.mp4"
