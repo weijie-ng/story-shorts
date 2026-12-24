@@ -5,8 +5,8 @@ photoreal or mixed, or has real people, needs a "route" and a "route_reason" on 
     - **Real people:** none | <character ids>
     - **Narration register:** <how the narrator speaks>
 
-A value is read without its (parentheses), which hold the template's hint, and without backticks or bold. A brief with
-none of these lines needs nothing."""
+A value is read without its (parentheses), which hold the template's hint (the music mood drops only that hint, so the
+user's own parentheses stay), and without backticks or bold. A brief with none of these lines needs nothing."""
 import re
 from pathlib import Path
 
@@ -14,16 +14,18 @@ from story_shorts import characters, folders, shot_fields
 
 BRIEF = f"{folders.STORY}/brief.md"
 
+MOOD_HINT = "(style, instruments and tempo, no artist or song names)"  # the brief template's own
 
-def _line(root: Path, label: str) -> str:
-    """The value of the brief's `**label:**` line without its parentheses and markdown marks; "" when there is
-    none."""
+
+def _line(root: Path, label: str, hint: str = r"\([^)]*\)") -> str:
+    """The value of the brief's `**label:**` line without its markdown marks and what matches `hint` (by default
+    anything in parentheses); "" when there is none."""
     try:
         text = (Path(root) / BRIEF).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
     m = re.search(rf"^[ \t]*(?:[-*][ \t]+)?\*\*{label}:\*\*(.*)$", text, re.M | re.I)
-    return re.sub(r"\([^)]*\)", "", characters.unmarked(m.group(1))).strip().rstrip(".").strip() if m else ""
+    return re.sub(hint, "", characters.unmarked(m.group(1))).strip().rstrip(".").strip() if m else ""
 
 
 def film_kind(root: Path) -> "str | None":
@@ -39,8 +41,8 @@ def narration_register(root: Path) -> "str | None":
 
 
 def music_mood(root: Path) -> str:
-    """The brief's music mood as written; "" when the brief does not say."""
-    return _line(root, "Music / sound mood")
+    """The brief's music mood as written, without the template's hint; "" when the brief does not say."""
+    return _line(root, "Music / sound mood", re.escape(MOOD_HINT))
 
 
 def _key(name: str) -> str:
