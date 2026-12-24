@@ -235,6 +235,15 @@ def test_a_mask_png_and_a_plate_of_the_same_shape_but_another_size(take, film):
     assert _region_error(_read(_out(film))[10], 10) < 8
 
 
+def test_from_a_subfolder_the_mask_and_the_plate_are_found_in_the_film_folder(take, film, monkeypatch):
+    take(mover=False)
+    mask = np.zeros((H, W), np.uint8)
+    mask[60:110, 120:180] = 255
+    Image.fromarray(mask).save(film / "mask.png")
+    monkeypatch.chdir(film / "05_prompts")
+    assert main(["patch", "S01_T01_360p.mp4", "--mask", "mask.png", "--plate", "clean.png"]) == 0
+
+
 @pytest.mark.parametrize("args, plate, message", [
     ([], "frame:99", "frames 0 to 35"),
     ([], "nothing.png", "frame:N"),

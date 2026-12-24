@@ -111,6 +111,13 @@ def test_a_mask_png_and_a_small_box_still_change_their_pixels(film, fake):
     assert np.array_equal(got[mask == 0], was[mask == 0])
 
 
+def test_from_a_subfolder_a_mask_named_from_the_film_folder_is_found(film, fake, monkeypatch):
+    _frame(film)
+    Image.fromarray(np.where(_inside(), 255, 0).astype(np.uint8)).save(film / "mask.png")
+    monkeypatch.chdir(film / "04_frames")
+    assert main(["fix-frame", "04_frames/S01_start.png", "--mask", "mask.png", "--prompt", "x", "--seeds", "1"]) == 0
+
+
 def test_soft_alpha_fades_inside_the_mask_only_and_never_erases_a_thin_part():
     mask = np.zeros((100, 200), bool)
     mask[10:90, 10:90] = True

@@ -25,11 +25,11 @@ RES = 1024  # the model is sent about RES x RES pixels, in multiples of 32
 SHEET_H = 480
 
 
-def read_mask(size, boxes, png):
+def read_mask(root: Path, size, boxes, png):
     """The area to change as an (h, w) bool array for an image of `size` (w, h): the union of the `--box` rectangles
-    ("x0,y0,x1,y1" in pixels) and of a mask PNG (white = change), which must be the image's size."""
+    ("x0,y0,x1,y1" in pixels) and of a mask PNG (white = change), which must be the image's size and is looked for as
+    typed, else from the film folder `root`."""
     import numpy as np
-    from PIL import Image
 
     w, h = size
     mask = np.zeros((h, w), bool)
@@ -42,8 +42,9 @@ def read_mask(size, boxes, png):
             raise ProjectError(f"--box {box} is not inside the {w}x{h} image (x0 < x1 <= {w}, y0 < y1 <= {h})")
         mask[y0:y1, x0:x1] = True
     if png:
+        path = Path(png) if Path(png).is_file() else Path(root) / png
         try:
-            with Image.open(png) as img:
+            with media.open_upright(path) as img:
                 got, drawn = img.size, np.asarray(img.convert("L")) >= 128
         except OSError as e:
             raise ProjectError(f"could not read the mask {png} ({e})") from None
@@ -179,7 +180,7 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
         raise ProjectError("at most 3 --ref pictures (the model's image 2 to 4)")
     ref_images = [_load(ref).convert("RGB") for ref, _ in ref_paths]
     rgb = np.asarray(original.convert("RGB"))
-    mask = read_mask(original.size, boxes, mask_png)
+    mask = read_mask(root, original.size, boxes, mask_png)
     x0, y0, x1, y1 = _crop(mask)
     sent = _sent_size(x1 - x0, y1 - y0)
     text = prompt.strip()
