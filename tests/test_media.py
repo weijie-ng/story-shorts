@@ -217,7 +217,8 @@ def test_a_restyle_model_that_needs_whole_seconds_names_itself_and_one_that_does
     assert video_models.input_seconds(model_table.OMNI, make_clip(tmp_path / "w.mp4", seconds=3.0, size=(64, 64))) == 3
 
 
-# Exact colour: a smooth mid-gamut picture, so nothing clips and every level lost is the conversion's own.
+# Exact colour: a smooth mid-gamut picture, so nothing clips and every level lost is the conversion's own. Its chroma
+# sits off grey, so converting it with another matrix moves the luma too.
 SIZE = (320, 180)
 
 
@@ -230,7 +231,7 @@ def _yuv_clip(path, tags=None, lumas=None, frames=8, size=SIZE):
     if lumas is None:
         x, y = np.linspace(0, 1, w), np.linspace(0, 1, h)
         planes = [(70 + 110 * (x[None, :] + y[:, None]) / 2),
-                  np.tile(112 + 32 * x[::2], (h // 2, 1)), np.tile(112 + 32 * y[::2, None], (1, w // 2))]
+                  np.tile(100 + 32 * x[::2], (h // 2, 1)), np.tile(100 + 32 * y[::2, None], (1, w // 2))]
         raw = b"".join(np.rint(p).astype(np.uint8).tobytes() for p in planes) * frames
     else:
         pictures = []
@@ -265,6 +266,8 @@ def test_the_exact_round_trip_keeps_the_luma_that_default_flags_lose(tmp_path, n
     source = _yuv_clip(tmp_path / "in.mp4", CLIPS[name])
     tags = media.colour_tags(source)
     assert tags == (CLIPS[name] or media.BT709)
+    # the range is checked on the command: a newer ffmpeg's `scale` also reads it off the frame
+    assert f":in_range={tags['range']}:" in " ".join(media.decode_args(source))
     w, h = SIZE
     plain = _round_trip(
         ["ffmpeg", "-v", "error", "-i", str(source), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
@@ -290,6 +293,17 @@ def test_decode_args_scales_after_the_callers_filters(tmp_path):
     args = media.decode_args(source, (160, 90), "rgb24", filters="trim=start_frame=2:end_frame=5,setpts=PTS-STARTPTS")
     out = subprocess.run(args, stdin=subprocess.DEVNULL, check=True, capture_output=True).stdout
     assert len(out) == 3 * 160 * 90 * 3
+
+
+def test_a_matrix_is_given_to_scale_by_a_name_every_ffmpeg_knows_and_tagged_as_it_was(tmp_path):
+    for matrix, known in (("bt470bg", "smpte170m"), ("bt2020nc", "bt2020")):
+        tags = {**media.BT709, "matrix": matrix}
+        source = _yuv_clip(tmp_path / f"{matrix}.mp4", tags)
+        assert f"in_color_matrix={known}:" in " ".join(media.decode_args(source))
+        chain = media.encode_filter(tags)
+        assert f"out_color_matrix={known}:" in chain and f"setparams=colorspace={matrix}:" in chain
+        out = _round_trip(media.decode_args(source), media.encode_args(SIZE, 24, tags), tmp_path / "out.mp4")
+        assert media.colour_tags(out) == tags and abs(media.mean_luma(out) - media.mean_luma(source)) < 0.3
 
 
 def test_colour_tags_of_no_video_is_project_error(tmp_path):

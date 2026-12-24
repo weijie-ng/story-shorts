@@ -46,6 +46,23 @@ def test_film_kind(project, value, kind):
     assert ff.film_kind(project) == kind
 
 
+@pytest.mark.parametrize("value, kind", [("`photoreal`", "photoreal"), ("**mixed**.", "mixed"), ("`animated`", "animated")])
+def test_a_value_in_backticks_or_bold_is_read(project, value, kind):
+    brief(project, film_kind=value)
+    assert ff.film_kind(project) == kind
+
+
+@pytest.mark.parametrize("value", ["`none`", "**None**", "`none`, all invented"])
+def test_none_in_backticks_or_bold_is_nobody(project, value):
+    brief(project, real_people=value)
+    assert ff.real_people(project) == set()
+
+
+@pytest.mark.parametrize("value", ["`real person`", "**Real person**"])
+def test_a_real_person_type_in_backticks_or_bold(project, value):
+    assert is_real_person(character(project, "a_one", f"- **Type:** {value}"))
+
+
 def test_narration_register(project):
     brief(project, narration_register="plain and warm (mostly)")
     assert ff.narration_register(project) == "plain and warm"
