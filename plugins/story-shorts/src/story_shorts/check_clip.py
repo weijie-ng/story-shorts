@@ -1498,7 +1498,7 @@ def look_light_text(look: "look_light.ShotLook | None") -> str:
 def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
                  prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None,
                  look: "look_light.ShotLook | None" = None, group_note: str = "",
-                 edit_note: str = "", names: tuple = ()) -> str:
+                 edit_note: str = "", names: tuple = (), plan: str = "") -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
@@ -1522,8 +1522,10 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
                      "evidence that the prop appears in the clip: report only what the CLIP stills show.\n"
                      + "\n".join(f"- {name}: {text}" for name, text in props))
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
-    asked = "".join(f"\n\n{text}" for text in (clip_review.plan_text(spec, shot.id),
-                                                clip_review.watch_text(spec, shot.id, names), edit_note) if text)
+    route = getattr(shot, "route", "frames")  # (a stand-in shot without one is judged as a frames shot)
+    watch = clip_review.watch_text(spec, shot.id, names, route)
+    asked = "".join(f"\n\n{text}" for text in (plan, watch, edit_note) if text)
+    categories = clip_review.categories(CATEGORIES, spec, shot.id, route, bool(edit_note))
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
@@ -1551,7 +1553,7 @@ The images labelled REFERENCES are what this shot was generated from (its start 
 This is {resolution} take watched on a phone. Ignore details too small to read at that size unless they are clearly wrong. Severity: "high" = a viewer notices it on the first watch and it breaks the story or the world (a character or object vanishes, appears or changes, the place changes, a wrong size that is obvious, a broken rule); "medium" = noticeable on a second look; "low" = a nitpick.
 
 Report only real problems you can see, each with the time in seconds. The STYLE line of the prompt and the shot's mood key are the intended look: report a departure from them, not the style itself. Answer as JSON only:
-{{"verdict": "keep" | "fix" | "reject", "score": 0-10, "summary": "one sentence", "issues": [{{"t": seconds, "category": one of {CATEGORIES}, "severity": "high" | "medium" | "low", "what": "the problem"}}]}}
+{{"verdict": "keep" | "fix" | "reject", "score": 0-10, "summary": "one sentence", "issues": [{{"t": seconds, "category": one of {categories}, "severity": "high" | "medium" | "low", "what": "the problem"}}]}}
 Verdict: "keep" only when no issue is high. "fix" when a trim or an edit would remove every high issue. "reject" when a high issue runs through the clip, so no trim or edit saves it. Most usable takes have small flaws: medium and low issues alone never make a take "fix" or "reject", and "reject" is for takes that cannot be rescued."""
 
 
@@ -2155,10 +2157,12 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                                   f"(at most {MAX_PROP_DESIGNS} are sent)")
         prop_texts = [(d.name, t) for d in named for t in [prop_locked(root, d)] if t]
         res = row.res if row else clip.stem.split("_")[-1]
+        plan = clip_review.plan_text(spec, sid, extra["notes"])
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
                               prop_texts, look, group_note_text(piece, piece.group, inputs) if piece else "",
-                              edit_compare.prompt_text(edit) if pairs else "", tuple(r.parent.name for r in sheets))
+                              edit_compare.prompt_text(edit) if pairs else "", tuple(r.parent.name for r in sheets),
+                              plan)
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:
@@ -2186,7 +2190,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         if review_ok:
             extra["review"] = review
             confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["video_s"],
-                                                previous if prev_last else None, clip_review.plan_text(spec, sid))
+                                                previous if prev_last else None, plan)
             if confirmation:
                 extra["confirmation"] = confirmation
                 if confirmation.get("tokens") is not None:

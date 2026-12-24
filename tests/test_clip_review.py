@@ -1,19 +1,20 @@
 """The take review's lens looks, declared states, edit comparison and the fixes they suggest (clip_review,
 edit_compare, flaw_fixes). Fakes only: nothing is sent."""
 import json
+import subprocess
 
 import pytest
 
 from conftest import spend_lines
 from fakes import FakeReviewer, FakeVideo
 from helpers import make_clip
-from story_shorts import clip_review
+from story_shorts import clip_review, edit_compare
 from story_shorts.check_clip import check_clip
 from story_shorts.cli import main
 from story_shorts.edit import run_edit
 from story_shorts.flaw_fixes import cost_of_fix, suggest_fix, suggest_for_flags
-from story_shorts.known_flaws import cut_flaw_lines
-from story_shorts.review import Flag, write_report
+from story_shorts.known_flaws import cut_flaw_lines, next_step, suggested_for_entry
+from story_shorts.review import Flag, imread, kept_issue_flags, write_report
 from test_shot import _shot, build_film, keep
 
 LOOKS = {"verdict": "keep", "score": 7, "summary": "two looks", "issues": [
@@ -68,6 +69,8 @@ def test_check_clip_reports_a_lens_look_time_range_per_character_animals_include
     assert report["adjusted_verdict"] == "fix"  # a high look is not a keep
     prompt = rev.calls[0][1]
     assert "lens_look" in prompt and "people and animals alike" in prompt and "first and the last seconds" in prompt
+    # a frames shot that declares nothing is asked about nothing else new
+    assert "MOTION." not in prompt and not [c for c in ("motion", "eyeline", "collateral") if f"'{c}'" in prompt]
     check_clip(film, "S01", local_only=True)  # a free re-measure keeps the paid review's ranges
     assert _report(film)["lens_looks"][0]["to_s"] == 1.5
 
@@ -132,6 +135,38 @@ def test_the_eyeline_is_judged_only_when_declared():
     assert "EYELINES." not in clip_review.watch_text(spec, "S02")
 
 
+def test_motion_is_asked_only_where_it_changes_the_fix():
+    spec = {"shots": [{"id": "S01"}, {"id": "S02", "eyeline": "the girl watches the cup"}]}
+    known = ["look", "motion", "eyeline", "lens_look", "collateral", "other"]
+    assert clip_review.categories(known, spec, "S01", "frames", False) == ["look", "lens_look", "other"]
+    assert "MOTION." not in clip_review.watch_text(spec, "S01")
+    for route in ("blender", "driver"):
+        assert clip_review.categories(known, spec, "S01", route, False) == ["look", "motion", "lens_look", "other"]
+        assert "MOTION." in clip_review.watch_text(spec, "S01", route=route)
+    assert clip_review.categories(known, spec, "S02", "frames", True) == ["look", "eyeline", "lens_look",
+                                                                          "collateral", "other"]
+
+
+def test_a_to_camera_list_that_holds_no_ids_does_not_stop_the_check():
+    spec = {"shots": [{"id": "S01", "to_camera": [{"id": "girl"}, 1, "", "girl"]}]}
+    assert "girl: meant to look at the camera" in clip_review.watch_text(spec, "S01")
+    assert [i["who"] for i in clip_review.drop_wanted_looks(spec, "S01", LOOKS["issues"], [])] == ["fox"]
+
+
+@pytest.mark.ffmpeg
+def test_a_malformed_state_is_said_in_the_report_and_the_check_goes_on(film):
+    _spec(film)
+    _take(film)
+    f = film / "05_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec["shots"][0]["state_in"] = "kitchen"
+    f.write_text(json.dumps(spec), encoding="utf-8")
+    rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
+    check_clip(film, "S01", reviewer=rev)
+    assert "DECLARED STATES" not in rev.calls[0][1]
+    assert [n for n in _report(film)["notes"] if "not told the shot's states" in n]
+
+
 # --- route-aware suggestions ---
 
 @pytest.mark.parametrize("kind", ["motion", "eyeline", "layout", "lens_look"])
@@ -180,6 +215,37 @@ def test_a_report_and_the_known_flaws_line_follow_the_shots_route(film, mode, fi
         assert "free in Blender; the take made from it is a paid retake" in line
 
 
+def test_a_logged_time_inside_a_lasting_look_finds_its_flag(film):
+    _spec(film)
+    _on_route(film, "S01", "Clay→Video")
+    keep(film, "S01", "T01")
+    write_report(film, "clips", "S01_T01", [Flag("lens_look", "high", "x", 0.0, until=3.0)],
+                 {"metrics": {"video_s": 8.0}})
+
+    def fix(at):
+        return suggested_for_entry(film, {"shot": "S01", "take": "T01", "kind": "must-fix", "text": f"glance at {at} s"})
+
+    assert fix(0.5) == fix(2.5) == fix(3.5) == "trim"
+    assert fix(6) is None
+
+
+def test_a_re_measure_keeps_the_severity_of_each_look_that_starts_at_one_time():
+    issues = [{"t": 0, "t_end": 1, "who": "girl", "category": "lens_look", "severity": "high", "what": "a"},
+              {"t": 0, "t_end": 5, "who": "fox", "category": "lens_look", "severity": "medium", "what": "b"},
+              {"t": 2, "category": "object_permanence", "severity": "high", "what": "the jar goes"}]
+    stored = [{"category": "lens_look", "severity": i["severity"], "at": 0, "text": clip_review.issue_flag(i).text}
+              for i in issues[:2]]
+    stored.append({"category": "object_permanence", "severity": "low", "at": 2,
+                   "text": "withdrawn after a check on close-up stills (there all along): the jar goes"})
+    flags = kept_issue_flags({"review": {"issues": issues}, "flags": stored})
+    assert [f.severity for f in flags] == ["high", "medium", "low"]
+
+
+def test_the_next_step_of_blocking_promises_nothing_free_for_a_frames_shot():
+    line = next_step("blocking", "S01", "T01")
+    assert "story-shorts shot S01" in line and "a frames shot has no blocking: a new start frame is a paid image" in line
+
+
 @pytest.mark.ffmpeg
 def test_flaw_takes_blocking_and_says_what_follows(film, monkeypatch, capsys):
     _spec(film)
@@ -208,6 +274,7 @@ def test_the_check_of_an_edit_compares_it_with_its_source(film, capsys):
     check_clip(film, "S01", take="T02", reviewer=rev)
     images, prompt = rev.calls[0]
     assert "EDIT CHECK" in prompt and "Make the hat red." in prompt and "new, missing or changed" in prompt
+    assert "'collateral'" in prompt
     pairs = prompt.count("EDIT PAIR at ")
     assert pairs >= 2 and len(images) > pairs
     report = _report(film, "S01_T02")
@@ -239,3 +306,25 @@ def test_an_edit_record_of_another_file_or_a_missing_source_does_not_stop_the_ch
     make_clip(film / "06_generations" / "S01_T02_360p.mp4", seconds=3.0)  # another file under the same take number
     check_clip(film, "S01", take="T02", local_only=True)
     assert not any("edit of" in n for n in _report(film, "S01_T02")["notes"])
+
+
+def _solid(path, colour, seconds):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={colour}:s=180x320:r=24:d={seconds}",
+                    "-pix_fmt", "yuv420p", str(path)], stdin=subprocess.DEVNULL, check=True)
+    return path
+
+
+@pytest.mark.ffmpeg
+def test_the_edit_sheet_has_the_source_left_and_the_edit_right_at_every_moment(tmp_path):
+    folder = tmp_path / "a folder été"  # spaces and non-ASCII
+    source = _solid(folder / "source.mp4", "red", 1.0)  # shorter than the edit: its last frame stands for the rest
+    clip = _solid(folder / "edit.mp4", "blue", 3.0)
+    sheet = folder / "sheet.png"
+    found = edit_compare.pairs(clip, edit_compare.Edit("T01", source, "make it blue"), sheet)
+    assert [t for t, _ in found] == sorted({t for t, _ in found}) and found[0][0] == 0.0 and found[-1][0] >= 2.9
+    img = imread(sheet)
+    assert img.shape[:2] == (320 * len(found), 180 * 2 + 6)
+    for row in range(len(found)):
+        (lb, _, lr), (rb, _, rr) = img[row * 320 + 200, 90], img[row * 320 + 200, 276]
+        assert lr > 180 > lb and rb > 180 > rr

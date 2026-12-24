@@ -6,7 +6,7 @@ other still is. Every character, people and animals alike, is judged for a look 
 those `to_camera` names. `check_clip` asks; this module words the question and reads the answer. Free, no network."""
 import re
 
-from story_shorts import look_light, shot_fields
+from story_shorts import flaw_fixes, look_light, shot_fields
 from story_shorts.characters import _words
 from story_shorts.project import ProjectError
 from story_shorts.review import Flag
@@ -56,14 +56,15 @@ def _changes(start: dict, end: dict) -> list:
     return out
 
 
-def plan_text(spec: dict, sid: str) -> str:
+def plan_text(spec: dict, sid: str, notes: "list | None" = None) -> str:
     """The review prompt's DECLARED STATES paragraph; "" for a shot that declares no state (or a malformed one, which
-    `story-shorts prompts` refuses: the check goes ahead without it)."""
+    `story-shorts prompts` refuses: the check goes ahead without it and says so in `notes`)."""
     shot = look_light.merged(spec, sid)
     try:
         start, end = (shot_fields.parse_state(shot.get(key), f'{sid}: "{key}"') for key in ("state_in", "state_out"))
     except ProjectError as e:
-        print(f"  warn: {e}: the review is not told the shot's states")
+        if notes is not None:
+            notes.append(f"{e}: the review is not told the shot's states")
         return ""
     reason = shot.get("state_reason")
     if isinstance(reason, dict):
@@ -82,9 +83,18 @@ def plan_text(spec: dict, sid: str) -> str:
             "in place, with nothing in front of it.")
 
 
-def watch_text(spec: dict, sid: str, names=()) -> str:
-    """The review prompt's paragraphs on looks into the lens, motion and, for a shot that declares one, the eyeline.
-    `names` are the ids of the characters known to be in the shot."""
+def categories(known: list, spec: dict, sid: str, route: str, edited: bool) -> list:
+    """The categories of `known` that the review prompt names. "motion", "eyeline" and "collateral" go with the
+    paragraph that explains them: motion on a route whose motion is blocked (elsewhere a retake either way, as for
+    "prompt"), eyeline for a shot that declares one, collateral for an edited take."""
+    asked = {"motion": route in flaw_fixes.BLOCKED_ROUTES, "eyeline": bool(look_light.merged(spec, sid).get("eyeline")),
+             "collateral": edited}
+    return [c for c in known if asked.get(c, True)]
+
+
+def watch_text(spec: dict, sid: str, names=(), route: str = "frames") -> str:
+    """The review prompt's paragraphs on looks into the lens, on motion (a blender or driver `route`) and, for a shot
+    that declares one, on the eyeline. `names` are the ids of the characters known to be in the shot."""
     shot = look_light.merged(spec, sid)
     wanted = shot_fields.to_camera_ids(shot)
     if wanted is True:
@@ -99,9 +109,11 @@ def watch_text(spec: dict, sid: str, names=()) -> str:
                 "still. A profile or a three-quarter view with the eyes elsewhere is not a look into the lens." + ids)
         if wanted:
             lens += f" {', '.join(sorted(wanted))}: meant to look at the camera, never report a lens_look for them."
-    text = (f"LOOK INTO THE LENS. {lens}\n\nMOTION. Report as motion a character or prop that moves another way than "
-            "the prompt asks (another path or direction, another gait, a slide, a beat early or late). A physically "
-            "impossible action stays logic_physics.")
+    text = f"LOOK INTO THE LENS. {lens}"
+    if route in flaw_fixes.BLOCKED_ROUTES:
+        text += ("\n\nMOTION. Report as motion a character or prop that moves another way than the prompt asks (another "
+                 "path or direction, another gait, a slide, a beat early or late). A physically impossible action stays "
+                 "logic_physics.")
     if eyeline := shot.get("eyeline"):
         text += (f'\n\nEYELINES. The plan: "{eyeline}". Report as eyeline a character that for about a second or more '
                  "looks somewhere else than that; a look into the lens is lens_look.")

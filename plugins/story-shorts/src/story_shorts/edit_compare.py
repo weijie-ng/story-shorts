@@ -11,6 +11,7 @@ from typing import NamedTuple
 from story_shorts import folders, records
 from story_shorts.approvals import _sha256
 from story_shorts.check_cuts import label
+from story_shorts.project import ProjectError
 from story_shorts.review import imwrite, stills_at, video_seconds
 
 RECORDS = f"{folders.GENERATIONS}/_edits"
@@ -36,7 +37,7 @@ def record(root, sid: str, take: str, clip: Path, source: Path, source_take: str
     try:
         records.write_json(_record_path(root, sid, take),
                            {"sha256": _sha256(clip), "source": name, "source_take": source_take, "asked": asked})
-    except OSError as e:
+    except (OSError, ProjectError) as e:  # ProjectError: the record's lock was not freed
         print(f"warn  {sid} {take}: the edit was not recorded ({e}), so check-clip will not compare it with its source")
 
 
@@ -94,8 +95,8 @@ def check(root, sid: str, take: str, clip: Path, qc: Path, extra: dict) -> tuple
         return edit, []
     shown = sheet.relative_to(root).as_posix()
     extra["edit"] = {"source": edit.source.name, "asked": edit.asked, "sheet": shown}
-    extra["notes"].append(f"edit of {edit.take}: {shown} (source left, this take right): the review lists what is new, "
-                          "missing or changed outside the asked change")
+    extra["notes"].append(f"edit of {edit.take}: {shown} (source left, this take right): look for anything new, missing "
+                          "or changed outside the asked change")
     return edit, found
 
 
