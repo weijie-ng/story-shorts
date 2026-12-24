@@ -2,7 +2,7 @@
 
 The picture is read from the cut (no captions or letterbox, and its frames are the edit list's), the sound from the
 export. What the edit list shows was meant (a hold, a muted or ducked shot, a reverse) is not reported, nor what a film
-does on purpose: a dip to black, a fade, a dim shot, a title or last picture that stays. A false alarm costs more
+does on purpose: a dip to black, a fade, a dim shot, a title or last picture that stays (silent or not). A false alarm costs more
 than a miss. The limits are provisional: one film's cuts and made-up clips."""
 import json
 from pathlib import Path
@@ -35,7 +35,8 @@ def _stretches(flags: list) -> list:
 
 
 def _picture(frames, held: set) -> tuple:
-    """(black, still) stretches of `frames` (BGR), as (first, end) frame numbers; `held` frames are never still."""
+    """(black, still, meant) stretches of `frames` (BGR), as (first, end) frame numbers: `meant` are the title or ending
+    cards and the fades at the film's ends, which are not reported. `held` frames are never still."""
     import cv2
     import numpy as np
 
@@ -53,11 +54,15 @@ def _picture(frames, held: set) -> tuple:
         if anchor is not None and n - 1 - first >= STILL_FRAMES:
             still.append((first, n - 1))
         anchor, first = (grey, n - 1) if usable else (None, n)
-    # a picture that stands at the film's start or end is a title or an ending; the one still open at the end is one
-    still = [(a, b) for a, b in still if a and b <= n - FPS]
-    black = [(a, b) for a, b in _stretches(black)
-             if b - a >= (FADE_FRAMES + 1 if a == 0 or b == n else BLACK_FRAMES)]
-    return black, still
+    if anchor is not None and n - first >= STILL_FRAMES:
+        still.append((first, n))
+    black = _stretches(black)
+    # a picture that stands at the film's start or end is a title or an ending, and a short black there is a fade
+    meant = ([(a, b) for a, b in still if not a or b > n - FPS]
+             + [(a, b) for a, b in black if (not a or b == n) and b - a <= FADE_FRAMES])
+    still = [(a, b) for a, b in still if (a, b) not in meant]
+    black = [(a, b) for a, b in black if (a, b) not in meant and b - a >= BLACK_FRAMES]
+    return black, still, meant
 
 
 def _silences(sound, frames: int, meant: set) -> list:
@@ -73,9 +78,9 @@ def _silences(sound, frames: int, meant: set) -> list:
     return [(a / 10, b / 10) for a, b in _stretches(quiet) if (b - a) / 10 >= SILENT_S]
 
 
-def dead_stretches(cut, out) -> list:
-    """The warnings for the export `out` of the cut `cut`. The cut's edit list says what was meant and names the shots;
-    without one nothing is said."""
+def dead_stretches(cut, out, music: bool = False) -> list:
+    """The warnings for the export `out` of the cut `cut`, with a `music` track laid under it or not. The cut's edit
+    list says what was meant and names the shots; without one nothing is said."""
     edl = Path(cut).with_suffix(".edl.json")
     if not edl.is_file():
         return []
@@ -101,12 +106,15 @@ def dead_stretches(cut, out) -> list:
         def line(what, first, end, advice):
             return f"warn  {what} {end - first:.1f}s at {first:.2f}s ({shot(first)}): {advice}"
 
-        black, still = _picture(look_light.read_small(cut), held)
+        black, still, cards = _picture(look_light.read_small(cut), held)
+        for a, b in cards:
+            meant.update(range(a, b))
+        silent = "neither the take nor the music has sound here" if music else "the take may have no audio"
         total = rows[-1]["start_frame"] + rows[-1]["frames"]
         return ([line("black picture", a / FPS, b / FPS, "look there; a planned black is fine") for a, b in black]
                 + [line("still picture", a / FPS, b / FPS, "trim the take unless the pause is meant")
                    for a, b in still]
-                + [line("no sound at all", a, b, "the take may have no audio") for a, b in
+                + [line("no sound at all", a, b, silent) for a, b in
                    _silences(read_audio(out), total, meant)])
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, ProjectError) as e:
         return [f"note: the export was not checked for black, still or silent stretches: {e}"]

@@ -374,7 +374,7 @@ def test_export_brings_the_sound_to_the_asked_loudness(film, capsys):
 def test_the_limiter_holds_a_loud_moment_and_stays_with_the_picture(film, capsys):
     from story_shorts.cut import read_audio
 
-    cut = _sound_cut(film, "0.05*sin(2*PI*440*t)+0.8*sin(2*PI*1000*t)*between(t,3,3.02)")
+    cut = _sound_cut(film, "0.1*sin(2*PI*440*t)+0.8*sin(2*PI*1000*t)*between(t,3,3.02)")
     out = run_export(film, captions=False)
     lufs, peak = _levels(out)
     assert lufs == pytest.approx(-14, abs=1) and peak <= -1
@@ -406,3 +406,51 @@ def test_loudness_off_keeps_the_cuts_own_sound(film, monkeypatch, capsys):
     assert "-> -20.0 LUFS" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main(["export", "--loudness", "14"])
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("hit_ms", [2, 5])  # 2: the first gain already meets the limit; 5: it is under it
+def test_a_few_loud_moments_do_not_drive_the_limiter_without_end(tmp_path, monkeypatch, hit_ms):
+    from story_shorts import loudness
+
+    sr = 48000
+    sound = (np.random.default_rng(0).standard_normal((20 * sr, 2)) * 0.001).astype(np.float32)
+    hit = 0.89 * np.sin(2 * np.pi * 300 * np.arange(hit_ms * sr // 1000) / sr)
+    for at in range(0, 20 * sr, 2 * sr):
+        sound[at:at + len(hit)] = hit[:, None]
+    tries, encode = [], loudness._encode
+
+    def seen(raw, gain, ceiling, out):
+        tries.append((gain, ceiling))
+        encode(raw, gain, ceiling, out)
+
+    monkeypatch.setattr(loudness, "_encode", seen)
+    said = loudness.set_loudness(sound, -14.0, tmp_path)[1]
+    peak = 20 * np.log10(0.89)
+    assert max(peak + gain - ceiling for gain, ceiling in tries) <= loudness.MAX_LIMIT_DB + 0.2
+    assert max(gain for gain, _ in tries) == tries[0][0]  # more gain would only feed the limiter
+    assert any("short of -14: its peaks leave no more room" in line for line in said)
+
+
+@pytest.mark.ffmpeg
+def test_music_that_is_the_only_sound_is_not_lowered(tmp_path):
+    from story_shorts.export import mix_music
+
+    track = tmp_path / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=6", str(track)],
+                   check=True)
+    alone = np.abs(mix_music(_sound_cut(tmp_path, "0"), track, [])[:, 0])
+    under = np.abs(mix_music(_sound_cut(tmp_path, "0.05*sin(2*PI*440*t)"), track, [])[:, 0])
+    assert alone[48000] == pytest.approx(0.354, abs=0.02)  # the track's own level (mono, on two channels)
+    assert under[48000] < 0.12  # 18 dB down, plus the cut's own tone
+
+
+@pytest.mark.ffmpeg
+def test_a_shortfall_nobody_can_hear_is_not_mentioned(tmp_path, capsys):
+    from story_shorts.export import mix_music
+
+    track = tmp_path / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=19.99", str(track)],
+                   check=True)
+    mix_music(_sound_cut(tmp_path, "0", seconds=20.0), track, [])
+    assert "music:" not in capsys.readouterr().out

@@ -78,3 +78,22 @@ def test_export_prints_them(film, monkeypatch, capsys):
     assert main(["export"]) == 0
     out = capsys.readouterr().out
     assert out.index("saved") < out.index("warn  black picture 1.0s at 1.00s (S02)")
+
+
+def test_silent_cards_and_fades_at_the_ends_are_not_reported(film):
+    cut = _film(film, [("still", 3, {}), ("move", 2, {}), ("still", 3, {})], quiet=[(0, 3), (5, 8)])
+    assert dead_stretches(cut, cut) == []
+    cut = _film(film, [("black", 2, {}), ("move", 2, {})], quiet=[(0, 2)])
+    assert dead_stretches(cut, cut) == []
+
+
+def test_a_silent_stretch_under_a_music_track_is_not_blamed_on_the_take_alone(film, monkeypatch, capsys):
+    cut = _film(film, [("move", 4, {})], quiet=[(2, 4)])
+    assert dead_stretches(cut, cut)[0].endswith("(S01): the take may have no audio")
+    assert dead_stretches(cut, cut, music=True)[0].endswith("(S01): neither the take nor the music has sound here")
+    track = film / "music.wav"  # sounds for the first half only, so it is not repeated to fill the rest
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.1*lt(t,2)':s=48000:d=4",
+                    str(track)], check=True)
+    monkeypatch.chdir(film)
+    assert main(["export", "--music", str(track)]) == 0
+    assert "neither the take nor the music has sound here" in capsys.readouterr().out

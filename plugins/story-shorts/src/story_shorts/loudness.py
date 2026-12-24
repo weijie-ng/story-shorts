@@ -18,6 +18,7 @@ TRUE_PEAK_DB = -1.0  # dBTP the encoded sound stays under
 CEILING_DB = -1.5  # where the limiter holds, leaving the encoder room
 SILENT_LUFS = -69.0  # ebur128 reads -70 for what it cannot measure
 LIMIT_WARN_DB = 6.0  # past this the limiter can be heard at work
+MAX_LIMIT_DB = 10.0  # the most it is asked to take off: a film of a few loud moments is left short of the target
 _LAG = 960  # the limiter's 5 ms look-ahead at 192 kHz, padded on and trimmed off so the sound stays with the picture
 
 
@@ -52,16 +53,22 @@ def set_loudness(sound, target: float, tmp: Path) -> tuple:
     before, peak = measure(raw)
     if before <= SILENT_LUFS:
         return None, ["note: the sound is silent, so its loudness was left as it is"]
-    gain, ceiling = min(target - before, MAX_BOOST_DB), CEILING_DB
+
+    def most(ceiling):
+        return min(MAX_BOOST_DB, ceiling - peak + MAX_LIMIT_DB)
+
+    gain, ceiling = min(target - before, most(CEILING_DB)), CEILING_DB
     for attempt in range(3):
         _encode(raw, gain, ceiling, out)
         after, true_peak = measure(["-i", str(out)])
         over, short = true_peak - TRUE_PEAK_DB, target - after
-        louder = min(gain + short, MAX_BOOST_DB)
+        lower = ceiling - (over + 0.1 if over > 0 else 0)
+        louder = min(gain + short, most(lower))
+        # short of the target because of the limiter: more gain only feeds it, so none is added past what is heard
+        louder = min(louder, max(gain, lower - peak + LIMIT_WARN_DB))
         if attempt == 2 or (over <= 0 and (abs(short) <= TOLERANCE_LU or louder == gain)):
             break
-        gain = louder
-        ceiling -= over + 0.1 if over > 0 else 0
+        gain, ceiling = louder, lower
 
     at = int(np.abs(sound).max(axis=1).argmax()) / SR
     limited = max(0.0, peak + gain - ceiling)
@@ -74,7 +81,8 @@ def set_loudness(sound, target: float, tmp: Path) -> tuple:
                      "lower --loudness")
     if target - after > TOLERANCE_LU:
         why = (f"the largest boost is +{MAX_BOOST_DB:g} dB, so the film is very quiet: add narration or music, or use "
-               "--loudness off" if gain >= MAX_BOOST_DB else "its peaks leave no more room")
+               "--loudness off" if gain >= MAX_BOOST_DB else
+               f"its peaks leave no more room (the limiter takes at most {MAX_LIMIT_DB:g} dB off them)")
         lines.append(f"warn  sound: {after:.1f} LUFS, short of {target:g}: {why}")
     if true_peak > TRUE_PEAK_DB:
         lines.append(f"warn  sound: true peak {true_peak:.1f} dBTP is over {TRUE_PEAK_DB:g}: listen for distortion")
