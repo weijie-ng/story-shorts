@@ -309,3 +309,71 @@ def test_a_short_track_loses_its_silent_ends_and_repeats_with_a_crossfade():
     assert np.abs(np.diff(out[:, 0])).max() < 0.05  # no click: the tone's own steps are under 0.015
     same, none = loop_bed(bed, 5 * sr)
     assert none == [] and (same == bed[: 5 * sr]).all()
+
+
+def _sound_cut(root, expr, seconds=6.0):
+    """A cut in 07_edit whose sound is the aevalsrc expression `expr`, the same on both sides."""
+    out = root / "07_edit" / "roughcut_v1.mp4"
+    out.parent.mkdir(exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=180x320:r=24:d={seconds}",
+                    "-f", "lavfi", "-i", f"aevalsrc='{expr}|{expr}':s=48000:d={seconds}", "-c:v", "libx264", "-pix_fmt",
+                    "yuv420p", "-c:a", "aac", "-b:a", "192k", str(out)], check=True)
+    return out
+
+
+def _levels(path):
+    from story_shorts.loudness import measure
+
+    return measure(["-i", str(path)])
+
+
+def _audio_md5(path):
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a", "-c", "copy", "-f", "md5", "-"],
+                          capture_output=True, check=True).stdout
+
+
+def test_export_brings_the_sound_to_the_asked_loudness(film, capsys):
+    _sound_cut(film, "0.05*sin(2*PI*440*t)")
+    out = run_export(film, captions=False)
+    lufs, peak = _levels(out)
+    assert lufs == pytest.approx(-14, abs=1) and peak <= -1
+    assert "-> -14.0 LUFS" in capsys.readouterr().out
+    assert clip_frames(out) == 144
+    assert _levels(run_export(film, captions=False, loudness=-20))[0] == pytest.approx(-20, abs=1)
+
+
+def test_the_limiter_holds_a_loud_moment_and_stays_with_the_picture(film, capsys):
+    from story_shorts.cut import read_audio
+
+    cut = _sound_cut(film, "0.05*sin(2*PI*440*t)+0.8*sin(2*PI*1000*t)*between(t,3,3.02)")
+    out = run_export(film, captions=False)
+    lufs, peak = _levels(out)
+    assert lufs == pytest.approx(-14, abs=1) and peak <= -1
+    said = capsys.readouterr().out
+    assert "off the loudest moment (3.0" in said and "warn  sound: the limiter takes a lot off" in said
+    starts = [np.argmax(np.abs(read_audio(x)[:, 0]) > 0.3) / 48000 for x in (cut, out)]
+    assert starts[1] == pytest.approx(starts[0], abs=0.002)
+
+
+def test_a_very_quiet_film_is_not_blown_up_and_silence_is_left(film, capsys):
+    _sound_cut(film, "0.002*sin(2*PI*440*t)")
+    before = _levels(film / "07_edit" / "roughcut_v1.mp4")[0]
+    out = run_export(film, captions=False)
+    assert _levels(out)[0] == pytest.approx(before + 15, abs=1)
+    assert "the largest boost is +15 dB" in capsys.readouterr().out
+    cut = _sound_cut(film, "0")
+    out = run_export(film, captions=False)
+    assert _audio_md5(out) == _audio_md5(cut)
+    assert "the sound is silent" in capsys.readouterr().out
+
+
+def test_loudness_off_keeps_the_cuts_own_sound(film, monkeypatch, capsys):
+    cut = _sound_cut(film, "0.05*sin(2*PI*440*t)")
+    monkeypatch.chdir(film)
+    assert main(["export", "--no-captions", "--loudness", "off"]) == 0
+    assert _audio_md5(film / "08_exports" / "test-film_v1.mp4") == _audio_md5(cut)
+    assert "sound:" not in capsys.readouterr().out
+    assert main(["export", "--no-captions", "--loudness", "-20"]) == 0
+    assert "-> -20.0 LUFS" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["export", "--loudness", "14"])

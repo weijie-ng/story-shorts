@@ -2,8 +2,10 @@
 
 Captions burned in (phrases of at most five words, each from the moment its words are spoken in the line's recording;
 01_story/captions.json hides, moves or retimes them), an optional music bed at
-MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The picture stays in
-the cut's own colour, and an unplanned light step at or above [checks] light_step_high is warned about."""
+MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The sound is brought to
+--loudness (loudness.py). The picture stays in the cut's own colour, and an unplanned light step at or above [checks]
+light_step_high is warned about."""
+import argparse
 import json
 import os
 import shutil
@@ -16,7 +18,8 @@ from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
 from story_shorts.cut import _tail, duck_envelope, read_audio
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
-from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
+from story_shorts.loudness import LUFS, set_loudness
+from story_shorts.media import FPS, SR, clip_duration, clip_size, has_audio, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DB = -18.0
@@ -152,10 +155,9 @@ def loop_bed(bed, n: int) -> tuple:
     return out[:n], seams
 
 
-def mix_music(cut: Path, music: Path, spans, out_raw: Path) -> None:
+def mix_music(cut: Path, music: Path, spans):
     """The cut's own sound plus the music (looped or cut to length, faded out over the last second) at MUSIC_DB,
-    ducked by DUCK_DB under each narration span; written as raw stereo f32 at SR. Says where a repeated track starts
-    over."""
+    ducked by DUCK_DB under each narration span; stereo float samples at SR. Says where a repeated track starts over."""
     import numpy as np
     base = read_audio(cut)
     n = max(len(base), round(clip_duration(cut) * SR))
@@ -172,14 +174,13 @@ def mix_music(cut: Path, music: Path, spans, out_raw: Path) -> None:
     fade = min(n, SR)
     bed[n - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
     mix += bed * np.float32(10 ** (MUSIC_DB / 20)) * _duck_envelope(n, spans)[:, None]
-    peak = float(np.abs(mix).max())
-    if peak > 10 ** (-1 / 20):
-        mix *= np.float32(10 ** (-1 / 20) / peak)
-    out_raw.write_bytes(mix.astype(np.float32).tobytes())
+    return mix
 
 
-def run_export(root, *, cut: Path | None = None, music: Path | None = None, captions: bool = True) -> Path:
-    """Write 08_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path."""
+def run_export(root, *, cut: Path | None = None, music: Path | None = None, captions: bool = True,
+               loudness: "float | None" = LUFS) -> Path:
+    """Write 08_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path. `loudness` is the LUFS
+    the sound is brought to, None to leave it at its own level."""
     require_ffmpeg()
     root = Path(root)
     cfg = load_config(root)
@@ -219,9 +220,19 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
                          f"drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill[vout]")
             last = "[vout]"
         audio = ["-map", "0:a?", "-c:a", "copy"]
-        if music is not None:
+        mix = mix_music(cut, Path(music), spans) if music is not None else None
+        made, said = None, []
+        if loudness is not None and (mix is not None or has_audio(cut)):
+            made, said = set_loudness(read_audio(cut) if mix is None else mix, loudness, tmp)
+        if made:
+            cmd += ["-i", str(made)]
+            audio = ["-map", f"{len(cues) + 1}:a", "-c:a", "copy"]
+        elif mix is not None:  # its own level, only turned down when it would clip
+            peak = float(abs(mix).max())
+            if peak > 10 ** (-1 / 20):
+                mix *= 10 ** (-1 / 20) / peak
             raw = tmp / "sound.f32"
-            mix_music(cut, Path(music), spans, raw)
+            raw.write_bytes(mix.tobytes())
             cmd += ["-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw)]
             audio = ["-map", f"{len(cues) + 1}:a", "-c:a", "aac", "-b:a", "192k"]
         if steps:
@@ -237,6 +248,8 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
         os.replace(part, out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    for line in said:
+        print(line)
     return out
 
 
@@ -261,11 +274,26 @@ def light_step_warnings(root, cut) -> list:
         return [f"note: the light steps of the cut were not measured: {e}"]
 
 
+def _loudness(text: str) -> "float | None":
+    """The --loudness value: LUFS from -40 to -5, or None for "off"."""
+    if text == "off":
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not -40 <= value <= -5:
+        raise argparse.ArgumentTypeError(f"{text!r}: give a loudness from -40 to -5 LUFS, or off")
+    return value
+
+
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
     p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
     p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration; a short one "
                                    "repeats with a crossfade")
+    p.add_argument("--loudness", type=_loudness, default=LUFS, metavar="LUFS|off",
+                   help=f"the loudness of the finished film (default {LUFS:g}); off leaves the sound at its own level")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
 
 
@@ -280,7 +308,8 @@ def _shown(root: Path, path: Path) -> str:
 def run(args) -> int:
     root = find_root()
     cut = Path(args.cut) if args.cut else latest_cut(root)
-    out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions)
+    out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions,
+                     loudness=args.loudness)
     print(f"saved {_shown(root, out)} (from {_shown(root, cut)})")
     for line in light_step_warnings(root, cut) + cut_flaw_lines(root, cut):
         print(line)
