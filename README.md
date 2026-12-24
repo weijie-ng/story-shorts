@@ -272,7 +272,7 @@ Made before 0.19:
   exports stay in `08_exports/`.
 - Sound effects mixed onto an export by hand now go in the cut, or they come out much quieter against the film than
   they were. Give each an `edit.sfx` entry in `shots.json`: the sound as `file`, the same dB as `gain_db` (the cut is at
-  the level the old export had) and, as `at_s`, the time you laid it at less the shot's `start` in the cut's `.edl.json`.
+  the level the old export had; 3 dB less for a mono file, which the old mix laid 3 dB lower) and, as `at_s`, the time you laid it at less the shot's `start` in the cut's `.edl.json`.
   Then `cut` and `export`. To keep a hand mix at its old levels instead, export with `--loudness off` and mix onto that.
 
 Made before 0.18, also:
