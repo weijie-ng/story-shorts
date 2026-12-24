@@ -63,6 +63,17 @@ def test_export_no_letterbox_in_9_16(film):
     assert clip_frames(out) == clip_frames(film / "07_edit" / "roughcut_v1.mp4")
 
 
+@pytest.mark.parametrize("music", [False, True])
+def test_export_keeps_every_frame_of_the_cut_under_captions(film, music):
+    cut = _cut(film, (180, 320), narration=True)
+    bed = None
+    if music:
+        bed = film / "bed.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=1",
+                        str(bed)], check=True)
+    assert clip_frames(run_export(film, music=bed)) == clip_frames(cut) == 72
+
+
 def test_export_versions_increment(film):
     _cut(film, (360, 640))
     assert run_export(film, captions=False).name == "test-film_v1.mp4"

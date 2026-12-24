@@ -179,7 +179,7 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
         else:
             cmd += ["-map", "0:v", "-c:v", "copy"]
         part = tmp / out.name  # written whole, then moved: a failure never leaves half a film at `out`
-        cmd += [*audio, "-shortest", str(part)]
+        cmd += [*audio, str(part)]  # no -shortest: it drops the last frames of a re-encoded picture
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True)
         if r.returncode != 0:
             raise ProjectError(f"ffmpeg failed: {_tail(r.stderr)}")
