@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -383,6 +384,31 @@ def test_the_report_names_onsets_left_out_that_were_under_narration(film, monkey
     data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     assert any("3 more onset(s) left out (0 not under narration, 3 under narration)" in n for n in data["notes"])
     assert "3 more onset(s) left out" in (folder / "report.md").read_text(encoding="utf-8")
+
+
+def test_every_laid_sound_has_its_stills_whatever_the_onset_list_has(film, monkeypatch):
+    """A hit over the shot's own sound can be missed by the onset rule; the edit list says where it was laid."""
+    from story_shorts import check_cuts as mod
+    from story_shorts.cut import build_cut
+
+    _burst_cut(film)  # S02's own sound has its burst 1.0 to 1.15 s into the take
+    wav = film / "07_edit" / "sfx" / "knock.wav"
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "aevalsrc=0.5*sin(2*PI*300*t)*between(t\\,0.3\\,0.4):s=48000:d=0.6", str(wav)], check=True)
+    sfx = [{"file": "07_edit/sfx/knock.wav", "at_s": 0.2, "under_narration": True},
+           {"shot": "S02", "in_s": 0.5, "out_s": 1.5, "at_s": 1.0},  # the burst is 0.5 s into this range
+           {"file": "07_edit/sfx/knock.wav", "at_s": 30}]  # past the end: the cut leaves it out
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(
+        {"shots": [{"id": "S01", "scene": "A", "edit": {"sfx": sfx}}, {"id": "S02", "scene": "B"}]}), encoding="utf-8")
+    monkeypatch.setattr(mod, "sound_onsets", lambda audio, spans: ([], 0, 0))
+    folder = mod.check_cuts(film, build_cut(film, film / "07_edit" / "t.mp4", smooth=False))
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    laid = data["laid_sounds"]
+    assert [(x["shot"], x["sound"]) for x in laid] == [("S01", "knock.wav"), ("S01", "S02 T01")]
+    assert [x["time_s"] for x in laid] == pytest.approx([0.5, 1.5], abs=0.02)
+    assert all((film / x["still"]).is_file() for x in laid)
+    assert "laid sound knock.wav" in (folder / "report.md").read_text(encoding="utf-8")
 
 
 def _burst_cut(film):
