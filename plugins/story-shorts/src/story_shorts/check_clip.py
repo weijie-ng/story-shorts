@@ -2260,6 +2260,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                 if confirmation.get("tokens") is not None:
                     extra["confirm_tokens"] = confirmation["tokens"]
                 extra["notes"].append(confirmation["note"])
+            flags = clip_review.one_flag_per_look(flags, parsed)  # the face check and the review may see one look
             local_high = sum(1 for f in flags if f.severity == "high")
             flags += parsed
             high = sum(1 for f in flags if f.severity == "high")

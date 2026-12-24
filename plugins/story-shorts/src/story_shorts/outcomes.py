@@ -290,6 +290,16 @@ def guard(root, sids, dry_run: bool) -> None:
 
 # ---------------------------------------------------------------- high flags and their answers
 
+def _reports(held: dict, flag) -> bool:
+    """Whether the report's flag `held` already is the review's `flag`: the same words (a withdrawn one ends with
+    them), or one high flag for a look the local face check saw too."""
+    from story_shorts.clip_review import same_look
+
+    if (held.get("category"), held.get("at")) == (flag.category, flag.at) and str(held.get("text")).endswith(flag.text):
+        return True
+    return held.get("severity") == "high" and same_look(held, vars(flag))
+
+
 def high_flags(root, sid: str, take: str) -> list:
     """The high flags of a take's check-clip report as {"category", "at", "text"}, in the report's order (flag N of
     `take answer` is the Nth of these). A free re-measure keeps a paid review's issues outside "flags", so those
@@ -303,10 +313,10 @@ def high_flags(root, sid: str, take: str) -> list:
     taken_back = [i for i in confirmation.get("issues") or [] if isinstance(i, dict) and i.get("confirmed") is False]
     # worded as kept_issue_flags words them, so that the two compare
     withdrawn = [(f.category, f.at, f.text) for f in kept_issue_flags({"review": {"issues": taken_back}})]
-    listed = {(f.get("category"), f.get("at")) for f in flags}
+    held = list(flags)  # what the report itself lists: a full review's issues are among them, worded as below
     flags += [{"category": f.category, "severity": f.severity, "at": f.at, "text": f.text}
               for f in kept_issue_flags(report)
-              if (f.category, f.at) not in listed and (f.category, f.at, f.text) not in withdrawn]
+              if (f.category, f.at, f.text) not in withdrawn and not any(_reports(x, f) for x in held)]
     out = [{"category": f.get("category"), "at": f.get("at"), "text": f.get("text")}
            for f in flags if f.get("severity") == "high"]
     if group := _group_reject(root, sid, take, {}):

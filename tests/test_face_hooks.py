@@ -8,10 +8,10 @@ import pytest
 
 import facekit
 from facekit import A1, A2, FAIL, PASS, person, picture
-from fakes import FakeImages, FakeVideo
+from fakes import FakeImages, FakeReviewer, FakeVideo
 from helpers_group import build_group_film
 from test_shot import _blender_film, _fake_clay
-from story_shorts import approvals, face_hooks, face_refs, faces, group_take
+from story_shorts import approvals, face_hooks, face_refs, faces, group_take, outcomes
 from story_shorts.check_clip import check_clip
 from story_shorts.check_frame import check_frame
 from story_shorts.cli import main
@@ -115,6 +115,31 @@ def test_check_clip_lists_likeness_per_person_with_frame_times(film_ann):
     assert any(n.startswith("faces: ann: median") and "fail 0.00-" in n for n in data["notes"])
     cats = {f["category"] for f in data["flags"]}
     assert {"likeness", "lens_look"} <= cats
+
+
+@pytest.mark.ffmpeg
+def test_a_look_the_face_check_and_the_review_both_see_is_one_flag(film_ann):
+    _shots(film_ann)
+    build_prompts(film_ann)
+    png = picture(film_ann / "p.png", _face(PASS, 0), size=(360, 640))
+    clip = film_ann / "06_generations" / "S01_T01_360p.mp4"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(png), "-t", "1.5", "-r", "24", "-pix_fmt",
+                    "yuv444p", "-c:v", "libx264", "-crf", "10", str(clip)], check=True, capture_output=True)
+    png.unlink()
+    looks = [{"category": "lens_look", "who": "ann", "t": 0.0, "t_end": 1.5, "severity": "high", "what": "eyes on us"},
+             {"category": "lens_look", "who": "the dog", "t": 0.0, "t_end": 0.5, "severity": "medium", "what": "a glance"}]
+    check_clip(film_ann, "S01", take="T01", reviewer=FakeReviewer({"verdict": "fix", "score": 5, "summary": "s",
+                                                                   "issues": looks}))
+    data = json.loads((film_ann / "qc" / "clips" / "S01_T01.json").read_text(encoding="utf-8"))
+    mine, dog = [f for f in data["flags"] if f["category"] == "lens_look"]  # not three: the local one is in ann's
+    assert mine["who"] == "ann" and dog["who"] == "the dog" and mine["severity"] == "high"
+    assert "eyes on us" in mine["text"] and "The local face check reads it too: ann's head faces" in mine["text"]
+    assert (mine["at"], mine["until"]) == (0.0, 1.5)
+    # asked about once, also after a free re-measure has put the local flag beside the stored review
+    assert len(outcomes.high_flags(film_ann, "S01", "T01")) == 1
+    check_clip(film_ann, "S01", take="T01", local_only=True)
+    assert len([f for f in outcomes.high_flags(film_ann, "S01", "T01") if f["category"] == "lens_look"]) == 1
 
 
 @pytest.mark.parametrize("kind", ["animated", "photoreal"])

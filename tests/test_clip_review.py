@@ -345,3 +345,13 @@ def test_a_take_added_from_another_take_is_compared_with_it(film, monkeypatch, c
     assert "EDIT CHECK" in rev.calls[0][1] and "the hand repainted" in rev.calls[0][1]
     assert _report(film, "S01_T02")["edit"]["source"] == "S01_T01_360p.mp4"
 
+
+def test_two_looks_are_one_only_for_one_character_at_one_time():
+    def look(who, at, until, severity="high"):
+        return Flag("lens_look", severity, f"{who} {at}", at, until=until, who=who)
+
+    local = [look("ann", 0.0, 0.5, "medium"), look("ann", 4.0, 4.5), look("ben", 0.0, 0.5), look(None, 2.0, 2.0)]
+    reviewed = [look("ann", 0.0, 1.0, "medium"), look("the girl", 2.5, 3.0)]
+    left = clip_review.one_flag_per_look(local, reviewed)
+    assert left == [local[1], local[2]]  # another time, another character
+    assert [(f.at, f.until, f.severity) for f in reviewed] == [(0.0, 1.0, "medium"), (2.0, 3.0, "high")]
