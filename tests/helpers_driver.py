@@ -108,8 +108,14 @@ def run_in_blender(tmp, text: str, root, blend=None) -> None:
     assert bl.run_blender(None, script, blend, [str(root.resolve())]) == 0
 
 
-def make_film(tmp, extra: str = ""):
-    """A film with one driver shot, S01, and its location blockout; no library yet."""
+# The toy character faces the lens and slides instead of stepping. Both are real faults the motion checks flag, so a
+# test about something else declares them as meant.
+MEANT = {"to_camera": ["mira"],
+         "motion_checks": {"skip": [{"check": "slide", "reason": "the stand-in has no walk cycle"}]}}
+
+
+def make_film(tmp, extra: str = "", **shot):
+    """A film with one driver shot, S01 (`shot` adds keys to its row), and its location blockout; no library yet."""
     from story_shorts.init import init_project
 
     root = tmp / "film"
@@ -121,7 +127,7 @@ def make_film(tmp, extra: str = ""):
 
     Image.new("RGB", (8, 8), (200, 40, 40)).save(mira / "character-sheet.png")
     spec = {"shots": [{"id": "S01", "route": "driver", "dur": "0.25", "characters": ["mira"],
-                       "state_in": {"light": "night"}}]}
+                       "state_in": {"light": "night"}, **shot}]}
     (root / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
     (root / "03_blender" / "clay-values.json").write_text(json.dumps(
         {"background": 0.85, "rules": [{"match": "mira*", "role": "hero", "colour": "red"},

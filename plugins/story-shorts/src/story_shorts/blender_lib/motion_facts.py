@@ -23,17 +23,18 @@ C: "com" [x, y, z] volume-weighted centre of mass of its parts; "low_z" its lowe
    its lowest points over the surface under them (positive: nothing of it touches anything below, negative: sunk in;
    null: nothing under it); "parts" {contact part: {"sole_z", "gap" (as above, for this part), "carrier" the object
    under its sole (or null), "place" [x, y] of the sole's centre in the carrier's frame, scale left out}};
+   "body_gap" as "gap", for the parts that are not contact parts (a body at 0 lies or leans on something);
    "hull" [[x, y], ...] the convex hull of the soles of the parts within PLANTED_M of their support;
-   "head" null, or {"centre" [x, y, z], "lens_deg" angle between where the head faces and the way to the lens (0 into
-   it, 90 profile, 180 away), "yaw_deg" the same seen from above, signed (positive: turned to the camera's right),
-   "source" "eyes" (<name>_eye_L/R from <name>_head) or "head" (the head's local -Y), "on_screen" bool,
-   "screen" [x, y], "hidden_by" name of what stands between the lens and the head, or null}.
+   "head" null, or what clay_measure.head_view says ({"centre", "lens_deg", "yaw_deg", "source"}) with
+   "on_screen" bool, "screen" [x, y] and "hidden_by" (name of what stands between the lens and the head, or null).
 P: "com", "low_z", "gap" (as above); "loc" and "rot" (quaternion w, x, y, z) of its root; "tilt_deg" angle between the
    root's local z and world z; "parent" what holds it on this frame (a parent, or the target of a child-of or copy
-   constraint; for a library prop, what holds its stand-in), or null.
+   constraint; for a library prop, what holds its stand-in), or null; "held_by" the entity that object belongs to,
+   or null (an empty that only carries the prop itself holds nothing).
 M (a set piece that moves, such as a door): "loc", "rot"; "angle_deg" and "shift_m" its turn and travel since frame 1;
    "clearance" {static set piece that is not ground: nearest surface distance, m}; "screen_gap" {the same: distance
-   between the two silhouettes' convex hulls on screen, as a fraction of the frame's width; 0 when they overlap}.
+   between the two silhouettes' convex hulls on screen, as a fraction of the frame's width; 0 when they overlap;
+   only where both show in the frame}.
 pairs: every two bodies (at least one of them moving) within NEAR_M of each other: `d` is the distance between their
    surfaces, negative by the penetration depth when a vertex of one is inside the other (closed meshes).
 """
@@ -46,6 +47,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from story_shorts import clay_geometry
+from story_shorts.blender_lib import clay_measure
 from story_shorts.media import FPS
 
 SCHEMA = 1
@@ -188,6 +190,7 @@ def distance(a: list, b: list, limit: float = NEAR_M) -> "float | None":
                         if loc is None:
                             loc, _n, _i, d = dst.tree.find_nearest(p)
                         depth = max(depth, d)
+                        best = 0.0  # in it, or a hair inside the surface it touches: they are in contact
                     elif loc is not None:
                         best = min(best, d)
     if depth > 0.0005:
@@ -265,6 +268,8 @@ class Facts:
                 self.entities[name] = entry
         for o in statics:
             self.entities.setdefault(o.name, {"kind": "static", "parts": [o.name], "ground": o.name in self.ground})
+        self.owner = {o.name: name for group in self.groups.values() for name, objs in group.items() for o in objs}
+        self.owner.update({o.name: o.name for o in statics})
 
     # ------------------------------------------------------------ one frame
 
@@ -293,7 +298,7 @@ class Facts:
                 if kind == "character":
                     row["chars"][name] = self._character(name, objects, parts[name], others, dg, cam)
                 elif kind == "prop":
-                    row["props"][name] = self._prop(objects, parts[name], others, dg)
+                    row["props"][name] = self._prop(name, objects, parts[name], others, dg)
                 else:
                     row["movers"][name] = self._mover(name, objects, parts[name], still, dg)
         names = list(everything)
@@ -334,41 +339,30 @@ class Facts:
             feet[b.name] = {"sole_z": _r(zmin), "gap": gap, "carrier": carrier, "place": place}
             if gap is not None and gap <= PLANTED_M:
                 soles.extend(sole[:, :2])
+        rest = [b for b in group if b.name not in feet]
+        low = np.vstack([_band(b.verts, LOW_BAND_M) for b in rest]) if rest else None
+        out["body_gap"] = None if low is None else _gap(_band(low, LOW_BAND_M), others, max(b.hi[2] for b in rest))
         out["parts"], out["hull"] = feet, _hull(soles)
         out["head"] = self._head(name, objects, group, others, dg, cam)
         return out
 
     def _head(self, name, objects, group, others, dg, cam) -> "dict | None":
-        def part(suffix):
-            want = f"{name}_{suffix}".lower()
-            return next((o for o in objects if o.name.lower().split(".")[0] == want), None)
-
-        head = part("head")
+        head = clay_measure.head_part(objects, name, "head")
         body = next((b for b in group if head is not None and b.name == head.name), None)
         if body is None:
             return None
         centre = Vector(body.verts.mean(axis=0))
-        eyes = [part("eye_L"), part("eye_R")]
-        if all(eyes):
-            mid = sum((e.evaluated_get(dg).matrix_world.translation for e in eyes), Vector()) / 2 * self.scale
-            forward, source = mid - centre, "eyes"
-        else:
-            forward, source = head.evaluated_get(dg).matrix_world.to_3x3() @ Vector((0, -1, 0)), "head"
         lens = cam.matrix_world.translation * self.scale
-        to_lens = lens - centre
-        if forward.length < 1e-9 or to_lens.length < 1e-9:
+        seen = clay_measure.head_view(objects, name, centre, lens, dg, self.scale)
+        if seen is None:
             return None
-        flat_f, flat_l = forward.to_2d(), to_lens.to_2d()
-        yaw = math.degrees(math.atan2(flat_l.x * flat_f.y - flat_l.y * flat_f.x, flat_l.dot(flat_f)))
         p = world_to_camera_view(self.scene, self.scene.camera, centre / self.scale)
-        hidden_by, nearest = None, to_lens.length - 0.02
+        hidden_by, nearest = None, (lens - centre).length - 0.02
         for b in others:
             hit, _n, _i, d = b.tree.ray_cast(lens, (centre - lens).normalized(), nearest)
             if hit is not None:
                 hidden_by, nearest = b.name, d
-        return {"centre": _vec(centre), "lens_deg": _r(math.degrees(forward.angle(to_lens)), 1),
-                "yaw_deg": _r(yaw, 1), "source": source,
-                "on_screen": bool(p.z > 0 and 0 <= p.x <= 1 and 0 <= p.y <= 1),
+        return {**seen, "on_screen": bool(p.z > 0 and 0 <= p.x <= 1 and 0 <= p.y <= 1),
                 "screen": [_r(p.x), _r(1 - p.y)], "hidden_by": hidden_by}
 
     def _root(self, objects, dg):
@@ -386,12 +380,23 @@ class Facts:
         return next((c.target.name for c in root.evaluated_get(dg).constraints
                      if c.type in _HOLDING and c.target is not None and c.influence > 0.5 and not c.mute), None)
 
-    def _prop(self, objects, group, others, dg) -> dict:
+    def _entity(self, holder: "str | None", me: str) -> "str | None":
+        """The entity that the object `holder`, or the nearest parent of it that belongs to one, is part of."""
+        o = None if holder is None else bpy.data.objects.get(holder)
+        while o is not None:
+            owner = self.owner.get(o.name)
+            if owner is not None and owner != me:
+                return owner
+            o = o.parent
+        return None
+
+    def _prop(self, name, objects, group, others, dg) -> dict:
         out = self._common(group, others)
         root, loc, rot = self._root(objects, dg)
         up = rot @ Vector((0, 0, 1))
+        holder = self._holder(root, dg)
         out.update(loc=_vec(loc), rot=_vec(rot, 5), tilt_deg=_r(math.degrees(up.angle(Vector((0, 0, 1)))), 2),
-                   parent=self._holder(root, dg))
+                   parent=holder, held_by=self._entity(holder, name))
         return out
 
     def _screen_hull(self, group: list) -> list:
@@ -399,6 +404,11 @@ class Facts:
         seen = [world_to_camera_view(self.scene, self.scene.camera, Vector(p)) for p in pts]
         aspect = self.scene.render.resolution_y / self.scene.render.resolution_x  # both axes in frame widths
         return _hull([(p.x, (1 - p.y) * aspect) for p in seen if p.z > 0])
+
+    def _in_frame(self, hull: list) -> bool:
+        aspect = self.scene.render.resolution_y / self.scene.render.resolution_x
+        xs, ys = [p[0] for p in hull], [p[1] for p in hull]
+        return min(xs) < 1 and max(xs) > 0 and min(ys) < aspect and max(ys) > 0
 
     def _mover(self, name, objects, group, still, dg) -> dict:
         _root, loc, rot = self._root(objects, dg)
@@ -414,7 +424,7 @@ class Facts:
             if d is not None:
                 out["clearance"][other] = _r(d)
             theirs = self._screen_hull(bs)
-            if len(mine) >= 3 and len(theirs) >= 3:
+            if len(mine) >= 3 and len(theirs) >= 3 and self._in_frame(mine) and self._in_frame(theirs):
                 out["screen_gap"][other] = _r(_poly_gap(mine, theirs))
         return out
 

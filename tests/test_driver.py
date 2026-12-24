@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from helpers_driver import COMMON, make_film, run_in_blender
+from helpers_driver import COMMON, MEANT, make_film, run_in_blender
 from story_shorts import clay, driver, driver_files, media, progress
 from story_shorts.approvals import approve
 from story_shorts.cli import main
@@ -136,7 +136,7 @@ def test_a_failed_blender_run_names_the_problem(film, monkeypatch):
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("driver")
-    root = make_film(tmp)
+    root = make_film(tmp, **MEANT)
     assert driver.init_library(root) == ["room"]
     driver.overrides_path(root, "S01").write_text('{"samples": 1}', encoding="utf-8")
     return root
@@ -219,6 +219,22 @@ def test_the_command_reports_and_names_the_next_step(rendered, tmp_path, monkeyp
     assert "Every frame was already there" in out and "03_blender/shots/S01/driver/S01_driver.mp4" in out
     assert "story-shorts approve S01:driver" in out
     assert "the blocking has 6 frames; the shot is 0.25 s" not in out  # they agree
+    assert "Motion checks S01: 0 must-fix" in out and (root / "qc" / "motion" / "S01.md").is_file()
+
+    shots = root / "05_prompts" / "shots.json"
+    meant = shots.read_text(encoding="utf-8")
+    spec = json.loads(meant)
+    for key in MEANT:
+        del spec["shots"][0][key]
+    shots.write_text(json.dumps(spec), encoding="utf-8")
+    assert main(["driver", "S01"]) == 0  # judged again from the facts on disk, with no new render
+    out = capsys.readouterr().out
+    assert "MUST-FIX: S01: mira faces the lens on frames 1-6" in out and "Fix the 2 must-fix motion flags" in out
+    assert "approve S01:driver" not in out
+    with pytest.raises(ProjectError, match="2 must-fix motion flags"):
+        approve(root, "S01:driver")
+    shots.write_text(meant, encoding="utf-8")
+
     approve(root, "S01:driver")
     assert main(["driver", "S01", "--frames", "2"]) == 0
     assert "still approved" in capsys.readouterr().out

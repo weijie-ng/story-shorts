@@ -5,7 +5,8 @@ The blocking (`03_blender/shots/<shot>/<shot>.blend`) says where everything is; 
 `driver_overrides.json` changes the camera, moves things, or picks the light state and samples. Neither .blend is
 ever saved over. Blender renders (render_driver.py) the beauty frames, one object-id frame per frame (the masks are
 cut from it here), the library's props alone over transparency, and the raw motion facts (measure.json). This module
-then encodes `<shot>_driver.mp4` with exact colour, draws the contact sheet and the top and side views, and records
+then encodes `<shot>_driver.mp4` with exact colour, draws the contact sheet and the top and side views, has the motion
+checked (motion_check.py) and records
 driver.json (driver_files.record_render). A run that was cut off renders only what is missing, unreadable or made
 from files or settings that have changed since (progress.resumable).
 
@@ -25,7 +26,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from story_shorts import blender, characters, clay, clay_ids, clay_values, driver_files, folders, shot_fields
+from story_shorts import (blender, characters, clay, clay_ids, clay_values, driver_files, folders, progress,
+                          shot_fields)
 from story_shorts.media import FPS, clip_frames, encode_images, frame_size, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -294,6 +296,32 @@ def _spec(root, sid: str, cfg, overrides: dict, *, res: str, samples: int, cpu: 
             "characters": _character_kinds(root, sid)}
 
 
+def _measure_stamp(root, sid: str) -> dict:
+    """What the motion facts are read from: the hash of the shot's .blend, its overrides, the clay values and every
+    library .blend, and the characters they cover. Stored in measure.json, so a change is measured again."""
+    root = Path(root)
+    files = [clay.clay_paths(root, sid).blend, overrides_path(root, sid), root / clay_values.VALUES,
+             *library_files(root)]
+    return {"sources": {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()},
+            "cast": _character_kinds(root, sid)}
+
+
+def measure_is_current(root, sid: str) -> bool:
+    """True when driver/measure.json is there and was measured from the blocking, overrides, clay values, libraries
+    and characters as they are now."""
+    try:
+        data = json.loads(driver_files.driver_paths(root, sid).measure.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    stamp = _measure_stamp(root, sid)
+    return isinstance(data, dict) and all(data.get(k) == v for k, v in stamp.items())
+
+
+def _stamp(path: Path, stamp: dict) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, **stamp}), encoding="utf-8")
+
+
 def run_measure(root, sid: str, *, cpu: bool = False) -> Path:
     """Write the shot's motion facts (driver/measure.json) from the blocking as it is now, rendering nothing."""
     root = Path(root)
@@ -302,9 +330,11 @@ def run_measure(root, sid: str, *, cpu: bool = False) -> Path:
     overrides = load_overrides(overrides_path(root, sid))
     spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=cpu)
     p.dir.mkdir(parents=True, exist_ok=True)
+    stamp = _measure_stamp(root, sid)  # before the run: a change made during it is measured again
     with tempfile.TemporaryDirectory() as tmp:
         _blender(root, {**spec, "passes": [], "measure": str(p.measure.resolve()), "progress": None},
                  Path(tmp), clay.clay_paths(root, sid).blend.resolve())
+    _stamp(p.measure, stamp)
     return p.measure
 
 
@@ -327,6 +357,7 @@ def run_driver(root, sid: str, *, preview: bool = False, frames: "list | None" =
         folder.mkdir(parents=True, exist_ok=True)
         verify_frames(folder, size)
     new_measure = p.dir / "measure.new.json"
+    stamp = _measure_stamp(root, sid)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         views = {"top": str(work / "top.png"), "side": str(work / "side.png")}
@@ -342,6 +373,8 @@ def run_driver(root, sid: str, *, preview: bool = False, frames: "list | None" =
             for path in (beauty, ids_dir, props):
                 if not preview or path == beauty:
                     verify_frames(path, size)
+            if new_measure.is_file():
+                _stamp(new_measure, stamp)
             result = _finish(root, sid, cfg, p, report, beauty, size, samples, preview, views)
         finally:
             new_measure.unlink(missing_ok=True)
@@ -418,6 +451,18 @@ def register(sub) -> None:
                    help=f"make a starting {LIBRARY}/{STARTING_LIBRARY} from the location blockouts")
 
 
+def _motion_checks(root, sid: str) -> int:
+    """Judge the facts the render wrote and print the flags; the number of must-fix ones. A shot whose motion_checks
+    cannot be read is a warning here; approve refuses it."""
+    from story_shorts import motion_check
+
+    try:
+        return motion_check.print_checks(root, sid, motion_check.report(root, sid))
+    except ProjectError as e:
+        print(f"warn  {e}")
+        return 0
+
+
 def _ranges(numbers: list) -> str:
     """[1, 2, 3, 7] as "1-3, 7"."""
     runs: list = []
@@ -473,12 +518,18 @@ def run(args) -> int:
     p = driver_files.driver_paths(root, sid)
     print(f"Top and side views: {rel(p.preview_top)}, {rel(p.preview_side)}")
     print(f"Masks: {', '.join(result['masks']) or 'none'}")
+    must = _motion_checks(root, sid)
     after = driver_files.driver_state(root, sid)
     if after == "approved":
         print("Identical to the approved driver: still approved.")
     else:
         if before in ("approved", "review"):
             print("This replaces an approved driver; it needs approving again.")
-        print(f"Check the video, sheet and views against the camera plan; after the user's yes: "
-              f"story-shorts approve {sid}:driver")
+        if must:
+            print(f"Fix the {must} must-fix motion flag{'s' if must != 1 else ''} in the blocking and run "
+                  f"story-shorts driver {sid} again; approve refuses them unless the user accepts them "
+                  "(--override <reason>).")
+        else:
+            print(f"Check the video, sheet and views against the camera plan; after the user's yes: "
+                  f"story-shorts approve {sid}:driver")
     return 0
