@@ -14,9 +14,9 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (approvals, check_clip, clay, conformance, driver_files, folders, frame_sentence,
-                          media, progress, records, shot_fields, shotfile, spend, take_gate, video_inputs,
-                          video_models)
+from story_shorts import (approvals, check_clip, clay, conformance, driver_files, face_hooks, folders,
+                          frame_sentence, media, progress, records, shot_fields, shotfile, spend, take_gate,
+                          video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -445,6 +445,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         print(f"note: {sid}'s prompt has no portrait-frame sentence; run story-shorts prompts --only {sid} to add it "
               "(a 9:16 restyle has come back 640x360)")
     take_gate.before_take(root, sid, [sid], ref_paths, dry_run=dry_run, refs=refs, **(allow or {}))
+    face_hooks.shot_warnings(root, [sid], refs=ref_paths)
     if dry_run:
         print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
@@ -680,6 +681,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     take_gate.before_take(root, sid, [sid], files + ref_paths, dry_run=dry_run, refs=refs,
                           takes_refs=shot.mode == "r2v" or (cfg.backend != "gflow" and caps.frames_with_refs),
                           allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
+    refs_mode = shot.mode == "r2v"  # its files are references, not start and end frames
+    face_hooks.shot_warnings(root, [sid], frames=[] if refs_mode else files, refs=files if refs_mode else ref_paths,
+                             chain=chain)
     if unapproved:
         raise unapproved
     if dry_run:

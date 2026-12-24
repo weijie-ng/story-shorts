@@ -13,8 +13,8 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (alignment, clay, clip_review, conformance, driver_files, edit_compare, edit_ops, folders,
-                          look_light, media, shot_fields, spend)
+from story_shorts import (alignment, clay, clip_review, conformance, driver_files, edit_compare, edit_ops, face_hooks,
+                          folders, look_light, media, shot_fields, spend)
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -2083,6 +2083,11 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                                   hold_tail=hold_tail, audio_wanted=wants_audio(root, sid))
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
+    face_flags, face_notes, faces_found = face_hooks.clip_hook(root, sid, clip)  # [] for a film with no one to check
+    flags += face_flags
+    notes += face_notes
+    if faces_found is not None:
+        extra["faces"] = faces_found
     if piece:
         extra["group"] = {"group": piece.group, "run": piece.run, "piece": piece.index, "of": piece.of}
         notes.append(f"piece {piece.index} of {piece.of} of group {piece.group} {piece.run}")

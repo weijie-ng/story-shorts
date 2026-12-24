@@ -587,6 +587,13 @@ def check_frame(root, frame: str, *, grid: bool = False, boxes=(), over: "str | 
         notes.append("zones are third-party estimates of the platform interface (top 120 px, bottom 350 px, right "
                      "160 px of 1080 x 1920; see story-structure.md in the director skill)")
     result["zones"] = zones
+    from story_shorts import face_hooks  # lazy: only a photoreal film or one with real people runs it
+
+    face_flags, face_notes, faces_found = face_hooks.frame_hook(root, frame_name, path)
+    flags += face_flags
+    notes += face_notes
+    if faces_found is not None:
+        result["faces"] = faces_found
     write_report(root, "frames", name, flags, {**result, "summary": "\n".join(summary).rstrip(), "notes": notes})
     return root / OUT / f"{name}.md"
 
@@ -618,7 +625,7 @@ def run(args) -> int:
     print(f"{args.frame}: {data['size'][0]} x {data['size'][1]}, "
           f"{'has' if data['shape_ok'] else 'does NOT have'} the film's shape ({data['aspect']})")
     for note in data.get("notes", []):
-        if note.startswith(SIZE_NOTE):
+        if note.startswith((SIZE_NOTE, "faces:")):
             print(f"  {note}")
     if data.get("letterbox_band"):
         print(f"  2.39 picture band: {data['letterbox_band'][0]:.1f}% to {data['letterbox_band'][1]:.1f}% of the height")

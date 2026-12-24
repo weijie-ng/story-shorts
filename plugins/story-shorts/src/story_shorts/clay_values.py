@@ -110,6 +110,12 @@ def role_of(name: str, spec: dict) -> "tuple[str, float] | None":
     return str(rule.get("role", "")), _rule_grey(rule)
 
 
+def prop_of(name: str, spec: dict) -> "str | None":
+    """The prop folder the first rule matching `name` ties it to, or None."""
+    rule = _rule(name, spec)
+    return None if rule is None else rule.get("prop")
+
+
 class Look(NamedTuple):
     """What a clay rule paints: its role, brightness, colour name (None for a grey rule) and encoded sRGB."""
     role: str

@@ -57,6 +57,8 @@ FIX_FOR_KIND: dict = {
     "frozen": FixRule("retake", edge_trim=True), "jump": FixRule("retake", edge_trim=True),
     "dissolve": FixRule("edit"), "pop": FixRule("edit"), "snap": FixRule("edit"), "tone": FixRule("edit"),
     "audio": FixRule("hand fix"),
+    # what the local face checks see
+    "likeness": FixRule("edit"),
     # what the cut review sees
     "sound": FixRule("hand fix"), "story": FixRule(None),
 }
@@ -66,6 +68,7 @@ NOT_A_TAKE_FLAW: frozenset = frozenset({
     "size", "facing", "same_grey", "travel", "reveal", "feet", "off_lens",  # clay_check.CHECKS
     "gravity", "slide", "contact", "hover", "balance", "overlap", "rest", "sweep", "screen_gap",  # motion_check.CHECKS
     "silhouette", "safe-zone", "shift",  # stand-in and frame checks (a frame is remade, so it is never a kept take)
+    "prop_size",  # check-props compares a prop across every shot: its report is the film's, not a take's
 })
 
 

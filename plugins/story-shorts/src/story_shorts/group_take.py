@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, folders, grouping, media, records, shotfile, spend,
+from story_shorts import (conformance, face_hooks, folders, grouping, media, records, shotfile, spend,
                           take_gate, timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
@@ -261,6 +261,8 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     take_gate.before_take(root, gid, [m.id for m in g.members], files, takes_refs=g.mode == "r2v", dry_run=dry_run,
                           refs=refs, group_prompt=g.prompt, allow_prompt_warnings=allow_prompt_warnings,
                           allow_missing_refs=allow_missing_refs)
+    face_hooks.shot_warnings(root, [m.id for m in g.members], frames=files if g.mode == "i2v" else [],
+                             refs=files if g.mode == "r2v" else [], chain=chain)
     if unapproved:
         raise unapproved
     if dry_run:
