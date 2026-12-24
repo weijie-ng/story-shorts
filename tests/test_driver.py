@@ -333,7 +333,7 @@ def test_the_command_reports_and_names_the_next_step(rendered, tmp_path, monkeyp
     assert main(["driver", "S01"]) == 0
     out = capsys.readouterr().out
     assert "Every frame was already there" in out and "03_blender/shots/S01/driver/S01_driver.mp4" in out
-    assert "story-shorts approve S01:driver" in out
+    assert "no real face and no private text: story-shorts approve S01:driver --face-free" in out
     assert "the blocking has 6 frames; the shot is 0.25 s" not in out  # they agree
     assert "Motion checks S01: 0 must-fix" in out and (root / "qc" / "motion" / "S01.md").is_file()
 
