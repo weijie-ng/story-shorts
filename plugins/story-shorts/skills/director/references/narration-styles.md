@@ -66,8 +66,9 @@ Storycraft names the same decision by the narration's job instead: essential, at
 2. **Narrate less than you think.** Let the turning point and the payoff play without words. Music and sound carry them, then one closing line lands.
 3. **One sentence per clip.** Break lines at shot boundaries so each clip can be regenerated on its own.
 4. **Budget the words.** About 2–3 words per second ([veo3ai voiceover guide](https://www.veo3ai.io/blog/veo-3-text-to-speech-voiceover-guide-2026)). Storybook pace is nearer 2, storytime nearer 3. An 8-second clip holds about 15–20 words. A narrated 60-second short is about 120–150 words once you leave room for silence. Overlong lines get rushed or cut off.
-5. **Read it aloud against a timer** before you generate anything.
+5. **Read it aloud against a timer** before you generate anything, every line in order: a line that is fine alone can sound odd after the one before it.
 6. **Hook with the voice too.** In a faceless short, the first line does the job a face would ([FluxNote](https://fluxnote.io/guides/youtube-shorts-storytelling-format-2026)). Open on the strange or the dangerous, not on "Once upon a time".
+7. **Choose the register, then compare whole versions.** How the narrator speaks (plain, warm, wry, rhyming) is the brief's **Narration register** line. Write 2 or 3 complete versions of the whole narration and let the user pick or mix; for a young children's film, make one rhyme. Never twist the word order to make a rhyme work.
 
 ## 5. Making the voice
 
