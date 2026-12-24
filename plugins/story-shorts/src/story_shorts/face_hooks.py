@@ -156,7 +156,7 @@ def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, delibe
     for path, name in pictures:
         got = judge.picture(imread(path), expect)
         shown |= {n for n, p in got["people"].items()
-                  if p["score"] is not None and p["score"] >= faces.UNKNOWN and p["px"] >= faces.MIN_PX}
+                  if p["score"] is not None and judge.theirs(p["score"], n) and p["px"] >= faces.MIN_PX}
         for f in faces.picture_flags(got, deliberate):
             print(f"warn  {label}: {name}: {f.text}")
     for path in refs:

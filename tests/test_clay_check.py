@@ -1453,11 +1453,23 @@ def test_feet_entry_lift_edges(lift, seen, expect):
     assert [f.severity for f in flags] == ([expect] if expect else [])
 
 
-def test_feet_hidden_behind_a_leaf_then_uncovered_in_the_air_is_flagged():
+@pytest.mark.parametrize("vis", [[0] * 6 + [40] * 7,  # behind something, then uncovered
+                                 [40] * 3 + [11] * 3 + [40] * 7,  # small in mid-jump: under the threshold, then over
+                                 [40] * 13], ids=["uncovered", "flicker", "there from the start"])
+def test_feet_a_part_that_did_not_come_from_outside_the_frame_is_no_entry(vis):
     sole = [0.0] * 6 + [0.05] * 3 + [0.0] * 4
-    vis = [0] * 6 + [40] * 7  # hidden until drawing 6; lifted the whole time
-    (f,), _ = feet_flags(feet_measure([(z, 1.0, v) for z, v in zip(sole, vis)]))
-    assert f.worst["i"] == 6 and f.worst["lift_cm"] == 5.0
+    assert feet_flags(feet_measure([(z, 1.0, v) for z, v in zip(sole, vis)])) == ([], [])
+    assert feet_flags(feet_measure([(0.09, 1.0, v) for v in vis])) == ([], [])  # in the air the whole time
+
+
+@pytest.mark.parametrize("before", [(0.06, 0.0, 0), (0.06, 0.4, 3)], ids=["outside", "partly outside"])
+def test_feet_a_part_from_beyond_the_edge_that_is_first_hidden_still_counts(before):
+    (f,), _ = feet_flags(feet_measure([before] * 2 + [(0.06, 1.0, 0)] * 2 + [(0.06, 1.0, 50)] + PLANTED))
+    assert f.worst["i"] == 4
+
+
+def test_feet_a_part_cut_by_the_edge_that_flickers_is_no_entry():
+    assert feet_flags(feet_measure([(0.09, 0.6, v) for v in (40, 40, 3, 3, 40, 40, 40, 40)])) == ([], [])
 
 
 def test_feet_hidden_then_uncovered_standing_is_clean():
@@ -1520,21 +1532,22 @@ def test_feet_floor_is_the_robust_low_of_the_shot():
     assert feet_flags(feet_measure([-0.10] * 12)) == ([], [])  # everything planted: nothing is lifted
 
 
-def test_feet_in_frame_at_the_first_drawing_is_judged_there_too():
-    (f,), _ = feet_flags(feet_measure([0.05] + PLANTED))
-    assert f.worst["i"] == 0
+def test_feet_in_the_air_on_the_first_drawing_is_not_an_entry():
+    assert feet_flags(feet_measure([0.05] + PLANTED)) == ([], [])
 
 
 def test_feet_a_foot_leaving_and_reentering_is_judged_again():
     series = PLANTED + [HIDDEN] * 3 + [0.06] + PLANTED
     (f,), _ = feet_flags(feet_measure(series))
-    assert f.worst["i"] == 13 and "2 entries in all." in f.message and f.share == 0.5
+    assert f.worst["i"] == 13 and "entries in all" not in f.message and f.share == 1.0
 
 
-def test_feet_a_camera_cut_makes_a_new_first_sight():
-    m = feet_measure(PLANTED + [0.06] + PLANTED[:4], cameras={i: "Cam2" for i in range(10, 15)})
-    (f,), _ = feet_flags(m)  # visible on drawing 9 and 10 alike; the cut makes drawing 10 a first sight
-    assert f.worst["i"] == 10 and "2 entries in all." in f.message
+def test_feet_a_camera_cut_starts_afresh():
+    cameras = {i: "Cam2" for i in range(10, 15)}
+    assert feet_flags(feet_measure(PLANTED + [0.06] + PLANTED[:4], cameras=cameras)) == ([], [])  # there at the cut
+    assert feet_flags(feet_measure([HIDDEN] * 10 + [0.06] + PLANTED[:4], cameras=cameras)) == ([], [])  # and before it
+    (f,), _ = feet_flags(feet_measure(PLANTED + [HIDDEN, 0.06] + PLANTED[:3], cameras=cameras))
+    assert f.worst["i"] == 11
 
 
 def test_feet_step_rate_five_landings_in_one_second_flags_and_four_do_not():

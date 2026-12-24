@@ -25,7 +25,7 @@ Layout blocks the shot, renders it with `story-shorts driver <shot>` and clears 
 
 1. Have the reviewer check the render.
 2. Show the user `03_blender/shots/<shot>/driver/<shot>_driver.mp4` and its sheet, and ask two questions: is the render approved, and does any real face or private text show in it (a photo on a wall, a printed name)? The paid take may put the file on a public URL.
-3. After the yes, with their own confirmation that neither shows, run `story-shorts approve <shot>:driver --face-free`. A paid take is refused without that record. If something does show, layout removes it and renders again.
+3. After the yes, with their own confirmation that neither shows, run `story-shorts approve <shot>:driver --face-free`. A paid take is refused without that record, and approving again without `--face-free` takes it back. If something does show, layout removes it and renders again.
 4. `approve` refuses while a must-fix motion flag is open: layout fixes it. Pass `--override "<reason>"` only when the user decides to accept the flag, in their words.
 
 A render that changed after the approval is stale: check it and approve it again.
@@ -36,5 +36,5 @@ A render that changed after the approval is stale: check it and approve it again
 2. Show the user the estimate and **what leaves the machine**: the driver video (to OpenRouter and the model's provider), the shot's reference images as shrunk JPEGs and the prompt; then `check-clip` sends stills of the take and reference pictures to the review model. story-shorts cannot delete the providers' copies.
 3. Ask how the video is hosted while the job runs. `--tunnel` serves only that one file from this machine through a temporary Cloudflare quick tunnel (no account; needs `cloudflared`, which `story-shorts doctor` checks). `--source-url <https URL>` uses the user's own host, which must return the approved mp4 itself; they take it down afterwards. No free file hosts.
 4. After the yes, the camera runs it **once**, in the background: `story-shorts shot S01 --tunnel` (or `--source-url`). A take often takes 5 to 20 minutes (one film, provisional).
-5. A stopped or interrupted run may still be running and billed. **Never run it again.** `story-shorts shot S01 --recover --res 480p` (the resolution it was sent at) fetches it at no new charge; fetch soon, since jobs expire within days. `story-shorts status` lists such jobs, and says when to check the provider's activity page first.
+5. A stopped or interrupted run may still be running and billed. **Never run it again.** `story-shorts shot S01 --recover --res 480p` (the resolution it was sent at) fetches it at no new charge; fetch soon, since jobs expire within days. `story-shorts status` lists such jobs, and says when to check the provider's activity page first; one it calls `Paid job running` still has its command: wait.
 6. `check-clip` compares the take's camera and prop sizes with the driver (`cannot judge` means look yourself). On a framing flag that is real, one retake with the firmer framing sentence (camera skill), through the cost gate; ask the user before any other.

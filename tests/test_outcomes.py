@@ -17,6 +17,7 @@ from helpers_group import build_group_film
 from test_shot import _shot, build_film
 
 from story_shorts import check_clip as cc
+from story_shorts import claims as job_claims
 from story_shorts import outcomes, paid_results, progress, shotfile, spend, take_cmd
 from story_shorts.cli import main
 from story_shorts.edit import run_edit
@@ -347,7 +348,9 @@ def test_a_spend_log_from_before_outcomes_reads_as_open_and_refuses_nothing(shot
     out = capsys.readouterr().out
     assert "3 paid attempts so far, US$0.60" in out and "warn  S01" not in out
     assert main(["status"]) == 0
-    assert "Paid results: used US$0.00, rejected US$0.00, open US$1.60" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Paid results: used US$0.00, rejected US$0.00, open US$1.60" in out
+    assert "open US$1.60; nothing judged yet" in out
     assert paid(shots).startswith("T")
 
 
@@ -589,7 +592,23 @@ def test_status_tells_a_job_a_process_is_on_from_one_left_behind(shots):
                                        ("S03_480p", "sent", None, dead_pid())):
             (claims / f"{label}.json").write_text(
                 json.dumps({"label": label, "state": state, "job_id": job, "pid": pid, "ts": 0}), encoding="utf-8")
-        running, left, sent = outcomes.job_lines(shots)
+        held, let_go = threading.Event(), threading.Event()
+
+        def working():  # the one sign that a command is on a record: the lock it holds (claims.working)
+            with job_claims.working(shots, "S01_720p"):
+                held.set()
+                let_go.wait(30)
+
+        command = threading.Thread(target=working)
+        command.start()
+        assert held.wait(30)
+        try:
+            running, left, sent = outcomes.job_lines(shots)
+        finally:
+            let_go.set()
+            command.join()
+        # its process number is in use, by whoever the system gave it to next: it says nothing
+        assert "story-shorts shot S01 --recover job-1 --res 720p" in outcomes.job_lines(shots)[0]
     finally:
         other.kill()
         other.wait()

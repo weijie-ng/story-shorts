@@ -689,6 +689,19 @@ def test_the_end_frame_needs_the_last_state_not_the_first(project):
     assert len(out) == 1 and "ends in" in out[0] and '"Night"' in out[0]
 
 
+def test_an_end_frame_is_the_one_the_take_ends_on_and_the_remakes_name_one_command(project):
+    from story_shorts.prompt_check_types import said_once
+
+    spec = _image_film(project, [_keyed("S01"), _keyed("S02")],
+                       [_job("S01_start"), _job("S01_end"), _job("S02_start"), _job("S02_end")])
+    for job in spec["jobs"]:
+        (project / "04_frames" / f"{job['id']}.png").write_bytes(b"png")
+    out = _frames(project, spec)
+    assert all("ends on this frame" in m for m in out if "_end:" in m)
+    once = said_once(out)
+    assert len(once) == 4 and any(m.startswith("warn  S01_end, S02_end: ") and
+                                  "`frames --only S01_end,S02_end --force`" in m for m in once)
+
 def test_a_shot_that_returns_to_a_state_needs_it_at_both_ends(project):
     shot = _keyed(lighting="{DUSK} From 2.0 s, {NIGHT} From 4.0 s, {DUSK}")
     spec = _image_film(project, [shot], [_job("S01_start", prompt="{DUSK} {MOOD_WARM_ATTIC}"),

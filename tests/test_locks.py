@@ -151,6 +151,7 @@ OTHER_OUTPUTS = {
     ("driver.py", "_encode"): "the driver clip, swapped in whole",
     ("driver.py", "_finish"): "the measure.json of this render, swapped in whole",
     ("driver.py", "_stamp"): "stamps the measure.json its own run has just written",
+    ("driver.py", "_write_masks"): "the masks of one render, swapped in whole",
     ("edit_take.py", "_encode"): "an edited take's sound, in the cut's temporary folder",
     ("export.py", "mix_music"): "export output",
     ("export.py", "run_export"): "export output",

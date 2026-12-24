@@ -1096,3 +1096,26 @@ def test_join_stills_of_a_long_film_are_all_read(film, tmp_path, monkeypatch, co
     assert sorted(found) == numbers and all(img is not None for img in found.values())
     assert len(list(tmp_path.glob("join_*.png"))) == count  # no copies written for the frames left out
     assert not {"-fps_mode", "-vsync"} & set(ran[0])  # older ffmpeg lacks the first, newer the second
+
+
+def test_a_dissolve_is_named_and_its_stills_show_one_shot_each(film):
+    from story_shorts.check_cuts import check_cuts
+    from story_shorts.review import imread
+
+    out = _build(film, (("S01", "A"), ("S02", "A")), colors={"S01": "red", "S02": "blue"},
+                 fields={"S02": {"edit": {"dissolve_s": 0.5}}})
+    folder = check_cuts(film, out)
+    (entry,) = json.loads((folder / "report.json").read_text(encoding="utf-8"))["cuts"]
+    assert entry["dissolve_frames"] == 12 and entry["move"] is None
+    assert "same  jump" in (folder / "report.md").read_text(encoding="utf-8")
+    assert "(dissolve 0.50s)" in (folder / "report.md").read_text(encoding="utf-8")
+
+    def bgr(image, column, columns, row=0, rows=1):
+        h, w = image.shape[0] // rows, image.shape[1] // columns
+        return image[row * h + h // 2, column * w + w // 2].astype(int)
+
+    pair = imread(folder / "cut_S01_S02.png")
+    sheet = _sheet(folder, "A")  # a row per shot: the establishing place, then first, middle, last
+    for pixel, colour in ((bgr(pair, 0, 3), 2), (bgr(pair, 1, 3), 0),
+                          (bgr(sheet, 3, 4, 0, 2), 2), (bgr(sheet, 1, 4, 1, 2), 0)):
+        assert pixel[colour] > 150 and sorted(pixel)[1] < 80, pixel  # one shot's colour, not a blend of both

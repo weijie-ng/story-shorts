@@ -52,13 +52,13 @@ Inputs: `01_story/narration.json` (`voice`, and per line `id`, `shot`, `offset_s
 1. **Before you cut:**
    - every shot in `shots.json` needs a kept (✓) 720p take (an edit-only shot, `edit.from`, borrows another shot's), with its `trim` where the clip holds a frozen tail. `story-shorts cut` stops with "S03: no kept take" when one is missing; the camera supplies it, through the director;
    - every narration line sits inside its shot: the shot's length in the cut (from its `head`, if any, to its `trim`) is at least the line's `end_s` in `timing.json`. A shorter shot lets the line run on over the next one.
-2. **Cut:** `story-shorts cut`. It writes the next free `07_edit/roughcut_vN.mp4` and its edit list `roughcut_vN.edl.json`, which `story-shorts check-cuts` and `story-shorts export` read.
+2. **Cut:** `story-shorts cut`. It writes `07_edit/roughcut_vN.mp4`, numbered one above the highest there, and its edit list `roughcut_vN.edl.json`, which `story-shorts check-cuts` and `story-shorts export` read.
    - Shots come in `shots.json` order, each cut frame-accurately at its `trim` and started at its `head`, then changed by its `edit` (below); picture and sound are cut to the same length, and no take file is changed.
    - Each take is read with its own colour tags (untagged counts as bt709 tv) and the cut is written bt709 tv, so building it does not shift the light.
    - Each narration line is laid at its shot's start in the cut plus its `offset_s` (or where its `anchor` puts it), at −4 dB. The shot's own sound ducks 8 dB under the line's speech, with 0.15 s ramps.
    - A shot's `"audio": {"mute": true}` or `{"duck": 6}` (dB, 0 to 60) in `shots.json` applies to its own sound first, before the narration ducking. Ask the director for it; the camera writes it.
    - Options: `--only S01-S04` (a range in `shots.json` order), `--out qc/cuts/attic_only.mp4` (relative to the film folder; a partial cut is a test), `--no-narration` (picture and shot sound alone), `--plain` (plain cuts, only to compare with the smooth cut).
-3. **Read the printout.** When a kept take was rejected by `check-clip` (its own review, or the review of the group call it is a piece of) or a flaw was logged with `story-shorts flaw`, `cut` ends with a `Known flaws:` block: copy it word for word into your report, or write "Known flaws: none printed". The `saved` line gives the length and frame size. Each shot gets a line: start, frames, trim, "eases +2.4% into the next shot" where a chained cut was eased, its sound tail, and `edit: ...` for what its `edit` did; a toned shot also gets `tone match_prev: step from S01 +9.3 -> +0.0 L*` (read the figure after the arrow). Each narration line gets a line with its start in the cut and its recorded length. The peak line gives the gain that kept the mix under −1 dBFS. `warn  the kept takes are not all one size` names shots whose kept take is another size, usually a 360p test: the cut scales them up, so tell the director; the camera supplies a 720p keeper. A `warn  narration` line names a line re-worded since it was recorded (the old recording plays) or one that would start before the cut (it starts at 0).
+3. **Read the printout.** When a kept take was rejected by `check-clip` (its own review, or the review of the group call it is a piece of) or a flaw was logged with `story-shorts flaw`, `cut` ends with a `Known flaws:` block: copy it word for word into your report, or write "Known flaws: none printed". The `saved` line gives the length and frame size. Each shot gets a line: start, frames, trim, "eases +2.4% into the next shot" where a chained cut was eased, its sound tail, and `edit: ...` for what its `edit` did; a toned shot also gets `tone match_prev: step from S01 +9.3 -> +0.0 L*` (read the figure after the arrow). Each narration line gets a line with its start in the cut and its recorded length. The peak line gives the gain that kept the mix under −1 dBFS. `warn  the kept takes are not all one size` names shots whose kept take is another size, usually a 360p test: the cut scales them up, so tell the director; the camera supplies a 720p keeper. A `warn  narration` line names a line re-worded since it was recorded (the old recording plays), one that would start before the cut (it starts at 0) or two that speak at once (the director moves one).
 
 When your own hand fix hides a flaw (a reframe or a cut-away that covers a pop, a sound laid over an action the picture never shows), log it when you make it: `story-shorts flaw <shot> <take> "<what it hides, with its time>" --hand-fix` (add `--fix <type>` when another fix is better; `story-shorts flaw --set-fix N <type>` sets it on an entry already logged). The next `Known flaws:` block then lists it for the director. A `--hand-fix` entry without `--fix` shows `hand fix` as its fix; another entry may end with a suggested fix from the flags that raised it: copy it as printed, with its estimated cost (a cost the block could not work out says why); it is advice, and the user chooses.
 4. **Known limits, until fixed:**
@@ -182,7 +182,7 @@ A patch writes a new take into `06_generations/` and its row into the shot's pro
 **Plate patch** (free, no model, for a still camera): one area of a take is replaced with a clean plate, as a new take.
 
 ```
-story-shorts patch 06_generations/S03_T02_720p.mp4 --plate frame:12 --box 800,200,1000,600 --from 2.0
+story-shorts patch 06_generations/S03_T02_720p.mp4 --plate frame:12 --box 400,200,600,600 --from 2.0
 ```
 
 - `--plate frame:N` is a frame of the take where the area is right (N = seconds × the take's frame rate), or give a still of the take's shape. `--box x0,y0,x1,y1` is in the take's pixels (repeatable); `--mask <png>` replaces what is white. `--from` and `--to` limit it to the seconds with the fault.
@@ -193,7 +193,7 @@ story-shorts patch 06_generations/S03_T02_720p.mp4 --plate frame:12 --box 800,20
 **Masked edit of a still** (free, needs the optional local ComfyUI): only the masked pixels are repainted.
 
 ```
-story-shorts fix-frame 04_frames/S03_start.png --box 800,200,1000,600 --prompt "the same wooden shelf, empty, in the same light" --dry-run
+story-shorts fix-frame 04_frames/S03_start.png --box 400,200,600,600 --prompt "the same wooden shelf, empty, in the same light" --dry-run
 ```
 
 - Run it, then again without `--dry-run`. The picture is a PNG inside the film: a frame, or one saved from a take ([ffmpeg.md](references/ffmpeg.md#exact-colour)). Say in positive words what the area shows and what stays. `--ref <png>` (up to 3) is named `<image2>`, `<image3>` in the prompt. Candidates and a compare sheet go to `qc/frames/fix/`.
@@ -205,7 +205,7 @@ A clip fixed any other way becomes a take with `story-shorts take add <shot> <cl
 
 ## Stage 13: assemble and export
 
-1. **Export:** `story-shorts export`. It takes the latest `07_edit/roughcut_vN.mp4` (`--cut` names another cut made by `story-shorts cut`) and writes the next free `08_exports/<slug>_vN.mp4`, `slug` from `story-shorts.toml`. Free, with no dry run. It also ends with a `Known flaws:` block when a kept take was rejected by `check-clip` or a flaw is logged: copy it word for word into your report, or write "Known flaws: none printed".
+1. **Export:** `story-shorts export`. It takes the latest `07_edit/roughcut_vN.mp4` (`--cut` names another cut made by `story-shorts cut`) and writes `08_exports/<slug>_vN.mp4`, numbered one above the highest there (`slug` from `story-shorts.toml`). Free, with no dry run. It also ends with a `Known flaws:` block when a kept take was rejected by `check-clip` or a flaw is logged: copy it word for word into your report, or write "Known flaws: none printed".
    - **Captions**, burned in, from the narration lines only (`DLG` and `TEXT` lines get none): each line split into phrases of at most five words, each shown from the moment its words are spoken in the line's recording, in cream serif with a soft shadow, inside the safe band of the film's shape. A line re-recorded since the cut is timed by length instead, with a warning: cut again. Check a still of each caption; `--no-captions` when the brief's Captions line says none.
    - **A caption over a face or a key prop** is moved or hidden in `01_story/captions.json`, then export again:
      ```json

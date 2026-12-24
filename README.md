@@ -40,7 +40,7 @@ A stylised film with invented characters needs none of these. None is shipped wi
 | Tool | For | How to get it | Licence |
 |---|---|---|---|
 | [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) | `shot --tunnel` on a `driver` shot; not needed if you host the video yourself (`--source-url`) | Windows `winget install Cloudflare.cloudflared`; other systems, the linked page | Apache-2.0 |
-| [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which you install and run yourself | `fix-frame`, slow motion in the cut (`speed` below 1) and `sfx` sound effects | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
+| [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, slow motion in the cut (`speed` below 1) and `sfx` sound effects | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
 | YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
 | [comfyui-mcp](https://github.com/artokun/comfyui-mcp) | running and debugging your own ComfyUI from the main Claude Code conversation; nothing in this plugin needs it | the linked page; read what it installs into your ComfyUI first | MIT |
 | mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
@@ -248,6 +248,11 @@ The film keeps working, with these differences:
 - A paid `shot` warns until you approve an animatic, and `prompts` warns of a shot with characters and no `eyeline`.
 - `cut` and `export` convert colour exactly and tag the file bt709, so its brightness matches the takes (before, it
   came out a little darker). A take with no colour tags is read as bt709.
+- `check-cuts` flags an unplanned light step inside a scene from 4 L* (medium) and 8 (high), where it flagged from 12,
+  and `export` warns of one from 8. The limits are provisional, from one film: `[checks]` in `story-shorts.toml`
+  sets them, and `"tone"` in a shot's `edit` closes a step for free.
+- Captions follow the speech and pauses of each narration recording, where they were spread over the whole file by
+  character count, so a new export moves them.
 - A clay rendered again needs your approval once more, even when nothing in it changed. On a shot with `clay_checks`,
   a head that faces the lens for a second now stops that approval, unless the shot's `to_camera` names the character.
 - `init` never rewrites a `.gitignore`, so add these lines to the film's: `.story-shorts/claims/`,

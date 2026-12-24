@@ -101,14 +101,23 @@ def display_kind(kind) -> str:
     return "hidden by a hand fix" if kind == "hidden by an edit" else kind
 
 
+def numbered(folder, stem: str) -> list:
+    """(N, path) of each <stem>_vN.mp4 in `folder`, lowest N first."""
+    pattern = re.compile(rf"{re.escape(stem)}_v(\d+)\.mp4")
+    return sorted((int(m.group(1)), p) for p in Path(folder).glob("*.mp4") if (m := pattern.fullmatch(p.name)))
+
+
+def next_numbered(folder, stem: str) -> Path:
+    """The <stem>_vN.mp4 to write: one above the highest there, never a lower number that is free, so the highest is
+    always the newest (latest_cut)."""
+    found = numbered(folder, stem)
+    return Path(folder) / f"{stem}_v{found[-1][0] + 1 if found else 1}.mp4"
+
+
 def latest_cut(root) -> Path | None:
     """The highest-numbered 07_edit/roughcut_vN.mp4, or None."""
-    found = []
-    for p in (Path(root) / folders.EDIT).glob("roughcut_v*.mp4"):
-        m = re.fullmatch(r"roughcut_v(\d+)\.mp4", p.name)
-        if m:
-            found.append((int(m.group(1)), p))
-    return max(found)[1] if found else None
+    found = numbered(Path(root) / folders.EDIT, "roughcut")
+    return found[-1][1] if found else None
 
 
 def read_flaws(root) -> list:

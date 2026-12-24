@@ -302,11 +302,15 @@ def _unfinished(sid: str, p: ClayPaths) -> bool:
         return False
     if record.get("state") == "done":
         return not p.json.is_file() or p.json.stat().st_mtime < record.get("updated", 0)
-    if record.get("state") == "running" and not progress.is_interrupted(record):
-        raise ProjectError(f"the clay render of {sid} is still running (process {record.get('pid')}, "
-                           f"{record.get('frames_done')} of {record.get('frames_total')} frames done); wait for it, or "
-                           "stop that process first")
+    refuse_running(record, f"the clay render of {sid}")
     return True
+
+
+def refuse_running(record: "dict | None", render: str) -> None:
+    """Refuse to start `render` while its progress.json `record` says a process is still at it."""
+    if record and record.get("state") == "running" and not progress.is_interrupted(record):
+        raise ProjectError(f"{render} is still running (process {record.get('pid')}, {record.get('frames_done')} of "
+                           f"{record.get('frames_total')} frames done); wait for it, or stop that process first")
 
 
 def _clear_frames(frames: Path, keep_drawings: bool = False) -> None:

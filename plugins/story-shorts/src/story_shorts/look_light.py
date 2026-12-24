@@ -790,14 +790,19 @@ class ImageRules:
         text = re.sub(r"\s+", " ", prompt)
         out = []
         remake = f"this frame was made without it: remake it with `frames --only {job['id']} --force` after fixing the prompt"
+        remakes = ("these frames were made without it: remake them with `frames --only {items} --force` after fixing "
+                   "the prompts")
+        opens = "ends" if role == "end" else "opens"
         mood = merged(self.spec, sid).get("mood")
         if isinstance(mood, str) and KEY_NAME.fullmatch(mood):
             key = re.sub(r"\s+", " ", key_text(self.root, mood))
             if key and key not in text:
                 fix = f'write {{{mood_variable(mood)}}} after the locked style' + (' (an edit job sets "use_style": true)' if edit else "")
-                fix = f"{remake}; {fix}" if made else fix
-                out.append(Finding(f'{sid} has mood "{mood}" but this image job leaves out the key\'s paragraph; the take '
-                                   f"opens on this frame, so it opens in the base grade: {fix}", "L4"))
+                first, every = (f"{remake}; {fix}", f"{remakes}; {fix}") if made else (fix, fix)
+                base = f"the take {opens} on this frame, so it {opens} in the base grade"
+                shared = f'the image job leaves out the paragraph of its shot\'s mood "{mood}"; {base}: {every}'
+                out.append(Finding(f'{sid} has mood "{mood}" but this image job leaves out the key\'s paragraph; {base}: '
+                                   f"{first}", "L4", shared=shared))
         uses = self._uses(sid)
         if uses:
             texts = []
@@ -809,15 +814,18 @@ class ImageRules:
                     texts.append("")
             if role in ("start", "end"):
                 wanted = [uses[0 if role == "start" else -1]], [texts[0 if role == "start" else -1]]
-                what = f'the light state it {"starts" if role == "start" else "ends"} in'
+                state = f'{"starts" if role == "start" else "ends"} in'
+                what, whose = f"the light state it {state}", f"the light state the shot {state}"
             else:
-                wanted, what = (uses, texts), "one of the shot's light states"
+                wanted = uses, texts
+                what = whose = "one of the shot's light states"
             if all(wanted[1]) and not any(t in text for t in wanted[1]):
                 names = [n for folder, heading in wanted[0] for n in state_variables(self.refs, folder, [heading])]
                 shown = ", ".join(f'"{h}"' for _f, h in wanted[0])
                 fix = ("write " + " or ".join(f"{{{n}}}" for n in names)) if names else \
                     "no variable in refs.json points at it yet: ask the art designer to add one"
-                fix = f"{remake}; {fix}" if made else fix
-                out.append(Finding(f"{sid}'s image job leaves out {what} ({shown}); the take opens on this frame, "
-                                   f"so it opens in another light: {fix}", "L5"))
+                first, every = (f"{remake}; {fix}", f"{remakes}; {fix}") if made else (fix, fix)
+                other = f"the take {opens} on this frame, so it {opens} in another light"
+                out.append(Finding(f"{sid}'s image job leaves out {what} ({shown}); {other}: {first}", "L5",
+                                   shared=f"the image job leaves out {whose} ({shown}); {other}: {every}"))
         return out
