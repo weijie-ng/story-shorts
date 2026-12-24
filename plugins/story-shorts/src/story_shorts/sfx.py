@@ -163,7 +163,7 @@ def make(root, words: str, seconds: float, *, name: str = None, takes: int = TAK
     client, graph, why = comfy.ready(root, "sfx")
     to = f", to {comfy.destination(client.url, STAYS)}" if client else ""
     seeds = f"seed {seed}" if takes == 1 else f"seeds {seed} to {seed + takes - 1}"
-    print(f"{OUT_DIR}/{name}: {takes} take(s) of {seconds:g} s, {seeds}{to}")
+    print(f"{OUT_DIR}/{name}: {takes} take(s) of {seconds:g} s, {seeds}{to}", flush=True)  # the wait may be long
     if dry_run:
         print(f"prompt: {prompt}")
         print("local ComfyUI: ready" if client else f"local ComfyUI: not usable ({why or 'turned off'})")
@@ -184,9 +184,9 @@ def make(root, words: str, seconds: float, *, name: str = None, takes: int = TAK
             "words": words, "prompt": prompt, "seconds": seconds, "seed": n,
             "model": graph["1"]["inputs"]["ckpt_name"], "hit_s": round(hit, 3)})
         made.append(path)
-        print(f"saved {OUT_DIR}/{path.name}: {seconds:g} s, hit at {hit:.3f} s, seed {n}")
+        print(f"saved {OUT_DIR}/{path.name}: {seconds:g} s, hit at {hit:.3f} s, seed {n}", flush=True)
         if note:
-            print(f"warn  {path.name}: {note}")
+            print(f"warn  {path.name}: {note}", flush=True)
     entry = f'{{"file": "{OUT_DIR}/{made[0].name}", "at_s": T}}'
     print(f'lay one in a shot\'s "edit": {{"sfx": [{entry}]}}, where T is the second of the shot for the hit, less the '
           "file's hit second")

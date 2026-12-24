@@ -1,6 +1,8 @@
 """`story-shorts sfx` against a stand-in ComfyUI, and a shot's "sfx" that names a sound file in the cut."""
+import io
 import json
 import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -108,6 +110,24 @@ def test_a_sound_that_comes_back_near_silent_is_said_and_not_raised(film, monkey
     out = capsys.readouterr().out
     assert "near silent (peak -" in out and "not raised" in out
     assert np.abs(cut.read_audio(film / "07_edit" / "sfx" / "a-moth_v1.wav")).max() < 0.001
+
+
+@pytest.mark.ffmpeg
+def test_each_line_is_out_before_the_next_wait_on_comfyui_even_through_a_pipe(film, monkeypatch):
+    monkeypatch.chdir(film)
+    pipe = io.BytesIO()  # holds only what was flushed
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(pipe, encoding="utf-8"))
+    seen = []
+
+    def silent(seconds, seed):  # called as each take is queued
+        seen.append(pipe.getvalue().decode())
+        return knock(seconds, seed) * 0
+
+    with FakeComfy(sound=silent) as fake:
+        use(film, fake.url)
+        assert main(["sfx", "a moth", "--seconds", "1", "--takes", "2"]) == 0
+    assert "07_edit/sfx/a-moth: 2 take(s)" in seen[0]
+    assert "saved 07_edit/sfx/a-moth_v1.wav" in seen[1] and "warn  a-moth_v1.wav: near silent" in seen[1]
 
 
 @pytest.mark.ffmpeg
