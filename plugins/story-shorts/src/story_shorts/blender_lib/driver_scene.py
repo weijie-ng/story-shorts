@@ -601,6 +601,7 @@ def setup_cycles(scene, samples: int, cpu: bool) -> str:
                 device = kind
                 break
     cy.device = "CPU" if device == "CPU" else "GPU"
+    cy.denoising_use_gpu = device != "CPU"  # off by default: the CPU then takes most of each frame's time
     return device
 
 
