@@ -210,3 +210,17 @@ def test_a_card_reads_a_variable_as_its_name(film):
     _film(film, [_shot("S01", action="{MIRA} opens the {SEA_CHEST}.")])
     clay.clay_paths(film, "S01").mp4.unlink()
     assert animatic.plan(film)["shots"][0]["card"] == "Mira opens the Sea Chest."
+
+
+def test_status_says_when_the_approved_animatic_no_longer_matches_the_shots(film, monkeypatch, capsys):
+    _film(film)
+    monkeypatch.chdir(film)
+    assert main(["animatic"]) == 0 and main(["approve", "animatic"]) == 0
+    capsys.readouterr()
+    assert main(["status"]) == 0
+    assert "Animatic gate: approved" in capsys.readouterr().out
+    path = film / "05_prompts" / "shots.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"1s"', '"2s"'), encoding="utf-8")  # no picture changed
+    assert main(["status"]) == 0
+    assert "Animatic gate: stale (the film changed since the approval" in capsys.readouterr().out
+
