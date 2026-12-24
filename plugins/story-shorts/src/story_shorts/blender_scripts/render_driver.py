@@ -239,7 +239,7 @@ def main(argv: list[str]) -> int:
         spec = json.load(f)
     try:
         if spec.get("mode") == "init-library":
-            report = {"rooms": ds.init_library(spec["locations"], spec["out"])}
+            report = {"rooms": ds.init_library(spec["blockouts"], spec["out"])}
         else:
             report = render(spec)
     except (ds.DriverError, ProjectError) as e:

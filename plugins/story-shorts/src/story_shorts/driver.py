@@ -264,7 +264,7 @@ def init_library(root) -> list:
         raise ProjectError(f"no location blockout in {folders.BLENDER_LOCATIONS}/ to start a library from; build one "
                            "first (layout skill, stage 7)")
     with tempfile.TemporaryDirectory() as tmp:
-        data = _blender(root, {"mode": "init-library", "locations": str(locations.resolve()),
+        data = _blender(root, {"mode": "init-library", "blockouts": str(locations.resolve()),
                                "out": str(out.resolve())}, Path(tmp))
     return data["rooms"]
 
