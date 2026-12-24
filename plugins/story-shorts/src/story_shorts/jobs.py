@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import conformance, model_table, prompt_checks, spend, versions
+from story_shorts import attachments, conformance, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -298,7 +298,7 @@ def _late_note(job: dict, late: dict) -> str:
 
 
 def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool, character_refs: bool,
-                     model: str = "", size: str = "") -> tuple:
+                     model: str = "", size: str = "", also=None) -> tuple:
     """(viable, failing) for a dry run, in the order of the jobs, as a real run goes. `viable` are the outputs a
     real run would make: the job is not refused and each of its inputs exists or is made by a job listed earlier
     that is itself viable. `failing` maps the output of every other job that would make none to why, so a
@@ -312,7 +312,7 @@ def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool,
         out = root / job["out"]
         if skipped(job):
             continue
-        why = _refusal(root, job, variables, character_refs, model, size)
+        why = _refusal(root, job, variables, character_refs, model, size) or (also and also(job))
         late = _late_producers(root, job, jobs, at)
         if why:
             failing[out] = why
@@ -327,13 +327,15 @@ def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool,
 
 def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None, dry_run=False,
                  backend: ImageBackend | None = None, command="refs", on_saved=None,
-                 character_refs=False) -> list[JobResult]:
+                 character_refs=False, allow_missing_refs=False) -> list[JobResult]:
     """Run jobs in order. spec is a loaded spec (see load_spec). The backend is created lazily,
     at the first job that needs generation, so local-only runs work without an API key.
     on_saved(job), if given, runs right after each generated image is saved and its spend recorded.
     character_refs=True refuses (fails, with no call) an image job whose prompt names a character that has a
     references folder when none of that character's images is in the job's refs; `"no_character_refs": true`
-    on a job opts out (for example a silhouette, or a character too small to read)."""
+    on a job opts out (for example a silhouette, or a character too small to read).
+    For the `frames` command a job that names a locked prop with a hero image and attaches no image of it fails too,
+    unless allow_missing_refs; a dry run prints each job's named-against-attached table."""
     from PIL import Image
 
     from story_shorts.lineup import save_atomic
@@ -366,7 +368,13 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             if kind not in backends:
                 backends[kind] = image_backend_for(job.get("model", default_model), root)
 
-    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model, size) if dry_run else (set(), {})
+    def unsent(job):  # a locked prop left out: the dependants of such a job wait too
+        if command != "frames" or allow_missing_refs or "prompt" not in job or any(k in job for k in LOCAL_KEYS):
+            return None
+        return attachments.job_refusal(root, job, expand(job["prompt"], variables), spec.get("jobs") or jobs)
+
+    viable, failing = _dry_run_outlook(root, jobs, variables, force, character_refs, default_model, size,
+                                       unsent) if dry_run else (set(), {})
     made_by = {root / j["out"]: j["id"] for j in jobs}
 
     for at, job in enumerate(jobs):
@@ -401,6 +409,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         prompt = expand(job["prompt"], variables) if not local else ""
         edit = not local and is_edit_job(job, prompt)
         refusal = _refusal(root, job, variables, character_refs, job_model, size)
+        if command == "frames" and not local:  # before a FAIL too: the dry run shows every job's table
+            why = attachments.check_job(root, job, prompt, spec.get("jobs") or jobs, dry_run, allow_missing_refs)
+            refusal = refusal or why
         if refusal:
             finish(job, "fail", refusal, line=f"FAIL   {job['id']}: {refusal}")
             continue
@@ -510,11 +521,12 @@ def select_jobs(jobs: list[dict], only: str | None) -> list[dict]:
 
 
 def run_jobs(root, jobs_path: Path, *, only=None, force=False, model=None, dry_run=False,
-             backend: ImageBackend | None = None, command="refs", character_refs=False) -> list[JobResult]:
+             backend: ImageBackend | None = None, command="refs", character_refs=False,
+             allow_missing_refs=False) -> list[JobResult]:
     spec = load_spec(root, jobs_path)
     jobs = select_jobs(spec.get("jobs", []), only)
-    return run_job_list(root, spec, jobs, force=force, model=model, dry_run=dry_run,
-                        backend=backend, command=command, character_refs=character_refs)
+    return run_job_list(root, spec, jobs, force=force, model=model, dry_run=dry_run, backend=backend,
+                        command=command, character_refs=character_refs, allow_missing_refs=allow_missing_refs)
 
 
 def add_job_flags(parser) -> None:
@@ -531,7 +543,8 @@ def run_command(args, jobs_file: str, command: str) -> int:
 
     root = find_root()
     results = run_jobs(root, Path(jobs_file), only=args.only, force=args.force, model=args.model,
-                       dry_run=args.dry_run, command=command, character_refs=command == "frames")
+                       dry_run=args.dry_run, command=command, character_refs=command == "frames",
+                       allow_missing_refs=getattr(args, "allow_missing_refs", False))
     failed = [r for r in results if r.status == "fail"]
     if failed:
         print(f"{len(failed)} job(s) failed: {', '.join(r.id for r in failed)}", file=sys.stderr)

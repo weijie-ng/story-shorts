@@ -18,8 +18,8 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import (clay, clay_check, continuity, driver_files, film_facts, folders, frame_sentence, grouping,
-                          look_light, prompt_checks, records, shot_fields, video_models)
+from story_shorts import (attachments, clay, clay_check, continuity, driver_files, film_facts, folders,
+                          frame_sentence, grouping, look_light, prompt_checks, records, shot_fields, video_models)
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -435,7 +435,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
                 + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines
                 + prompt_checks.instruction_warnings(root, spec) + _frame_job_warnings(root)
-                + continuity.warnings(spec))
+                + continuity.warnings(spec) + attachments.report(root, spec))
     for line in findings:
         print(line)
     blocked = [line.split()[1].rstrip(":") for line in findings if line.startswith("block ")]

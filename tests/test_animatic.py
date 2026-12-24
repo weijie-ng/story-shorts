@@ -1,0 +1,165 @@
+"""`story-shorts animatic`: the whole sequence from free pictures, and the gate over it."""
+import json
+
+import numpy as np
+import pytest
+from conftest import spend_lines
+from fakes import FakeVideo
+from helpers import _refs, _shot, _shots, make_clip, make_color_clip
+from PIL import Image
+
+from story_shorts import animatic, clay, driver_files, gates, media
+from story_shorts.cli import main
+from story_shorts.cut import read_frames
+from story_shorts.narrate import VO_DIR
+from story_shorts.project import ProjectError
+from story_shorts.prompts import build_prompts
+from story_shorts.shot import run_shot
+
+pytestmark = pytest.mark.ffmpeg
+
+
+def _png(path, color):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (90, 160), color).save(path)
+
+
+def _film(root, shots=None):
+    """S01 has a clay, S02 a start frame, S03 nothing."""
+    _refs(root)
+    _shots(root, shots or [
+        _shot("S01", route="blender", dur="3s", state_out={"light": "day"}),
+        _shot("S02", dur="3s", frames=["S02_start"], state_in={"light": "night"}, attach=["hero"]),
+        _shot("S03", dur="1s", action="The lamp goes out."),
+    ])
+    make_color_clip(clay.clay_paths(root, "S01").mp4, ["red"], seconds=1.0)
+    _png(root / "04_frames" / "S02_start.png", (0, 200, 0))
+    _png(root / "02_references" / "hero.png", (1, 2, 3))
+    return root
+
+
+def _frames(path):
+    return read_frames(path, media.clip_frames(path), size=media.clip_size(path))
+
+
+def _centre(frame):
+    """The mean BGR of the middle of a frame, away from the label."""
+    h, w = frame.shape[:2]
+    return frame[h // 2 - 40:h // 2 + 40, w // 2 - 40:w // 2 + 40].mean(axis=(0, 1))
+
+
+def test_cut_from_the_best_free_picture_of_each_shot_at_its_length(film, capsys):
+    _film(film)
+    out = animatic.build(film)
+    assert out == film / "07_edit" / "animatic" / "animatic_v01.mp4"
+    plan = animatic.plan(film)
+    assert [(e["id"], e["kind"]) for e in plan["shots"]] == [("S01", "clay"), ("S02", "start frame"), ("S03", "card")]
+    frames = _frames(out)
+    assert len(frames) == (3 + 3 + 1) * 24  # S01 has no clay.json here, so its "dur"
+    assert _centre(frames[10])[2] > 150 and _centre(frames[10])[1] < 90       # the red clay, held after it ends
+    assert _centre(frames[3 * 24 + 5])[1] > 150                               # the green start frame
+    assert media.has_audio(out) and not list(film.rglob("spend.jsonl"))
+    table = out.with_suffix(".md").read_text(encoding="utf-8")
+    assert "| S01 | 0.00s | 3.00s | clay |" in table and "| S03 | 6.00s | 1.00s | card |" in table
+    assert "- S01>S02: light day -> night (NOT EXPLAINED)" in table
+    said = capsys.readouterr().out
+    assert "no picture yet for S03" in said and "story-shorts approve animatic" in said
+    assert "warn  S02: join S01>S02" in said
+
+
+def test_a_clay_and_a_driver_run_their_own_length(film):
+    _film(film, [_shot("S01", route="driver", dur="3s"), _shot("S02", route="blender", dur="3s")])
+    clay.clay_paths(film, "S02").json.parent.mkdir(parents=True, exist_ok=True)
+    clay.clay_paths(film, "S02").json.write_text(json.dumps({"real_s": 1.5}), encoding="utf-8")
+    paths = driver_files.driver_paths(film, "S01")
+    make_clip(paths.mp4, seconds=1.0)
+    for sid in ("S01", "S02"):
+        make_clip(clay.clay_paths(film, sid).mp4, seconds=1.0)
+    first, second = animatic.plan(film)["shots"]
+    assert (first["kind"], second["kind"], second["seconds"]) == ("driver", "clay", 1.5)
+
+
+def test_stills_and_an_edit_only_range(film):
+    _film(film, [_shot("S01", route="blender", dur="2s"),
+                 {"id": "S02", "dur": "1s", "edit": {"from": {"shot": "S01", "start_s": 1.0, "end_s": 2.0},
+                                                     "speed": 0.5}}])
+    clay.clay_paths(film, "S01").mp4.unlink()
+    stills = clay.stills_paths(film, "S01")
+    _png(stills.first, (200, 0, 0))
+    _png(stills.last, (0, 0, 200))
+    frames = _frames(animatic.build(film))
+    assert len(frames) == 4 * 24  # 2 s, then 1 s at half speed
+    assert _centre(frames[5])[2] > 150 and _centre(frames[40])[0] > 150  # the first still, then the last
+
+    make_color_clip(clay.clay_paths(film, "S01").mp4, ["red", "blue"], seconds=1.0)  # 0-1 s red, 1-2 s blue
+    frames = _frames(animatic.build(film))
+    assert _centre(frames[2 * 24 + 3])[0] > 150 and _centre(frames[-3])[0] > 150  # only the blue second is shown
+
+
+def test_recorded_narration_is_laid_and_the_flag_writes_every_line(film):
+    from story_shorts.cut import read_audio
+
+    _film(film)
+    (film / "01_story").mkdir(exist_ok=True)
+    lines = [{"id": "N1", "shot": "S02", "text": "First line.", "offset_s": 0.0},
+             {"id": "N2", "shot": "S03", "text": "A line that is not recorded yet.", "offset_s": 0.0}]
+    (film / "01_story" / "narration.json").write_text(json.dumps({"lines": lines}), encoding="utf-8")
+    tone = film / VO_DIR / "N1.wav"
+    tone.parent.mkdir(parents=True, exist_ok=True)
+    media._ffmpeg(["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "24000", "-ac", "1", str(tone)])
+    plain = animatic.build(film)
+    sound = read_audio(plain)
+    at = lambda s: np.abs(sound[int(s * media.SR):int((s + 0.5) * media.SR)]).mean()  # noqa: E731
+    assert at(3.2) > 0.01 and at(0.5) < 0.001
+    written = animatic.build(film, narration_text=True)
+    assert written.name == "animatic_v02.mp4"
+    a, b = _frames(plain), _frames(written)
+    low = slice(a.shape[1] // 2, None)
+    for n in (3 * 24 + 5, 6 * 24 + 5):  # the recorded line, and the unrecorded one
+        assert np.abs(a[n][low].astype(int) - b[n][low].astype(int)).mean() > 1
+    assert np.abs(a[10][low].astype(int) - b[10][low].astype(int)).mean() < 1
+
+
+def test_running_again_with_the_same_pictures_keeps_the_approval(film, monkeypatch, capsys):
+    _film(film)
+    monkeypatch.chdir(film)
+    assert main(["animatic"]) == 0
+    assert gates.gate_state(film, "animatic") == "unapproved"
+    assert main(["approve", "animatic"]) == 0
+    capsys.readouterr()
+    assert main(["animatic", "--narration"]) == 0
+    assert gates.gate_state(film, "animatic") == "approved" and not animatic.outdated(film)
+    assert "nothing it covers has changed" in capsys.readouterr().out
+
+    _png(film / "04_frames" / "S02_start.png", (0, 0, 200))
+    assert gates.gate_state(film, "animatic") == "stale"
+    main(["animatic"])
+    assert gates.gate_state(film, "animatic") == "stale"  # new pictures need a new yes
+
+
+def test_a_paid_shot_warns_until_the_sequence_is_approved(film, capsys):
+    _film(film)
+    build_prompts(film)
+
+    def said():
+        capsys.readouterr()
+        fake = FakeVideo()
+        run_shot(film, "S02", video=fake, dry_run=True, allow_unapproved=True)
+        assert fake.calls == [] and spend_lines(film) == []
+        return [x for x in capsys.readouterr().out.splitlines() if x.startswith("warn  animatic gate")]
+
+    assert "no animatic yet" in said()[0]
+    animatic.build(film)
+    assert "not approved yet" in said()[0]
+    gates.approve_gate(film, "animatic")
+    assert said() == []
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][2]["dur"] = "4s"
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert "the film changed since the approval" in said()[0]
+
+
+def test_a_shot_with_no_length_is_named(film):
+    _film(film, [{"id": "S01", "action": "A leaf falls."}])
+    with pytest.raises(ProjectError, match='S01 has no "dur"'):
+        animatic.build(film)

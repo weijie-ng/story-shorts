@@ -11,8 +11,8 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, film_facts, folders, grouping, media, records, shotfile, spend, timing,
-                          video_inputs, video_models)
+from story_shorts import (conformance, film_facts, folders, grouping, media, records, shotfile, spend, take_gate,
+                          timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
@@ -210,7 +210,7 @@ def _load(root, gid, cfg=None, backend=None):
 
 
 def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, check=True, video=None, refs=True,
-              allow_unapproved=False, skip_test=False) -> list:
+              allow_unapproved=False, skip_test=False, allow_prompt_warnings=False, allow_missing_refs=False) -> list:
     """Make `count` runs of group `gid`, one backend call each; returns the run ids made. Every refusal comes before
     any key is read or any call made."""
     root = Path(root)
@@ -259,6 +259,9 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     names += [f"ref {_ref_name(root, p)}" for p in files] if g.mode == "r2v" else [p.name for p in files]
     print(f"{gid}: group of {len(g.members)} shots ({_windows(g)}), {g.mode}, {g.total}s, {res}, {count} run(s), "
           f"{len(g.prompt.split())}-word prompt, inputs: {', '.join(names)}, backend: {cfg.backend}")
+    take_gate.before_take(root, gid, [m.id for m in g.members], files, takes_refs=g.mode == "r2v", dry_run=dry_run,
+                          refs=refs, group_prompt=g.prompt, allow_prompt_warnings=allow_prompt_warnings,
+                          allow_missing_refs=allow_missing_refs)
     if dry_run:
         if needs_test:
             print(f"note: {no_test}")

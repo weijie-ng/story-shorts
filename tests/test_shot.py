@@ -1717,7 +1717,8 @@ def _warnings(capsys):
 @pytest.mark.parametrize("dry", [True, pytest.param(False, marks=pytest.mark.ffmpeg)])
 def test_a_dropped_prop_the_prompt_names_gets_a_warning_and_keeps_the_note(film, capsys, dry):
     _compass_film(film, "The compass glows for 1 s.")
-    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=dry)
+    # the compass has a locked description and a hero image, so a paid run that leaves it out needs the override
+    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=dry, allow_missing_refs=True)
     out, (line,) = _warnings(capsys)
     assert "S01" in line and "props/compass" in line and "does not describe" in line and "attach" in line
     assert "left out: props/compass/hero.png, props/lamp/hero.png" in out.replace("02_references/", "")
