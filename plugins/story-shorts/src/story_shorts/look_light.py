@@ -483,11 +483,12 @@ def tone_fix(steps: list, k: int, medium: float) -> str:
 
 
 def look_light_flags(shift: dict, *, planned: "str | None", where: str, at: "float | None" = None,
-                     checks: "dict | None" = None, hint: str = "") -> list:
+                     checks: "dict | None" = None, hint: str = "", between: "str | None" = None) -> list:
     """list[Flag]. Empty when `planned` is not None. A `light` Flag when abs(dL) is at or above the light_step_medium
     of `checks` ([checks]; the defaults when None), high from light_step_high; a `look` Flag ("medium") when chroma >=
     PROVISIONAL_LOOK_CHROMA. `shift` needs "dL", "da", "db" ("chroma" is worked out when missing). `where` is a phrase
-    such as "at the cut S04>S05" or "between piece 1 and piece 2"; `hint` names the free fix of a light step."""
+    such as "at the cut S04>S05" or "between piece 1 and piece 2"; `hint` names the free fix of a light step and
+    `between` ("S04/S05") the two shots, so that the light flag suggests that fix before a paid one."""
     if planned is not None:
         return []
     checks = checks or DEFAULT_CHECKS
@@ -500,7 +501,8 @@ def look_light_flags(shift: dict, *, planned: "str | None", where: str, at: "flo
         flags.append(Flag("light", "high" if abs(dl) >= high else "medium",
                           f"brightness changes {dl:+.1f} L* {where}, inside one scene, and no light change or "
                           f"colour-script change is planned there (limit {medium:g} L*, high from {high:g}): compare "
-                          f"the two sides; {fix} the change in the colour script or the light states", at))
+                          f"the two sides; {fix} the change in the colour script or the light states", at,
+                          between=between))
     if chroma >= PROVISIONAL_LOOK_CHROMA:
         flags.append(Flag("look", "medium",
                           f"colour changes by {chroma:.1f} (a* {da:+.1f}, b* {db:+.1f}) {where}, inside one scene, "
@@ -524,7 +526,8 @@ def compare(root, spec: dict, a_id: str, b_id: str, frames_a, frames_b, *, at: "
     shift = tone_shift(frames_a, frames_b)
     planned = change_planned(root, spec, a_id, b_id)
     flags = look_light_flags(shift, planned=planned, where=where or f"between {a_id} and {b_id}", at=at,
-                             checks=load_config(root).checks, hint=f"match it free in the cut: {tone_line(b_id)}")
+                             checks=load_config(root).checks, hint=f"match it free in the cut: {tone_line(b_id)}",
+                             between=f"{a_id}/{b_id}")
     return Comparison(shift, planned, flags)
 
 

@@ -205,12 +205,19 @@ def suggested_for_entry(root, entry) -> "str | None":
                       flaw_fixes.route_of(root, entry.get("shot")))
 
 
+def _tone_fixes(fix, flags) -> bool:
+    """Whether a suggested `hand fix` is the tone match: one of the flags behind it is a step of light across a cut."""
+    from story_shorts import flaw_fixes
+
+    return fix == "hand fix" and any(f.get("category") == "light" and flaw_fixes.between_shots(f) for f in flags)
+
+
 def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     """The reject of the group run a take is a piece of (qc/groups/<group>_<run>.json), as
     {group, run, review, flaws, report}: `flaws` lists (text, shots, flag) for each high flag, where `shots` is the set of
     shots a flag across a cut names, or None when it touches every piece (no "between", or a "between" that names no shot).
-    The result also has `flaw` (the text of the first flag that touches this shot) and `fix` (the suggested fix of the
-    flags that touch it).
+    The result also has `flaw` (the text of the first flag that touches this shot), `fix` (the suggested fix of the
+    flags that touch it) and `tone` (that fix is the cut's tone match).
     None when the take is no group piece, or its run's report is missing or not a reject."""
     piece = next((t.group for t in shotfile.takes(root, shot) if t.take == take and t.group), None)
     if piece is None:
@@ -228,8 +235,8 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
             flaws = []
             for f in flags:
                 if f.get("severity") == "high" and f.get("text"):
-                    m = _BETWEEN.match(str(f["text"]))
-                    named = set(re.findall(shotfile.SHOT_ID, m.group(1))) if m else set()
+                    m = _BETWEEN.match(str(f["text"]))  # the group review's; a measured step says it in "between"
+                    named = set(re.findall(shotfile.SHOT_ID, str(f.get("between") or (m.group(1) if m else ""))))
                     flaws.append((str(f["text"]), named or None, f))
             if not flaws:
                 flaws = [(review.get("summary") or "no reason given", None, None)]
@@ -246,7 +253,7 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     route = flaw_fixes.route_of(root, shot)
     fix = (flaw_fixes.suggest_for_flags(flags, video_s(one["report"]), route) if flags
            else _suggested(one["report"], route=route))
-    return {**one, "flaw": touching[0][0], "fix": fix}
+    return {**one, "flaw": touching[0][0], "fix": fix, "tone": _tone_fixes(fix, flags)}
 
 
 def _length(root, shot: str, take: str, report) -> "float | None":
@@ -258,12 +265,13 @@ def _length(root, shot: str, take: str, report) -> "float | None":
         return take_seconds(report)
 
 
-def _costs(root, fix, shot, take, report) -> dict:
+def _costs(root, fix, shot, take, report, tone: bool = False) -> dict:
     """An item's `cost` (the phrase of its fix, flaw_fixes.cost_of_fix; empty for no fix) and `options` (the other paid
     fixes, each with its own estimate, so the user sees every route's price on the line)."""
     from story_shorts import flaw_fixes
 
-    return {"cost": flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else "",
+    cost = flaw_fixes.TONE_TEXT if tone else flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else ""
+    return {"cost": cost,
             "options": flaw_fixes.option_costs(root, None, fix, shot, take, report)}
 
 
@@ -319,7 +327,8 @@ def known_flaws(root, rows) -> list:
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
                           "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"]),
                           "fix": chosen or g["fix"], "fix_source": "typed" if chosen else "suggested",
-                          **_costs(root, chosen or g["fix"], m.group(1), m.group(2), report)})
+                          **_costs(root, chosen or g["fix"], m.group(1), m.group(2), report,
+                                   not chosen and g["tone"])})
         got = _reject_of(report)
         if not got:
             continue

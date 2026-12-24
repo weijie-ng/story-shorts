@@ -712,7 +712,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
             entry["planned_change"] = planned
             hint = look_light.tone_fix(light_steps, k, medium) if abs(entry["dL"]) >= medium else ""
             look_flags += look_light.look_light_flags(step, planned=planned, where=f"at the cut {entry['cut']}",
-                                                      at=entry["time"], checks=cfg.checks, hint=hint)
+                                                      at=entry["time"], checks=cfg.checks, hint=hint,
+                                                      between=f"{a['id']}/{b['id']}")
             chroma = math.hypot(entry["da"], entry["db"])
             if planned and (abs(entry["dL"]) >= medium or chroma >= look_light.PROVISIONAL_LOOK_CHROMA):
                 notes.append(f"{entry['cut']}: dL {entry['dL']:+.1f} da {entry['da']:+.1f} db {entry['db']:+.1f} "
@@ -746,7 +747,7 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                                   "planned_change": planned})
         look_flags += look_light.look_light_flags(
             shift, planned=planned, where=f"between the end of {earlier['id']} and the start of {b['id']}", at=at,
-            checks=cfg.checks)
+            checks=cfg.checks, between=f"{earlier['id']}/{b['id']}")
         line = (f"{earlier['id']}>{b['id']} (back to the scene) dL {shift['dL']:+.1f} p95 {shift['dp95']:+.1f} "
                 f"da {shift['da']:+.1f} db {shift['db']:+.1f}" + (f" is planned: {planned}" if planned else ""))
         notes.append(line)
