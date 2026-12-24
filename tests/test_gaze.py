@@ -29,6 +29,17 @@ def test_the_angle_is_to_the_camera_not_to_the_screen():
     assert gaze.head_off(_landmarks(0, x=300), (1280, 720)) == pytest.approx(math.degrees(math.atan(0.5)), abs=1.5)
 
 
+@pytest.mark.parametrize("yaw,looks", [(0, True), (60, False)])
+def test_noise_in_the_height_of_the_nose_does_not_change_the_answer(yaw, looks):
+    """A detector places the nose a few pixels high or low; that reads as a tilt of tens of degrees."""
+    face = faces.Face((573, 300, 707, 434), 0.9, _landmarks(yaw), None)
+    for dy in (-12, -6, 0, 6, 12):
+        face.landmarks[2][1] = _landmarks(yaw)[2][1] + dy
+        look = gaze.Reader(why="a test").look(np.zeros((720, 1280, 3), np.uint8), face)
+        assert look["head_deg"] == pytest.approx(yaw, abs=5)
+        assert (look["severity"] == "medium") is looks and (look["head_deg"] > faces.TURNED_DEG) is not looks
+
+
 def _eyes(shift=0.0):
     """Mesh points with both eyes 40 px wide, the iris `shift` of the width right of centre, level."""
     points = np.zeros((478, 2))
@@ -98,7 +109,7 @@ def test_a_deliberate_look_is_not_flagged():
     looks = [{"t": 0.0, "name": "ann", "severity": "high", "off_deg": 3, "basis": "iris"},
              {"t": 0.0, "name": None, "severity": "medium", "off_deg": 15, "basis": "iris"}]
     assert faces.lens_flags(looks, True) == []
-    flags = faces.lens_flags(looks, {"ann"})
-    assert [f.text.split(" looks")[0] for f in flags] == ["a face"]
-    both = faces.lens_flags(looks, {"ben"})
-    assert sorted(f.severity for f in both) == ["high", "medium"] and any('"to_camera"' in f.text for f in both)
+    assert faces.lens_flags(looks, {"ann"}) == []  # a face that cannot be named may be any of those meant to look
+    other, = faces.lens_flags(looks, {"ben"})
+    assert other.who == "ann" and other.severity == "high" and '"to_camera"' in other.text
+    assert sorted(f.severity for f in faces.lens_flags(looks)) == ["high", "medium"]

@@ -129,7 +129,7 @@ Every model story-shorts has a record for, with its limits and estimated prices 
 <!-- models:begin video-models-table -->
 | Video model | Backend | Roles | Clip length | With a start and an end frame | Images in a call | Resolutions | Generation, per second | Edit, per second |
 |---|---|---|---|---|---|---|---|---|
-| `gemini-omni-1.2-flash` | gemini-omni | driver, frames, restyle | 3 to 15 s | 3 to 10 s | 6 | 360p tests, 720p keepers | US$0.023 at 360p, US$0.07 at 720p | US$0.036 at 360p, US$0.11 at 720p |
+| `gemini-omni-1.2-flash` | gemini-omni | frames, restyle | 3 to 15 s | 3 to 10 s | 6 | 360p tests, 720p keepers | US$0.023 at 360p, US$0.07 at 720p | US$0.036 at 360p, US$0.11 at 720p |
 | `alibaba/happywan` | openrouter-video | driver, frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.05 at 480p, US$0.10 at 720p | US$0.10 at 480p, US$0.20 at 720p |
 | `alibaba/happywan-prime` | openrouter-video | driver, frames | 2 to 45 s | 2 to 45 s | 50 | 480p tests, 720p keepers | US$0.068 at 480p, US$0.14 at 720p | US$0.1088 at 480p, US$0.224 at 720p |
 <!-- models:end video-models-table -->

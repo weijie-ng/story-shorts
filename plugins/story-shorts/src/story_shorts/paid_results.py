@@ -56,6 +56,13 @@ def is_no_video(entry: dict) -> bool:
     return bool(entry.get("no_video") or (isinstance(detail, str) and _NO_VIDEO.search(detail)))
 
 
+def over_jobs(entries: list) -> set:
+    """The interaction ids the spend log `entries` say have nothing left to recover. A later line says so of a job an
+    earlier one still calls recoverable (driver_take, when the job it fetches turns out to have failed)."""
+    return {m.group(1) for e in entries
+            if e.get("recoverable") is False and (m := INTERACTION.search(str(e.get("detail", ""))))}
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -185,7 +192,9 @@ def ledger(root) -> Ledger:
     spent: dict = {}  # item -> usd, for the calls that gave a video
     billed: list = []
     drivers: set = set()  # items a driver take paid for (an edit of one of its takes is not one)
-    for e in spend.entries(root):
+    log = spend.entries(root)
+    over = over_jobs(log)
+    for e in log:
         item, detail = e.get("item"), e.get("detail")
         if e.get("command") not in ITEM_COMMANDS or not isinstance(item, str) or not ITEM.match(item):
             continue
@@ -196,7 +205,8 @@ def ledger(root) -> Ledger:
             drivers.add(item)
         if is_no_video(e):
             m = INTERACTION.search(detail) if isinstance(detail, str) else None
-            billed.append((item, usd, m.group(1) if m else "", e.get("recoverable") is not False))
+            iid = m.group(1) if m else ""
+            billed.append((item, usd, iid, e.get("recoverable") is not False and iid not in over))
         else:
             spent[item] = spent.get(item, 0.0) + usd
     text = _prompt_text(root)

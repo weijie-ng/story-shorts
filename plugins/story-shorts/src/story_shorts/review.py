@@ -118,9 +118,7 @@ def imwrite(path, img, params=()) -> None:
 def jpeg(path, size: int = 768) -> bytes:
     import io
 
-    from PIL import Image
-
-    with Image.open(path) as im:
+    with media.open_upright(path) as im:
         im = im.convert("RGB")
         im.thumbnail((size, size))
         buf = io.BytesIO()

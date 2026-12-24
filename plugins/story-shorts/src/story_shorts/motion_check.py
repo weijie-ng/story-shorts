@@ -502,6 +502,13 @@ def _off_lens(f: _Facts, sid: str, limits: dict, to_camera):
     return flags, notes
 
 
+def not_measured(measure: dict) -> list:
+    """One line for each character the shot listed that the .blend did not hold: it has no flag because nothing of it
+    was looked at, not because it passed."""
+    return [f"{name}: not found in the .blend, so it has no motion checks"
+            for name in measure.get("cast") or {} if name not in measure["entities"]]
+
+
 def evaluate(measure: dict, sid: str, limits: dict, skips: list = (), to_camera=False) -> dict:
     """{"flags" (dicts, must-fix first), "notes", "facts", "evaluated_at"} of a measure.json. `limits` must have
     "lens_deg"."""
@@ -511,7 +518,7 @@ def evaluate(measure: dict, sid: str, limits: dict, skips: list = (), to_camera=
     flags += check_rest(f, sid)
     swept, more, facts = check_sweep(f, sid, limits)
     lens, unheard = _off_lens(f, sid, limits, to_camera)
-    flags, notes = flags + swept + lens, notes + more + unheard
+    flags, notes = flags + swept + lens, not_measured(measure) + notes + more + unheard
     kept = []
     for flag in filter(None, flags):
         names = flag.id.split(":", 2)[-1].split("+")
@@ -614,7 +621,8 @@ def gate(root, sid: str, override: "str | None" = None) -> GateResult:
             f"change; {redo}"))
     flags = [Flag(**f) for f in evaluate(measure, sid, limits, skips, to_camera)["flags"]]
     must = [f for f in flags if f.must_fix]
-    warnings = [f"{f.message} {f.fix}" for f in flags if not f.must_fix]
+    warnings = [f"{sid}: {line}" for line in not_measured(measure)]
+    warnings += [f"{f.message} {f.fix}" for f in flags if not f.must_fix]
     if must and not override:
         lines = "\n".join(f"  {f.message} {f.fix}" for f in must)
         return GateResult("fresh", flags, refuse=True, warnings=warnings, message=(

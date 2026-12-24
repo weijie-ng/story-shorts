@@ -1,7 +1,8 @@
 """Image generation on the Gemini API (Nano Banana)."""
+import io
 from pathlib import Path
 
-from story_shorts import model_table
+from story_shorts import media, model_table
 
 TIMEOUT_MS = 300_000  # 4K and 8K stills at high thinking can take several minutes
 
@@ -10,6 +11,12 @@ def _first_image(parts):
     """The first image part that is not a thought: Nano Banana 3 thinks by default and may send interim images."""
     return next((p.inline_data.data for p in parts
                  if p.inline_data and p.inline_data.data and not getattr(p, "thought", False)), None)
+
+
+def _jpeg(im) -> bytes:
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG", quality=95)
+    return buf.getvalue()
 
 
 class GeminiImages:
@@ -26,7 +33,6 @@ class GeminiImages:
 
     def generate(self, model: str, refs: list[Path], prompt: str, aspect: str, size: str) -> tuple[bytes, float]:
         from google.genai import types
-        from PIL import Image
 
         if self._client is None:
             self._client = self._make_client()
@@ -34,9 +40,12 @@ class GeminiImages:
             response_modalities=["TEXT", "IMAGE"],
             image_config=types.ImageConfig(aspect_ratio=aspect, image_size=size),
         )
-        images = [Image.open(p) for p in refs]
+        images = [media.open_upright(p) for p in refs]
         try:
-            resp = self._client.models.generate_content(model=model, contents=[*images, prompt], config=cfg)
+            # the SDK sends a picture with no format (a turned one) as PNG, many MB for a photo: it goes as a JPEG
+            parts = [im if im.format else types.Part.from_bytes(data=_jpeg(im), mime_type="image/jpeg")
+                     for im in images]
+            resp = self._client.models.generate_content(model=model, contents=[*parts, prompt], config=cfg)
         finally:
             for im in images:
                 im.close()

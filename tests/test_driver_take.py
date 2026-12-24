@@ -312,11 +312,11 @@ def test_the_host_flags(driver):
         take(driver, backend())
 
 
-def test_a_driver_model_that_takes_no_url_is_refused(driver, monkeypatch):
+def test_a_driver_model_without_the_role_is_refused(driver, monkeypatch):
     cfg = load_config(driver)
     omni = dataclasses.replace(cfg, models={**cfg.models, "driver": "gemini-omni-1.2-flash"})
     monkeypatch.setattr(shot_mod, "load_config", lambda root: omni)
-    with pytest.raises(ProjectError, match="edits a video from a URL only; use one of 'alibaba/happywan'"):
+    with pytest.raises(ProjectError, match="cannot edit a driver video; use one of 'alibaba/happywan'"):
         run_shot(driver, "S01", dry_run=True)
 
 
@@ -482,6 +482,20 @@ def test_killed_after_the_submit_then_recovered_without_a_new_charge(driver, cli
     assert len(spend_lines(driver)) == 1
 
 
+def test_a_take_sent_from_a_gflow_film_is_recovered_without_editing_the_toml(driver, clips, monkeypatch, capsys):
+    toml = driver / "story-shorts.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace('backend = "api"', 'backend = "gflow"'), encoding="utf-8")
+    with pytest.raises(KeyboardInterrupt):
+        take(driver, backend(accepted(), KeyboardInterrupt()), backend="api")
+    http = Http(done(), (200, clips[1]))
+    monkeypatch.setattr(OpenRouterVideo, "_http", lambda self, *a, **k: http(*a, **k))
+    monkeypatch.chdir(driver)
+    assert main(["shot", "S01", "--recover", "--res", "480p", "--no-check"]) == 0  # the command the run printed
+    assert claim_of(driver)["state"] == "done" and not http.posts
+    (line,) = spend_lines(driver)
+    assert line["detail"].startswith("api, driver edit")
+
+
 def test_a_job_given_up_on_is_counted_once(driver, clips, monkeypatch, capsys):
     monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
     assert take(driver, backend(accepted(), _json({"status": "pending"}))) == []
@@ -491,6 +505,27 @@ def test_a_job_given_up_on_is_counted_once(driver, clips, monkeypatch, capsys):
     assert f"--recover {JOB} --res 480p" in capsys.readouterr().out
     assert recover_take(driver, "S01", JOB, res="480p", video=backend(done(), (200, clips[1]))) == "T01"
     assert len(spend_lines(driver)) == 1 and claim_of(driver)["state"] == "done"
+
+
+@pytest.mark.parametrize("later", [
+    _json({"status": "failed", "error": "could not fetch the input video"}), _json({"error": "gone"}, 404),
+], ids=["failed", "gone"])
+def test_a_job_given_up_on_that_is_over_is_not_advised_for_recovery(driver, clips, monkeypatch, capsys, later):
+    monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
+    assert take(driver, backend(accepted(), _json({"status": "pending"}))) == []
+    assert any("Recover it" in line for line in paid_results.lines(driver))
+    spent = spend.total(driver)
+    capsys.readouterr()
+    for job in ("", JOB):  # asked twice, it is written down once
+        with pytest.raises(ProjectError, match="could not recover"):
+            recover_take(driver, "S01", job, res="480p", video=backend(later, later))
+    assert capsys.readouterr().out.count("shows whether the job was billed") == 1
+    assert claim_of(driver)["state"] == "done" and len(spend_lines(driver)) == 2
+    assert spend.total(driver) == pytest.approx(spent)  # the estimate stays until the activity page is read
+    (line,) = [text for text in paid_results.lines(driver) if "billed, no video" in text]
+    assert "cannot be recovered" in line and "Recover it" not in line
+    (call,) = outcomes.Book(driver).calls()
+    assert call.outcome == "rejected"
 
 
 def test_recovery_waits_for_a_job_that_is_still_running(driver, clips):

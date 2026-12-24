@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-from story_shorts import model_table, video_models
+from story_shorts import media, model_table, video_models
 from story_shorts.backends import ROLES_R2V, ROLES_TWO
 from story_shorts.project import ProjectError
 
@@ -96,9 +96,7 @@ class OpenRouterImages:
         self.key = key
 
     def generate(self, model: str, refs: list[Path], prompt: str, aspect: str, size: str) -> tuple[bytes, float]:
-        from PIL import Image
-
-        images = [Image.open(p) for p in refs]
+        images = [media.open_upright(p) for p in refs]
         try:
             data, cost = openrouter_image(model, images, prompt, aspect, size, self.key)
         finally:
@@ -135,9 +133,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _data_url(path, max_side: int) -> str:
-    from PIL import Image
-
-    with Image.open(path) as im:
+    with media.open_upright(path) as im:
         return _jpeg_data_url(im, max_side)
 
 

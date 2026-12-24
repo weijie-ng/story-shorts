@@ -10,10 +10,10 @@ import dataclasses
 import re
 from pathlib import Path
 
-from story_shorts import (characters, claims, conformance, driver_files, face_hooks, faces, film_facts,
-                          folders,
-                          look_light, media, model_table, motion_check, shot_fields, source_host, spend, take_gate,
-                          video_inputs, video_models)
+from story_shorts import (characters, claims, conformance, driver_files, face_hooks, faces, film_facts, folders,
+                          look_light, media, model_table, motion_check, paid_results,
+                          shot_fields, source_host, spend, take_gate, video_inputs,
+                          video_models)
 from story_shorts import shot as shot_cmd  # shot imports this module only when it meets a driver shot
 from story_shorts.backends import video_backend_for
 from story_shorts.model_docs import money
@@ -23,16 +23,6 @@ from story_shorts.shotfile import append_take, takes, wants_audio
 # the images of a character's folder that show a face: the portrait, the three-quarter head, or a photo named as one
 # (their own photos in source/ count too: for a real person they are the identity reference)
 FACE_IMAGE = re.compile(r"face|portrait|headshot|three[-_ ]?quarter", re.I)
-
-
-def _record(cfg):
-    """The driver model's record. story-shorts sends a driver take only to a model that edits a video from a URL."""
-    rec = video_models.video_model_for(cfg, "driver")  # also refuses gflow and an unknown name
-    if not rec.edit_needs_url:
-        able = ", ".join(repr(n) for n, r in model_table.VIDEO_MODELS.items() if r.edit_needs_url)
-        raise ProjectError(f"[models] driver = {video_models.driver_model(cfg)!r}: story-shorts sends a driver take to "
-                           f"a model that edits a video from a URL only; use one of {able}. Nothing was sent.")
-    return rec
 
 
 def _backend(root, cfg):
@@ -171,7 +161,7 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
                            "own")
     if tunnel and source_url:
         raise ProjectError("give --tunnel or --source-url, not both")
-    rec = _record(cfg)
+    rec = video_models.video_model_for(cfg, "driver")  # also refuses gflow and a model without the role
     estimate = shot_cmd.retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
     per_take = estimate.lines[0][1] / count
     seconds = estimate.seconds  # the driver render's length, else the shot's
@@ -290,7 +280,8 @@ def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, vid
     """Fetch a driver take's job that was sent earlier, without sending anything new, and save it as a take; returns
     its take id (None when there is nothing to fetch, or for a dry run). With no `job_id` the claim says which job.
     A job that is still running is waited for. Its cost is logged only when the log does not hold it yet."""
-    rec = _record(cfg)
+    cfg = dataclasses.replace(cfg, backend="api")  # an id comes from the model's own provider, whatever the toml names
+    rec = video_models.video_model_for(cfg, "driver")
     spend._check_res(res, rec)
     with claims.working(root, f"{shot.id}_{res}"):  # two recoveries at once would save and count the job twice
         return _recover(root, shot, cfg, rec, job_id, res, check, dry_run, video)
@@ -351,7 +342,8 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
     video = video or _backend(root, cfg)
     video.job = claim
     cost = video.resume(job_id, res, seconds, out)
-    logged = claims.logged(spend.entries(root), job_id)
+    log = spend.entries(root)
+    logged = claims.logged(log, job_id)
     if cost is None:
         if video.billed and not logged:
             shot_cmd.record_billed_failure(root, "shot", out.stem, video, recover_hint=False)
@@ -359,6 +351,14 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
             spend.record(root, "shot", out.stem, estimate_usd,
                          f"unconfirmed: the job expired before it was fetched; interaction {job_id}",
                          extra={"no_video": True, "recoverable": False, "job_id": job_id})
+        elif video.job_state and logged and job_id not in paid_results.over_jobs(log):
+            # the log still advises a recovery, on the line of a run that stopped waiting: take that back, at no cost
+            item = next(str(e.get("item")) for e in log if claims.logged([e], job_id))
+            spend.record(root, "recover", item, 0.0,
+                         f"the job is {video.job_state}: nothing to recover; interaction {job_id}",
+                         extra={"recoverable": False, "job_id": job_id})
+            print(f"the estimate already logged for it stays, and counts under the cap: {claims.ACTIVITY} shows whether "
+                  "the job was billed")
         if video.job_state and known:  # it will never give a video: the shot may be sent again
             claim.done()
         kept = (f"; {shot_cmd._rel(root, claim.path)} is kept, so the shot is not sent again"

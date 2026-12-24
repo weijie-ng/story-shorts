@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import facekit
-from facekit import A1, A2, FAIL, PASS, person, picture
+from facekit import A1, A2, B1, B2, CHECK, FAIL, PASS, person, picture
 from fakes import FakeImages, FakeReviewer, FakeVideo
 from helpers_group import build_group_film
 from test_shot import _blender_film, _fake_clay
@@ -86,6 +86,32 @@ def test_check_frame_says_what_is_missing_without_the_models(film_ann, monkeypat
     assert "faces" not in data
 
 
+def test_check_frame_does_not_flag_an_unnamed_face_of_a_shot_with_a_deliberate_look(film, monkeypatch):
+    facekit.use(monkeypatch)
+    (film / "01_story").mkdir(exist_ok=True)
+    (film / "01_story" / "brief.md").write_text("- **Film kind:** photoreal\n", encoding="utf-8")
+    person(film, "hero", real=False)  # an invented character: no photos, so the check cannot name them
+    _frame(film, _face(PASS, 0))
+    for to_camera, flagged in ((None, True), (["hero"], False)):
+        _shots(film, characters=["hero"], to_camera=to_camera)
+        assert any(f["category"] == "lens_look" for f in _frame_report(film)["flags"]) is flagged
+
+
+def test_a_real_persons_name_in_the_brief_need_not_be_spelled_as_the_folder(film, monkeypatch):
+    facekit.use(monkeypatch)
+    person(film, "ann-lee", A1, A2, real=False)  # only the brief says they are real
+    (film / "01_story").mkdir(exist_ok=True)
+    brief = film / "01_story" / "brief.md"
+    brief.write_text("- **Real people:** Ann Lee\n", encoding="utf-8")
+    portrait = "02_references/characters/ann-lee/portrait.png"
+    assert face_refs.person_of(film, portrait) == "ann-lee"
+    assert face_refs.hero_refusal(film, {"id": "ann-lee_hero", "out": portrait})
+    assert face_hooks.expected(film, None, "ann-lee walks in") == ["ann-lee"]
+    brief.write_text("- **Real people:** Anne\n", encoding="utf-8")  # no such folder: doctor says so, once
+    lines = [name for name, *_ in face_hooks.doctor_checks(film) if name.startswith("Anne")]
+    assert len(lines) == 1 and "no 02_references/characters/Anne/" in lines[0] and "ann-lee" in lines[0]
+
+
 def test_a_film_with_no_one_real_is_checked_as_before(film, monkeypatch):
     facekit.use(monkeypatch)
     person(film, "ann", A1, real=False)
@@ -94,6 +120,36 @@ def test_a_film_with_no_one_real_is_checked_as_before(film, monkeypatch):
     data = _frame_report(film)
     assert "faces" not in data and not any("faces:" in n for n in data["notes"])
     assert face_hooks.doctor_checks(film) == []
+
+
+def test_a_photo_of_someone_else_neither_lowers_the_line_nor_scores(film_ann, capsys):
+    picture(film_ann / SHEET, (CENTRE, 120, CHECK))
+    with pytest.raises(ProjectError, match="below the line 0.86"):
+        approvals.approve(film_ann, SHEET)
+    group = "02_references/characters/ann/source/photo3.png"
+    picture(film_ann / group, (CENTRE, 200, B1))  # a group photo in which someone else's face is the largest
+    with pytest.raises(ProjectError, match="below the line 0.86"):
+        approvals.approve(film_ann, SHEET)
+    assert f"{group} does not match the other photos" in capsys.readouterr().out
+    picture(film_ann / SHEET, (CENTRE, 120, B2))  # the other person in that photo
+    with pytest.raises(ProjectError, match="far below the line"):
+        approvals.approve(film_ann, SHEET)
+    picture(film_ann / SHEET, (CENTRE, 120, PASS))  # a pass too is the user's to accept while the photo is there
+    with pytest.raises(ProjectError, match="passes a line in doubt.*photo3.png"):
+        approvals.approve(film_ann, SHEET)
+    assert "likeness: pass" in approvals.approve(film_ann, SHEET, override="they are all ann")
+    (film_ann / group).unlink()
+    assert "likeness: pass" in approvals.approve(film_ann, SHEET)
+
+
+@pytest.mark.parametrize("broken", ["<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n", "[]"])
+def test_an_approval_never_writes_over_a_records_file_it_cannot_read(film_ann, broken):
+    picture(film_ann / SHEET, (CENTRE, 120, PASS))
+    records_file = film_ann / face_refs.APPROVED
+    records_file.write_text(broken, encoding="utf-8")
+    with pytest.raises(ProjectError, match="approved.json"):
+        approvals.approve(film_ann, SHEET)
+    assert records_file.read_text(encoding="utf-8") == broken
 
 
 # ---------------------------------------------------------------- check-clip

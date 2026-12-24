@@ -1,4 +1,4 @@
-"""ffmpeg/ffprobe helpers. Every function checks the tools exist first."""
+"""ffmpeg/ffprobe helpers, each of which checks the tools exist first, and the one way to open a picture."""
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +19,19 @@ _TAG_FIELDS = {"matrix": "color_space", "range": "color_range", "primaries": "co
 _MATRICES = ("bt709", "smpte170m", "bt470bg", "fcc", "smpte240m", "bt2020nc")  # what `scale` can convert with
 # The same coefficients under the names every ffmpeg's `scale` knows.
 _SCALE_NAMES = {"bt470bg": "smpte170m", "bt2020nc": "bt2020"}
+
+
+def open_upright(path):
+    """The picture at `path` as a PIL image the way it is shown. A phone stores a photo on its side and says in its EXIF
+    tag how to turn it: the face check reads it turned (cv2 does), and PIL does not. A picture with nothing to turn
+    comes back as opened, so its format stays known; a turned one has none."""
+    from PIL import Image, ImageOps
+
+    img = Image.open(path)
+    if img.getexif().get(0x0112, 1) == 1:  # the Orientation tag
+        return img
+    with img:
+        return ImageOps.exif_transpose(img)
 
 
 def require_ffmpeg() -> None:

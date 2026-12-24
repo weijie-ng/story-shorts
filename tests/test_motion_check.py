@@ -266,9 +266,9 @@ def test_a_head_on_the_lens_for_a_second_fails_wherever_it_is():
 
 def test_a_glance_counts_in_the_last_seconds_and_in_a_hold_only():
     assert judged(looking(range(5, 17)), slide_mm=10000)[0] == {}  # walking, early, half a second
-    assert ("off_lens", "ana") in judged(looking(range(55, 68)), slide_mm=10000)[0]
+    assert judged(looking(range(55, 68)), slide_mm=10000)[0][("off_lens", "ana")]["severity"] == "medium"
     held = facts(72, chars={"ana": lambda f: person(deg=10 if f in range(5, 19) else 90)})
-    assert only(held)["check"] == "off_lens"
+    assert only(held)["check"] == "off_lens" and only(held)["severity"] == "medium"  # under a second: it warns only
 
 
 def test_to_camera_a_hidden_head_and_the_shots_limit():
@@ -423,6 +423,21 @@ def test_a_driver_without_facts_is_approved_with_a_warning(film, capsys):
     assert mc.refusal(film, "S01") is None
 
 
+def test_a_listed_character_that_was_not_measured_is_said_at_every_step(film, monkeypatch, capsys):
+    measure = facts(24, chars={"ana": lambda f: person(hull=False)})
+    rendered(film, {**measure, "cast": {"ana": "person", "zed": "animal"}})
+    said = "zed: not found in the .blend, so it has no motion checks"
+    assert mc.report(film, "S01")["notes"][0] == said
+    monkeypatch.chdir(film)
+    monkeypatch.setattr(driver, "measure_is_current", lambda *a: True)
+    capsys.readouterr()
+    assert main(["check-motion", "S01"]) == 0
+    assert f"note: {said}" in capsys.readouterr().out
+    assert mc.gate(film, "S01").warnings == [f"S01: {said}"]
+    assert main(["approve", "S01:driver"]) == 0
+    assert said in capsys.readouterr().out
+
+
 def test_check_motion_reports_and_exits_one(film, monkeypatch, capsys):
     rendered(film, BAD)
     monkeypatch.chdir(film)
@@ -453,6 +468,85 @@ def test_what_rests_on_furniture_or_hangs_flush_on_a_wall_is_held_up(tmp_path):
     assert checks["flags"] == []
     pairs = mc.load_measure(root, "S01")["frames"][0]["pairs"]
     assert ["set_room_wall_far", "picture", 0.0] in pairs and ["set_room_table", "plate", 0.0] in pairs
+
+# The eyes where they were, their origins at the character's feet, as parts separated from one model have them.
+EYES_WITH_THE_MODELS_ORIGIN = """
+bpy.context.view_layer.update()
+for o in bpy.data.objects:
+    if "_eye_" in o.name:
+        for v in o.data.vertices:
+            v.co += o.location
+        o.location = (0.0, 0.0, 0.0)
+"""
+
+
+@pytest.mark.blender
+def test_the_eyes_are_where_they_are_drawn_not_where_their_origins_are(tmp_path):
+    root = make_film(tmp_path, EYES_WITH_THE_MODELS_ORIGIN, motion_checks=MEANT["motion_checks"])
+    driver.init_library(root)
+    driver.run_measure(root, "S01")
+    assert [f["id"] for f in mc.report(root, "S01")["flags"]] == ["S01:off_lens:mira"]
+    assert mc.load_measure(root, "S01")["frames"][0]["chars"]["mira"]["head"]["lens_deg"] < 35
+
+
+# A ball with its origin at its middle, resting on the floor, put away by a scale of nothing on frames 1-3.
+NOT_THERE_YET = """
+ball = box("ball", 0.2, 0.2, 0.2, x=0.3, y=-0.5, z=0.1)
+for v in ball.data.vertices:
+    v.co.z -= 0.1
+for frame, size in ((1, 0.0), (4, 1.0)):
+    ball.scale = (size, size, size)
+    ball.keyframe_insert("scale", frame=frame)
+for layer in ball.animation_data.action.layers:
+    for strip in layer.strips:
+        for bag in strip.channelbags:
+            for fc in bag.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "CONSTANT"
+"""
+
+
+@pytest.mark.blender
+def test_a_prop_scaled_to_nothing_is_not_measured_as_hovering(tmp_path):
+    root = make_film(tmp_path, NOT_THERE_YET, **MEANT)
+    driver.init_library(root)
+    driver.run_measure(root, "S01")
+    assert mc.report(root, "S01")["flags"] == []
+    rows = mc.load_measure(root, "S01")["frames"]
+    assert ["ball" in row["props"] for row in rows] == [False] * 3 + [True] * 3
+
+
+# One-surface meshes: a room shell open to the camera and a bowl with a thing in it. And a closed block whose faces do
+# not share their vertices, as an imported mesh's do not at its seams, sunk 50 mm into the table.
+ONE_SURFACE = """
+def hollow(name, x0, x1, y0, y1, z0, z1, missing=None, split=False, coll=None):
+    v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+    sides = {"bottom": (0, 3, 2, 1), "top": (4, 5, 6, 7), "front": (0, 1, 5, 4), "right": (1, 2, 6, 5),
+             "back": (2, 3, 7, 6), "left": (3, 0, 4, 7)}
+    faces = [f for side, f in sides.items() if side != missing]
+    if split:
+        v, faces = [v[i] for f in faces for i in f], [tuple(range(4 * n, 4 * n + 4)) for n in range(len(faces))]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(v, [], faces)
+    o = bpy.data.objects.new(name, me)
+    (coll or bpy.context.scene.collection).objects.link(o)
+hollow("set_hall_shell", -2.5, 2.5, -3.0, 2.5, -0.2, 3.0, missing="front", coll=room)
+hollow("bowl", 0.1, 0.4, -0.7, -0.4, 0.0, 0.1, missing="top")
+box("apple", 0.08, 0.08, 0.08, x=0.25, y=-0.55)
+hollow("block", 0.9, 1.1, 0.9, 1.1, 0.45, 0.75, split=True)
+"""
+
+
+@pytest.mark.blender
+def test_only_a_closed_mesh_has_an_inside(tmp_path):
+    root = make_film(tmp_path, ONE_SURFACE, **MEANT)
+    driver.init_library(root)
+    driver.run_measure(root, "S01")
+    checks = mc.report(root, "S01")
+    assert [f["id"] for f in checks["flags"] if f["check"] == "overlap"] == ["S01:overlap:block+set_room_table"]
+    pairs = mc.load_measure(root, "S01")["frames"][0]["pairs"]
+    assert next(d for a, b, d in pairs if {a, b} == {"block", "set_room_table"}) == pytest.approx(-0.05, abs=0.01)
+
 
 # 30 frames. A block sunk into the table, one that floats, one that lies down and stands itself up again, and a gate
 # that swings into a cabinet in front of the camera.
