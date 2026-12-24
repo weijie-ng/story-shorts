@@ -1,6 +1,8 @@
 """`story-shorts edit`: send a take through the restyle model's video editing and log the result as a new take."""
 import json
+import math
 import re
+import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -9,10 +11,12 @@ from story_shorts import (conformance, edit_compare, folders, media, model_table
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import Attempt, RETRY_MAX, check_retry, retry_shape_loop, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note
+from story_shorts.shot import (RAW, RETRY_MAX, Attempt, check_retry, held_take, id_note, keep_wrong_shape,
+                               record_billed_failure, retry_shape_loop, shape_note, trim_back)
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes, wants_audio, without_cut_points
 
 KEEP = "Keep everything else the same."
+PAD_S = 0.25  # a clip up to this far short of whole seconds is sent with its last frame held (HappyWan's takes are)
 
 
 def _named(root: Path, sid: str, name: str) -> str:
@@ -75,6 +79,7 @@ class EditPlan(NamedTuple):
     usd: "float | None"  # the estimate; None when `problem` says why there is none
     note: str           # a note to print (the resolution was changed), else ""
     problem: str        # why the edit cannot be made as asked, else ""
+    pad_to: "int | None" = None  # the whole seconds the copy that is sent is held up to, when the clip is just short
 
 
 def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
@@ -82,6 +87,8 @@ def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
     call and the Known flaws block all read it, so the numbers cannot differ. The model, its resolutions, clip window
     and prices come from the restyle model's record (`video_models.restyle_record`). `res` is what was asked for;
     `row_res` is the source take's resolution (None for a clip given with --src). Free: nothing is read or sent.
+
+    A clip up to PAD_S short of whole seconds is priced, and sent, at the next whole second (`pad_to`).
 
     The resolution is `res`, else the source take's, else the record's cheap one; a take the restyle model has no
     resolution for (another model's) is edited at the record's cheap one. `problem` is set, not raised, when the clip
@@ -92,12 +99,15 @@ def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
                 f"pass --res {rec.keeper_res} for a keeper")
         res = rec.test_res
     res = res or row_res or rec.test_res
+    pad_to = None
     if abs(seconds - round(seconds)) > 0.1:
-        return EditPlan(res, None, note, f"the clip is {seconds:.2f} s; a {rec.family} edit takes whole seconds: cut it to whole seconds first")
-    if not rec.min_s <= round(seconds) <= rec.max_s:  # a take of another model can run longer
+        if math.ceil(seconds) - seconds > PAD_S + 1e-6:
+            return EditPlan(res, None, note, f"the clip is {seconds:.2f} s; a {rec.family} edit takes whole seconds: cut it to whole seconds first")
+        pad_to = math.ceil(seconds)
+    if not rec.min_s <= round(pad_to or seconds) <= rec.max_s:  # a take of another model can run longer
         return EditPlan(res, None, note, f"the clip is {seconds:g} s, but a {rec.family} edit takes a clip of "
                                          f"{rec.min_s}-{rec.max_s} s: edit a whole-second cut of it with --src, or make a retake")
-    return EditPlan(res, spend.estimate_edit(cfg, seconds, res), note, "")
+    return EditPlan(res, spend.estimate_edit(cfg, pad_to or seconds, res), note, "", pad_to)
 
 
 def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, video=None,
@@ -139,21 +149,25 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
         text = f"{text} {KEEP}"
     if video is None and cfg.backend == "gflow":
         raise ProjectError("video edits need the api backend")
+    seconds = media.clip_duration(src)
+    plan = edit_plan(cfg, seconds, res, row_res)
     try:
-        video_models.input_seconds(rec, src)  # a restyle model that takes whole seconds only refuses edit inputs that are not
+        if plan.pad_to is None:  # a restyle model that takes whole seconds only refuses edit inputs that are not
+            video_models.input_seconds(rec, src)
     except ProjectError:
         if row is not None and row.res not in rec.resolutions:
             family = (video_models.video_model(cfg.models["video"]).family
                       if video_models.restyle_model(cfg) != cfg.models["video"] else "the take")
             raise ProjectError(f"{family}'s clip is not a whole number of seconds; {rec.family} edits need that") from None
         raise
-    seconds = media.clip_frames(src) / media.FPS
-    plan = edit_plan(cfg, seconds, res, row_res)
     if plan.problem:
         raise ProjectError(f"{sid} {take}: {src.name}: {plan.problem}")
-    res, est = plan.res, plan.usd
+    res, est, sent_s = plan.res, plan.usd, plan.pad_to or seconds
     if plan.note:
         print(plan.note)
+    if plan.pad_to:
+        print(f"note: {src.name} is {seconds:.2f} s, so the copy that is sent holds its last frame up to {plan.pad_to} s, "
+              f"and the result is trimmed back to {seconds:.2f} s")
     take_gate.first_checks(root, [sid], dry_run)
     for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
         print(line)
@@ -161,9 +175,9 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     for p in ref_paths:
         print(f"  ref  {_ref_name(root, p)}")
     if dry_run:
-        lines = [(f"{sid} {take} edit {res} {seconds:.1f}s", est)]
+        lines = [(f"{sid} {take} edit {res} {sent_s:.1f}s", est)]
         if retry_shape:  # the worst case, shown as part of the total
-            lines.append(spend.retry_line(f"{sid} {take} edit {res} {seconds:.1f}s", est, retry_shape))
+            lines.append(spend.retry_line(f"{sid} {take} edit {res} {sent_s:.1f}s", est, retry_shape))
         print(spend.format_estimate(lines, root, cfg))
         print("dry run: nothing sent")
         return ""
@@ -171,19 +185,21 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     video = video or video_backend_for(video_models.restyle_cfg(cfg), root)  # a missing key stops here, before any spend
     spend.check_worst_case(root, cfg, est * (1 + retry_shape), retry_shape)  # nothing is paid if the reruns could pass the cap
     audio = wants_audio(root, sid)
+    results = root / folders.GENERATIONS / (RAW if plan.pad_to else "")  # a padded result is trimmed from here
+    results.mkdir(parents=True, exist_ok=True)
 
     def call(n):
         with held_take(root, sid) as tid:  # a kept wrong-shape video is counted, so a rerun gets a new id
-            target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
+            target = results / f"{sid}_{tid}_{res}.mp4"
             print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
             item = f"{sid}_{tid}_{res}"
             with spend.reserve(root, cfg, est, item):
                 video_inputs.guard(root, ref_paths)
-                cost = video.edit(src, text, res, target, ref_paths, audio=audio)
+                cost = video.edit(sent, text, res, target, ref_paths, audio=audio)
                 if cost is None:
                     record_billed_failure(root, "edit", item, video)
                     return None
-                result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit",
+                result = conformance.check_video(target, cfg.aspect, sent_s, audio=audio, task="edit",
                                                  model=rec, res=res)
                 spend.record(root, "edit", item, cost,  # money before the row
                              result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
@@ -192,14 +208,19 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
             keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
         return Attempt(tid, cost, result.refused)
 
-    got, used = retry_shape_loop(retry_shape, sid, call)
+    with tempfile.TemporaryDirectory() as tmp:
+        sent = media.hold_to(src, Path(tmp) / src.name, plan.pad_to) if plan.pad_to else src
+        got, used = retry_shape_loop(retry_shape, sid, call)
     if got is None:
         raise ProjectError(f"{sid}: the edit of {take} failed; no take was logged")
     tid, cost, size = got.tid, got.cost, got.size
-    target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
+    target = results / f"{sid}_{tid}_{res}.mp4"
     if size:
         raise ProjectError(f"{sid}: the edit of {take} came back {size}, not the film's {cfg.aspect}"
                            + (f" after {used} rerun(s)" if retry_shape else "") + "; no take was logged")
+    if plan.pad_to:
+        raw, target = target, root / folders.GENERATIONS / target.name
+        trim_back(root, sid, tid, raw, target, seconds)
     # The source's cut points go first and the snippet is defused ("trim 3s" -> "trim: 3s"), so the first
     # trim/head match in the notes is always the carried one and the edit can replace the source safely.
     extra = ""

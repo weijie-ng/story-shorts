@@ -329,12 +329,13 @@ def _ref_name(root: Path, path: Path) -> str:
     return _rel(root, path).removeprefix(f"{folders.REFERENCES}/").removesuffix(".png")
 
 
-def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
-    """Cut a restyle back to the clay's real length: the model gets the padded clay, and Omni has returned double length."""
+def trim_back(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
+    """Cut a restyle or an edit back to its source's real length (a clay, a short take): the model gets it padded to
+    whole seconds, and Omni has returned double length."""
     try:
         media.trim(raw, target, real_s)
     except ProjectError as e:
-        raise ProjectError(f"{sid} {tid}: the restyle is saved at {_rel(root, raw)}, but trimming it to {real_s:g}s "
+        raise ProjectError(f"{sid} {tid}: the result is saved at {_rel(root, raw)}, but trimming it to {real_s:g}s "
                            f"failed, so no take was logged: {e}") from None
 
 
@@ -469,7 +470,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             used_note = f"; {used} rerun(s) used" if retry_shape else ""
             print(f"{sid} take {i + 1}: wrong shape{used_note}; stopping ({len(made)} of {count} take(s) made)")
             break
-        _trim_to_clay(root, sid, tid, raw, target, real_s)
+        trim_back(root, sid, tid, raw, target, real_s)
         notes = (f"{cfg.backend} US${cost:.3f}, {video_models.restyle_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
                  f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
@@ -759,7 +760,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     notes = f"recovered from {interaction_id}"
     if real_s:
-        _trim_to_clay(root, sid, tid, out, target, real_s)
+        trim_back(root, sid, tid, out, target, real_s)
         notes += f", clay restyle, trim to {real_s:g}s"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (recovered, no new spend)", flush=True)

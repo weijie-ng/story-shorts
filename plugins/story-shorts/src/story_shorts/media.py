@@ -373,6 +373,15 @@ def pad_to_whole_seconds(src: Path, out: Path) -> tuple[float, int]:
     return round(frames / FPS, 4), padded
 
 
+def hold_to(src: Path, out: Path, seconds: float) -> Path:
+    """Copy a clip that is under a second short of `seconds` to `out`, its last frame (and silence) held up to them."""
+    require_ffmpeg()
+    out = Path(out)
+    _ffmpeg(["-i", str(src), "-vf", "tpad=stop_mode=clone:stop_duration=1", "-af", "apad", "-t", f"{seconds:.4f}",
+             *_H264, "-c:a", "aac", "-ar", str(SR), str(out)])
+    return out
+
+
 def trim(src: Path, out: Path, seconds: float) -> Path:
     """The first `seconds` of `src`, re-encoded so the cut is frame-accurate; sound is kept when there is any."""
     if seconds <= 0:
