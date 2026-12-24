@@ -345,6 +345,24 @@ def test_a_prop_drawn_away_from_its_place_in_the_plan_is_not_compared(film):
     assert row["note"] == "box given by eye; the plan does not fit this take: not compared"
 
 
+def test_blender_is_run_through_the_tether_that_ends_it_with_the_command(monkeypatch):
+    import subprocess
+    import sys
+
+    from story_shorts import tether
+
+    started = []
+
+    class Spy(subprocess.Popen):
+        def __init__(self, argv, **kwargs):
+            started.append(argv)
+            super().__init__(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", Spy)
+    assert check_props._quiet([sys.executable, "-c", "pass"]).returncode == 0
+    assert tether.__file__ in started[0]
+
+
 def test_blenders_log_is_shown_only_when_it_fails(capfd):
     import sys
 
