@@ -328,3 +328,20 @@ def test_the_edit_sheet_has_the_source_left_and_the_edit_right_at_every_moment(t
     for row in range(len(found)):
         (lb, _, lr), (rb, _, rr) = img[row * 320 + 200, 90], img[row * 320 + 200, 276]
         assert lr > 180 > lb and rb > 180 > rr
+
+
+@pytest.mark.ffmpeg
+def test_a_take_added_from_another_take_is_compared_with_it(film, monkeypatch, capsys):
+    _spec(film)
+    keep(film, "S01", "T01")
+    monkeypatch.chdir(film)
+    fixed = make_clip(film / "fixed.mp4", seconds=3.0)
+    add = ["take", "add", "S01", str(fixed), "--note", "the hand repainted", "--cost", "0"]
+    assert main(add + ["--from", "T07"]) == 2 and "S01 has no take T07" in capsys.readouterr().err
+    assert not (film / "06_generations" / "S01_T02_360p.mp4").exists()
+    assert main(add + ["--from", "T01", "--res", "360p"]) == 0
+    rev = FakeReviewer({"verdict": "keep", "score": 8, "summary": "ok", "issues": []})
+    check_clip(film, "S01", take="T02", reviewer=rev)
+    assert "EDIT CHECK" in rev.calls[0][1] and "the hand repainted" in rev.calls[0][1]
+    assert _report(film, "S01_T02")["edit"]["source"] == "S01_T01_360p.mp4"
+

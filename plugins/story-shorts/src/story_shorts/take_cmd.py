@@ -9,7 +9,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, outcomes, paid_results, records, shotfile, spend
+from story_shorts import conformance, edit_compare, folders, media, outcomes, paid_results, records, shotfile, spend
 from story_shorts.check_clip import planned_length
 from story_shorts.known_flaws import take_report
 from story_shorts.project import ProjectError, find_root, load_config
@@ -61,6 +61,16 @@ def _refuse_logged(root: Path, sid: str, src: Path, digest: str) -> None:
                                "added. To add it as a take with no new spend, give --cost 0")
 
 
+def _take_clip(root: Path, sid: str, tid: str, row) -> Path:
+    """The clip of take `tid`, whose Takes row is `row`; refused when there is no such row or the file is gone."""
+    if row is None:
+        raise ProjectError(f"{sid} has no take {tid} in {folders.PROMPTS}/{sid}.md")
+    clip = root / folders.GENERATIONS / f"{sid}_{tid}_{row.res}.mp4"
+    if not clip.is_file():
+        raise ProjectError(f"the clip for {sid} {tid} is missing: expected {folders.GENERATIONS}/{clip.name}")
+    return clip
+
+
 def _free_id(root: Path, sid: str) -> str:
     """The next take id that no row, file or spend line holds: a call that gave no video leaves only its line."""
     used = {m.group(1) for e in spend.entries(root) if (m := re.match(rf"{sid}_(T\d+)_", str(e.get("item"))))}
@@ -70,10 +80,12 @@ def _free_id(root: Path, sid: str) -> str:
     return tid
 
 
-def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False, res: "str | None" = None) -> str:
+def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False, res: "str | None" = None,
+             parent: "str | None" = None) -> str:
     """Register `clip`, made outside `shot` (a local fix, another tool, a paid call by hand), as the next take of
-    `sid`: the checks `shot` makes on a result, the spend line when `cost` is over 0, and the Takes row. The source
-    file is never changed. Returns the take id."""
+    `sid`: the checks `shot` makes on a result, the spend line when `cost` is over 0, and the Takes row. With
+    `parent`, the take the clip was made from, check-clip compares the two as it does an edit (edit_compare). The
+    source file is never changed. Returns the take id."""
     root = Path(root)
     _ids(sid)
     cfg = load_config(root)
@@ -87,6 +99,11 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
         raise ProjectError("say how the take was made: --note \"...\"")
     if res is not None and not re.fullmatch(r"\d+p", res):
         raise ProjectError(f"--res is like 720p, not {res!r}")
+    source = None
+    if parent is not None:
+        _ids(sid, parent)
+        row = next((t for t in shotfile.takes(root, sid) if t.take == parent), None)
+        source = _take_clip(root, sid, parent, row)
     media.require_ffmpeg()
     result = conformance.check_video(src, cfg.aspect, planned_length(root, shot, None)[0])
     if result.refused:
@@ -115,9 +132,12 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
     for name in result.off:
         label = conformance.PROPS[name].label if name in conformance.PROPS else name
         print(f"note: {sid} {tid}: {label} is not as planned: asked {result.asked}, got {result.got}")
+    if source is not None:
+        edit_compare.record(root, sid, tid, target, source, parent, note.strip())
     if keep:
         keep_take(root, sid, tid)
-    print(f"next: story-shorts check-clip {sid} --take {tid}")
+    compared = f" (it compares it with {parent})" if source is not None else ""
+    print(f"next: story-shorts check-clip {sid} --take {tid}{compared}")
     return tid
 
 
@@ -133,11 +153,7 @@ def keep_take(root, sid: str, tid: str) -> None:
 def _keep(root: Path, sid: str, tid: str) -> None:
     book = outcomes.Book(root)
     row = book.takes(sid).get(tid)
-    if row is None:
-        raise ProjectError(f"{sid} has no take {tid} in {folders.PROMPTS}/{sid}.md")
-    clip = root / folders.GENERATIONS / f"{sid}_{tid}_{row.res}.mp4"
-    if not clip.is_file():
-        raise ProjectError(f"the clip for {sid} {tid} is missing: expected {folders.GENERATIONS}/{clip.name}")
+    _take_clip(root, sid, tid, row)
     open_flags = outcomes.unanswered(root, sid, tid)
     if open_flags:
         listed = "; ".join(outcomes.flag_line(n, f) for n, f in open_flags)
@@ -223,6 +239,8 @@ def register(sub) -> None:
     a.add_argument("clip", help="the video file; it is copied, never changed")
     a.add_argument("--note", required=True, help="how it was made")
     a.add_argument("--cost", required=True, type=float, help="what it cost in US$ (0 for a free fix)")
+    a.add_argument("--from", dest="parent", metavar="TAKE",
+                   help="the take of this shot the clip was made from, e.g. T02: check-clip then compares the two")
     a.add_argument("--keep", action="store_true", help="also tick it as the kept take")
     a.add_argument("--res", help="its resolution label, e.g. 720p (default: from the clip's size)")
     k = t.add_parser("keep", help="Tick a take's row and untick the others.")
@@ -259,7 +277,8 @@ def run(args) -> int:
         raise ProjectError("usage: story-shorts take <add|keep|reject|answer|cause|table>")
     root = find_root()
     if args.take_command == "add":
-        add_take(root, args.shot, args.clip, note=args.note, cost=args.cost, keep=args.keep, res=args.res)
+        add_take(root, args.shot, args.clip, note=args.note, cost=args.cost, keep=args.keep, res=args.res,
+                 parent=args.parent)
     elif args.take_command == "keep":
         keep_take(root, args.shot, args.take)
     elif args.take_command == "reject":
