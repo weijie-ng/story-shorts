@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import conformance, model_table, prompt_checks, spend, versions
+from story_shorts import conformance, face_refs, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -261,6 +261,8 @@ def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model
         return None
     if "prompt" not in job:
         return "no prompt"
+    if why := face_refs.hero_refusal(root, job):
+        return why
     prompt = expand(job["prompt"], variables)
     name = job.get("model", model)
     record = model_table.image_model(name)

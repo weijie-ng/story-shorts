@@ -12,8 +12,8 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (approvals, check_clip, clay, conformance, driver_files, film_facts, folders, frame_sentence,
-                          media, shot_fields, spend, video_inputs, video_models)
+from story_shorts import (approvals, check_clip, clay, conformance, driver_files, face_hooks, film_facts, folders,
+                          frame_sentence, media, shot_fields, spend, video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -387,6 +387,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     if cfg.aspect == "9:16" and frame_sentence.PORTRAIT not in shot.prompt:  # sent as it is: it may be left out on purpose
         print(f"note: {sid}'s prompt has no portrait-frame sentence; run story-shorts prompts --only {sid} to add it "
               "(a 9:16 restyle has come back 640x360)")
+    face_hooks.shot_warnings(root, [sid], refs=ref_paths)
     if dry_run:
         print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
@@ -608,6 +609,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     names += [f"ref {_ref_name(root, p)}" for p in ref_paths]  # by path: two characters' sheets share a name
     print(f"{sid}: {shot.mode}, {shot.duration}s, {res}, {count} take(s), {len(shot.prompt.split())}-word prompt, "
           f"inputs: {', '.join(names)}, backend: {cfg.backend}")
+    refs_mode = shot.mode == "r2v"  # its files are references, not start and end frames
+    face_hooks.shot_warnings(root, [sid], frames=[] if refs_mode else files, refs=files if refs_mode else ref_paths,
+                             chain=chain)
     if dry_run:
         print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")

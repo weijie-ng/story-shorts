@@ -3,7 +3,8 @@
 `approve` marks a frame in 04_frames/frames.json approved. A frame counts as approved only while its
 image is still the one that was approved (`is_approved`). `<shot>:clay` approves a shot's clay instead
 (clay.approve_clay records the sha256 of its mp4), `<shot>:driver` its driver render (driver_files.approve_driver),
-and `pilot` or `animatic` a film-level gate (gates.py).
+`pilot` or `animatic` a film-level gate (gates.py), and a path under 02_references/ a real person's reference image
+(face_refs.py).
 
 An approval also records what the item was built from (`inputs`: a sha256 for each rule section of its
 characters' `character.md`, and for a clay its stand-ins, the shot's `.blend` and the scripts in the shot's folder
@@ -364,12 +365,16 @@ def _approve_driver_item(root: Path, item_id: str, override: str | None, face_fr
 
 def _no_override(override: str | None) -> None:
     if override is not None:
-        raise ProjectError("--override applies only to <shot>:clay and <shot>:driver")
+        raise ProjectError("--override applies only to <shot>:clay, <shot>:driver and a real person's reference image")
 
 
 def _approve_frame_item(root: Path, item_id: str, override: str | None) -> str:
+    from story_shorts import face_hooks  # lazy: it imports this module
+
     _no_override(override)
-    return _approve_frame(root, item_id)
+    said = _approve_frame(root, item_id)
+    face_hooks.approval_warnings(root, item_id)
+    return said
 
 
 def _approve_pilot(root: Path, item_id: str, override: str | None, shots: list | None = None) -> str:
@@ -388,6 +393,22 @@ def _approve_animatic(root: Path, item_id: str, override: str | None) -> str:
     return gates.approve_gate(root, "animatic")
 
 
+def _is_reference_id(item_id: str) -> bool:
+    return item_id.replace("\\", "/").startswith(f"{folders.REFERENCES}/")
+
+
+def _reference_file_state(root: Path, rel: str) -> "FileState | None":
+    from story_shorts import face_refs  # it imports this module
+
+    return face_refs.file_state(root, rel)
+
+
+def _approve_reference_item(root: Path, item_id: str, override: str | None) -> str:
+    from story_shorts import face_refs  # it imports this module
+
+    return face_refs.approve(root, item_id, override)
+
+
 # Every kind of approvable item, once: `approve` takes the first kind that owns the id (the frame kind owns the
 # rest), and `file_state` asks each kind's resolver. A new kind joins this tuple and so is both approved and
 # described by `restore`; a test fails when a kind's states have no sentence in `describe` or it has no resolver.
@@ -396,6 +417,7 @@ APPROVABLE = (
     Approvable("driver", _driver_file_state, lambda i: i.endswith(":driver"), _approve_driver_item),
     Approvable("pilot", _gate_file_state("pilot"), lambda i: i == "pilot", _approve_pilot),
     Approvable("animatic", _gate_file_state("animatic"), lambda i: i == "animatic", _approve_animatic),
+    Approvable("reference", _reference_file_state, _is_reference_id, _approve_reference_item),
     Approvable("frame", _frame_file_state, lambda i: True, _approve_frame_item),
 )
 
@@ -433,8 +455,9 @@ def describe(fs: FileState) -> str:
 def approve(root: Path, item_id: str, override: str | None = None, *, face_free: bool = False,
             shots: list | None = None) -> str:
     """Mark a frame (frames.json) approved, with the sha256 of its image; `<shot>:clay` and `<shot>:driver` approve the
-    shot's clay or driver render, `pilot` and `animatic` the gate. `override` is the user's reason for accepting
-    must-fix checks (clay and driver only); `face_free` the user's word that a driver shows no real face or private
+    shot's clay or driver render, `pilot` and `animatic` the gate, a path a real person's reference image.
+    `override` is the user's reason for accepting must-fix checks (clay and driver) or a reference under the
+    likeness line; `face_free` the user's word that a driver shows no real face or private
     text; `shots` the shot ids whose takes the pilot covers."""
     root = Path(root)
     if override is not None:
