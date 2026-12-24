@@ -5,6 +5,7 @@ import subprocess
 
 import numpy as np
 import pytest
+from fakes_comfy import FakeComfy, use
 from helpers import make_clip
 
 from story_shorts import edit_ops, interpolate, media
@@ -446,3 +447,39 @@ def test_an_edited_take_keeps_its_colour(film, smooth):
     edited = decoded(_cut(film, "edited", smooth=smooth)[0])
     assert len(edited) == 12
     assert abs(edited - whole[:12]).mean() < 1.0 and abs(edited.mean() - whole[:12].mean()) < 0.3
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("smooth", [True, False])
+def test_a_slow_down_through_comfyui_keeps_the_count_the_colour_and_the_tags(film, monkeypatch, smooth):
+    tags = {"matrix": "smpte170m", "range": "tv", "primaries": "bt709", "transfer": "bt709"}
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "S01.md").write_text("| T01 | 360p | ✓ | |\n", encoding="utf-8")
+    take = film / "06_generations" / "S01_T01_360p.mp4"
+    take.parent.mkdir(parents=True, exist_ok=True)
+    media.write_frames((np.full((320, 180, 3), (60 + 2 * i, 90 + i, 190 - i), np.uint8) for i in range(48)),
+                       take, (180, 320), 24, tags, options=["-crf", "8"])
+    spec = film / "05_prompts" / "shots.json"
+    spec.write_text(json.dumps({"shots": [_shot("S01")]}), encoding="utf-8")
+    plain, _ = _cut(film, "plain", narration=False, smooth=smooth)
+    spec.write_text(json.dumps({"shots": [_shot("S01", {"speed": 0.5})]}), encoding="utf-8")
+    with pytest.raises(ProjectError, match=r'"speed" 0.5 slows the take down, which needs a local ComfyUI with the '
+                                           r'FILM model; leave it out, or use "hold_s" or "pingpong_s"'):
+        _cut(film, narration=False, smooth=smooth)
+    made, real = [], interpolate.retime
+
+    def retime(clip, first, count, out_n, out, root):
+        real(clip, first, count, out_n, out, root)
+        made.append((out_n, media.clip_frames(out), media.colour_tags(out)))
+        return out
+
+    monkeypatch.setattr(interpolate, "retime", retime)
+    with FakeComfy() as fake:
+        use(film, fake.url)
+        out, edl = _cut(film, narration=False, smooth=smooth)
+        assert fake.graphs
+    assert made == [(96, 96, tags)]  # in the take's own colour tags
+    assert media.clip_frames(out) == edl["frames"] == 96 and media.colour_tags(out) == media.colour_tags(plain)
+    want = np.interp(np.arange(96) * 47 / 95, np.arange(48), _lumas(plain))
+    off = np.array(_lumas(out)) - want
+    assert np.abs(off).max() < 1.5 and abs(float(off.mean())) < 0.3  # in-betweens are dithered to their level
