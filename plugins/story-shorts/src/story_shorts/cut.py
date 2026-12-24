@@ -241,7 +241,8 @@ def edit_list(root, only=None) -> list:
             first = math.ceil(head * FPS - 1e-6) if head else 0  # the first frame at or after the head time
         frames = end - first
         if frames <= 0:
-            raise ProjectError(f"{s['id']}: trim {trim}s / head {head}s leave no frames")
+            what = f'"from" {source["start_s"]:g}-{source["end_s"]:g}s' if source else f"trim {trim}s / head {head}s"
+            raise ProjectError(f"{s['id']}: {what} leave{'s' if source else ''} no frames")
         for k in s.get("audio") or {}:
             if k not in ("mute", "duck"):
                 print(f"warn  {s['id']}: audio.{k} is not supported")
@@ -670,12 +671,13 @@ def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
             clip, first = sources[i]
             frames = shot_frames(sources[i], r, size)
             raw.append(_ends(frames))
+            own_last = frames[-1].copy()  # as the take has it: what tells a chained cut, whatever "tone" does to it
             if (r.get("edit") or {}).get("tone"):
                 _tone_shot(sources, frames, rows, i, ends, size)  # in place, before the ease and the reframe
             nxt = rows[i + 1] if i + 1 < len(rows) else None
             into, out_of = _overlaps(rows, i)
             if nxt and nxt["scene"] == r["scene"] and not out_of:  # a dissolve has no cut to hide
-                match = chained_match(frames[-1], firsts[i + 1], aspect)
+                match = chained_match(own_last, firsts[i + 1], aspect)
                 if match:
                     if tone_at_join(r, nxt):
                         match["lab_shift"] = [0.0, 0.0, 0.0]  # the tone carries the light across this cut
@@ -688,9 +690,8 @@ def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
             if into:
                 _blend(held, frames)
             held = frames[len(frames) - out_of:].copy() if out_of else None  # the next shot blends them into itself
-            if len(frames) > out_of:  # a shot made of two dissolves only has nothing left for the last one
-                files.append(f"shot_{i:04d}.mp4")
-                _encode_shot(frames[:len(frames) - out_of], tmp / files[-1], size, tags)
+            files.append(f"shot_{i:04d}.mp4")
+            _encode_shot(frames[:len(frames) - out_of], tmp / files[-1], size, tags)
             del frames  # one shot's frames in memory at a time: free them before the next shot is read
 
             a = read_audio(clip)[first * SR // FPS:] * np.float32(shot_gain(r))

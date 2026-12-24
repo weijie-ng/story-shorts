@@ -255,3 +255,6 @@ def test_a_recording_that_changed_since_the_cut_is_timed_by_length(film, capsys)
         json.dumps({"narration": [{"id": "N01", "at_s": 0.5, "dur_s": 2.4}], "shots": []}), encoding="utf-8")
     assert caption_cues(film, cut)[0].start == 0.5
     assert "changed since the cut was built" in capsys.readouterr().out
+    (film / "07_edit" / "vo" / "N01.wav").write_bytes(b"junk")  # not a WAV at all: still captioned, and named
+    assert caption_cues(film, cut)[0].start == 0.5
+    assert "N01.wav could not be read (EOFError)" in capsys.readouterr().out

@@ -280,6 +280,20 @@ def test_a_tone_on_a_chained_cut_replaces_the_colour_shift_of_the_ease(film):
     assert edl["shots"][0]["eased_into_next"]["zoom_pct"] > 1
 
 
+def test_a_tone_does_not_stop_a_chained_cut_from_being_found(film):
+    """A curve moves the picture far enough that the two frames would no longer look like one: the cut is told from the
+    takes' own pictures, so its zoom ease stays."""
+    _film(film, {"S01": lambda p: make_clip(p, seconds=1.0, size=(720, 1280)), "S02": None})
+    last = media.last_frame(film / "06_generations" / "S01_T01_360p.mp4", film / "last.png")
+    _run("-loop", "1", "-i", last, "-t", "1", "-r", "24", "-vf", "scale=738:1312,crop=720:1280,format=yuv420p",
+         "-c:v", "libx264", film / "06_generations" / "S02_T01_360p.mp4")
+    _, edl = _cut(film, "plain")
+    zoom = edl["shots"][0]["eased_into_next"]["zoom_pct"]
+    _set_edit(film, "S01", {"tone": {"curve": [[50, 80]]}})
+    _, edl = _cut(film, "toned")
+    assert edl["shots"][0]["eased_into_next"]["zoom_pct"] == zoom > 1
+
+
 def test_tone_at_join():
     on = lambda t: {"edit": {"tone": t}}
     assert not tone_at_join({}, {}) and not tone_at_join(on("match_prev"), on("match_next"))

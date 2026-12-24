@@ -261,6 +261,7 @@ def test_a_from_shot_can_name_its_take(film):
     ({"from": {"shot": "S01", "start_s": 0, "end_s": 1}, "dissolve_s": 1.5}, "dissolve_s 1.5 is longer than"),
     ({"from": {"shot": "S01", "start_s": 0, "end_s": 1},
       "sfx": [{"shot": "S01", "in_s": 1.5, "out_s": 2.5, "at_s": 0}]}, '"sfx" goes to 2.5s, past the end'),
+    ({"from": {"shot": "S01", "start_s": 0.01, "end_s": 0.02}}, 'S02: "from" 0.01-0.02s leaves no frames'),
 ])
 def test_the_cut_refuses_what_the_takes_cannot_give(film, edit, says):
     _film(film, [_shot("S01"), _shot("S02", edit)], takes={"S01": {}})
