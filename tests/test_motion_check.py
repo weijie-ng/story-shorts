@@ -5,11 +5,13 @@ import json
 
 import pytest
 
+from helpers import _clay_shot, _shots
 from helpers_driver import MEANT, make_film
 from story_shorts import clay, clay_check as cc, driver, driver_files, motion_check as mc
 from story_shorts.approvals import approve
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
+from story_shorts.prompts import build_prompts
 
 LIMITS = {**mc.LIMITS, "lens_deg": 35}
 
@@ -353,6 +355,14 @@ def test_a_skip_with_a_reason_leaves_the_flag_out_and_says_so():
     out = mc.evaluate(measure, "S01", LIMITS, skips)
     assert [f["id"] for f in out["flags"]] == ["S01:hover:cup"]
     assert "hover: balloon left out by motion_checks (on a string)" in out["notes"]
+
+
+def test_prompts_refuses_a_bad_motion_checks_and_names_the_shot(film):
+    shot = _clay_shot("S02", motion_checks={"slide": 1})
+    _shots(film, [_clay_shot("S01", motion_checks={"slide_mm": 60}), shot], variables={"PLACE": "glade"})
+    with pytest.raises(ProjectError, match='S02: motion_checks has an unknown key "slide"'):
+        build_prompts(film)
+    assert not (film / "05_prompts" / "S01.md").exists()
 
 
 # ---------------------------------------------------------------- the approval, the paid take and the command
