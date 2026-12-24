@@ -4,6 +4,8 @@ A check writes each flag with a kind. The Known flaws block shows the fix its ki
 
 `blocking` is a change in the shot's clay or driver: where each character and prop stands, its path or where it looks. The change is free; the take made from it is a paid retake. A kind marked so suggests it on a `blender` or `driver` shot, where another take from the same blocking would repeat the flaw, and `retake` on a `frames` shot.
 
+`collateral` (an edit changed something it was not asked to) has no suggestion: keep the source take, ask for a narrower edit, or retake.
+
 A flaw within 0.5 s of a take's head or tail is a `trim` for a kind marked edge. A flaw with a time range (a `lens_look`) is a `trim` only when it touches one end and lasts at most half the take. A kind marked "when high" has the second fix when its flag is high. A `length` flag that gives a time means the take runs past its plan, so the stretch after it is trimmed off; one with no time (a short take) is a retake.
 
 The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps the two equal.

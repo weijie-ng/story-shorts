@@ -2,7 +2,9 @@
 
 `check-clip` and `check-cuts` catch sudden changes. A set piece that slides during a pan, a floor that widens a little each half second, or a door that opens the other way in another shot raises no flag, so the reviewer compares the set with itself. Do it for every take and every cut, flags or none.
 
-Contents: [Every take](#every-take-stage-11) · [A camera move](#a-camera-move) · [A blender take beside its clay](#a-blender-take-beside-its-clay) · [Every scene in a cut](#every-scene-in-a-cut-stages-12-and-13) · [Look and light across a scene](#look-and-light-across-a-scene) · [Across a cut inside a take](#across-a-cut-inside-a-take) · [Doors, windows and furniture](#doors-windows-and-furniture) · [Reporting](#reporting)
+## Contents
+
+[Every take](#every-take-stage-11) · [A camera move](#a-camera-move) · [A blender take beside its clay](#a-blender-take-beside-its-clay) · [Every scene in a cut](#every-scene-in-a-cut-stages-12-and-13) · [Every join](#every-join-stages-12-and-13) · [Look and light across a scene](#look-and-light-across-a-scene) · [Across a cut inside a take](#across-a-cut-inside-a-take) · [Doors, windows and furniture](#doors-windows-and-furniture) · [Reporting](#reporting)
 
 ## Every take (stage 11)
 
@@ -40,6 +42,8 @@ ffmpeg -v error -y -ss 0.4 -t 2.2 -i 06_generations/S05_T01_360p.mp4 -ss 0.4 -t 
 
 In each row compare the position, size and order of every set piece (not the characters only). A set piece in a different place from the clay in a row is a finding: report it with that row's time. If the take is right and the clay is wrong, the fix is a clay change by layout.
 
+A `driver` take is paired the same way, with `03_blender/shots/<shot>/driver/<shot>_driver.mp4` as the second input.
+
 ## Every scene in a cut (stages 12 and 13)
 
 `check-cuts` writes `qc/cuts/<cut>/scene_<scene>.png` for each scene with two or more shots in the cut: one labelled row per shot, in cut order, each its first, middle and last frame, with the location's `establishing.png` as the first tile when it exists. `<scene>` is the shot's `scene` in `shots.json` and the folder under `02_references/locations/`. Read every sheet:
@@ -51,7 +55,18 @@ In each row compare the position, size and order of every set piece (not the cha
 
 `check-cuts` writes no sheets for an export (it has no edit list). At stage 13, read the sheets of the rough cut the export was built from, `qc/cuts/roughcut_vN/scene_<scene>.png`; if a shot was retaken or re-cut since, run `story-shorts cut` and `check-cuts` on the new rough cut first.
 
-A sheet whose report says shots were dropped to keep it a sane size is read for the shots it shows; read the dropped shots' ends images.
+A sheet holds at most 8 shots: a longer scene goes on in `scene_<scene>_p2.png` and so on. Read every page, and compare across pages too.
+
+## Every join (stages 12 and 13)
+
+`check-cuts` writes `qc/cuts/<cut>/join_<A>_<B>.png` for every cut: four stills of the last second of shot A, four of the first second of shot B, what each declares (`state_out`, `state_in`) and what differs. Read every sheet, the ones with nothing declared different too, because a declaration can be wrong or missing:
+
+1. For each character and story prop: where it is at the end of A, where at the start of B, and how it got there. It must have stayed, been seen to move, or left and come in by a way that agrees (the screen side, the door).
+2. The door open or shut, the light and the room, the same way.
+3. A `not explained:` line is a finding to confirm on the stills; a `planned:` one must still read to a viewer who has no `state_reason`.
+4. Write the `Join:` line. Something that appears, vanishes, jumps to another place or changes state with nothing showing how is a **must-fix**; name the free fix first (a trim before it leaves the frame, a change of blocking so that the next shot starts where this one ends, footage reused to show the move).
+
+An export has no join sheets: read those of the rough cut it was built from.
 
 ## Look and light across a scene
 
@@ -59,7 +74,7 @@ Read the same scene sheets for the look and the light. For each row, compare the
 
 1. The base look and the key are the same in every shot of the scene, unless the colour script plans a change at a shot of it.
 2. The light state and the weather are as the location's `location.md` states them for each shot's `lighting`.
-3. Read the `look` and `light` flags of `check-cuts`. A flag is a jump inside a scene that no colour-script change or light change plans. The cut's `report.json` gives a planned change as `planned_change`. The limits are provisional: a flag is a reason to look, not a verdict.
+3. Read the light step `check-cuts` prints at every cut and its `look` and `light` flags. A flag is a jump inside a scene that no colour-script change or light change plans. The cut's `report.json` gives a planned change as `planned_change`. The limits are provisional: a flag is a reason to look, not a verdict. A `light` step is closed free with the `"tone"` line the flag names.
 4. Write one `Look and light <scene> (<shots>):` line per sheet (see Reporting).
 
 ## Across a cut inside a take
@@ -83,6 +98,6 @@ Check against one fact, the plan, not against each other:
 
 - A set change you can see on the ends image, a strip or a pair is **confirmed**: a **must-fix** whatever its size, reported with its time or its shots (for example, "the wardrobe is 0.08 of the frame width nearer the window at 2.4 s than at 0.4 s", "the door opens outward in S09 and inward in S03; the plan says in, hinge left"). A cut with one is `fix`. An `unconfirmed` one is one you cannot see on an enlarged view.
 - The scene line of the cut verdict names the scene, its shots, then each door's hinge and swing and each piece's position against the plan, and any shot found different: `Scene attic (S03,S05,S09): door hinge left, swings in in all three, matches the plan; wardrobe in the same place`.
-- Name the cheapest fix. A take: a retake with the set's order and positions written into the prompt (camera, a new take), a trim to before the change starts (camera), or a clay change (layout, free). A door: a retake of the shot that differs, with the swing written into its prompt from the plan (camera); the art designer's record when the plan has none.
+- Name the cheapest fix. A take: a retake with the set's order and positions written into the prompt (camera, a new take), a trim to before the change starts (camera), or a clay change (layout, free; on a `driver` shot a change to the blocking or the library, then a new driver render). A door: a retake of the shot that differs, with the swing written into its prompt from the plan (camera); the art designer's record when the plan has none.
 - Log a must-fix left on a kept take with `story-shorts flaw <shot> <take> "<what, with its time>"`.
 - Parallax that keeps the order and spacing is dismissed, with the strip's path as the reason.
