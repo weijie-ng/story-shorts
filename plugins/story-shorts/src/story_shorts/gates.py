@@ -16,7 +16,9 @@ from story_shorts.project import ProjectError
 
 NAMES = ("pilot", "animatic")
 FILE = f"{folders.PROMPTS}/gates.json"
-HOW = {"pilot": "story-shorts approve pilot --shots S01,S04", "animatic": "story-shorts animatic"}
+HOW = {"pilot": "story-shorts approve pilot --shots <the pilot's shots>", "animatic": "story-shorts animatic"}
+# The pilot's command approves as well as registers, so every hint at it waits for the user's yes.
+BEFORE = {"pilot": "look at the pilot takes and, after the user's yes, ", "animatic": ""}
 
 
 def _digest(files: dict) -> str:
@@ -95,13 +97,13 @@ def approve_gate(root, name: str) -> str:
     """Record the user's yes to gate `name`'s registered files as they are on disk now."""
     record = entry(root, name)
     if record is None:
-        how = "make it with" if name == "animatic" else "name its shots:"
-        raise ProjectError(f"the {name} gate has nothing registered; {how} `{HOW[name]}`")
+        how = BEFORE[name] or "make it with "
+        raise ProjectError(f"the {name} gate has nothing registered; {how}`{HOW[name]}`")
     covered = _now(root, record["files"])
     gone = [p for p, h in covered.items() if h == ABSENT]
     if gone:
         raise ProjectError(f"the {name} gate cannot be approved: {', '.join(gone)} is missing; "
-                           f"register it again (`{HOW[name]}`)")
+                           f"register it again ({BEFORE[name]}`{HOW[name]}`)")
     _write(root, name, lambda old: {**old, "files": covered, "approved_hash": _digest(covered), "ts": _stamp()})
     return f"approved {name}: {', '.join(covered)}"
 
@@ -141,7 +143,7 @@ def lines(root) -> list[str]:
                     "unapproved": f" (look at it and, after the user's yes, story-shorts approve {name})",
                     "stale": (" (a file changed since the approval; look at it and, after the user's yes, "
                               f"story-shorts approve {name})"),
-                    "missing": f" (not registered yet: {HOW[name]})"}[state]
+                    "missing": f" (not registered yet: {BEFORE[name]}{HOW[name]})"}[state]
             if name == "animatic" and state != "missing":
                 from story_shorts import animatic  # lazily: animatic imports this module, and the image libraries
 

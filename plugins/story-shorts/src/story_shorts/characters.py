@@ -28,6 +28,11 @@ def character_dirs(root: Path) -> list:
     return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith("_"))
 
 
+def unmarked(value: str) -> str:
+    """A value typed in a markdown file without its backticks and bold or italic asterisks."""
+    return re.sub(r"[`*]", "", value)
+
+
 def character_type(folder: Path) -> str:
     """The `**Type:**` line of the folder's character.md, lower case; "" when there is none."""
     try:
@@ -35,7 +40,7 @@ def character_type(folder: Path) -> str:
     except (OSError, UnicodeDecodeError):
         return ""
     m = re.search(r"^[ \t]*(?:[-*][ \t]+)?\*\*Type:\*\*[ \t]*(.*)$", text, re.M | re.I)
-    return m.group(1).strip().lower() if m else ""
+    return unmarked(m.group(1)).strip().lower() if m else ""
 
 
 def is_real_person(folder: Path) -> bool:

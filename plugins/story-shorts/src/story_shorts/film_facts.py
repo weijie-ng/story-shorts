@@ -5,8 +5,8 @@ photoreal or mixed, or has real people, needs a "route" and a "route_reason" on 
     - **Real people:** none | <character ids>
     - **Narration register:** <how the narrator speaks>
 
-A value is read without its (parentheses), which hold the template's hint. A brief with none of these lines needs
-nothing."""
+A value is read without its (parentheses), which hold the template's hint, and without backticks or bold. A brief with
+none of these lines needs nothing."""
 import re
 from pathlib import Path
 
@@ -17,13 +17,14 @@ FILM_KINDS = ("animated", "photoreal", "mixed")
 
 
 def _line(root: Path, label: str) -> str:
-    """The value of the brief's `**label:**` line without its parentheses; "" when there is none."""
+    """The value of the brief's `**label:**` line without its parentheses and markdown marks; "" when there is
+    none."""
     try:
         text = (Path(root) / BRIEF).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
     m = re.search(rf"^[ \t]*(?:[-*][ \t]+)?\*\*{label}:\*\*(.*)$", text, re.M | re.I)
-    return re.sub(r"\([^)]*\)", "", m.group(1)).strip().rstrip(".").strip() if m else ""
+    return re.sub(r"\([^)]*\)", "", characters.unmarked(m.group(1))).strip().rstrip(".").strip() if m else ""
 
 
 def film_kind(root: Path) -> "str | None":
@@ -44,8 +45,7 @@ def real_people(root: Path) -> set:
     value = _line(root, "Real people")
     if re.match(r"(none|no one|nobody|no|n/?a|-)(?=$|[\s,;.:])", value, re.I):  # "none, all invented"
         value = ""
-    listed = (n.strip().strip("`*").strip() for n in re.split(r"[,;]|\band\b", value))
-    found = {n for n in listed if n}
+    found = {n.strip() for n in re.split(r"[,;]|\band\b", value) if n.strip()}
     return found | {d.name for d in characters.character_dirs(root) if characters.is_real_person(d)}
 
 

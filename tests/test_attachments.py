@@ -1,5 +1,6 @@
 """What a shot or an image job names against what it is sent (attachments), and the refusal before any spend."""
 import json
+import re
 
 import pytest
 from cast import write_character
@@ -159,6 +160,15 @@ def test_frames_reports_a_named_prop_without_its_hero_before_any_spend(film, cap
     assert "warn  S01_start: prop compass is named" in capsys.readouterr().out
 
 
+def test_the_refusal_of_a_frame_job_names_the_path_its_refs_take(film):
+    job = {"prompt": "mira holds the compass.", "refs": ["02_references/characters/mira/portrait.png"]}
+    _, (result,) = _frames(film, job)
+    assert "shots.json" not in result.note and "image cap" not in result.note
+    named = re.search(r"Add \"([^\"]+)\" to the job's", result.note).group(1)
+    _, (result,) = _frames(film, {**job, "refs": [*job["refs"], named]})
+    assert result.status == "saved"
+
+
 def test_frames_with_the_hero_attached_passes_and_an_edit_job_is_not_asked(film):
     both = ["02_references/characters/mira/portrait.png", "02_references/props/compass/hero.png"]
     _, (result,) = _frames(film, {"prompt": "mira holds the compass.", "refs": both})
@@ -213,9 +223,11 @@ def test_a_dry_run_says_a_frame_built_on_a_refused_one_waits(film, capsys):
 LOCKED = "A small round brass pocket dial with a cracked glass lid."
 
 
-@pytest.mark.parametrize("words", ["mira lifts the {THING}", "mira lifts the two Pocket Compasses.",
-                                   "mira lifts the compasses."], ids=["variable", "heading plural", "folder plural"])
-def test_a_prop_named_by_variable_or_in_the_plural_is_asked_for(film, words):
+@pytest.mark.parametrize("words, refused", [("mira lifts the {THING}", True), ("mira lifts the compass's lid.", True),
+                                            ("mira lifts the two Pocket Compasses.", False),
+                                            ("mira lifts the compasses.", False)],
+                         ids=["variable", "possessive", "heading plural", "folder plural"])
+def test_a_prop_named_by_variable_or_in_the_plural_is_asked_for(film, capsys, words, refused):
     """A prompt writes a prop as {VARIABLE} (the pasted description, no name) as often as by name."""
     write_character(film, "mira")
     _prop(film, locked=LOCKED)
@@ -225,9 +237,42 @@ def test_a_prop_named_by_variable_or_in_the_plural_is_asked_for(film, words):
     (film / "02_references" / "refs.json").write_text(json.dumps(spec), encoding="utf-8")
     _shots(film, [_shot("S01", action=words, attach=[COMPASS])])
     build_prompts(film)
-    with pytest.raises(ProjectError, match="names compass"):
-        _run(film, FakeVideo())
+    capsys.readouterr()
+    if refused:
+        with pytest.raises(ProjectError, match="names compass"):
+            _run(film, FakeVideo())
+    else:
+        _run(film, FakeVideo(), dry_run=True)
+        out = capsys.readouterr().out
+        assert "warn  S01: prop compass is named" in out and "would be refused: S01 names" not in out
     assert spend_lines(film) == []
+
+
+@pytest.mark.parametrize("name, words", [("watch", "mira watches the door."), ("cross", "mira crosses the room."),
+                                         ("ring", "The telephone rings and mira turns.")])
+def test_a_verb_that_reads_as_a_props_plural_does_not_refuse(film, capsys, name, words):
+    write_character(film, "mira")
+    _prop(film, name=name)
+    _refs(film)
+    _shots(film, [_act(action=words, attach=[COMPASS])])
+    build_prompts(film)
+    capsys.readouterr()
+    _run(film, FakeVideo(), dry_run=True)
+    out = capsys.readouterr().out
+    assert f"warn  S01: prop {name} is named" in out and "would be refused: S01 names" not in out
+    job = {"id": "x", "out": "04_frames/x.png", "prompt": words}
+    assert attachments.job_refusal(film, job, words, [job]) is None
+
+
+def test_a_group_is_refused_when_a_later_member_names_the_prop_as_written(film, capsys):
+    """The first member only has the plural, which warns; the second names the prop."""
+    write_character(film, "mira")
+    _prop(film)
+    _refs(film)
+    _shots(film, [_shot("S01", action="mira counts compasses."), _shot("S02", action="mira lifts the compass.")])
+    build_prompts(film)
+    with pytest.raises(ProjectError, match="G01 names compass"):
+        take_gate.before_take(film, "G01", ["S01", "S02"], [])
 
 
 def test_a_word_that_holds_a_props_name_is_not_the_prop(film, capsys):
@@ -284,3 +329,14 @@ def test_a_broken_shots_json_still_checks_the_words_that_are_sent(film):
     (film / "05_prompts" / "shots.json").write_text("{", encoding="utf-8")
     with pytest.raises(ProjectError, match="names compass"):
         take_gate.before_take(film, "S01", ["S01"], [])
+
+
+def test_a_prop_still_in_the_prompt_file_is_asked_for(film, capsys):
+    """The prop was taken out of shots.json and `prompts` not run again, and the file is what is sent."""
+    _film(film, [_act(attach=[COMPASS])])
+    _shots(film, [_act(action="mira waits.", attach=[COMPASS])])
+    capsys.readouterr()
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="S01 names compass"):
+        _run(film, fake)
+    assert fake.calls == [] and spend_lines(film) == []

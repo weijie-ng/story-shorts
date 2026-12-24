@@ -8,22 +8,20 @@ render is edited by the driver model (driver_take.py)."""
 import contextlib
 import dataclasses
 import json
-import os
 import re
 import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (approvals, check_clip, clay, conformance, driver_files, folders, frame_sentence,
-                          media, progress, records, shot_fields, shotfile, spend, take_gate, video_inputs,
+from story_shorts import (approvals, check_clip, clay, conformance, driver_files, folders, frame_sentence, media,
+                          shot_fields, shotfile, spend, take_gate, video_inputs,
                           video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
-from story_shorts.shotfile import GROUP_ID, SHOT_ID, append_take, kept_take, next_take_id, parse_shot, wants_audio
+from story_shorts.shotfile import GROUP_ID, RAW, SHOT_ID, append_take, kept_take, next_take_id, parse_shot, wants_audio
 
-RAW = "_raw"  # 06_generations/_raw/: a Blender take's restyle before the trim (outside the takes' file pattern)
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
 
 
@@ -151,9 +149,6 @@ def _chain_start(root: Path, sid: str, prev: str, clip: Path, take) -> Path:
     return media.last_frame(clip, frames / f"{stem}.png")
 
 
-HELD_TAKES = Path(folders.STATE) / "held_takes"  # <shot>_<take> files, holding the pid of the run that will write it
-
-
 def next_free_take(root: Path, sid: str) -> str:
     """The next take id, past every row in the table and every clip file on disk, untrimmed restyles in _raw/
     included, and every id a running command holds (a paid clip is never overwritten)."""
@@ -163,43 +158,21 @@ def next_free_take(root: Path, sid: str) -> str:
         m = re.match(rf"{re.escape(sid)}_T(\d+)_", p.name)
         if m:
             n = max(n, int(m.group(1)) + 1)
-    for p in (Path(root) / HELD_TAKES).glob(f"{sid}_T*"):
-        m = re.fullmatch(rf"{re.escape(sid)}_T(\d+)", p.name)
-        if m and _holds(root, sid, f"T{m.group(1)}"):
-            n = max(n, int(m.group(1)) + 1)
-    return f"T{n:02d}"
-
-
-def _holds(root: Path, sid: str, tid: str) -> bool:
-    """Whether a running command holds take id `tid` of `sid`."""
-    try:
-        pid = int((Path(root) / HELD_TAKES / f"{sid}_{tid}").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return progress._alive(pid)  # a run that died holds nothing
+    return f"T{max([n - 1, *shotfile.held_numbers(root, sid, 'T')]) + 1:02d}"
 
 
 def free_take(root: Path, sid: str, wanted: "str | None" = None) -> str:
     """`wanted` (the id a job was sent for) while no row has it and no running command holds it; else the next free."""
-    if wanted and not _holds(root, sid, wanted) and all(t.take != wanted for t in shotfile.takes(root, sid)):
+    if (wanted and int(wanted[1:]) not in shotfile.held_numbers(root, sid, "T")
+            and all(t.take != wanted for t in shotfile.takes(root, sid))):
         return wanted
     return next_free_take(root, sid)
 
 
-@contextlib.contextmanager
 def held_take(root: Path, sid: str, wanted: "str | None" = None):
-    """The next free take id of `sid` (or `wanted`, while it is free), this run's until the block ends. Keep the block
-    open until the video is on disk: before that nothing else says the id is taken, and a second run would write over
-    it."""
-    with records.locked(shotfile.shot_path(root, sid)):
-        tid = free_take(root, sid, wanted)
-        mark = Path(root) / HELD_TAKES / f"{sid}_{tid}"
-        mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text(str(os.getpid()), encoding="utf-8")
-    try:
-        yield tid
-    finally:
-        mark.unlink(missing_ok=True)
+    """The next free take id of `sid` (or `wanted`, while it is free), held until the block ends (see
+    shotfile.held_id)."""
+    return shotfile.held_id(root, shotfile.shot_path(root, sid), sid, lambda r, s: free_take(r, s, wanted))
 
 
 def record_billed_failure(root, command: str, item: str, video, recover_hint: bool = True) -> None:
