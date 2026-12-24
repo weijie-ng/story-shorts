@@ -110,6 +110,7 @@ def test_a_sound_that_comes_back_near_silent_is_said_and_not_raised(film, monkey
     assert np.abs(cut.read_audio(film / "07_edit" / "sfx" / "a-moth_v1.wav")).max() < 0.001
 
 
+@pytest.mark.ffmpeg
 def test_sfx_without_comfyui_or_its_models_says_what_is_missing_and_writes_nothing(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     args = ["sfx", "rain on a window", "--seconds", "4"]
@@ -130,6 +131,7 @@ def test_sfx_without_comfyui_or_its_models_says_what_is_missing_and_writes_nothi
     assert not fake.graphs and not (film / "07_edit" / "sfx").exists()
 
 
+@pytest.mark.ffmpeg
 def test_a_dry_run_shows_the_prompt_and_sends_nothing(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     with FakeComfy() as fake:
