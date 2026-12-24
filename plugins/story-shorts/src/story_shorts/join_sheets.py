@@ -21,13 +21,21 @@ def _picks(row: dict, last: bool) -> list:
     return [start + (n - span if last else 0) + s for s in steps]
 
 
+def _any(terms: list) -> str:
+    """The sum of ffmpeg expression `terms`, bracketed in halves: ffmpeg refuses a flat chain of more than 100."""
+    if len(terms) == 1:
+        return terms[0]
+    half = len(terms) // 2
+    return f"({_any(terms[:half])}+{_any(terms[half:])})"
+
+
 def _frames(clip: Path, numbers: list, folder: Path) -> dict:
     """{frame number: image} for `numbers` of `clip`, read in one pass."""
     from story_shorts.check_cuts import _run
     from story_shorts.review import imread
 
     wanted = sorted(set(numbers))
-    select = "+".join(f"eq(n\\,{n})" for n in wanted)
+    select = _any([f"eq(n\\,{n})" for n in wanted])
     scale = f"scale=w={TILE}:h={TILE}:force_original_aspect_ratio=decrease"
     _run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"select={select},{scale}", "-fps_mode",
           "passthrough", str(folder / "join_%05d.png")])

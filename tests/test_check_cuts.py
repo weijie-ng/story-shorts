@@ -1080,3 +1080,14 @@ def test_a_one_shot_cut_has_no_join_sheet(film):
     out = _build(film, (("S01", "A"),))
     data = json.loads((check_cuts(film, out) / "report.json").read_text(encoding="utf-8"))
     assert data["join_sheets"] == []
+
+
+@pytest.mark.parametrize("count", [1, 101, 400])
+def test_join_stills_of_a_long_film_are_all_read(film, tmp_path, count):
+    """ffmpeg refuses a filter expression of more than 100 summed terms, and the join stills are up to 8 a cut."""
+    from story_shorts.join_sheets import _frames
+
+    clip = make_clip(film / "long.mp4", seconds=34.0, size=(90, 160), audio=False)
+    numbers = [2 * i for i in range(count)]
+    found = _frames(clip, numbers, tmp_path)
+    assert sorted(found) == numbers and all(img is not None for img in found.values())
