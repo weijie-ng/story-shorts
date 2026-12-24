@@ -285,6 +285,7 @@ def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, vid
     """Fetch a driver take's job that was sent earlier, without sending anything new, and save it as a take; returns
     its take id (None when there is nothing to fetch, or for a dry run). With no `job_id` the claim says which job.
     A job that is still running is waited for. Its cost is logged only when the log does not hold it yet."""
+    cfg = dataclasses.replace(cfg, backend="api")  # an id comes from the model's own provider, whatever the toml names
     rec = _record(cfg)
     spend._check_res(res, rec)
     with claims.working(root, f"{shot.id}_{res}"):  # two recoveries at once would save and count the job twice

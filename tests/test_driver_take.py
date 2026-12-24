@@ -482,6 +482,20 @@ def test_killed_after_the_submit_then_recovered_without_a_new_charge(driver, cli
     assert len(spend_lines(driver)) == 1
 
 
+def test_a_take_sent_from_a_gflow_film_is_recovered_without_editing_the_toml(driver, clips, monkeypatch, capsys):
+    toml = driver / "story-shorts.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace('backend = "api"', 'backend = "gflow"'), encoding="utf-8")
+    with pytest.raises(KeyboardInterrupt):
+        take(driver, backend(accepted(), KeyboardInterrupt()), backend="api")
+    http = Http(done(), (200, clips[1]))
+    monkeypatch.setattr(OpenRouterVideo, "_http", lambda self, *a, **k: http(*a, **k))
+    monkeypatch.chdir(driver)
+    assert main(["shot", "S01", "--recover", "--res", "480p", "--no-check"]) == 0  # the command the run printed
+    assert claim_of(driver)["state"] == "done" and not http.posts
+    (line,) = spend_lines(driver)
+    assert line["detail"].startswith("api, driver edit")
+
+
 def test_a_job_given_up_on_is_counted_once(driver, clips, monkeypatch, capsys):
     monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
     assert take(driver, backend(accepted(), _json({"status": "pending"}))) == []
