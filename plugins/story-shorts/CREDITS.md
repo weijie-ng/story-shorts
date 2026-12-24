@@ -101,3 +101,10 @@ The US states, the empty reply that marks a refused edit and what an edit does t
 https://github.com/google-gemini/gemini-skills (path `skills/gemini-omni-flash-api`) at commit
 `f4f25e3c8b55af599231b0a00f97dfd56d031cb2`, Apache-2.0, by Google (its `plugin.json`; the licence file's copyright line
 is not filled in). The facts are restated in our words; no text or code is copied.
+
+## skills/camera/references/happywan-prompting.md (Scenario's findings)
+
+What it says about facing and travel, figures and props lost in long takes and a blockout as a video reference
+includes findings reworded from https://github.com/scenario-labs/skills (path `skills/scenario-happywan-films`) at commit
+`208936255772598e9e64f83a5f6873ea882c474f`, MIT licence, Copyright (c) 2026 Scenario Inc. (the notice is printed above,
+with the Blender skills).

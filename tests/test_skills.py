@@ -503,7 +503,8 @@ HAPPYWAN_PROMPTING = SKILLS / "camera" / "references" / "happywan-prompting.md"
 HAPPYWAN_FACTS = SKILLS / "camera" / "references" / "happywan-facts.md"
 HAPPYWAN_MARKS = ("**measured**", "**described**", "**second-hand**", "**sources disagree**", "**untested on our route**")
 HAPPYWAN_SOURCE_NAMES = ("Martini", "varg", "Morphic", "eachlabs", "Runware", "Alibaba page", "OpenRouter",
-                         "ComfyUI wiki", "kie.ai", "DEV", "XiaoHu.AI", "ImagineArt", "Medium", "invideo")
+                         "ComfyUI wiki", "kie.ai", "DEV", "XiaoHu.AI", "ImagineArt", "Medium", "invideo",
+                         "Alibaba HappyWan guide", "Scenario")
 HAPPYWAN_SLUG = '"alibaba/happywan"'
 
 
@@ -555,7 +556,7 @@ def test_happywan_prompting_covers_the_issue_topics():
     rows = _item_rows(text)
     for item in ("Structure: short clip", "Structure: long clip", "Structure: form", "Binding references: number",
                  "Binding references: name form", "Binding references: fence", "Single take",
-                 "Multi-shot: time ranges", "Multi-shot: layout", "Camera: shot and move", "Dialogue: quote",
+                 "Multi-shot: time ranges", "Multi-shot: layout", "Camera: shot and move", "Camera: facing and travel", "Dialogue: quote",
                  "Audio: effects", "Audio: stop", "Negatives: one final line", "Negatives: where",
                  "Clay or frame input"):
         _item_row(rows, item)
@@ -568,6 +569,9 @@ def test_happywan_prompting_covers_the_issue_topics():
     for cell in re.findall(r"[^|\n]*6 of 11[^|\n]*", text):
         assert "without" in cell, cell
     assert "about 4 s" in text
+    assert "30 s or less" in _item_row(rows, "Multi-shot: layout")["What we do"]
+    assert "45 s" in _item_row(rows, "Grouped take: drift")["Sources say"]
+    assert "over 30 s" in section(skill_md("director"), "5 Shot list, routes and transitions")
 
 
 def test_happywan_prompting_recommends_no_at_form():
@@ -2240,7 +2244,7 @@ def test_the_happywan_guide_has_the_grouped_take_rows_with_marks():
     rows = _item_rows(_happywan_prompting())
     for item, mark in (("Grouped take: when to group", "**second-hand**"),
                        ("Grouped take: what goes once and what goes in each range", "**described**"),
-                       ("Grouped take: drift", "**second-hand**"),
+                       ("Grouped take: drift", "**measured**"),
                        ("Grouped take: one call against one by one", "**untested on our route**")):
         assert _item_row(rows, item)["Mark"] == mark, item
     text = _happywan_prompting()
