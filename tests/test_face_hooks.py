@@ -142,6 +142,16 @@ def test_a_photo_of_someone_else_neither_lowers_the_line_nor_scores(film_ann, ca
     assert "likeness: pass" in approvals.approve(film_ann, SHEET)
 
 
+@pytest.mark.parametrize("broken", ["<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n", "[]"])
+def test_an_approval_never_writes_over_a_records_file_it_cannot_read(film_ann, broken):
+    picture(film_ann / SHEET, (CENTRE, 120, PASS))
+    records_file = film_ann / face_refs.APPROVED
+    records_file.write_text(broken, encoding="utf-8")
+    with pytest.raises(ProjectError, match="approved.json"):
+        approvals.approve(film_ann, SHEET)
+    assert records_file.read_text(encoding="utf-8") == broken
+
+
 # ---------------------------------------------------------------- check-clip
 
 @pytest.mark.ffmpeg
