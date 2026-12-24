@@ -47,6 +47,7 @@ FIX_FOR_KIND: dict = {
     "prompt": FixRule("retake"), "rules": FixRule("retake"), "position": FixRule("retake"),
     "screen_direction": FixRule("retake"), "other": FixRule(None),
     "eyeline": FixRule("retake", blocking=True), "lens_look": FixRule("retake", edge_trim=True, blocking=True),
+    "collateral": FixRule(None),  # an edit changed more than asked: keep its source, ask narrower, or retake
     # what the free measures see
     "layout": FixRule("retake", blocking=True), "timing": FixRule("retake"), "motion": FixRule("retake", blocking=True),
     "shape": FixRule("retake"), "fps": FixRule("retake"), "length": FixRule("retake", trim_at=True),

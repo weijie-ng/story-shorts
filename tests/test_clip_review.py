@@ -1,15 +1,16 @@
-"""The take review's lens looks, declared states and the fixes they suggest (clip_review, flaw_fixes). Fakes only:
-nothing is sent."""
+"""The take review's lens looks, declared states, edit comparison and the fixes they suggest (clip_review,
+edit_compare, flaw_fixes). Fakes only: nothing is sent."""
 import json
 
 import pytest
 
 from conftest import spend_lines
-from fakes import FakeReviewer
+from fakes import FakeReviewer, FakeVideo
 from helpers import make_clip
 from story_shorts import clip_review
 from story_shorts.check_clip import check_clip
 from story_shorts.cli import main
+from story_shorts.edit import run_edit
 from story_shorts.flaw_fixes import cost_of_fix, suggest_fix, suggest_for_flags
 from story_shorts.known_flaws import cut_flaw_lines
 from story_shorts.review import Flag, write_report
@@ -158,6 +159,7 @@ def test_the_most_demanding_fix_is_the_blocking_change():
     flags = [Flag("object_permanence", "high", "x", 2.0), Flag("motion", "high", "y", 2.0)]
     assert suggest_for_flags(flags, 5.0, "blender") == "blocking"
     assert suggest_for_flags(flags, 5.0, "frames") == "retake"
+    assert suggest_for_flags([Flag("collateral", "high", "new: a cup", 1.0)], 5.0, "blender") is None
 
 
 @pytest.mark.parametrize("mode,fix", [("Clay→Video", "blocking"), ("Driver→Video", "blocking"), ("Frames→Video", "retake")])
@@ -190,3 +192,50 @@ def test_flaw_takes_blocking_and_says_what_follows(film, monkeypatch, capsys):
     assert "next: change where each character and prop stands" in out
     assert cost_of_fix(film, None, "blocking", "S01", "T01").startswith("free in Blender")
     assert spend_lines(film) == []
+
+
+# --- an edit compared with its source ---
+
+@pytest.mark.ffmpeg
+def test_the_check_of_an_edit_compares_it_with_its_source(film, capsys):
+    _spec(film)
+    keep(film, "S01", "T01")
+    run_edit(film, "S01", "T01", instruction="Make the hat red.", video=FakeVideo())
+    assert "check-clip S01 --take T02" in capsys.readouterr().out
+    reply = {"verdict": "keep", "score": 6, "summary": "a second cup", "issues": [
+        {"t": 1.0, "category": "collateral", "severity": "high", "what": "new: a second cup on the table"}]}
+    rev = FakeReviewer(reply)
+    check_clip(film, "S01", take="T02", reviewer=rev)
+    images, prompt = rev.calls[0]
+    assert "EDIT CHECK" in prompt and "Make the hat red." in prompt and "new, missing or changed" in prompt
+    pairs = prompt.count("EDIT PAIR at ")
+    assert pairs >= 2 and len(images) > pairs
+    report = _report(film, "S01_T02")
+    assert report["edit"]["source"] == "S01_T01_360p.mp4" and report["adjusted_verdict"] == "fix"
+    assert (film / report["edit"]["sheet"]).is_file()
+    assert [f["category"] for f in report["flags"] if f["severity"] == "high"] == ["collateral"]
+
+
+@pytest.mark.ffmpeg
+def test_a_local_only_check_of_an_edit_writes_the_sheet_and_a_plain_take_has_no_edit_check(film):
+    _spec(film)
+    keep(film, "S01", "T01")
+    run_edit(film, "S01", "T01", instruction="Make the hat red.", video=FakeVideo())
+    check_clip(film, "S01", take="T02", local_only=True)
+    assert (film / "qc" / "clips" / "S01_T02_edit.png").is_file()
+    rev = FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []})
+    check_clip(film, "S01", take="T01", reviewer=rev)
+    assert "EDIT CHECK" not in rev.calls[0][1] and "edit" not in _report(film)
+
+
+@pytest.mark.ffmpeg
+def test_an_edit_record_of_another_file_or_a_missing_source_does_not_stop_the_check(film):
+    _spec(film)
+    keep(film, "S01", "T01")
+    run_edit(film, "S01", "T01", instruction="x", video=FakeVideo())
+    (film / "06_generations" / "S01_T01_360p.mp4").unlink()
+    check_clip(film, "S01", take="T02", local_only=True)
+    assert any("not compared" in n for n in _report(film, "S01_T02")["notes"])
+    make_clip(film / "06_generations" / "S01_T02_360p.mp4", seconds=3.0)  # another file under the same take number
+    check_clip(film, "S01", take="T02", local_only=True)
+    assert not any("edit of" in n for n in _report(film, "S01_T02")["notes"])

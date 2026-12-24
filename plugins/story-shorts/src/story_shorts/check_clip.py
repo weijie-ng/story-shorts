@@ -13,8 +13,8 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (alignment, clay, clip_review, conformance, driver_files, folders, look_light, media,
-                          spend)
+from story_shorts import (alignment, clay, clip_review, conformance, driver_files, edit_compare, folders, look_light,
+                          media, spend)
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -27,7 +27,7 @@ from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, pars
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "look", "light",
-              "logic_physics", "anatomy", "prompt", "rules", "motion", "eyeline", "lens_look",
+              "logic_physics", "anatomy", "prompt", "rules", "motion", "eyeline", "lens_look", "collateral",
               "prop_design", "other"]
 SCHEMA = {
     "type": "object",
@@ -1498,7 +1498,7 @@ def look_light_text(look: "look_light.ShotLook | None") -> str:
 def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
                  prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None,
                  look: "look_light.ShotLook | None" = None, group_note: str = "",
-                 names: tuple = ()) -> str:
+                 edit_note: str = "", names: tuple = ()) -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
@@ -1523,7 +1523,7 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
                      + "\n".join(f"- {name}: {text}" for name, text in props))
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
     asked = "".join(f"\n\n{text}" for text in (clip_review.plan_text(spec, shot.id),
-                                                clip_review.watch_text(spec, shot.id, names)) if text)
+                                                clip_review.watch_text(spec, shot.id, names), edit_note) if text)
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
@@ -2067,6 +2067,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         extra["notes"].append(shape_note)
     if metrics["first_frame_match_prev"] is not None:
         extra["notes"].append(f"first frame vs previous last frame: {metrics['first_frame_match_prev']}")
+    edit, pairs = edit_compare.check(root, sid, take, clip, qc, extra)
 
     qc_note = None
     if not local_only:
@@ -2104,6 +2105,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         if prev_last:
             images.append(jpeg(prev_last))
             layout.append(previous_label(previous))
+        for t, data in pairs:
+            images.append(data)
+            layout.append(edit_compare.legend(edit, t))
         for r in intended_images(root, shot):
             images.append(jpeg(r, 512))
             layout.append(f"{intended_label(piece, r.relative_to(Path(root)).as_posix(), inputs)}: {r.name}")
@@ -2153,7 +2157,8 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
-                              prop_texts, look, group_note_text(piece, piece.group, inputs) if piece else "", names=tuple(r.parent.name for r in sheets))
+                              prop_texts, look, group_note_text(piece, piece.group, inputs) if piece else "",
+                              edit_compare.prompt_text(edit) if pairs else "", tuple(r.parent.name for r in sheets))
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:

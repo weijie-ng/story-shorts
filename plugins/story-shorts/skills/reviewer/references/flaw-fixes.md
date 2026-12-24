@@ -27,6 +27,7 @@ The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps th
 | `other` | none: the reviewer chooses |
 | `eyeline` | retake (`blocking` on a blender or driver shot) |
 | `lens_look` | retake (`blocking` on a blender or driver shot) (edge: `trim` near the head or tail) |
+| `collateral` | none: the reviewer chooses |
 | `layout` | retake (`blocking` on a blender or driver shot) |
 | `timing` | retake |
 | `motion` | retake (`blocking` on a blender or driver shot) |
