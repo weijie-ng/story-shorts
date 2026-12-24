@@ -1,6 +1,6 @@
-"""A client for a ComfyUI the user runs, for the free local fixes: `fix-frame` and the slow motion behind a cut's
-`speed` edit. All of it is optional: story-shorts never starts, installs or changes a ComfyUI, and every other command
-works without one.
+"""A client for a ComfyUI the user runs, for the free local features: `fix-frame`, the slow motion behind a cut's
+`speed` edit and the sound effects of `sfx`. All of it is optional: story-shorts never starts, installs or changes a
+ComfyUI, and every other command works without one.
 
 `[local] comfy_url` in story-shorts.toml says where it listens (default DEFAULT_URL; "off" never asks). The graphs are
 data (data/comfy/<name>.json: ComfyUI's API format, a title on every node) that the caller fills in. The node classes
@@ -22,10 +22,11 @@ from story_shorts.project import CONFIG_NAME, ProjectError, load_config
 DEFAULT_URL = "http://127.0.0.1:8188"
 GRAPHS = Path(__file__).parent / "data" / "comfy"
 # graph name -> what it is for, in doctor's words
-FEATURES = {"qwen_edit": "masked frame edit (fix-frame)", "film": "slow motion (an edit's speed below 1)"}
+FEATURES = {"qwen_edit": "masked frame edit (fix-frame)", "film": "slow motion (an edit's speed below 1)",
+            "sfx": "sound effects (sfx)"}
 # the node inputs that name a model file -> (the input, the folder under ComfyUI's models/)
 MODEL_INPUTS = {"UNETLoader": ("unet_name", "diffusion_models"), "CLIPLoader": ("clip_name", "text_encoders"),
-                "VAELoader": ("vae_name", "vae"),
+                "VAELoader": ("vae_name", "vae"), "CheckpointLoaderSimple": ("ckpt_name", "checkpoints"),
                 "FrameInterpolationModelLoader": ("model_name", "frame_interpolation")}
 PROBE_S = 3  # a local server answers at once; a closed port must not hold doctor up
 CALL_S = 120
@@ -57,19 +58,19 @@ def graph(name: str) -> dict:
     return json.loads((GRAPHS / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def destination(url: str) -> str:
-    """The ComfyUI at `url` as the user is told of it before pictures are sent there: it may be another machine."""
+def destination(url: str, stays: str = "stays in that ComfyUI's input/story-shorts folder") -> str:
+    """The ComfyUI at `url` as the user is told of it before something is sent there: it may be another machine, where
+    what is sent `stays`."""
     host = urllib.parse.urlparse(url).hostname or ""
     try:
         here = ipaddress.ip_address(host).is_loopback
     except ValueError:
         here = host == "localhost"
-    return f"ComfyUI at {url}" + ("" if here else " (not this machine: what is sent leaves this one and stays in that "
-                                                  "ComfyUI's input/story-shorts folder)")
+    return f"ComfyUI at {url}" + ("" if here else f" (not this machine: what is sent leaves this one and {stays})")
 
 
 class Comfy:
-    """The few calls of ComfyUI's HTTP API the local fixes use. Every failure is a ProjectError."""
+    """The few calls of ComfyUI's HTTP API the local features use. Every failure is a ProjectError."""
 
     def __init__(self, url: str):
         self.url = url
@@ -155,7 +156,7 @@ class Comfy:
                     reason = " ".join(errors).strip()[:2000] or "no reason given"
                     raise ProjectError(f"the ComfyUI run failed: {reason}")
                 output = entry.get("outputs", {}).get(out_node, {})
-                items = next((output[k] for k in ("images", "videos", "gifs") if output.get(k)), None)
+                items = next((output[k] for k in ("images", "videos", "gifs", "audio") if output.get(k)), None)
                 if items:
                     return items
                 if status.get("completed"):

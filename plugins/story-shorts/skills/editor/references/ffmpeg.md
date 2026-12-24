@@ -2,7 +2,7 @@
 
 Run every command from the film folder, with paths relative to it. Each recipe was run with ffmpeg on a 24 fps 9:16 file with stereo AAC sound. None names a frame size, so they work as they are on 16:9 and at 720p. Replace the times, levels and file names with your own. The quoting works in bash and in PowerShell.
 
-`story-shorts cut` and `story-shorts export` do the cutting, a take's free edits (`edit` in `shots.json`, cross-dissolves and sounds from takes included), the narration mix, the captions of narration lines, the music bed and the letterbox. These recipes are for looking at files, and for the hand steps after the export (stage 13 of the editor skill), in this order: sound, then `DLG` or `TEXT` captions, then dissolves and dips. Each writes a new file named after the export it came from.
+`story-shorts cut` and `story-shorts export` do the cutting, a take's free edits (`edit` in `shots.json`, cross-dissolves and sound effects included), the narration mix, the captions of narration lines, the music bed and the letterbox. These recipes are for looking at files, for shaping a sound before the cut lays it, and for the hand steps after the export (stage 13 of the editor skill), in this order: `DLG` or `TEXT` captions, then dissolves and dips. Each writes a new file named after the export it came from.
 
 ## Contents
 
@@ -54,24 +54,31 @@ ffmpeg -v error -y -ss 2.00 -i 06_generations/S03_T02_720p.mp4 -frames:v 1 -vf "
 
 ## Sound effects, bridges and pre-laps
 
-Times come from the rough cut's edit list (`07_edit/roughcut_vN.edl.json`: each shot's `start`); the export keeps them. The export is already near −14 LUFS, so set each level against it, not against the takes or an older, quieter export. This puts:
-- a door effect at 7.25 s, at −6 dB. `adelay` takes milliseconds, once per channel;
-- a rain bed as a sound bridge across a cut at 5.0 s: a 3 s file, from 4.0 s, faded in over 0.5 s and out over its last second, at −12 dB. The fades come before `adelay`, so their times are the file's own: the fade-out's `st` is the file's length minus 1 (here 3 - 1 = 2; `ffprobe -v error -show_entries format=duration -of csv=p=0 07_edit/rain.wav` gives the length).
+The cut lays them (editor skill, "Sound effects"). ffmpeg only looks at a sound, shapes it, and shows what is under it.
+
+- A picture of a sound's waveform, to see how many hits it holds and where to put `out_s`. The width is the file's whole length, so in a 1 s file a pixel is 1 ms:
 
 ```
-ffmpeg -v error -y -i 08_exports/my-film_v1.mp4 -i 07_edit/sfx_door.wav -i 07_edit/rain.wav -filter_complex "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=7250|7250,volume=-6dB[s];[2:a]aformat=sample_rates=48000:channel_layouts=stereo,afade=t=in:d=0.5,afade=t=out:st=2:d=1,adelay=4000|4000,volume=-12dB[b];[0:a][s][b]amix=inputs=3:duration=first:normalize=0[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -movflags +faststart 08_exports/my-film_v1_sfx.mp4
+ffmpeg -v error -y -i 07_edit/sfx/knock_v1.wav -filter_complex "color=white:s=1000x200[bg];[0:a]showwavespic=s=1000x200:colors=black[w];[bg][w]overlay" -frames:v 1 qc/cuts/knock_v1_wave.png
 ```
 
-- The action under an effect: a still at the effect's time minus 0.2 s, at the time, and plus 0.2 s (here 7.05, 7.25, 7.45). The action must show in one of them:
+- A longer fade than the cut's own: write a new file and lay that one. Here the first 6 s of a bed, in over 0.5 s and out over its last 1.5 s:
 
 ```
-ffmpeg -v error -y -ss 7.05 -i 08_exports/my-film_v1_sfx.mp4 -frames:v 1 qc/cuts/sfx_7.05.png
+ffmpeg -v error -i 07_edit/sfx/rain_v1.wav -af "atrim=end=6,afade=t=in:d=0.5,afade=t=out:st=4.5:d=1.5" 07_edit/sfx/rain_v1_faded.wav
 ```
 
-- To list the sounds the mix adds (not one quieter than -36 dBFS below 4 kHz), with that strip of stills for each, run `story-shorts check-cuts 08_exports/my-film_v1_sfx.mp4 --added-to 08_exports/my-film_v1.mp4` (free) before any dissolve.
-- One effect only: drop the third input and its chain, and use `amix=inputs=2`.
-- `duration=first` ends the mix with the picture. `normalize=0` keeps each input at its own level, so the narration and the music stay where the export put them.
-- The picture is copied, not re-encoded. Measure the true peak afterwards (the levels command above); above −1 dBFS, lower the loudest effect and mix again.
+- The action under an effect: a still of the rough cut at the effect's hit minus 0.2 s, at it, and plus 0.2 s (here 7.05, 7.25, 7.45). The hit's time in the cut is the shot's `start` plus `hit_at_s`, both in the `.edl.json`. The action must show in one of them:
+
+```
+ffmpeg -v error -y -ss 7.05 -i 07_edit/roughcut_v3.mp4 -frames:v 1 qc/cuts/sfx_7.05.png
+```
+
+- Only for a sound that must stay at full level through a dip (editor skill, stage 13): mix it onto the dipped file, here at 7.25 s and -6 dB; the export is already near −14 LUFS, so set the level against it. `adelay` takes milliseconds, once per channel. `duration=first` ends the mix with the picture, `normalize=0` leaves the film's own mix as it is, and the picture is copied. Measure the true peak afterwards (the levels command above; over −1 dBTP, lower the sound and mix again), then run `story-shorts check-cuts <effects mix> --added-to <the file it was mixed onto>` (free):
+
+```
+ffmpeg -v error -y -i 08_exports/my-film_v1_dissolve.mp4 -i 07_edit/sfx/bell_v1.wav -filter_complex "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=7250|7250,volume=-6dB[s];[0:a][s]amix=inputs=2:duration=first:normalize=0[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -movflags +faststart 08_exports/my-film_v1_sfx.mp4
+```
 
 ## Captions for `DLG` or `TEXT` lines
 
@@ -86,7 +93,7 @@ The attic door was locked.
 Burn it in. The subtitles filter needs an ffmpeg built with libass (`ffmpeg -filters` lists `subtitles`). SRT styles use a 288-line-high canvas, so `MarginV=90` puts the text about a third of the way up a 9:16 frame, clear of the platforms' buttons. On 16:9, check the height on a still and keep the text inside the letterbox band.
 
 ```
-ffmpeg -v error -y -i 08_exports/my-film_v1_sfx.mp4 -vf "subtitles=07_edit/text.srt:force_style='FontSize=14,Alignment=2,MarginV=90'" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart 08_exports/my-film_v1_text.mp4
+ffmpeg -v error -y -i 08_exports/my-film_v1.mp4 -vf "subtitles=07_edit/text.srt:force_style='FontSize=14,Alignment=2,MarginV=90'" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart 08_exports/my-film_v1_text.mp4
 ```
 
 The look differs from the export's narration captions (libass's default font, not the cream serif), so keep these few.
@@ -95,7 +102,7 @@ The look differs from the export's narration captions (libass's default font, no
 
 A cross-dissolve between two shots is `edit.dissolve_s` on the incoming one, made by `story-shorts cut`. Use this recipe for a dip, or for a dissolve on a file that is already hand-made.
 
-This joins the two sides of a cut in the latest hand-step file: the export, or the file the last hand step wrote (here the effects mix, `my-film_v1_sfx.mp4`). It needs:
+This joins the two sides of a cut in the latest hand-step file: the export, or the file the last hand step wrote (here the export, `my-film_v1.mp4`). It needs:
 - `T`, the cut time: the incoming shot's `start` in the rough cut's `.edl.json`, here 12.50;
 - `D`, the length: 0.5–1 s for a dissolve, here 0.5; a dip runs longer, 0.8–2 s in all.
 
@@ -111,7 +118,7 @@ jq -r '.narration[] | select(.at_s < 12.5 + 0.5 and .at_s + .dur_s > 12.5 - 0.5)
 Put your `T` and `D` in place of 12.5 and 0.5. No output means the window is clear. Without jq, read the `narration` list in the `.edl.json` and compare each `at_s` and `at_s + dur_s` with the window by hand.
 
 ```
-ffmpeg -v error -y -i 08_exports/my-film_v1_sfx.mp4 -filter_complex "[0:v]split[v0][v1];[v0]trim=end=12.5,setpts=PTS-STARTPTS[va];[v1]trim=start=12.5,setpts=PTS-STARTPTS[vb];[va][vb]xfade=transition=fade:duration=0.5:offset=12.0[v];[0:a]asplit[a0][a1];[a0]atrim=end=12.5,asetpts=PTS-STARTPTS[aa];[a1]atrim=start=12.5,asetpts=PTS-STARTPTS[ab];[aa][ab]acrossfade=d=0.5[a]" -map "[v]" -map "[a]" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart 08_exports/my-film_v1_dissolve.mp4
+ffmpeg -v error -y -i 08_exports/my-film_v1.mp4 -filter_complex "[0:v]split[v0][v1];[v0]trim=end=12.5,setpts=PTS-STARTPTS[va];[v1]trim=start=12.5,setpts=PTS-STARTPTS[vb];[va][vb]xfade=transition=fade:duration=0.5:offset=12.0[v];[0:a]asplit[a0][a1];[a0]atrim=end=12.5,asetpts=PTS-STARTPTS[aa];[a1]atrim=start=12.5,asetpts=PTS-STARTPTS[ab];[aa][ab]acrossfade=d=0.5[a]" -map "[v]" -map "[a]" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart 08_exports/my-film_v1_dissolve.mp4
 ```
 
 - **A dip** is the same command with `transition=fadeblack` (or `fadewhite`) and its own `D` in `duration`, `offset` and `acrossfade=d`.

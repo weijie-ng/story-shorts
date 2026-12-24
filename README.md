@@ -40,14 +40,20 @@ A stylised film with invented characters needs none of these. None is shipped wi
 | Tool | For | How to get it | Licence |
 |---|---|---|---|
 | [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) | `shot --tunnel` on a `driver` shot; not needed if you host the video yourself (`--source-url`) | Windows `winget install Cloudflare.cloudflared`; other systems, the linked page | Apache-2.0 |
-| [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, and slow motion in the cut (`speed` below 1) | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
+| [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, slow motion in the cut (`speed` below 1) and `sfx` sound effects | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
 | YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
+| an MCP server for ComfyUI: [comfy-mcp](https://github.com/Comfy-Org/comfy-mcp) by ComfyUI's makers, or [comfyui-mcp](https://github.com/artokun/comfyui-mcp) | running and debugging your own ComfyUI from the main Claude Code conversation; nothing in this plugin needs one | the linked page; read what it installs into your ComfyUI first | on each page |
 | mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
 
 The ComfyUI model files are, under its `models/` folder: for `fix-frame`,
 `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors`,
 `text_encoders/qwen3vl_8b_int8_convrot.safetensors` and `vae/qwen_image_2.1_vae_bf16.safetensors`; for slow motion,
-`frame_interpolation/film_net_fp16.safetensors`. The insightface face models are not used: they are licensed for
+`frame_interpolation/film_net_fp16.safetensors`; for sound effects, `checkpoints/stable_audio_3_small_sfx.safetensors`
+and `text_encoders/t5gemma_b_b_ul2.safetensors` from
+[Comfy-Org/stable-audio-3](https://huggingface.co/Comfy-Org/stable-audio-3). Before you sell a film with these sounds,
+read the weights' [Stability AI Community License](https://stability.ai/community-license-agreement), which asks
+commercial users to register and ends above US$1,000,000 of annual revenue (the text encoder is under the
+[Gemma Terms](https://ai.google.dev/gemma/terms)). The insightface face models are not used: they are licensed for
 non-commercial research only.
 
 ## Your first film
@@ -147,7 +153,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
 | `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json`; `gates.json` (what the pilot and animatic approvals cover, written by `approve` and `animatic`) | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve`, `status` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for; `_edits/` records what each `edit` was asked to change | `check-clip`, `cut` |
-| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), rough cuts (`roughcut_v1.mp4`), captions, music (`music/music_vN`, with its notes) | `cut`, `check-cuts`, `export`, `approve`, `music` |
+| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), `sfx/` (sound effects: `sfx` writes each with its `.json` record; the user's own files go here too), rough cuts (`roughcut_v1.mp4`), captions, music (`music/music_vN`, with its notes) | `cut`, `check-cuts`, `export`, `approve`, `music` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2 to 4, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/` (with `fix/`, the `fix-frame` candidates), `locations/`, `references/`, `clay/`, `motion/`, `faces/`, `props/`, `patch/`, `narration/` (narration drafts), `flaws.json`, `flag-answers.jsonl` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
 | `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
@@ -205,10 +211,11 @@ The crew runs these for you. All are free and run on your machine, except the na
 | `story-shorts check-props` | a sheet of every key prop in every shot beside its reference, with its size |
 | `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI |
 | `story-shorts patch <take>` | covers part of a still-camera take with a clean plate; the result is a new take |
+| `story-shorts sfx "<what is heard>" --seconds N` | makes sound effects with your ComfyUI, for a shot's `edit.sfx`; a sound file of your own is laid the same way |
 | `story-shorts narrate --draft` | paid, one review call: alternative versions of the whole narration to pick lines from; `narration.json` is not changed |
 
 `cut` also applies free edits written in a shot's `edit` in `shots.json` (take part of another take, drop a range,
-reverse, change speed, hold, dissolve, match the light, reuse a sound), and never changes a take. Try these before a
+reverse, change speed, hold, dissolve, match the light, lay a sound from a take or a file), and never changes a take. Try these before a
 paid retake. A clay or driver render that was cut off keeps its finished drawings while its inputs are unchanged: run the command
 again.
 
@@ -235,7 +242,8 @@ read 2026-12-25).
   Google; nothing else of the film. The request asks Google not to store it; Google still logs paid requests for a
   limited time to detect policy violations.
 - **`check-clip` of an edited take:** stills of the source and of the edit go to the review model.
-- **ComfyUI:** frames go to the address in `[local] comfy_url`, by default your own machine.
+- **ComfyUI:** frames, and the words of a sound effect, go to the address in `[local] comfy_url`, by default your own
+  machine.
 - **`check-faces --setup`** downloads two model files from GitHub and sends nothing about your film.
 
 ## Optional: live Blender connection

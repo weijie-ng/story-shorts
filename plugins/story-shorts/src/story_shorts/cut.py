@@ -179,16 +179,22 @@ def _retimed(root: Path, sid: str, edit: dict, clip: Path, total: int, first: in
 
 
 def _sounds(root: Path, sid: str, entries: list) -> list:
-    """The edit-list records of a shot's "sfx": each with the take file it comes from, checked."""
+    """The edit-list records of a shot's "sfx": each with the take or the sound file it comes from, checked."""
+    from story_shorts.sfx import entry_sound
+
     out = []
     for x in entries:
+        laid = {"at_s": x["at_s"], "gain_db": x.get("gain_db") or 0,
+                "under_narration": x.get("under_narration", False)}
+        if x.get("file") is not None:
+            out.append({"op": "sfx", **entry_sound(root, sid, x), **laid})
+            continue
         clip, take = _take_of(root, x["shot"], x.get("take"), sid)
         _within(sid, '"sfx"', x["out_s"], clip_frames(clip), clip.name)
         if not has_audio(clip):
             raise ProjectError(f'{sid}: "sfx" uses {clip.name}, which has no sound')
         out.append({"op": "sfx", "shot": x["shot"], "take": take.take, "clip": clip.relative_to(root).as_posix(),
-                    "in_s": x["in_s"], "out_s": x["out_s"], "at_s": x["at_s"], "gain_db": x.get("gain_db") or 0,
-                    "under_narration": x.get("under_narration", False)})
+                    "in_s": x["in_s"], "out_s": x["out_s"], **laid})
     return out
 
 
@@ -606,7 +612,7 @@ def add_sfx(mix, root, rows, under: bool):
         for x in r.get("ops", []):
             if x["op"] != "sfx" or x["under_narration"] != under:
                 continue
-            a = read_audio(Path(root) / x["clip"])[round(x["in_s"] * SR):round(x["out_s"] * SR)]
+            a = read_audio(Path(root) / (x.get("file") or x["clip"]))[round(x["in_s"] * SR):round(x["out_s"] * SR)]
             a = a * np.float32(10 ** (x["gain_db"] / 20))
             rise, drop = min(len(a), SR // 125), min(len(a), SR // 25)  # 8 ms in, 40 ms out: no click
             a[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]

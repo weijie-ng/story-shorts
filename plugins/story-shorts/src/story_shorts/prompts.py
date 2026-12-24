@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from story_shorts import (attachments, clay, clay_check, continuity, driver_files, film_facts, folders,
-                          frame_sentence, grouping, look_light, motion_check, prompt_checks, records, shot_fields,
+                          frame_sentence, grouping, look_light, motion_check, prompt_checks, records, sfx, shot_fields,
                           video_models)
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
@@ -418,6 +418,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     if refusal := film_facts.route_refusal(root, spec):  # not in _load: other commands read the shots through it
         raise ProjectError(refusal)
+    sfx.check_files(root, spec["shots"], _shown(root, root / (shots_path or SHOTS_FILE)))  # here for the same reason
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
     errors = []

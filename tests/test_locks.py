@@ -179,6 +179,7 @@ OTHER_OUTPUTS = {
     ("progress.py", "_write"): "a render's progress file, swapped in whole, written by its one render",
     ("progress.py", "resumable"): "the fingerprint beside a render's frames, written by its one render",
     ("review.py", "write_report"): "review reports, rewritten whole",
+    ("sfx.py", "_save"): "a new sound effect, created exclusively so two runs never share a number",
     ("shot.py", "keep_wrong_shape"): "moves a paid video to _raw/",
     ("spend.py", "_write_reservations"): "the spend log and reservations, under spend.lock",
     ("take_cmd.py", "_write_take_file"): "a new take's video, written under a name of its own",
