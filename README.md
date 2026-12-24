@@ -122,7 +122,8 @@ silent stretches, with their time and shot.
 in `02_references/characters/<name>/source/`, at least two different ones, cropped to that person. A photo is their
 identity reference, so no hero portrait is generated for them. `story-shorts check-faces` scores likeness on your
 machine; a score is a reason to look, never a verdict, and it is weak for young children. Attached photos go to the
-model providers, so use only photos you may send, of people who agreed to be in the film.
+model providers, so use only photos you may send, of people who agreed to be in the film (for a child, a parent or
+guardian agrees).
 
 The look is stated once and checked everywhere. The locked style gives the base look and its base grade. The director's colour script (`02_references/style/colour-script.md`) plans each change of grade, and each shot names its key in `mood`. Each light state of a location also gives its weather. The camera pastes them into the prompt, and `story-shorts check-clip` and `story-shorts check-cuts` check the take against the same words and images. The limits of the cut flags are provisional until they are set on real cuts.
 
