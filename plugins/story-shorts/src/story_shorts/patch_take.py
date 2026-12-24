@@ -322,7 +322,7 @@ def _notes(root: Path, sid: str, source: str, plate: str, start_s: float, end_s:
 def register(sub) -> None:
     p = sub.add_parser("patch", help="Replace an area of a still-camera take with a clean plate (free, no model); "
                                      "the result is a new take.")
-    p.add_argument("take", help="the take's clip, e.g. 06_generations/S01_T02_480p.mp4")
+    p.add_argument("take", help=f"the take's clip, e.g. {folders.GENERATIONS}/S01_T02_480p.mp4")
     p.add_argument("--plate", required=True, metavar="frame:N|PNG",
                    help="what to put there: frame N of the take (counted from 0; N = seconds x fps) or a still of the "
                         "take's shape")
