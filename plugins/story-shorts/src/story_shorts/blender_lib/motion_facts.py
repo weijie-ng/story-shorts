@@ -36,8 +36,10 @@ M (a set piece that moves, such as a door): "loc", "rot"; "angle_deg" and "shift
    between the two silhouettes' convex hulls on screen, as a fraction of the frame's width; 0 when they overlap;
    only where both show in the frame}.
 pairs: every two bodies (at least one of them moving) within NEAR_M of each other: `d` is the distance between their
-   surfaces, negative by the penetration depth when a vertex of one is inside the other (closed meshes).
+   surfaces, negative by the penetration depth when a vertex of one is inside the other (closed meshes; an open one has no
+inside, so only its surface is measured).
 """
+import functools
 import math
 
 import bpy
@@ -110,6 +112,17 @@ class Body:
         if not 0 < abs(total) <= box or abs(total) < 0.05 * box:  # a sheet has no volume and, lying flat, no box
             return box, mid
         return float(abs(total)), mid + ((a + b + c) / 4 * signed[:, None]).sum(axis=0) / total
+
+    @functools.cached_property
+    def closed(self) -> bool:
+        """True when every edge is shared by an even number of triangles, so that "inside" means something: not of a
+        sheet, a room with a side left open or a bowl with no wall thickness. Vertices at one place count as one, for
+        an imported mesh splits them along its seams."""
+        _places, same = np.unique(np.round(self.verts, 5), axis=0, return_inverse=True)
+        corners = same.reshape(-1)[self.tris]
+        edges = np.sort(np.vstack([corners[:, [0, 1]], corners[:, [1, 2]], corners[:, [2, 0]]]), axis=1)
+        _edge, uses = np.unique(edges[edges[:, 0] != edges[:, 1]], axis=0, return_counts=True)
+        return not (uses % 2).any()
 
     def inside(self, p: Vector) -> bool:
         """Parity of the surfaces a ray from `p` crosses, two of three rays agreeing; winding does not matter."""
@@ -186,7 +199,7 @@ def distance(a: list, b: list, limit: float = NEAR_M) -> "float | None":
                     p = Vector(q)
                     loc, _n, _i, d = dst.tree.find_nearest(p, max(best, 0.0) if depth == 0.0 else limit + 1.0)
                     within = bool(np.all(q > dst.lo) and np.all(q < dst.hi))
-                    if within and dst.inside(p):
+                    if within and dst.closed and dst.inside(p):
                         if loc is None:
                             loc, _n, _i, d = dst.tree.find_nearest(p)
                         depth = max(depth, d)

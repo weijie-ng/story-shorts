@@ -454,6 +454,38 @@ def test_what_rests_on_furniture_or_hangs_flush_on_a_wall_is_held_up(tmp_path):
     pairs = mc.load_measure(root, "S01")["frames"][0]["pairs"]
     assert ["set_room_wall_far", "picture", 0.0] in pairs and ["set_room_table", "plate", 0.0] in pairs
 
+# One-surface meshes: a room shell open to the camera and a bowl with a thing in it. And a closed block whose faces do
+# not share their vertices, as an imported mesh's do not at its seams, sunk 50 mm into the table.
+ONE_SURFACE = """
+def hollow(name, x0, x1, y0, y1, z0, z1, missing=None, split=False, coll=None):
+    v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+    sides = {"bottom": (0, 3, 2, 1), "top": (4, 5, 6, 7), "front": (0, 1, 5, 4), "right": (1, 2, 6, 5),
+             "back": (2, 3, 7, 6), "left": (3, 0, 4, 7)}
+    faces = [f for side, f in sides.items() if side != missing]
+    if split:
+        v, faces = [v[i] for f in faces for i in f], [tuple(range(4 * n, 4 * n + 4)) for n in range(len(faces))]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(v, [], faces)
+    o = bpy.data.objects.new(name, me)
+    (coll or bpy.context.scene.collection).objects.link(o)
+hollow("set_hall_shell", -2.5, 2.5, -3.0, 2.5, -0.2, 3.0, missing="front", coll=room)
+hollow("bowl", 0.1, 0.4, -0.7, -0.4, 0.0, 0.1, missing="top")
+box("apple", 0.08, 0.08, 0.08, x=0.25, y=-0.55)
+hollow("block", 0.9, 1.1, 0.9, 1.1, 0.45, 0.75, split=True)
+"""
+
+
+@pytest.mark.blender
+def test_only_a_closed_mesh_has_an_inside(tmp_path):
+    root = make_film(tmp_path, ONE_SURFACE, **MEANT)
+    driver.init_library(root)
+    driver.run_measure(root, "S01")
+    checks = mc.report(root, "S01")
+    assert [f["id"] for f in checks["flags"] if f["check"] == "overlap"] == ["S01:overlap:block+set_room_table"]
+    pairs = mc.load_measure(root, "S01")["frames"][0]["pairs"]
+    assert next(d for a, b, d in pairs if {a, b} == {"block", "set_room_table"}) == pytest.approx(-0.05, abs=0.01)
+
+
 # 30 frames. A block sunk into the table, one that floats, one that lies down and stands itself up again, and a gate
 # that swings into a cabinet in front of the camera.
 FAULTS = """
