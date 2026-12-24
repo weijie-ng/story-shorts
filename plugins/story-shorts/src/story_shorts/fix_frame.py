@@ -13,7 +13,7 @@ import shutil
 import time
 from pathlib import Path
 
-from story_shorts import approvals, comfy, folders, records, versions
+from story_shorts import approvals, comfy, folders, media, records, versions
 from story_shorts.project import ProjectError, find_root
 
 OUT_DIR = f"{folders.QC}/frames/fix"
@@ -111,10 +111,8 @@ def _inside(root: Path, name: str) -> tuple:
 
 
 def _load(path: Path):
-    from PIL import Image
-
     try:
-        with Image.open(path) as img:
+        with media.open_upright(path) as img:
             img.load()
     except OSError as e:
         raise ProjectError(f"could not read the picture {path.name} ({e})") from None

@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import attachments, conformance, face_refs, model_table, prompt_checks, spend, versions
+from story_shorts import attachments, conformance, face_refs, media, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -176,10 +176,8 @@ def _largest_cell_difference(before, after) -> float:
 
 def _edit_difference(source: Path, result):
     """How far an edit's result is from the image it edited, or None when the source cannot be read as an image."""
-    from PIL import Image
-
     try:
-        with Image.open(source) as before:
+        with media.open_upright(source) as before:
             return _largest_cell_difference(before, result)
     except Exception:
         return None
@@ -250,7 +248,7 @@ def _build_local(root: Path, job: dict):
     if "lineup" in job:
         return lu.lineup(root, job, Image)
     if "crop" in job:  # {"image": path, "box": [left, top, right, bottom] in pixels}
-        return Image.open(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
+        return media.open_upright(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
     return lu.compose(root, job, Image)
 
 

@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from story_shorts import media
 from story_shorts.backends import MAX_IMAGES, ROLES_R2V, ROLES_TWO
 from story_shorts.project import ProjectError
 
@@ -24,10 +25,8 @@ SHAPE_GENERATE = "generate, frames or references"
 
 def _image_item(path, max_side=None):
     """An input image as an RGB JPEG (q92), downscaled to fit `max_side` when given."""
-    from PIL import Image
-
     buf = io.BytesIO()
-    with Image.open(path) as im:
+    with media.open_upright(path) as im:
         im = im.convert("RGB")
         if max_side:
             im.thumbnail((max_side, max_side))

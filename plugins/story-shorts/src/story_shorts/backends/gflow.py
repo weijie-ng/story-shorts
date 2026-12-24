@@ -21,7 +21,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import folders, media
 from story_shorts.backends import ROLES_R2V
 from story_shorts.project import ProjectError
 
@@ -143,10 +143,8 @@ class GflowBackend:
                 src = self.root / src
             name = "-".join(src.with_suffix("").parts[-2:]) + src.suffix
             if src.stat().st_size > UPLOAD_LIMIT:  # Flow refuses image uploads over 20 MB
-                from PIL import Image
-
                 name = Path(name).with_suffix(".jpg").name
-                with Image.open(src) as im:
+                with media.open_upright(src) as im:
                     im.convert("RGB").save(folder / name, "JPEG", quality=92)
             else:
                 shutil.copy2(src, folder / name)

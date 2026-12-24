@@ -120,13 +120,12 @@ def _still_plate(root: Path, name: str, size):
     """A still plate as bgr at the take's size."""
     import cv2
     import numpy as np
-    from PIL import Image
 
     path = next((p for p in (Path(name), root / name) if p.is_file()), None)
     if path is None:
         raise ProjectError(f"--plate {name}: give frame:N (a frame of the take) or a picture file")
     try:
-        with Image.open(path) as img:
+        with media.open_upright(path) as img:
             plate = np.asarray(img.convert("RGB"))[..., ::-1]
     except OSError as e:
         raise ProjectError(f"could not read the plate {name} ({e})") from None

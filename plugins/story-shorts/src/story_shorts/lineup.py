@@ -3,6 +3,7 @@ import os
 import time
 from pathlib import Path
 
+from story_shorts import media
 from story_shorts.project import ProjectError
 
 
@@ -26,7 +27,7 @@ def compose(root: Path, job: dict, Image):
     height, gutter, cols = job.get("height", 1536), job.get("gutter", 24), job.get("cols", 0)
     tiles = []
     for p in job["compose"]:
-        im = Image.open(root / p).convert("RGB")
+        im = media.open_upright(root / p).convert("RGB")
         tiles.append(im.resize((round(im.width * height / im.height), height), Image.LANCZOS))
     rows = [tiles[i:i + cols] for i in range(0, len(tiles), cols)] if cols else [tiles]
     width = max(sum(t.width for t in r) + gutter * (len(r) - 1) for r in rows)
@@ -77,7 +78,7 @@ def grabcut_mask(im, bg, hull, Image):
 
 def cutout(root: Path, path, Image, ImageChops, ImageFilter, hull=False):
     """Cut an object out of a plain-background image -> (rgb, alpha, background colour), cropped to it."""
-    im = Image.open(root / path).convert("RGB")
+    im = media.open_upright(root / path).convert("RGB")
     w, h = im.size
     edge = [im.getpixel((x, y)) for x in range(0, w, 16) for y in (2, h - 3)]
     edge += [im.getpixel((x, y)) for y in range(0, h, 16) for x in (2, w - 3)]
