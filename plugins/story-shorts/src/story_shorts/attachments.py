@@ -262,16 +262,19 @@ def warnings(root, label: str, rows: list) -> list:
     return out
 
 
-def refusal(label: str, rows: list) -> "str | None":
-    """Why a paid call for `label` is refused, or None."""
+def refusal(label: str, rows: list, job: bool = False) -> "str | None":
+    """Why a paid call for `label` is refused, or None. `job` says it is an image job, whose "refs" are paths in the
+    film, where a shot's "attach" takes the name under 02_references/."""
     names = [r.name for r in rows if r.refuses]
     if not names:
         return None
-    wanted = ", ".join(f'"{_ref(f"{folders.PROPS}/{n}/{HERO}")}"' for n in names)
+    paths = [f"{folders.PROPS}/{n}/{HERO}" for n in names]
+    wanted = ", ".join(f'"{p if job else _ref(p)}"' for p in paths)
+    fix = (f"Add {wanted} to the job's \"refs\"" if job else
+           f"Attach {wanted} (\"attach\" in {folders.PROMPTS}/shots.json, then `story-shorts prompts`; when it is "
+           "listed already, the model's image cap left it out, so attach fewer images)")
     return (f"{label} names {', '.join(names)}, which has a locked description and a hero image, but no image of it "
-            f"is sent, so the model would draw it from words. Attach {wanted} (\"attach\" in "
-            f"{folders.PROMPTS}/shots.json, then `story-shorts prompts`; an image job's \"refs\"; when it is listed "
-            "already, the model's image cap left it out, so attach fewer images), or pass --allow-missing-refs")
+            f"is sent, so the model would draw it from words. {fix}, or pass --allow-missing-refs")
 
 
 def _frame_job_rows(root: Path, job: dict, prompt: str, jobs: list) -> list:
@@ -283,7 +286,7 @@ def _frame_job_rows(root: Path, job: dict, prompt: str, jobs: list) -> list:
 
 def job_refusal(root, job: dict, prompt: str, jobs: list) -> "str | None":
     """Why `frames` will not make this job, or None. Prints nothing."""
-    return refusal(job["id"], _frame_job_rows(Path(root), job, prompt, jobs))
+    return refusal(job["id"], _frame_job_rows(Path(root), job, prompt, jobs), job=True)
 
 
 def check_job(root, job: dict, prompt: str, jobs: list, dry_run: bool, allow: bool) -> "str | None":
@@ -292,7 +295,7 @@ def check_job(root, job: dict, prompt: str, jobs: list, dry_run: bool, allow: bo
     root = Path(root)
     jid = job["id"]
     rows = _frame_job_rows(root, job, prompt, jobs)
-    why = refusal(jid, rows)
+    why = refusal(jid, rows, job=True)
     out = lines(jid, rows) if dry_run else []
     quiet = [r for r in rows if not (r.refuses and not allow) and r.kind != "character"]  # FAIL lines say those
     out += warnings(root, jid, quiet) + people_warnings(root, jid, job.get("refs") or [])

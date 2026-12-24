@@ -1,5 +1,6 @@
 """What a shot or an image job names against what it is sent (attachments), and the refusal before any spend."""
 import json
+import re
 
 import pytest
 from cast import write_character
@@ -157,6 +158,15 @@ def test_frames_reports_a_named_prop_without_its_hero_before_any_spend(film, cap
     fake, (result,) = _frames(film, job, allow_missing_refs=True)
     assert result.status == "saved" and len(fake.calls) == 1
     assert "warn  S01_start: prop compass is named" in capsys.readouterr().out
+
+
+def test_the_refusal_of_a_frame_job_names_the_path_its_refs_take(film):
+    job = {"prompt": "mira holds the compass.", "refs": ["02_references/characters/mira/portrait.png"]}
+    _, (result,) = _frames(film, job)
+    assert "shots.json" not in result.note and "image cap" not in result.note
+    named = re.search(r"Add \"([^\"]+)\" to the job's", result.note).group(1)
+    _, (result,) = _frames(film, {**job, "refs": [*job["refs"], named]})
+    assert result.status == "saved"
 
 
 def test_frames_with_the_hero_attached_passes_and_an_edit_job_is_not_asked(film):
