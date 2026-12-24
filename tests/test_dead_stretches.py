@@ -104,6 +104,21 @@ def test_a_card_behind_a_fade_from_or_to_black_is_still_a_card():
     assert len(_picture_stretches(black + move + card + move, set())[1]) == 1  # a picture that stands mid-film
 
 
+def test_an_uneven_fade_is_a_fade_and_something_moving_is_not():
+    noise = np.random.default_rng(2).integers(40, 220, (SIZE[1] // 4, SIZE[0] // 4, 3), np.uint8)
+    noise = noise.repeat(4, axis=0).repeat(4, axis=1)
+    fade = [(noise * (k / 13)).astype(np.uint8) for k in range(1, 13)]
+    for k, frame in enumerate(fade):  # one block a few levels off, as a coder leaves a saturated or detailed card
+        frame[40:48, 40:48] = np.clip(noise[40:48, 40:48] * ((k + 1) / 13) + 6, 0, 255)
+    move = [_picture("move", i, noise[::-1]) for i in range(48)]
+    assert _picture_stretches(fade + [noise] * 72 + move, set())[1] == []
+    moving = [noise.copy() for _ in range(48)]
+    for i, frame in enumerate(moving):
+        frame[80:96, 10 + i * 4 % 280:26 + i * 4 % 280] = 255  # a small object over the picture that then stands
+    assert len(_picture_stretches(move + moving + [noise] * 72 + move, set())[1]) == 1
+    assert len(_picture_stretches(moving + [noise] * 72 + move, set())[1]) == 1
+
+
 def test_a_silent_stretch_under_a_music_track_is_not_blamed_on_the_take_alone(film, monkeypatch, capsys):
     cut = _film(film, [("move", 4, {})], quiet=[(2, 4)])
     assert dead_stretches(cut, cut)[0].endswith("(S01): the take may have no audio")

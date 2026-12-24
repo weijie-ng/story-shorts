@@ -18,6 +18,9 @@ BLACK_FRAMES = 18  # 0.75 s: a dip to black shows less black than this
 FADE_FRAMES = 3 * FPS  # black at the very start or end of the film is a fade, unless it lasts longer than this
 STILL_DIFF = 3.0  # still: no 8x8 block has moved this far (mean grey levels) from the stretch's first picture
 STILL_FRAMES = 2 * FPS
+# a fade of a still card matches it dimmed: all but the worst 2% of the blocks within STILL_DIFF (a saturated or finely
+# detailed card encodes unevenly), and none past FADE_DIFF, which something moving in even one block is
+FADE_DIFF = 4 * STILL_DIFF
 DARK_LUMA = 40  # a frame whose 99th percentile is under this is too dark to call still
 SILENT_PEAK = 10 ** (-60 / 20)
 SILENT_S = 1.0
@@ -63,7 +66,10 @@ def _picture(frames, held: set) -> tuple:
     def faded(i, card):
         """True when frame i is black, or the picture of frame `card` dimmed: what a fade to or from black shows."""
         x, y = small[i].astype(np.float32), small[card].astype(np.float32)
-        return black[i] or np.abs(x - y * ((x * y).sum() / (y * y).sum())).max() < STILL_DIFF
+        if black[i]:
+            return True
+        off = np.abs(x - y * ((x * y).sum() / (y * y).sum()))
+        return np.percentile(off, 98) < STILL_DIFF and off.max() < FADE_DIFF
 
     cards, fades = [], []
     for a, b in still:
