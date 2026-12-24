@@ -24,6 +24,7 @@ class Flag:
     fix: "str | None" = None  # the fix the kind suggests (flaw_fixes); written into reports of takes and groups only
     until: "float | None" = None  # the end of a flaw that lasts from `at`; in a report only when set
     between: "str | None" = None  # "S01/S02": the two shots of a cut the flaw lies between; in a report only when set
+    who: "str | None" = None  # the character a lens_look is about; in a report only when known
 
 
 class Reviewer(Protocol):
@@ -283,7 +284,7 @@ def write_report(root, kind: str, item: str, flags: list, extra: dict, kept_flag
         suggested = flaw_fixes.suggest_for_flags([*flags, *kept_flags], video_s, route)
     folder = Path(root) / "qc" / kind
     folder.mkdir(parents=True, exist_ok=True)
-    stored = [{k: v for k, v in asdict(f).items() if k not in ("until", "between") or v is not None} for f in flags]
+    stored = [{k: v for k, v in asdict(f).items() if k not in ("until", "between", "who") or v is not None} for f in flags]
     data = {"item": item, **extra, "flags": stored}
     if kind in flaw_fixes.TAKE_REPORT_KINDS:
         data["suggested_fix"] = suggested

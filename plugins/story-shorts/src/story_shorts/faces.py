@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import characters, film_facts, folders, gaze, media, records
+from story_shorts.characters import meant_to_look
 from story_shorts.approvals import _sha256
 from story_shorts.project import ProjectError, find_root
 
@@ -478,17 +479,17 @@ def summarise(samples: list, line: "Line | None") -> dict:
 
 
 def judge_clip(judge: Judge, clip, expect=()) -> dict:
-    """{"step", "seconds", "people": {id: summarise}, "looks": [{"t", "name", "severity", "basis", "off_deg"}],
+    """{"step", "people": {id: summarise}, "looks": [{"t", "name", "severity", "basis", "off_deg"}],
     "faces": n}."""
     people = {n: [] for n in expect}
-    looks, faces, t = [], 0, 0.0
+    looks, faces = [], 0
     for t, img in clip_samples(clip):
         got = judge.picture(img, expect)
         faces += len(got["faces"])
         for n in expect:
             people[n].append({"t": t, **got["people"][n]})
         looks += [{"t": t, "name": f["name"], **f["look"]} for f in got["faces"] if f["look"]["severity"]]
-    return {"step": STEP_S, "seconds": t + STEP_S, "faces": faces, "looks": looks,
+    return {"step": STEP_S, "faces": faces, "looks": looks,
             "people": {n: summarise(s, judge.lines.get(n)) for n, s in people.items()}}
 
 
@@ -520,27 +521,14 @@ def _likeness_flag(name: str, what: str, score, at=None):
     return None
 
 
-def _skip(look: dict, to_camera) -> bool:
-    return to_camera is True or bool(to_camera) and look["name"] in to_camera
-
-
-def _trim_point(a: float, b: float, seconds: "float | None") -> float:
-    """Where a flag of the stretch a-b is `at`, which is what says whether a trim can remove it (flaw_fixes): the start
-    of a stretch in the clip's first half, the end of one in its second, and the middle for one that runs across it,
-    so that a look through the whole take never reads as one at its head."""
-    half = (seconds or 0) / 2
-    return a if seconds is None or b < half else b if a > half else half
-
-
-def lens_flags(looks: list, to_camera=False, step: float = STEP_S, seconds: "float | None" = None,
-               timed: bool = True) -> list:
-    """A flag for each stretch in which a face looks into the lens. `to_camera` (True or character ids) is the shot's
-    deliberate look: those faces are not judged."""
+def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool = True) -> list:
+    """A flag for each stretch in which a face looks into the lens, from `at` to `until` when `timed`. `to_camera`
+    (True or character ids) is the shot's deliberate look: those faces are not judged."""
     from story_shorts.review import Flag
 
     by_name = {}
     for look in looks:
-        if not _skip(look, to_camera):
+        if not meant_to_look(to_camera, look["name"] or ""):
             by_name.setdefault(look["name"], []).append(look)
     out = []
     for name, mine in by_name.items():
@@ -552,7 +540,7 @@ def lens_flags(looks: list, to_camera=False, step: float = STEP_S, seconds: "flo
             hint = f" (deliberate? add {who} to the shot's \"to_camera\")" if name and to_camera else ""
             out.append(Flag("lens_look", worst["severity"],
                             f"{what}{' ' + _when(a, b) if timed else ''} ({how}){hint}",
-                            _trim_point(a, b, seconds) if timed else None))
+                            a if timed else None, until=b if timed else None, who=name))
     return sorted(out, key=lambda f: f.at or 0)
 
 
@@ -576,7 +564,7 @@ def clip_flags(got: dict, to_camera=False) -> list:
                 out.append(_likeness_flag(name, "fail", p["worst"]["score"], p["below_at"]))
         if flag:
             out.append(flag)
-    return out + lens_flags(got["looks"], to_camera, got["step"], got["seconds"])
+    return out + lens_flags(got["looks"], to_camera, got["step"])
 
 
 # ---------------------------------------------------------------- CLI

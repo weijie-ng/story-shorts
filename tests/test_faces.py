@@ -224,7 +224,7 @@ def test_a_clip_reports_each_person_with_times_and_the_looks_into_the_lens(cast)
     texts = [f["text"] for f in data["flags"]]
     assert any(t.startswith("ann scores") and "under the check line" in t for t in texts)  # the run, not the median
     look = next(f for f in data["flags"] if f["category"] == "lens_look")
-    assert look["at"] == pytest.approx(3.25, abs=0.3) and "head direction only" in look["text"]  # its tail end
+    assert (look["at"], look["until"]) == pytest.approx((2.5, 3.25), abs=0.3) and "head direction only" in look["text"]
     line = next(n for n in data["notes"] if n.startswith("ann: median"))
     assert "fail 1." in line and "pass 0.00-" in line
 
@@ -291,9 +291,14 @@ def test_the_cached_embeddings_stay_out_of_git_and_go_with_their_photo(cast):
 
 
 @pytest.mark.parametrize("start,end,fix", [(0.0, 1.0, "trim"), (4.75, 5.75, "trim"), (0.0, 5.75, "retake"),
-                                           (1.0, 1.5, "retake"), (2.5, 3.0, "retake")])
+                                           (1.0, 1.5, "retake"), (2.5, 3.0, "retake"),
+                                           (0.5, 3.0, "trim"),  # over the middle of the take, and half of it
+                                           (0.0, 3.25, "retake")])  # more than half: too little would be left
 def test_a_trim_is_suggested_only_for_a_look_at_the_head_or_tail(start, end, fix):
     looks = [{"t": start + i * faces.STEP_S, "name": "ann", "severity": "medium", "basis": "head", "off_deg": 5}
              for i in range(int((end - start) / faces.STEP_S) + 1)]
-    flag, = faces.lens_flags(looks, seconds=6.0)
-    assert flaw_fixes.suggest_fix(flag, 6.0) == fix
+    flag, = faces.lens_flags(looks)
+    assert (flag.at, flag.until, flag.who) == (start, end, "ann")
+    assert flaw_fixes.suggest_fix(flag, 6.0, "frames") == fix
+    assert flaw_fixes.suggest_fix(flag, 6.0, "driver") == ("trim" if fix == "trim" else "blocking")
+    assert faces.lens_flags(looks, to_camera={"Ann"}) == []  # read as the clay and driver checks read "to_camera"
