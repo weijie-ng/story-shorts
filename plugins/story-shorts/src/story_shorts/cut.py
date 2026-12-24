@@ -604,6 +604,9 @@ def _has_sfx(rows) -> bool:
     return any(op["op"] == "sfx" for r in rows for op in r.get("ops", []))
 
 
+SILENT = 0.001  # -60 dBFS: what a sound loses at an edge of the cut goes unsaid below this
+
+
 def add_sfx(mix, root, rows, under: bool):
     """`mix` with the shots' "sfx" sounds added: those meant to duck under the narration (`under`), or the rest."""
     import numpy as np
@@ -614,15 +617,21 @@ def add_sfx(mix, root, rows, under: bool):
                 continue
             a = read_audio(Path(root) / (x.get("file") or x["clip"]))[round(x["in_s"] * SR):round(x["out_s"] * SR)]
             a = a * np.float32(10 ** (x["gain_db"] / 20))
-            rise, drop = min(len(a), SR // 125), min(len(a), SR // 25)  # 8 ms in, 40 ms out: no click
-            a[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
-            a[len(a) - drop:] *= np.linspace(1, 0, drop, dtype=np.float32)[:, None]
             at = r["start_frame"] * SR // FPS + round(x["at_s"] * SR)
             lo, hi = max(0, at), min(len(mix), at + len(a))
             if lo >= hi:
                 print(f"warn  {r['id']}: the sfx at {x['at_s']:g}s falls outside the cut; left out")
                 continue
-            mix[lo:hi] += a[lo - at:hi - at]
+            kept = a[lo - at:hi - at]
+            lost = np.concatenate([a[:lo - at], a[hi - at:]])
+            if lost.size and np.abs(lost).max() > SILENT:
+                how = ("starts before the cut and runs past its end" if at < lo and at + len(a) > hi else
+                       "starts before the cut" if at < lo else "runs past the cut's end")
+                print(f"warn  {r['id']}: the sfx at {x['at_s']:g}s {how}: {len(lost) / SR:.2f} s of it is left out")
+            rise, drop = min(len(kept), SR // 125), min(len(kept), SR // 25)  # 8 ms in, 40 ms out: no click
+            kept[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
+            kept[len(kept) - drop:] *= np.linspace(1, 0, drop, dtype=np.float32)[:, None]
+            mix[lo:hi] += kept
     return mix
 
 
@@ -804,6 +813,7 @@ def build_plain(root, rows, out, size, lines=()):
         bare = tmp / "bare.mp4"
         _run([*cmd, str(bare)])
         mix = _plain_sound(root, rows, sources) if overlap else read_audio(bare)
+        mix = mix[:total_frames(rows) * SR // FPS]  # not AAC's padding: a sound past the end is cut at the picture's
         mix = add_sfx(mix, root, rows, under=True)
         if lines:
             mix = lay_narration(mix, lines)

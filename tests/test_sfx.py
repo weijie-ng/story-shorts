@@ -277,3 +277,54 @@ def test_prompts_and_cut_refuse_a_file_they_cannot_use(film, entry, says):
     with pytest.raises(ProjectError, match="S01: .*" + says):
         build_prompts(film)
     assert not (film / "05_prompts" / "S01.md").read_text(encoding="utf-8").count("## Prompt")
+
+
+# ---- the cut's edges
+
+def _lay(film, at_s, samples, seconds=1.0, **entry):
+    """add_sfx's mix of `samples`, as a file entry at `at_s` of the one shot, into a silent cut of `seconds`."""
+    _sound_file(film / "07_edit" / "sfx" / "bed.wav", samples)
+    op = {"op": "sfx", "file": "07_edit/sfx/bed.wav", "in_s": 0, "out_s": len(samples) / SR, "at_s": at_s,
+          "gain_db": 0, "under_narration": False, **entry}
+    mix = np.zeros((round(seconds * SR), 2), np.float32)
+    return cut.add_sfx(mix, film, [{"id": "S01", "start_frame": 0, "ops": [op]}], under=False)
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("at_s, says", [
+    (0.5, "runs past the cut's end: 1.50 s of it is left out"),
+    (-1.5, "starts before the cut: 1.50 s of it is left out"),
+    (-0.5, "starts before the cut and runs past its end: 1.00 s of it is left out"),
+])
+def test_a_sound_the_cut_cuts_into_is_ramped_at_that_edge_and_said(film, capsys, at_s, says):
+    mix = _lay(film, at_s, np.full((2 * SR, 2), 0.25, np.float32))
+    assert capsys.readouterr().out == f"warn  S01: the sfx at {at_s:g}s {says}\n"
+    first, last = max(0, round(at_s * SR)), min(SR, round((at_s + 2) * SR)) - 1
+    assert mix[first, 0] == 0 and mix[last, 0] == 0  # no click at either edge
+    assert mix[first + SR // 125, 0] == pytest.approx(0.25, abs=1e-3)
+    assert mix[last - SR // 25, 0] == pytest.approx(0.25, abs=1e-3)
+
+
+@pytest.mark.ffmpeg
+def test_a_sound_inside_the_cut_or_with_only_silence_past_it_is_not_said(film, capsys):
+    bed = np.full((SR // 2, 2), 0.25, np.float32)
+    mix = _lay(film, 0.5, bed)  # ends with the cut
+    ramped = bed.copy()
+    ramped[:SR // 125] *= np.linspace(0, 1, SR // 125, dtype=np.float32)[:, None]
+    ramped[-SR // 25:] *= np.linspace(1, 0, SR // 25, dtype=np.float32)[:, None]
+    assert np.array_equal(mix[SR // 2:], ramped) and not mix[:SR // 2].any()
+    _lay(film, 0.5, np.concatenate([bed, np.zeros((SR, 2), np.float32)]))
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("smooth", [True, False])
+def test_a_bed_longer_than_the_cut_ends_quietly(film, monkeypatch, capsys, smooth):
+    _sound_file(film / "07_edit" / "sfx" / "bed.wav", np.full((5 * SR, 2), 0.25, np.float32) *
+                np.sin(2 * np.pi * 440 * np.arange(5 * SR) / SR, dtype=np.float32)[:, None])
+    _shots(film, {"sfx": [{"file": "07_edit/sfx/bed.wav", "at_s": 1.0}]})
+    monkeypatch.chdir(film)
+    assert main(["cut", *([] if smooth else ["--plain"])]) == 0
+    assert "runs past the cut's end: 4.00 s" in capsys.readouterr().out
+    mixed = cut.read_audio(film / "07_edit" / "roughcut_v1.mp4")[:2 * SR]
+    assert np.abs(mixed[-SR // 10:-SR // 20]).max() > 0.2 and np.abs(mixed[-SR // 200:]).max() < 0.08
