@@ -65,6 +65,7 @@ XF_S = 0.010   # crossfade at every sound joint
 DUCK_DB = -8.0        # the shot sound drops this much under each narration line ...
 DUCK_RAMP_S = 0.15    # ... with ramps this long
 NARRATION_DB = -4.0   # narration level on the mix
+READ_BYTES = 1 << 22  # the most one read of a pipe is offered: on Windows a read offered a whole take is many times slower
 
 
 def _shots(root: Path) -> list:
@@ -290,7 +291,7 @@ def _read_into(cmd, out) -> int:
         got = 0
         with p.stdout:
             while got < len(buf):
-                k = p.stdout.readinto(buf[got:])
+                k = p.stdout.readinto(buf[got:got + READ_BYTES])
                 if not k:
                     break
                 got += k
