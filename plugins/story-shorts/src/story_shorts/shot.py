@@ -3,8 +3,8 @@ A group of shots (G01) is one call, made by group_take.py and split back into ta
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
 approved clay to the restyle model (an edit) with its character and prop references; each result is trimmed back to the clay's
-real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/. A driver shot's paid step is not
-available yet: it is priced (retake_estimate) and nothing is sent."""
+real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/. A driver shot's approved driver
+render is edited by the driver model (driver_take.py)."""
 import dataclasses
 import json
 import re
@@ -320,12 +320,6 @@ class RetakeEstimate(NamedTuple):
     seconds: float              # the length that is priced
 
 
-def _no_driver_step(shot) -> None:
-    if shot.route == "driver":
-        raise ProjectError(f"{shot.id} is a driver shot, and the driver route's paid step is not available yet: nothing "
-                           "was sent")
-
-
 def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, retry_shape=0) -> RetakeEstimate:
     """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
     Known flaws block also quote, so no two numbers differ. A Blender shot is priced as a restyle-model edit of its approved
@@ -499,7 +493,7 @@ def _alone_in_group(root, shot, with_refs: bool) -> str:
 
 def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check=True,
              video: "VideoBackend | None" = None, refs=True, allow_unapproved=False, alone=False,
-             with_refs=False, retry_shape=0) -> list:
+             with_refs=False, retry_shape=0, tunnel=False, source_url=None) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
 
     A shot that belongs to a group is refused with both ways to retake it (and its costs) unless `alone` says to
@@ -518,6 +512,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     `retry_shape` reruns a call that came back in the wrong shape, that many times, for a call whose request cannot
     set the shape (a restyle); refused for any other (see conformance.can_retry). The dry run quotes the worst case.
 
+    A driver shot edits its approved driver render (driver_take.run_shot), which must be on a public URL for the job:
+    `tunnel` opens one from this machine, `source_url` names one the user hosts.
+
     Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
     root = Path(root)
     if count < 1:
@@ -529,7 +526,8 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         raise ProjectError(f'{sid} is an edit-only shot (its "edit" has "from"): it is made from another shot\'s take, '
                            "so there is nothing to generate")
     shot = parse_shot(root, sid)
-    _no_driver_step(shot)
+    if (tunnel or source_url) and shot.route != "driver":
+        raise ProjectError(f"{sid} is not a driver shot: --tunnel and --source-url host a driver video only")
     if refusal := film_facts.route_refusal(root):
         if not dry_run:
             raise ProjectError(refusal)
@@ -540,7 +538,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         raise ProjectError(f"{sid} is a Blender shot, which runs on {caps.family}, so its resolution is "
                            f"{' or '.join(caps.resolutions)}, not {res}")
     retake_note = ""
-    check_retry(retry_shape, "restyle" if shot.route == "blender" else "frames")  # a group member is a frames call too
+    check_retry(retry_shape, "frames" if shot.route == "frames" else "restyle")  # a group member is a frames call too
     if with_refs and not alone:
         raise ProjectError("--with-refs goes with --alone: it sends the group's references in a single-shot retake")
     if alone and not shot.group:
@@ -557,6 +555,12 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     if left:
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach {caps.family} as written: add the "
                            f"variable to {folders.REFERENCES}/refs.json (the art designer's), then run `story-shorts prompts`")
+    if shot.route == "driver":
+        from story_shorts import driver_take
+
+        return driver_take.run_shot(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
+                                    refs=refs, allow_unapproved=allow_unapproved, tunnel=tunnel,
+                                    source_url=source_url, retry_shape=retry_shape)
     if shot.route == "blender":
         _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
@@ -669,11 +673,18 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     OpenRouter job id for a Frames shot on HappyWan) as the next take of shot `sid`; returns its take id (None for a dry run). A Blender shot's restyle is saved
     in _raw/ and trimmed to the clay's real length, as `shot` does.
 
-    No spend line is written for it: the call's billed line is already in the spend log."""
+    No spend line is written for it: the call's billed line is already in the spend log. A driver shot's job is
+    fetched by driver_take.recover_take, which needs no id and logs the cost when the log does not hold it."""
     root = Path(root)
     cfg = load_config(root)
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
-    _no_driver_step(shot)
+    if shot.route == "driver":
+        from story_shorts import driver_take
+
+        return driver_take.recover_take(root, shot, cfg, interaction_id, res=res, check=check, dry_run=dry_run,
+                                        video=video)
+    if not interaction_id:
+        raise ProjectError("--recover needs the interaction or job id: only a driver shot is recovered without one")
     caps = video_models.video_model_for(cfg, shot.route)
     spend._check_res(res, caps)  # rejects an unsupported res
     real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None
@@ -734,9 +745,15 @@ def register(sub) -> None:
                         "whose request cannot set the shape (a Blender shot's restyle); the dry run quotes the worst case")
     p.add_argument("--skip-test", action="store_true",
                    help="a group: go to the keeper resolution with no test run")
-    p.add_argument("--recover", metavar="INTERACTION_ID",
+    p.add_argument("--tunnel", action="store_true",
+                   help="a driver shot: serve its approved driver video from this machine through a temporary public "
+                        "Cloudflare quick tunnel while the job runs (needs cloudflared)")
+    p.add_argument("--source-url", metavar="URL",
+                   help="a driver shot: the https URL where you host its approved driver video, instead of --tunnel")
+    p.add_argument("--recover", metavar="INTERACTION_ID", nargs="?", const="",
                    help="save the video of an earlier call that was billed but gave none (an interaction id, or a HappyWan "
-                        "job id), as a new take (no new spend). For a group: a run id such as R02 splits that run's kept video "
+                        "job id), as a new take (no new spend). A driver shot needs no id: the unfinished job recorded for "
+                        "it at --res is fetched. For a group: a run id such as R02 splits that run's kept video "
                         "again, when the split failed (no call, no new spend)")
 
 
@@ -744,12 +761,19 @@ def run(args) -> int:
     if re.fullmatch(GROUP_ID, args.shot):
         from story_shorts import group_take
 
+        if args.recover == "":  # not the same as no --recover, which makes a new paid call
+            raise ProjectError("a group's --recover needs the interaction or job id, or a run id such as R02")
+        if args.tunnel or args.source_url:
+            raise ProjectError("--tunnel and --source-url are for a driver shot; a group holds none")
+
         return group_take.run(args)
     if not re.fullmatch(SHOT_ID, args.shot):
         raise ProjectError(f"{args.shot!r} is not a shot or group id (expected something like S01, S10a or G01)")
     if args.skip_test:
         raise ProjectError(f"--skip-test is for a group; {args.shot} is a shot")
-    if args.recover:
+    if args.recover is not None:
+        if args.tunnel or args.source_url:
+            raise ProjectError("--recover fetches a job that was sent: leave out --tunnel and --source-url")
         if args.retry_shape:
             raise ProjectError("--retry-shape does not go with --recover: a recovery makes no new call to rerun")
         if not args.res:
@@ -761,5 +785,5 @@ def run(args) -> int:
     made = run_shot(find_root(), args.shot, res=args.res, count=args.count, backend=args.backend,
                     dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
                     allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs,
-                    retry_shape=args.retry_shape)
+                    retry_shape=args.retry_shape, tunnel=args.tunnel, source_url=args.source_url)
     return 1 if not args.dry_run and len(made) < args.count else 0

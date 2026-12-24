@@ -8,7 +8,7 @@ from helpers import _clay_shot, _refs, _shot, _shots
 from story_shorts import check_clip, check_frame, doctor, model_table, spend, video_models as vm
 from story_shorts.project import ProjectError, load_config
 from story_shorts.prompts import DRIVER_EDIT, DRIVER_REFS, build_prompts
-from story_shorts.shot import recover_take, retake_estimate, run_shot
+from story_shorts.shot import retake_estimate, run_shot
 from story_shorts.shotfile import parse_shot
 from story_shorts.timing import run_timing
 
@@ -91,13 +91,11 @@ def test_an_unknown_driver_name_is_noted(film):
     assert any("[models] driver = 'acme/x'" in n for n in model_table.unrecorded_notes(models))
 
 
-def test_the_paid_step_stops_and_sends_nothing(film):
+def test_the_paid_step_without_an_approved_driver_sends_nothing(film):
     build(film, driver_shot())
     for dry_run in (False, True):
-        with pytest.raises(ProjectError, match="driver route's paid step is not available yet"):
+        with pytest.raises(ProjectError, match="no driver render yet: render it with `story-shorts driver S01`"):
             run_shot(film, "S01", dry_run=dry_run)
-    with pytest.raises(ProjectError, match="not available yet"):
-        recover_take(film, "S01", "job-1", res="480p")
     assert not (film / ".story-shorts" / "spend.jsonl").exists()
 
 
