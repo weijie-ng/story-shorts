@@ -217,6 +217,11 @@ A paid command sends its prompt and the pictures and clips it attaches to the mo
 and the model's maker for HappyWan. Photos of real people that a call attaches go with it. story-shorts cannot delete
 what a provider keeps.
 
+Omni video goes through Google's Interactions API, which keeps each request, pictures and clips included, for 55 days
+on the paid tier (1 day on the free tier). In AI Studio you can delete an interaction, or set a paid project to keep
+them 7, 14, 28 or 55 days ([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention),
+read 2026-12-25).
+
 - **A `driver` take:** the driver video, the shot's reference images (as smaller JPEGs) and the prompt go to
   OpenRouter and HappyWan's maker. They fetch the video from a public address: with `--tunnel`, a temporary Cloudflare
   quick tunnel from your machine (one random path that serves only that video; anyone with the address can fetch it
