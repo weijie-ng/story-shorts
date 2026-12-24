@@ -463,17 +463,6 @@ def _motion_checks(root, sid: str) -> int:
         return 0
 
 
-def _ranges(numbers: list) -> str:
-    """[1, 2, 3, 7] as "1-3, 7"."""
-    runs: list = []
-    for n in numbers:
-        if runs and n == runs[-1][1] + 1:
-            runs[-1][1] = n
-        else:
-            runs.append([n, n])
-    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
-
-
 def run(args) -> int:
     root = find_root()
     if args.init_library:
@@ -507,7 +496,10 @@ def run(args) -> int:
     counts = ", ".join(f"{name} {len(done)}" for name, done in result["rendered"].items() if done)
     print(f"Rendered now: {counts}" if counts else "Every frame was already there")
     if not result["complete"]:
-        print(f"Still to render: frames {_ranges(result['missing'])}. Run story-shorts driver {sid}"
+        from story_shorts import motion_check
+
+        left = motion_check._ranges([n in result["missing"] for n in range(1, result["frames"] + 1)])
+        print(f"Still to render: frames {motion_check._spans(left)}. Run story-shorts driver {sid}"
               + (" --preview" if args.preview else "") + " (without --frames) to finish.")
         return 0
     print(f"{'Preview' if args.preview else 'Driver'} {sid}: {rel(result['mp4'])} ({result['frames']} frames, "

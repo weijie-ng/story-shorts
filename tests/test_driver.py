@@ -97,6 +97,14 @@ def test_command_refuses_an_edit_only_shot_and_a_missing_id(film, monkeypatch, c
     assert "name a shot" in capsys.readouterr().err
 
 
+def test_a_partial_run_names_the_frames_still_to_render(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    monkeypatch.setattr(driver, "run_driver", lambda *a, **k: {
+        "complete": False, "missing": [1, 2, 3, 7], "frames": 8, "warnings": [], "rendered": {"beauty": [4]}})
+    assert main(["driver", "S01", "--frames", "4"]) == 0
+    assert "Still to render: frames 1-3, 7. Run story-shorts driver S01" in capsys.readouterr().out
+
+
 def test_frames_that_cannot_be_read_are_dropped(tmp_path):
     def png(name, size=(4, 6)):
         Image.new("RGB", size, (9, 9, 9)).save(tmp_path / name)
