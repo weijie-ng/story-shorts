@@ -54,6 +54,14 @@ def _find_bash():
 
 BASH = _find_bash()
 
+@pytest.fixture(autouse=True)
+def _no_local_comfyui(monkeypatch):
+    """No test asks a ComfyUI that happens to run on this machine; one that needs a ComfyUI starts a fake and names it."""
+    from story_shorts import comfy
+
+    monkeypatch.setattr(comfy, "DEFAULT_URL", "off")
+
+
 @pytest.fixture
 def project(tmp_path):
     (tmp_path / "story-shorts.toml").write_text('title = "Test Film"\n', encoding="utf-8")

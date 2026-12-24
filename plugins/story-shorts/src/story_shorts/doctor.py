@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import __version__, model_table, shot_fields, spend, video_inputs, video_models
+from story_shorts import __version__, comfy, model_table, shot_fields, spend, video_inputs, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -122,6 +122,7 @@ def run_checks(root: Path | None) -> list[Check]:
         from story_shorts import face_hooks  # lazy: nothing for a film with no face to check
 
         checks += [Check(*line) for line in face_hooks.doctor_checks(root)]
+    checks += [Check(line, True, "") for line in comfy.doctor_lines(root)]  # optional: never a failure
     return checks
 
 
