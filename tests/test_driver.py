@@ -540,9 +540,10 @@ def test_a_switch_drawn_on_twos_stays_a_switch(copy, tmp_path):
     run_in_blender(tmp_path, SWITCHES, copy, clay.clay_paths(copy, "S01").blend)
     driver.run_measure(copy, "S01")
     rows = _measure(copy)["frames"][:3]
-    cup, dot = ([r["props"][name]["com"] for r in rows] for name in ("cup", "dot"))
+    cup = [r["props"]["cup"]["com"] for r in rows]
     assert cup[1] == cup[0] and cup[2] != cup[0]  # not half taken on the frame between
-    assert dot[1] == dot[0] and dot[2][2] == pytest.approx(0.2, abs=1e-3)  # nor half grown
+    assert ["dot" in r["props"] for r in rows] == [False, False, True]  # nor half grown: nothing, then whole
+    assert rows[2]["props"]["dot"]["com"][2] == pytest.approx(0.2, abs=1e-3)
 
 
 # a sheet of paper, a mesh with no thickness, that drops through the air

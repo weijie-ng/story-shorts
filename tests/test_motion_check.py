@@ -454,6 +454,33 @@ def test_what_rests_on_furniture_or_hangs_flush_on_a_wall_is_held_up(tmp_path):
     pairs = mc.load_measure(root, "S01")["frames"][0]["pairs"]
     assert ["set_room_wall_far", "picture", 0.0] in pairs and ["set_room_table", "plate", 0.0] in pairs
 
+# A ball with its origin at its middle, resting on the floor, put away by a scale of nothing on frames 1-3.
+NOT_THERE_YET = """
+ball = box("ball", 0.2, 0.2, 0.2, x=0.3, y=-0.5, z=0.1)
+for v in ball.data.vertices:
+    v.co.z -= 0.1
+for frame, size in ((1, 0.0), (4, 1.0)):
+    ball.scale = (size, size, size)
+    ball.keyframe_insert("scale", frame=frame)
+for layer in ball.animation_data.action.layers:
+    for strip in layer.strips:
+        for bag in strip.channelbags:
+            for fc in bag.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "CONSTANT"
+"""
+
+
+@pytest.mark.blender
+def test_a_prop_scaled_to_nothing_is_not_measured_as_hovering(tmp_path):
+    root = make_film(tmp_path, NOT_THERE_YET, **MEANT)
+    driver.init_library(root)
+    driver.run_measure(root, "S01")
+    assert mc.report(root, "S01")["flags"] == []
+    rows = mc.load_measure(root, "S01")["frames"]
+    assert ["ball" in row["props"] for row in rows] == [False] * 3 + [True] * 3
+
+
 # One-surface meshes: a room shell open to the camera and a bowl with a thing in it. And a closed block whose faces do
 # not share their vertices, as an imported mesh's do not at its seams, sunk 50 mm into the table.
 ONE_SURFACE = """

@@ -17,7 +17,7 @@ measure.json, schema 1:
                  "chars": {name: C}, "props": {name: P}, "movers": {name: M},
                  "pairs": [[a, b, d], ...]}]}
 
-An entity that does not render on a frame is absent from that frame's maps and pairs.
+An entity that does not render on a frame, or is scaled to nothing, is absent from that frame's maps and pairs.
 
 C: "com" [x, y, z] volume-weighted centre of mass of its parts; "low_z" its lowest point; "gap" the smallest height of
    its lowest points over the surface under them (positive: nothing of it touches anything below, negative: sunk in;
@@ -139,7 +139,8 @@ class Body:
 
 
 def bodies(objects, depsgraph, scale: float, cache: "dict | None" = None) -> list:
-    """The Body of each object that renders now and has faces. `cache` keeps a still object's body between frames."""
+    """The Body of each object that renders now, has faces and is not put away by a scale of nothing, which leaves all
+    its vertices at one point. `cache` keeps a still object's body between frames."""
     out = []
     for o in objects:
         if o.hide_render or o.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
@@ -150,7 +151,7 @@ def bodies(objects, depsgraph, scale: float, cache: "dict | None" = None) -> lis
             body = Body(o, depsgraph, scale)
             if cache is not None:
                 cache[key] = body
-        if len(body.tris):
+        if len(body.tris) and np.any(body.hi - body.lo > 1e-6):
             out.append(body)
     return out
 
