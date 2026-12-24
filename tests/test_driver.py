@@ -410,6 +410,38 @@ def test_the_library_dresses_the_shot_and_locks_its_props(copy, tmp_path):
     assert red > 0 and blue > 0
 
 
+# a prop of the library's for a stand-in that the blocking puts away by a scale of nothing on frames 1-3
+BALL_PROP = COMMON + """
+box("ball", 0.2, 0.2, 0.2, coll=bpy.data.collections["PROPS"])
+bpy.ops.wm.save_mainfile()
+"""
+BALL_STAND_IN = COMMON + """
+ball = box("ball", 0.2, 0.2, 0.2, x=0.3, y=-0.5)
+for frame, size in ((1, 0.0), (4, 1.0)):
+    ball.scale = (size, size, size)
+    ball.keyframe_insert("scale", frame=frame)
+for layer in ball.animation_data.action.layers:
+    for strip in layer.strips:
+        for bag in strip.channelbags:
+            for fc in bag.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "CONSTANT"
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_library_prop_is_put_away_with_its_stand_in(copy, tmp_path):
+    run_in_blender(tmp_path, BALL_PROP, copy, copy / "03_blender" / "library" / "library.blend")
+    run_in_blender(tmp_path, BALL_STAND_IN, copy, clay.clay_paths(copy, "S01").blend)
+    assert driver.run_driver(copy, "S01")["complete"]
+    p = driver_files.driver_paths(copy, "S01")
+    for n, shown in ((1, False), (3, False), (4, True), (6, True)):
+        assert bool(_mask(copy, "ball", n).any()) == shown, n
+        with Image.open(p.props_rgba / f"f_{n:04d}.png") as im:
+            assert bool(np.asarray(im.convert("RGBA"))[..., 3].any()) == shown, n
+
+
 @blender_test
 def test_a_library_without_the_room_or_the_lights_says_so(copy, tmp_path):
     _override(copy, light_state="dusk")
