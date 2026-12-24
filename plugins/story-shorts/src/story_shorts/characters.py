@@ -28,15 +28,20 @@ def character_dirs(root: Path) -> list:
     return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith("_"))
 
 
-def is_real_person(folder: Path) -> bool:
-    """True when the folder's character.md says `**Type:** real person` (the template's unfilled list of types does
-    not)."""
+def character_type(folder: Path) -> str:
+    """The `**Type:**` line of the folder's character.md, lower case; "" when there is none."""
     try:
         text = (Path(folder) / "character.md").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return False
+        return ""
     m = re.search(r"^[ \t]*(?:[-*][ \t]+)?\*\*Type:\*\*[ \t]*(.*)$", text, re.M | re.I)
-    return bool(m) and m.group(1).strip().lower().startswith("real person")
+    return m.group(1).strip().lower() if m else ""
+
+
+def is_real_person(folder: Path) -> bool:
+    """True when the folder's character.md says `**Type:** real person` (the template's unfilled list of types does
+    not)."""
+    return character_type(folder).startswith("real person")
 
 
 def images_in(folder: Path) -> list:
