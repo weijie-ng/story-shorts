@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from story_shorts import characters, clay
-from story_shorts.approvals import _sha256, character_keys, record_inputs, render_state
+from story_shorts.approvals import _rel, _sha256, character_keys, record_inputs, render_state
 from story_shorts.project import ProjectError
 
 # What an approval adds to driver.json; a new render keeps these, and each holds only while its sha256 matches.
@@ -54,15 +54,15 @@ def seconds(root, sid: str) -> "float | None":
 
 def record_render(root, sid: str, data: dict, sources=()) -> dict:
     """Write driver.json for a fresh render, the mp4 already in place: `data` holds the render's own keys; "schema",
-    "shot" and the mp4's "sha256" are filled in, and `sources` (paths in the film that the render was made from, such
-    as the library .blend) are kept as "sources". An earlier approval is kept: it reads approved again only when the
+    "shot" and the mp4's "sha256" are filled in, and `sources` (the files the render was made from, such as the library
+    .blend, as paths in the film or absolute) are kept as "sources", relative to the film. An earlier approval is kept: it reads approved again only when the
     new mp4 is the approved one. Returns what was written."""
     p = driver_paths(root, sid)
     digest = _sha256(p.mp4)
     if digest is None:
         raise ProjectError(f"{p.mp4.name} is missing, so there is no driver render to record")
     new = {**{k: v for k, v in data.items() if k not in APPROVAL_KEYS}, "schema": 1, "shot": sid, "sha256": digest,
-           "sources": [str(s).replace("\\", "/") for s in sources]}
+           "sources": [_rel(root, Path(root) / str(s).replace("\\", "/")) for s in sources]}
     return clay._update(root, p, lambda old: {**new, **{k: old[k] for k in APPROVAL_KEYS if k in old}})
 
 

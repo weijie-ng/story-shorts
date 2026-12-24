@@ -68,8 +68,8 @@ def _stamp() -> str:
 
 def register(root, name: str, files) -> dict:
     """Say which `files` (paths in the film, or absolute paths inside it) gate `name` covers, as they are now; returns
-    the record. An earlier approval stays, so registering the same bytes again keeps the gate approved and anything
-    else reads stale."""
+    the record. An earlier approval stays, so registering the same files with the same bytes keeps the gate approved
+    and anything else (another file name too) reads stale."""
     root = Path(root)
     entry(root, name)  # refuses an unknown name
     covered = _now(root, [_rel(root, f) for f in files])

@@ -165,3 +165,8 @@ def test_approval_records_the_characters_rules(film):
     assert "02_references/characters/mira/character.md#Moving" in df.load(film, "S04")["inputs"]
     (d / "character.md").write_text("# Character: Mira\n\n## Moving\nFast.\n", encoding="utf-8")
     assert df.driver_state(film, "S04") == "review"
+
+
+def test_sources_given_as_absolute_paths_are_kept_as_paths_in_the_film(film):
+    data = render(film, sources=[film / "03_blender" / "library.blend"])
+    assert data["sources"] == ["03_blender/library.blend"]
