@@ -69,7 +69,8 @@ def _entity_differences(who: str, a, b) -> list:
         return [Difference(who, "entities", text)]
     out = []
     if "at" in a and "at" in b and not _same_place(a["at"], b["at"]):
-        out.append(f"{who} moved from {a['at']} to {b['at']}")
+        was, now = (_place(e["at"]).removeprefix("at ") for e in (a, b))
+        out.append(f"{who} moved from {was} to {now}")
     for key in shot_fields.ENTITY_WORDS:
         if key in a and key in b and a[key] != b[key]:
             out.append(f"{who} {key} {a[key]} -> {b[key]}")
@@ -86,7 +87,7 @@ def differences(prev: dict, cur: dict) -> list:
     if prev.get("light") and cur.get("light") and prev["light"].strip().lower() != cur["light"].strip().lower():
         out.append(Difference("light", "light", f"light {prev['light']} -> {cur['light']}"))
     a_doors, b_doors = prev.get("doors", {}), cur.get("doors", {})
-    out += [Difference(door, "doors", f"{door} {a_doors[door]} -> {b_doors[door]}")
+    out += [Difference(door, "doors", f"door {door} {a_doors[door]} -> {b_doors[door]}")
             for door in a_doors if door in b_doors and a_doors[door] != b_doors[door]]
     if "entities" in prev and "entities" in cur:
         a_all, b_all = prev["entities"], cur["entities"]

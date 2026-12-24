@@ -104,4 +104,7 @@ def test_the_review_and_the_sheets_word_a_state_the_same_way():
     assert lines == ["door back open", "cup: held by girl, at rest", "fox: out of the picture"]
     told = clip_review.plan_text({"shots": [{"id": "S01", "state_in": state}]}, "S01")
     assert "At the start: " + "; ".join(lines) in told
+    moved = continuity.differences({"doors": {"back": "open"}, "entities": {"cup": {"at": "held:girl"}}},
+                                   {"doors": {"back": "closed"}, "entities": {"cup": {"at": "table"}}})
+    assert [d.text for d in moved] == ["door back open -> closed", "cup moved from held by girl to table"]
 
