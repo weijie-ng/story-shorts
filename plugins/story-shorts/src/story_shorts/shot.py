@@ -164,22 +164,35 @@ def next_free_take(root: Path, sid: str) -> str:
         if m:
             n = max(n, int(m.group(1)) + 1)
     for p in (Path(root) / HELD_TAKES).glob(f"{sid}_T*"):
-        try:
-            pid = int(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
         m = re.fullmatch(rf"{re.escape(sid)}_T(\d+)", p.name)
-        if m and progress._alive(pid):  # a run that died holds nothing
+        if m and _holds(root, sid, f"T{m.group(1)}"):
             n = max(n, int(m.group(1)) + 1)
     return f"T{n:02d}"
 
 
+def _holds(root: Path, sid: str, tid: str) -> bool:
+    """Whether a running command holds take id `tid` of `sid`."""
+    try:
+        pid = int((Path(root) / HELD_TAKES / f"{sid}_{tid}").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return progress._alive(pid)  # a run that died holds nothing
+
+
+def free_take(root: Path, sid: str, wanted: "str | None" = None) -> str:
+    """`wanted` (the id a job was sent for) while no row has it and no running command holds it; else the next free."""
+    if wanted and not _holds(root, sid, wanted) and all(t.take != wanted for t in shotfile.takes(root, sid)):
+        return wanted
+    return next_free_take(root, sid)
+
+
 @contextlib.contextmanager
-def held_take(root: Path, sid: str):
-    """The next free take id of `sid`, this run's until the block ends. Keep the block open until the video is on
-    disk: before that nothing else says the id is taken, and a second run would write over it."""
+def held_take(root: Path, sid: str, wanted: "str | None" = None):
+    """The next free take id of `sid` (or `wanted`, while it is free), this run's until the block ends. Keep the block
+    open until the video is on disk: before that nothing else says the id is taken, and a second run would write over
+    it."""
     with records.locked(shotfile.shot_path(root, sid)):
-        tid = next_free_take(root, sid)
+        tid = free_take(root, sid, wanted)
         mark = Path(root) / HELD_TAKES / f"{sid}_{tid}"
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text(str(os.getpid()), encoding="utf-8")

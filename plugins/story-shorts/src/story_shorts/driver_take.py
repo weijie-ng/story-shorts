@@ -5,6 +5,7 @@ shot's prompt and references. Before anything is paid: the render is approved, u
 the user; its motion checks hold; what leaves the machine is printed; the cap holds; and a claim on disk (claims)
 makes sure no second job is sent for the same take. The video is put on a public URL (source_host) only for the job.
 Nothing is ever retried or resubmitted: a job that was sent is fetched with `--recover`."""
+import contextlib
 import dataclasses
 import re
 from pathlib import Path
@@ -221,49 +222,51 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     with claims.working(root, label), source_host.hosted(blob, source_url) as public_url:
         claims.check(root, label)  # before the cap is asked: an unfinished job says to recover, not to raise the cap
         for i in range(count):
-            tid = shot_cmd.next_free_take(root, sid)
-            item = f"{sid}_{tid}_{res}"
-            target = dest / f"{item}.mp4"
-            with spend.reserve(root, cfg, per_take, item):
-                claim = claims.acquire(root, label, shot_cmd._rel(root, target), per_take)
-                video.job, video.may_have_started = claim, False
-                try:
-                    url = public_url()
-                    video_inputs.guard(root, ref_paths)
-                    print(f"{sid} take {i + 1}: sending to {rec.family} (a take often takes 5 to 20 minutes; run it in "
-                          "the background)", flush=True)
-                    cost = video.edit(url, shot.prompt, res, target, refs=ref_paths, audio=audio, seconds=seconds)
-                except BaseException:  # Ctrl+C included: the claim goes only when no job can exist
-                    if video.may_have_started:
-                        print(f"{sid}: stopped after the request was sent. Do not run the shot again; fetch the job "
-                              f"with story-shorts shot {sid} --recover --res {res}", flush=True)
-                    else:
-                        claim.release()
-                        print(f"{sid}: nothing was submitted", flush=True)
-                    raise
-                if cost is None:
-                    _no_video(claim, video, root, sid, res, item)
-                    print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+            # the take id is this run's until the video is on disk: a run at another resolution gets its own
+            with shot_cmd.held_take(root, sid) as tid:
+                item = f"{sid}_{tid}_{res}"
+                target = dest / f"{item}.mp4"
+                with spend.reserve(root, cfg, per_take, item):
+                    claim = claims.acquire(root, label, shot_cmd._rel(root, target), per_take)
+                    video.job, video.may_have_started = claim, False
+                    try:
+                        url = public_url()
+                        video_inputs.guard(root, ref_paths)
+                        print(f"{sid} take {i + 1}: sending to {rec.family} (a take often takes 5 to 20 minutes; run it "
+                              "in the background)", flush=True)
+                        cost = video.edit(url, shot.prompt, res, target, refs=ref_paths, audio=audio, seconds=seconds)
+                    except BaseException:  # Ctrl+C included: the claim goes only when no job can exist
+                        if video.may_have_started:
+                            print(f"{sid}: stopped after the request was sent. Do not run the shot again; fetch the job "
+                                  f"with story-shorts shot {sid} --recover --res {res}", flush=True)
+                        else:
+                            claim.release()
+                            print(f"{sid}: nothing was submitted", flush=True)
+                        raise
+                    if cost is None:
+                        _no_video(claim, video, root, sid, res, item)
+                        print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+                        break
+                    result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit", model=rec,
+                                                     res=res)
+                    cost_note = f"; {video.cost_note}" if video.cost_note else ""
+                    # money first: the spend line is written before the take row
+                    spend.record(root, "shot", item, cost,
+                                 result.detail(f"{cfg.backend}, driver edit {seconds:g}s{shot_cmd.shape_note(video)}"
+                                               f"{cost_note}"),
+                                 extra={**result.fields("edit", model, res), "job_id": video.last_id,
+                                        "prompt_words": len(shot.prompt.split())})
+                if result.refused:
+                    shot_cmd.keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
+                    claim.done()
+                    print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
                     break
-                result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit", model=rec,
-                                                 res=res)
-                cost_note = f"; {video.cost_note}" if video.cost_note else ""
-                # money first: the spend line is written before the take row
-                spend.record(root, "shot", item, cost,
-                             result.detail(f"{cfg.backend}, driver edit {seconds:g}s{shot_cmd.shape_note(video)}"
-                                           f"{cost_note}"),
-                             extra={**result.fields("edit", model, res), "job_id": video.last_id,
-                                    "prompt_words": len(shot.prompt.split())})
-            if result.refused:
-                shot_cmd.keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
-                claim.done()
-                print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
-                break
-            append_take(root, sid, tid, res, f"{cfg.backend} US${cost:.3f}, {model}, {seconds:g}s, driver edit, refs "
-                        f"{ref_note}{shot_cmd.shape_note(video)}{shot_cmd.id_note(video)}")
-            claim.done()  # only now is the job in the film
-            made.append(tid)
-            print(f"saved  {shot_cmd._rel(root, target)}  (US${cost:.3f})", flush=True)
+                append_take(root, sid, tid, res, f"{cfg.backend} US${cost:.3f}, {model}, {seconds:g}s, driver edit, refs "
+                            f"{ref_note}{shot_cmd.shape_note(video)}"
+                            f"{shot_cmd.id_note(video)}")
+                claim.done()  # only now is the job in the film
+                made.append(tid)
+                print(f"saved  {shot_cmd._rel(root, target)}  (US${cost:.3f})", flush=True)
     if check:  # after the tunnel is closed
         for tid in made:
             shot_cmd._check_take(root, sid, tid)
@@ -311,9 +314,18 @@ def _recover(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry
             claim.done()
         print(f"{sid}: job {job_id} is already in the film as {have.take}; nothing to fetch")
         return have.take
-    tid = Path(mine["out"]).stem.split("_")[1] if mine else None
-    if tid is None or any(t.take == tid for t in rows):
-        tid = shot_cmd.next_free_take(root, sid)
+    wanted = Path(mine["out"]).stem.split("_")[1] if mine else None
+    with contextlib.ExitStack() as run:  # the take id is this run's until its video is on disk, as in run_shot
+        tid = (shot_cmd.free_take(root, sid, wanted) if dry_run
+               else run.enter_context(shot_cmd.held_take(root, sid, wanted)))
+        return _fetch(root, shot, cfg, rec, job_id, res, check, dry_run, video, tid,
+                      claim, mine["estimate_usd"] if mine else None, known)
+
+
+def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_run: bool, video, tid: str, claim,
+           estimate_usd, known: bool) -> "str | None":
+    """Fetch job `job_id` into take `tid`."""
+    sid = shot.id
     out = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: recovering job {job_id} as {shot_cmd._rel(root, out)} (already submitted: no new job)")
     if dry_run:
@@ -331,7 +343,7 @@ def _recover(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry
         if video.billed and not logged:
             shot_cmd.record_billed_failure(root, "shot", out.stem, video, recover_hint=False)
         elif video.job_state == "gone" and known and not logged:  # it ran and was not fetched: probably billed
-            spend.record(root, "shot", out.stem, mine["estimate_usd"],
+            spend.record(root, "shot", out.stem, estimate_usd,
                          f"unconfirmed: the job expired before it was fetched; interaction {job_id}",
                          extra={"no_video": True, "recoverable": False, "job_id": job_id})
         if video.job_state and known:  # it will never give a video: the shot may be sent again

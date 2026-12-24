@@ -754,3 +754,43 @@ def test_a_dry_run_with_no_render_yet_still_shows_the_price(driver, capsys):
     assert run_shot(driver, "S01", dry_run=True) == []
     out = capsys.readouterr().out
     assert "no driver render yet" in out and "price: 5 source s" in out and "has not confirmed" not in out
+
+
+# ---------------------------------------------------------------- the take id and the driver that was sent
+
+def _held_submit(root, clips, res):
+    """A run at `res` stopped in its submit until released: (release, the thread, what it made)."""
+    inside, release, result = threading.Event(), threading.Event(), {}
+
+    def slow_submit():
+        inside.set()
+        assert release.wait(30)
+        return accepted("gen-slow")
+
+    video = backend(slow_submit, done(), (200, clips[1]))
+    thread = threading.Thread(target=lambda: result.update(made=take(root, video, res=res)))
+    thread.start()
+    assert inside.wait(30)
+    return release, thread, result
+
+
+def test_two_resolutions_of_one_shot_at_once_get_two_take_ids(driver, clips):
+    release, thread, result = _held_submit(driver, clips, "480p")
+    try:
+        second = take(driver, backend(*ok_replies(clips, "gen-b")), res="720p")
+    finally:
+        release.set()
+        thread.join(60)
+    assert (result["made"], second) == (["T01"], ["T02"])
+    assert sorted(t.take for t in takes(driver, "S01")) == ["T01", "T02"]
+
+
+def test_a_recovery_does_not_take_the_id_a_running_take_holds(driver, clips):
+    stop_after_submit(driver)  # its claim names T01
+    release, thread, result = _held_submit(driver, clips, "720p")  # no row says T01 is taken, so this run has it
+    try:
+        recovered = recover_take(driver, "S01", "", res="480p", video=backend(done(), (200, clips[1])))
+    finally:
+        release.set()
+        thread.join(60)
+    assert (recovered, result["made"]) == ("T02", ["T01"])
