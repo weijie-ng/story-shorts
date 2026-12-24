@@ -295,8 +295,10 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
             raise ProjectError(f"the patched video has {media.clip_frames(part)} frames, the take {total}")
         shift, spread = _outside(clip, part, mask)
         if abs(shift) > LUMA_SHIFT:
-            raise ProjectError(f"the mean luma outside the mask moved by {shift:+.2f} (limit {LUMA_SHIFT}); "
-                               "no take was added")
+            raise ProjectError(f"the mean luma outside the mask moved by {shift:+.2f} (limit {LUMA_SHIFT}) when the "
+                               "video was written again; no take was added. Blacks or whites outside video range do "
+                               "this, and no plate, mask or --from/--to changes it: fix the flaw another way, such as "
+                               "a paid edit of the take")
         with new_take(root, sid) as tid:
             target = gen / f"{sid}_{tid}_{res}.mp4"
             part.replace(target)

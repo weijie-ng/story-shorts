@@ -124,6 +124,19 @@ def test_the_fault_goes_the_passer_stays_and_the_rest_is_untouched(take, film, c
         "S01_T01_360p.mp4", "S01_T02_360p.mp4"]
 
 
+def test_a_take_that_cannot_be_written_again_unchanged_is_refused_with_the_reason(take, film, capsys):
+    take()
+    clip = film / "06_generations" / "S01_T01_360p.mp4"
+    dark = film / "dark.mp4"  # blacks under video range, in a take not marked full range
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", "lutyuv=y=val*0.08", "-c:v", "libx264",
+                    "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy", str(dark)], check=True)
+    dark.replace(clip)
+    assert _patch() == 2
+    said = capsys.readouterr().err
+    assert "Blacks or whites outside video range" in said and "such as a paid edit" in said
+    assert not _out(film).exists()
+
+
 def test_from_and_to_patch_only_that_part(take, film):
     clip = take(mover=False)
     assert _patch("--from", "0.5", "--to", "1.0") == 0
