@@ -28,6 +28,11 @@ def character_dirs(root: Path) -> list:
     return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith("_"))
 
 
+def unmarked(value: str) -> str:
+    """A value typed in a markdown file without its backticks and bold or italic asterisks."""
+    return re.sub(r"[`*]", "", value)
+
+
 def is_real_person(folder: Path) -> bool:
     """True when the folder's character.md says `**Type:** real person` (the template's unfilled list of types does
     not)."""
@@ -36,7 +41,7 @@ def is_real_person(folder: Path) -> bool:
     except (OSError, UnicodeDecodeError):
         return False
     m = re.search(r"^[ \t]*(?:[-*][ \t]+)?\*\*Type:\*\*[ \t]*(.*)$", text, re.M | re.I)
-    return bool(m) and m.group(1).strip().lower().startswith("real person")
+    return bool(m) and unmarked(m.group(1)).strip().lower().startswith("real person")
 
 
 def images_in(folder: Path) -> list:
