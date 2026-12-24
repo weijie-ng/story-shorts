@@ -16,7 +16,6 @@ check-clip is calibrated against.
 
 `status_lines` is what `status` says of all this, and of the renders and paid jobs that did not finish."""
 import json
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -526,10 +525,9 @@ def job_lines(root) -> list:
         if isinstance(ts, (int, float)):
             ts = datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
         since = f", since {ts}" if ts else ""
-        pid = job.get("pid")
-        if pid != os.getpid() and progress._alive(pid):
-            out.append(f"Paid job running: {label} (job {iid or 'id not known yet'}{since}); process {pid} is still on "
-                       "it. Do not submit it again")
+        if claims.busy(root, label):
+            out.append(f"Paid job running: {label} (job {iid or 'id not known yet'}{since}); a story-shorts command is "
+                       "still on it. Do not submit it again")
             continue
         sid, _, res = label.rpartition("_")
         how = f"story-shorts shot {sid} --recover {iid or '<job id>'} --res {res}"
