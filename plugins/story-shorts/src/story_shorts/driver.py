@@ -34,8 +34,12 @@ from story_shorts.project import ProjectError, find_root, load_config
 SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_driver.py"
 LIBRARY = f"{folders.BLENDER}/library"
 STARTING_LIBRARY = "library.blend"  # what --init-library writes
+# how the set is textured and the props added: by a script, so the starting library plus the script rebuild it
+DRESS = (f"a script, {LIBRARY}/dress_library.py, run as `story-shorts blender run {LIBRARY}/dress_library.py "
+         f"{LIBRARY}/{STARTING_LIBRARY}` (layout skill), not by hand")
 OVERRIDES = "driver_overrides.json"
 RES, SAMPLES = "720p", 32
+MEASURE_FACTS = 2  # raise it when motion_facts records more, so older facts are measured again
 PREVIEW_RES, PREVIEW_SAMPLES = "360p", 8
 LOW_ALPHA = 24  # fainter than this in props_rgba is sheer cloth or glass leaking through the holdout
 SHEET_TILES = 48
@@ -295,7 +299,7 @@ def _spec(root, sid: str, cfg, overrides: dict, *, res: str, samples: int, cpu: 
     if not library_files(root):
         raise ProjectError(f"no driver library in {LIBRARY}/: run `story-shorts driver --init-library` for a starting "
                            f"one from {folders.BLENDER_LOCATIONS}/*.blend (plain materials, day and night lights), "
-                           "then texture it in Blender")
+                           f"then texture it with {DRESS}")
     values, mine = root / clay_values.VALUES, overrides_path(root, sid)
     state = shot_fields.shot_entry(root, sid).get("state_in")
     light = state.get("light") if isinstance(state, dict) else None
@@ -313,8 +317,8 @@ def _measure_stamp(root, sid: str) -> dict:
     root = Path(root)
     files = [clay.clay_paths(root, sid).blend, overrides_path(root, sid), root / clay_values.VALUES,
              *library_files(root)]
-    return {"sources": {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()},
-            "cast": _character_kinds(root, sid)}
+    sources = {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()}
+    return {"facts": MEASURE_FACTS, "sources": sources, "cast": _character_kinds(root, sid)}
 
 
 def measure_is_current(root, sid: str) -> bool:
@@ -483,7 +487,7 @@ def run(args) -> int:
             raise ProjectError("--init-library takes no shot and no other flag")
         rooms = init_library(root)
         print(f"Library: {LIBRARY}/{STARTING_LIBRARY} with the set of {', '.join(rooms)}, plain materials, an empty "
-              "PROPS, and day and night lights. Open it in Blender to texture the set and add the props.")
+              f"PROPS, and day and night lights. Texture the set and add the props with {DRESS}.")
         return 0
     if not args.shot:
         raise ProjectError("name a shot (story-shorts driver S04), or pass --init-library")

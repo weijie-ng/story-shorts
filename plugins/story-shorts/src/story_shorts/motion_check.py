@@ -12,7 +12,8 @@ The checks (CHECKS), each over every frame:
 - slide: a planted contact part that moves along its support
 - contact: a contact part sunk into what it stands on
 - balance: in a hold, the centre of mass outside the planted soles with nothing else to lean on (should-fix at most)
-- overlap: two bodies, or a body and furniture, deeper in each other than the limit
+- overlap: two bodies, or a body and furniture, deeper in each other than the limit; not a thing or a character and
+  whoever it is parented (or child-of) to
 - rest: a prop that was at rest moves, rises or stands itself up with nothing touching it (must-fix)
 - sweep: a moving set piece (a door, a lid, a drawer) goes through furniture (must-fix) or nearly does
 - screen_gap: the same piece comes close to furniture as the shot camera sees it (should-fix)
@@ -23,7 +24,8 @@ Severity is the clay checks' (share of the judged frames, and the longest run), 
 
     {"slide_mm": 60, "skip": [{"check": "hover", "name": "balloon*", "reason": "it floats on a string"}]}
 
-A "skip" without a "name" leaves out the whole check; a reason is always needed. The limits come from one film and
+A "name" may be a pair, "ana+ben", for what is between those two alone. A "skip" without a "name" leaves out the
+whole check; a reason is always needed. The limits come from one film and
 are not calibrated on labelled data: they are provisional.
 """
 import fnmatch
@@ -65,6 +67,7 @@ HOVER_MIN_FRAMES = 6     # a shorter gap under a body is a step or a hop
 SOFT_MM = 20.0           # a contact part may sink this far into a soft support (rug, bed, cushion)
 _SOFT = re.compile(r"(^|_)(rug|carpet|mattress|bed|pillow|cushion|blanket|duvet)($|[_.\d])", re.IGNORECASE)
 SLIDE_MIN_FRAMES = 3     # a shorter stance is a step
+SLIDE_STEP_M = 0.0005    # a planted part that goes further than this from one frame to the next is moving
 STEP_DOWN_M = clay_check.STEP_DOWN_M  # a contact part is planted below this height over its support
 PLANTED_M = 0.012        # as motion_facts: a part this low is in the hull of the soles
 REST_FRAMES = 6          # a prop this long in one place is at rest
@@ -155,7 +158,7 @@ class _Facts:
         loose = {**row["chars"], **row["props"]}
         up |= {n for n, r in loose.items() if r.get("gap") is not None and r["gap"] <= hover_m}
         links = [tuple(pair) for pair, d in self.pairs[i].items() if d <= TOUCH_M]
-        links += [(n, r["held_by"]) for n, r in loose.items() if r.get("held_by")]
+        links += [(n, r[key]) for n, r in loose.items() for key in ("held_by", "in_hands") if r.get(key)]
         grew = True
         while grew:
             grew = False
@@ -175,16 +178,23 @@ def _spans(ranges: list) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
 
 
+def _level(marks: list) -> "str | None":
+    """The clay checks' severity of `marks` (per frame: True flagged, False judged and fine, None not judged)."""
+    flagged, judged = sum(1 for m in marks if m), sum(1 for m in marks if m is not None)
+    longest = max((s for _a, _b, s in geo.runs(marks, STEP)), default=0.0)
+    return clay_check.severity(flagged, judged, longest) if flagged else None
+
+
 def _flag(sid: str, check: str, what: str, marks: list, text: str, fix: str, *, level: "str | None" = None,
           worst: "dict | None" = None) -> "Flag | None":
     """A flag over `marks` (per frame: True flagged, False judged and fine, None not judged), or None when there is
-    nothing to say. `level` None takes clay_check.severity; "medium" or "high" sets it. The frames go in the text."""
+    nothing to say. `level` None takes `_level`; "medium" or "high" sets it. The frames go in the text."""
     ranges = _ranges(marks)
     if not ranges:
         return None
     flagged, judged = sum(1 for m in marks if m), sum(1 for m in marks if m is not None)
     longest = max(s for _a, _b, s in geo.runs(marks, STEP))
-    level = level or clay_check.severity(flagged, judged, longest)
+    level = level or _level(marks)
     if level is None:
         return None
     return Flag(f"{sid}:{check}:{what}", check, level, flagged / judged, longest,
@@ -226,8 +236,8 @@ def check_flight(f: _Facts, sid: str, limits: dict):
             elif r.get("gap") is None:  # nothing under it at all: off the set, or over a void
                 unknown += 1
                 air.append(None)
-            elif group == "props" and (r.get("held_by") or any(f.kind(o) == "character"
-                                                               for o in f.touching(i, name, TOUCH_M))):
+            elif group == "props" and (r.get("held_by") or r.get("in_hands")
+                                       or any(f.kind(o) == "character" for o in f.touching(i, name, TOUCH_M))):
                 air.append(False)  # it goes where its carrier goes: the carrier is judged
             else:
                 air.append(True)
@@ -280,7 +290,8 @@ def check_feet(f: _Facts, sid: str, limits: dict) -> list:
     flags = []
     for name in (n for n, g in f.bodies.items() if g == "chars"):
         rows = f.series("chars", name)
-        slid = [None] * f.n
+        slid = [None] * f.n  # the planted stretch of a part that travels too far: how bad it is
+        going: set = set()   # and the frames of it in which the part moves: where to look
         sunk = [None if r is None or not r.get("parts") else False for r in rows]
         far, deep = 0.0, 0.0
         for part in dict.fromkeys(p for r in rows if r for p in r.get("parts", {})):
@@ -299,14 +310,21 @@ def check_feet(f: _Facts, sid: str, limits: dict) -> list:
                     continue
                 if len(run) >= SLIDE_MIN_FRAMES:
                     moved = max(math.dist(run[0][2], p) for _i, _c, p in run)
+                    over = moved >= limits["slide_mm"] / 1000 - _EPS
                     for j, _c, _p in run:
-                        slid[j] = slid[j] or moved >= limits["slide_mm"] / 1000 - _EPS
+                        slid[j] = slid[j] or over
+                    if over:
+                        steps = {k for (j, _c, p), (k, _d, q) in zip(run, run[1:]) if math.dist(p, q) > SLIDE_STEP_M
+                                 for k in (j, k)}
+                        going |= steps or {j for j, _c, _p in run}  # a creep has no frame that stands out
                     far = max(far, moved)
                 run = [(i, foot["carrier"], foot["place"])] if planted else []
-        flags.append(_flag(sid, "slide", name, slid,
-                           f"{name}'s planted contact part slides {far * 1000:.0f} mm along what it stands on",
-                           f"Hold each planted part of {name} still until it lifts, and move the body over it.",
-                           worst={"slide_mm": round(far * 1000, 1)}))
+        level = _level(slid)
+        if level:  # judged on the whole stretch, told by the frames that move
+            flags.append(_flag(sid, "slide", name, [None if m is None else i in going for i, m in enumerate(slid)],
+                               f"{name}'s planted contact part slides {far * 1000:.0f} mm along what it stands on",
+                               f"Hold each planted part of {name} still until it lifts, and move the body over it.",
+                               level=level, worst={"slide_mm": round(far * 1000, 1)}))
         flags.append(_flag(sid, "contact", name, sunk,
                            f"{name}'s contact part sinks {deep * 1000:.0f} mm into what it stands on",
                            f"Raise {name}'s planted parts so each sole rests on its support.",
@@ -351,7 +369,8 @@ def check_balance(f: _Facts, sid: str, limits: dict) -> list:
 
 
 def check_overlap(f: _Facts, sid: str, limits: dict) -> list:
-    """Every pair with a character or prop in it, but not a prop and whoever holds it."""
+    """Every pair with a character or prop in it, but not a thing and whoever it is parented to. Nothing else in the
+    blocking says a penetration is meant: a clash moves like a grip. So a meant one is declared, by the pair."""
     flags = []
     for pair in dict.fromkeys(p for pairs in f.pairs for p in pairs):
         a, b = sorted(pair, key=lambda n: (f.kind(n) not in ("character", "prop"), n))
@@ -367,9 +386,14 @@ def check_overlap(f: _Facts, sid: str, limits: dict) -> list:
             marks[i] = d is not None and not held and -d > limits["overlap_mm"] / 1000 + _EPS
             if marks[i]:
                 deep = max(deep, -d)
+        fix = f"Move {a} or {b} apart, or re-block the path so they pass clear."
+        kinds = {f.kind(a), f.kind(b)}
+        if "character" in kinds and kinds <= {"character", "prop"}:
+            fix += (" If one holds, carries or places the other, parent what is carried to what carries it (or "
+                    'give it a child-of), or declare the contact on the shot in shots.json: "motion_checks": {"skip": '
+                    f'[{{"check": "overlap", "name": "{a}+{b}", "reason": "who holds, carries or places whom"}}]}}')
         flags.append(_flag(sid, "overlap", f"{a}+{b}", marks,
-                           f"{a} and {b} go {deep * 1000:.0f} mm into each other",
-                           f"Move {a} or {b} apart, or re-block the path so they pass clear.",
+                           f"{a} and {b} go {deep * 1000:.0f} mm into each other", fix,
                            worst={"depth_mm": round(deep * 1000, 1)}))
     return flags
 
@@ -384,7 +408,7 @@ def check_rest(f: _Facts, sid: str) -> list:
         rows = f.series("props", name)
 
         def woken(i: int) -> bool:
-            if rows[i].get("held_by"):
+            if rows[i].get("held_by") or rows[i].get("in_hands"):
                 return True
             for other in f.touching(i, name, NEAR_TOUCH_M):
                 if f.kind(other) in ("character", "mover"):
@@ -522,8 +546,9 @@ def evaluate(measure: dict, sid: str, limits: dict, skips: list = (), to_camera=
     kept = []
     for flag in filter(None, flags):
         names = flag.id.split(":", 2)[-1].split("+")
+        called = [*names, "+".join(names), "+".join(reversed(names))]  # one of a pair, or the pair in either order
         skip = next((s for s in skips if s[0] == flag.check
-                     and (s[1] is None or any(fnmatch.fnmatchcase(n.lower(), s[1].lower()) for n in names))), None)
+                     and (s[1] is None or any(fnmatch.fnmatchcase(n.lower(), s[1].lower()) for n in called))), None)
         if skip is None:
             kept.append(flag)
         else:

@@ -1,4 +1,5 @@
 """Find and run Blender headless."""
+import contextlib
 import glob
 import re
 import shutil
@@ -6,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from story_shorts import project
+from story_shorts import project, tether
 from story_shorts.project import ProjectError
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -81,7 +82,17 @@ def blender_argv(exe, script, blend=None, args=(), paths=()) -> list[str]:
     return argv
 
 
-def run_blender(root, script, blend=None, args=(), *, runner=subprocess.run) -> int:
+def _run_tethered(argv) -> subprocess.CompletedProcess:
+    """`subprocess.run`, except that Blender ends when this process does, however it ends: tether.py runs it, and
+    this process holds the other end of the tether's stdin. Blender writes straight to this process's output."""
+    with subprocess.Popen([sys.executable, "-I", "-S", tether.__file__, *argv], stdin=subprocess.PIPE) as tethered:
+        while tethered.poll() is None:  # a wait with a limit lets Ctrl+C in on Windows; it ends with Blender
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                tethered.wait(0.5)
+    return subprocess.CompletedProcess(argv, tethered.returncode)
+
+
+def run_blender(root, script, blend=None, args=(), *, runner=_run_tethered) -> int:
     cfg = project.load_config(root) if root is not None else None
     exe = find_blender(cfg)
     argv = blender_argv(exe, script, blend, args, script_paths())
