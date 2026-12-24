@@ -535,7 +535,8 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             out.write_text(text + takes, encoding="utf-8", newline="\n")
         print(f"built  {out.relative_to(root).as_posix()} ({words} words)")
         built.append(out)
-    return built, problems, sum(1 for item in blocked if not only or only in item)
+    shown = {p.stem for p in built}  # with --only, what was built: a member brings its group's file along
+    return built, problems, sum(1 for item in blocked if not only or item in shown)
 
 
 def build_prompts(root, shots_path: Path | None = None, only: str | None = None) -> list[Path]:

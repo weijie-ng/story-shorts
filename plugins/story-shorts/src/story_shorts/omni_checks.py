@@ -144,6 +144,21 @@ class Rules:
         return messages + _wording_problems(shot, texts, variables, self.spec.get("variable_refs", {}), built,
                                             self.spec.get("variable_files", {}))
 
+    def group(self, gid: str, prompt: str) -> list[Finding]:
+        """The blocking checks on a group's own words: a negative in its "map" or "setup" (9; its members' fields are
+        read with each shot), and the built prompt that is sent over the limit (11)."""
+        out = []
+        for key in ("map", "setup"):
+            text = ((self.spec.get("groups") or {}).get(gid) or {}).get(key)
+            if isinstance(text, str) and (found := _phrases(text)):
+                shown = ", ".join(f'"{p}"' for p in found[:SHOW])
+                out.append(Finding(f'{key} has a negative in the group\'s own text: {shown}; say the state you want and '
+                                   "reword it in shots.json (Omni draws what a negative names)", "O9"))
+        if (words := len(prompt.split())) > MAX_WORDS:
+            out.append(Finding(f"the group prompt is {words:,} words; Google warns that overly descriptive prompts can "
+                               "lead to unintended changes. Shorten the members' text or split the group.", "O11"))
+        return out
+
     def instruction(self, sid: str, name: str, text: str) -> list[Finding]:
         """The wording checks that read an edit instruction (`story-shorts edit --named`, which sends it to the restyle model, Omni here, as
         written): a negative (9) and a length over the limit (11)."""

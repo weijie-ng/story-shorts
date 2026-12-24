@@ -41,6 +41,7 @@ def _present(entity) -> bool:
 
 def _same_place(a: str, b: str) -> bool:
     """Two values of "at". "in" only says the thing is in the picture, so it agrees with any place but "out"."""
+    a, b = a.strip().lower(), b.strip().lower()
     return a == b or ("in" in (a, b) and "out" not in (a, b))
 
 

@@ -115,3 +115,22 @@ def test_blocking_names_only_the_shots_asked_for(project):
     spec = prompts._load(project, project / prompts.SHOTS_FILE)
     assert prompt_checks.blocking(project, spec, ["S02"]) == []
     assert [x.split(":")[0] for x in prompt_checks.blocking(project, spec, ["S01", "S02"])] == ["block S01"]
+
+
+@pytest.mark.parametrize("words", ["No camera shake while she turns toward the camera.",
+                                   "The camera does not move as he looks into the lens.",
+                                   "Not a sound when she faces the camera."])
+def test_a_negative_about_something_else_is_not_a_lens_negative(project, capsys, words):
+    assert _lines(project, capsys, [_shot("S01", action=words)], None, "names the lens in a negative") == []
+
+
+def test_a_group_prompt_over_the_limit_or_a_negative_in_its_own_text_blocks(project):
+    _film(project, [_shot("S01"), _shot("S02")], None)
+    (project / "05_prompts" / "shots.json").write_text(
+        (project / "05_prompts" / "shots.json").read_text(encoding="utf-8")[:-1]
+        + ', "groups": {"G01": {"setup": "The door never opens."}}}', encoding="utf-8")
+    spec = prompts._load(project, project / prompts.SHOTS_FILE)
+    found = prompt_checks.blocking(project, spec, [], {"G01": "walk " * 1100})
+    assert [x.split(";")[0] for x in found] == [
+        'block G01: setup has a negative in the group\'s own text: "never opens"',
+        "block G01: the group prompt is 1,100 words"]

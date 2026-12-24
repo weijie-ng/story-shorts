@@ -92,3 +92,7 @@ def test_a_join_warning_never_blocks(project, capsys, monkeypatch, reason):
     monkeypatch.chdir(project)
     assert main(["prompts"]) == 0
     assert ("join S01>S02" in capsys.readouterr().out) is (reason is None)
+
+
+def test_a_place_written_with_another_capital_is_the_same_place():
+    assert continuity.differences(_state(ball={"at": "By the door"}), _state(ball={"at": "by the door "})) == []

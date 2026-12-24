@@ -25,8 +25,10 @@ _LOOK = (r"(?:look(?:s|ing)?|glanc(?:es?|ing)|gaz(?:es?|ing)|star(?:es?|ing)|fac
          r"meet(?:s|ing)?|peek(?:s|ing)?|address(?:es|ing)?|acknowledg(?:es?|ing)|eye contact)")
 _LENS = r"(?:camera|lens|viewer|audience)"
 _WORD = r"(?:\s+[\w'\u2019-]+)"
+# before the word of looking, a word that starts another clause ends the negative ("no shake while she turns to ...")
+_SAME = rf"(?:(?!\s+(?:while|as|when|but|until)\b){_WORD})"
 NEGATED_LENS = re.compile(
-    rf"\b{_NOT}(?![\w'\u2019-]){_WORD}{{0,4}}?\s+{_LOOK}\b{_WORD}{{0,4}}?\s+{_LENS}\b"
+    rf"\b{_NOT}(?![\w'\u2019-]){_SAME}{{0,4}}?\s+{_LOOK}\b{_WORD}{{0,4}}?\s+{_LENS}\b"
     rf"|\b{_NOT}(?:\s+(?:directly|ever|even))?\s+(?:into|at|towards?)\s+(?:the\s+)?{_LENS}\b"
     rf"|\beyes\s+(?:stay\s+|kept\s+)?off\s+(?:the\s+)?{_LENS}\b", re.I)
 _QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')  # speech and on-screen words are not a description
