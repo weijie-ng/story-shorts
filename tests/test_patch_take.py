@@ -1,0 +1,186 @@
+import hashlib
+import json
+import subprocess
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from story_shorts import media, shotfile
+from story_shorts.cli import main
+
+pytestmark = pytest.mark.ffmpeg
+
+W, H, N = 320, 180, 36
+BOX = "120,60,180,110"
+FAULT = (slice(72, 98), slice(135, 165))  # a red square inside the box
+
+
+def _background(seed=3):
+    import cv2
+
+    noise = np.random.default_rng(seed).integers(40, 215, (H, W, 3)).astype(np.float32)
+    return np.clip(cv2.GaussianBlur(noise, (0, 0), 2.0) * 1.6 - 76, 20, 235).astype(np.uint8)
+
+
+def _frames(fault_from=0, mover=True, drift=0.10, pan=0):
+    """A still set with a fault, a light that brightens by `drift` over the take and a bar passing through the box."""
+    bg = _background()
+    for i in range(N):
+        frame = bg.copy()
+        if i >= fault_from:
+            frame[FAULT] = (30, 30, 220)
+        frame = np.clip(frame.astype(np.float32) * (1 + drift * i / (N - 1)), 0, 255).astype(np.uint8)
+        if mover and 12 <= i < 24:
+            x = 100 + (i - 12) * 8
+            frame[20:160, x:x + 14] = (240, 240, 240)
+        if pan:
+            frame = np.roll(frame, i * pan, axis=1)
+        yield frame
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _read(path):
+    return [f.copy() for f in media.read_frames(path)]
+
+
+@pytest.fixture
+def take(film, monkeypatch):
+    """`make(**frames)` writes S01's take T01 with sound and returns its path; clean.png is the set without fault."""
+    monkeypatch.chdir(film)
+    (film / "05_prompts" / "S01.md").write_text(
+        "# S01 · 2s · Clay→Video\n\n## Prompt\n\n```\nx\n```\n\n## Takes\n\n"
+        "| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ | US$0.100, trim 1.4s, trim to 1.5s |\n",
+        encoding="utf-8")
+    Image.fromarray(_background()[..., ::-1]).save(film / "clean.png")
+
+    def make(**kwargs):
+        clip = film / "06_generations" / "S01_T01_360p.mp4"
+        video = film / "silent.mp4"
+        media.write_frames(_frames(**kwargs), video, (W, H), 24, options=["-crf", "12"])
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=1.5", "-c:v", "copy", "-c:a", "aac", str(clip)], check=True)
+        video.unlink()
+        return clip
+
+    return make
+
+
+def _patch(*args, plate="clean.png"):
+    return main(["patch", "06_generations/S01_T01_360p.mp4", "--box", BOX, "--plate", plate, *args])
+
+
+def _out(film):
+    return film / "06_generations" / "S01_T02_360p.mp4"
+
+
+def _audio(path):
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-c", "copy", "-f", "md5", "-"],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def _region_error(frame, i, drift=0.10):
+    """How far the middle of the patched area is from the clean set in this frame's light."""
+    clean = _background().astype(np.float32) * (1 + drift * i / (N - 1))
+    return np.abs(frame[FAULT].astype(np.float32) - np.clip(clean, 0, 255)[FAULT]).mean()
+
+
+def test_the_fault_goes_the_passer_stays_and_the_rest_is_untouched(take, film, capsys):
+    clip = take()
+    before = _sha(clip)
+    assert _patch() == 0
+    out = capsys.readouterr().out
+    assert _sha(clip) == before and _out(film).is_file()
+    source, patched = _read(clip), _read(_out(film))
+    assert len(patched) == N
+    for i in (0, 6, N - 1):  # the plate takes on each frame's light
+        assert _region_error(source[i], i) > 40 and _region_error(patched[i], i) < 5
+    i = 18  # the bar stands at x 148..162, across the fault
+    assert np.abs(patched[i][75:95, 150:160].astype(int) - source[i][75:95, 150:160]).mean() < 6
+    outside = np.ones((H, W), bool)
+    outside[60:110, 120:180] = False
+    assert abs(media.mean_luma(_out(film), mask=outside) - media.mean_luma(clip, mask=outside)) <= 0.3
+    luma = lambda frames: np.stack(frames) @ np.array([0.114, 0.587, 0.299])  # of bgr
+    assert np.percentile(np.abs(luma(patched) - luma(source))[:, outside], 99.9) <= 4
+    assert _audio(_out(film)) == _audio(clip)
+    assert media.colour_tags(_out(film)) == media.colour_tags(clip)
+    assert "outside the mask: mean luma shift" in out and "warning" not in out
+    assert (film / "qc" / "patch" / "S01_T02_360p.png").is_file()
+    report = json.loads((film / "qc" / "patch" / "S01_T02_360p.json").read_text(encoding="utf-8"))
+    assert abs(report["outside_luma_shift"]) <= 0.3 and report["outside_p999"] <= 4 and report["camera_shift_px"] < 1
+    row = shotfile.takes(film, "S01")[-1]
+    assert (row.take, row.kept, row.trim) == ("T02", False, 1.4) and "patch of T01" in row.notes
+    assert shotfile.recorded_seconds(row.notes) == 1.5
+    assert sorted(p.name for p in (film / "06_generations").glob("*") if p.name.startswith(("patch-", "S01"))) == [
+        "S01_T01_360p.mp4", "S01_T02_360p.mp4"]
+
+
+def test_from_and_to_patch_only_that_part(take, film):
+    clip = take(mover=False)
+    assert _patch("--from", "0.5", "--to", "1.0") == 0
+    source, patched = _read(clip), _read(_out(film))
+    for i in (0, 11, 24, N - 1):
+        assert np.abs(patched[i][FAULT].astype(int) - source[i][FAULT]).mean() < 4
+    assert _region_error(patched[18], 18) < 5
+
+
+def test_a_frame_of_the_take_can_be_the_plate(take, film):
+    take(fault_from=12, mover=False)
+    assert _patch("--from", "0.5", plate="frame:4") == 0
+    patched = _read(_out(film))
+    assert _region_error(patched[20], 20) < 5 and _region_error(patched[N - 1], N - 1) < 5
+
+
+def test_solid_replaces_what_moved_inside_the_mask(take, film, capsys):
+    take(drift=0)
+    assert _patch() == 0
+    assert "--solid replaces it all" in capsys.readouterr().out  # the bar held part of the area back
+    assert _patch("--solid") == 0
+    patched = _read(film / "06_generations" / "S01_T03_360p.mp4")
+    assert _region_error(patched[18], 18, drift=0) < 5  # the bar is gone from the mask
+
+
+def test_a_moving_camera_is_refused(take, film, capsys):
+    take(pan=2, mover=False)
+    assert _patch() == 2
+    assert "the camera moves" in capsys.readouterr().err
+    assert not _out(film).exists() and len(shotfile.takes(film, "S01")) == 1
+    assert _patch("--allow-camera-move") == 0
+    assert "warning: the background shifts" in capsys.readouterr().out and _out(film).is_file()
+
+
+def test_something_passing_does_not_read_as_a_moving_camera(take, film):
+    take(mover=True)
+    assert _patch() == 0
+
+
+def test_a_mask_png_and_a_plate_of_the_same_shape_but_another_size(take, film):
+    take(mover=False)
+    mask = np.zeros((H, W), np.uint8)
+    mask[60:110, 120:180] = 255
+    Image.fromarray(mask).save(film / "mask.png")
+    Image.open(film / "clean.png").resize((W * 2, H * 2), Image.LANCZOS).save(film / "big.png")
+    assert main(["patch", "S01_T01_360p.mp4", "--mask", "mask.png", "--plate", "big.png"]) == 0
+    assert _region_error(_read(_out(film))[10], 10) < 8
+
+
+@pytest.mark.parametrize("args, plate, message", [
+    ([], "frame:99", "frames 0 to 35"),
+    ([], "nothing.png", "frame:N"),
+    (["--from", "3"], "clean.png", "1.50 s long"),
+    (["--box", "0,0,320,180"], "clean.png", "whole frame"),
+])
+def test_bad_arguments_are_refused(take, film, args, plate, message, capsys):
+    take()
+    assert _patch(*args, plate=plate) == 2
+    assert message in capsys.readouterr().err
+    assert not _out(film).exists()
+
+
+def test_only_a_take_can_be_patched(take, film, capsys):
+    take()
+    assert main(["patch", "clean.png", "--box", BOX, "--plate", "clean.png"]) == 2
+    assert "is not a take" in capsys.readouterr().err

@@ -156,6 +156,54 @@ def encode_args(size, fps, tags: dict = BT709, *, pix_fmt: str = "bgr24") -> lis
             "-pix_fmt", "yuv420p"]
 
 
+def read_frames(clip, size=None):
+    """Yield the clip's frames as (h, w, 3) bgr24 arrays at `size` (w, h; its own when None), converted exactly
+    (decode_args). Close the generator to stop early."""
+    import numpy as np
+
+    w, h = size or clip_size(clip)
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen(decode_args(clip, size), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=err) as p:
+            done = False
+            try:
+                while len(raw := p.stdout.read(w * h * 3)) == w * h * 3:
+                    yield np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+                done = True
+            finally:
+                if not done:
+                    p.kill()
+        if p.returncode != 0:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-400:]}")
+
+
+def write_frames(frames, out, size, fps, tags: dict = BT709, *, options=()) -> Path:
+    """Write bgr24 `frames` of `size` (w, h) to `out` as encode_args does; `options` are further output options."""
+    out = Path(out)
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen([*encode_args(size, fps, tags), *options, str(out)], stdin=subprocess.PIPE,
+                              stderr=err) as p:
+            try:
+                for frame in frames:
+                    try:
+                        p.stdin.write(frame.tobytes())
+                    except OSError:  # ffmpeg stopped: its message is raised below
+                        break
+            except BaseException:
+                p.kill()
+                raise
+            finally:
+                try:
+                    p.stdin.close()  # here, since closing on a stopped ffmpeg may fail and would hide its message
+                except OSError:
+                    pass
+        if p.returncode != 0:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-400:]}")
+    return out
+
+
 def mean_luma(clip, frames=None, mask=None) -> float:
     """The mean of the Y plane as the clip stores it (native yuv420p, no colour conversion), over `frames` (0-based
     indices; None is every frame) and, with `mask` (an (h, w) array at the clip's size), only where it is non-zero.
