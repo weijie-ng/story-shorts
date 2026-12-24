@@ -239,9 +239,10 @@ def test_the_command_reports_and_names_the_next_step(rendered, tmp_path, monkeyp
     shots.write_text(json.dumps(spec), encoding="utf-8")
     assert main(["driver", "S01"]) == 0  # judged again from the facts on disk, with no new render
     out = capsys.readouterr().out
-    assert "MUST-FIX: S01: mira faces the lens on frames 1-6" in out and "Fix the 2 must-fix motion flags" in out
+    assert "should-fix: S01: mira faces the lens on frames 1-6" in out  # a look under a second warns only
+    assert "MUST-FIX: S01: mira's planted contact part slides" in out and "Fix the 1 must-fix motion flag in" in out
     assert "approve S01:driver" not in out
-    with pytest.raises(ProjectError, match="2 must-fix motion flags"):
+    with pytest.raises(ProjectError, match="1 must-fix motion flag:"):
         approve(root, "S01:driver")
     shots.write_text(meant, encoding="utf-8")
 

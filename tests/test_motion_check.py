@@ -266,9 +266,9 @@ def test_a_head_on_the_lens_for_a_second_fails_wherever_it_is():
 
 def test_a_glance_counts_in_the_last_seconds_and_in_a_hold_only():
     assert judged(looking(range(5, 17)), slide_mm=10000)[0] == {}  # walking, early, half a second
-    assert ("off_lens", "ana") in judged(looking(range(55, 68)), slide_mm=10000)[0]
+    assert judged(looking(range(55, 68)), slide_mm=10000)[0][("off_lens", "ana")]["severity"] == "medium"
     held = facts(72, chars={"ana": lambda f: person(deg=10 if f in range(5, 19) else 90)})
-    assert only(held)["check"] == "off_lens"
+    assert only(held)["check"] == "off_lens" and only(held)["severity"] == "medium"  # under a second: it warns only
 
 
 def test_to_camera_a_hidden_head_and_the_shots_limit():

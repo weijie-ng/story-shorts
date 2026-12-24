@@ -1390,7 +1390,8 @@ def lens_flag(sid: str, name: str, heads: list, frames: list, step_s: float, lim
     """The `off_lens` flag of one character, or None. `heads` holds, per sample, what clay_measure.head_view says with
     "on_screen" and "hidden_by", or None; `frames` the samples' local frames (from 1). A head is facing the lens when
     it shows and is under `limit` degrees off it. Judged samples are the holds and the last LENS_END_S; a facing run of
-    LENS_RUN_S or more is judged, and is must-fix, wherever it is. Severity otherwise is every check's (`severity`)."""
+    LENS_RUN_S or more is judged, and is must-fix, wherever it is. A shorter one is at most should-fix, by every check's
+    `severity`: this check is on by default, so it refuses nothing a shorter look than that was not asked to."""
     seen = [bool(h) and h.get("on_screen") is True and not h.get("hidden_by") for h in heads]
     facing = [s and h["lens_deg"] < limit for s, h in zip(seen, heads)]
     long_runs = [(a, b) for a, b, s in geo.runs(facing, step_s, breaks) if s >= LENS_RUN_S - _EPS]
@@ -1404,9 +1405,13 @@ def lens_flag(sid: str, name: str, heads: list, frames: list, step_s: float, lim
         return None
     flagged, total = sum(marks), sum(judged)
     longest = max(s for _a, _b, s in found)
-    level = HIGH if long else severity(flagged, total, longest)
-    if level is None:
+    level = severity(flagged, total, longest)
+    if long:
+        level = HIGH
+    elif level is None:
         return None
+    else:
+        level = MEDIUM
     step = round(step_s * FPS)
     spans = [(frames[a], frames[b] + step - 1) for a, b, _s in found]
     wi = min((i for i, m in enumerate(marks) if m), key=lambda i: heads[i]["lens_deg"])
