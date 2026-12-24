@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -55,7 +56,11 @@ def test_only_an_unfinished_render_hands_its_drawings_to_the_next_one(film):
         clay.run_clay(film, "S04", runner=spying(27, seen))
         found, given = seen[-1]
         assert "clay_0001.png" in found and Path(given).resolve() == p.progress.resolve()
-    record(p, "done")  # a finished render is rendered afresh, as before
+    record(p, "done")  # Blender finished after the command was stopped: no clay was made of the drawings yet
+    clay.run_clay(film, "S04", runner=spying(27, seen))
+    assert "clay_0001.png" in seen[-1][0]
+    record(p, "done")
+    os.utime(p.json, (time.time() + 5,) * 2)  # a finished clay is rendered afresh, as before
     clay.run_clay(film, "S04", runner=spying(27, seen))
     assert seen[-1][0] == []
     p.progress.unlink()  # and so is one from before progress files

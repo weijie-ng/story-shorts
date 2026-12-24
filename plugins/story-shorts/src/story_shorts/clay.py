@@ -7,7 +7,8 @@ colours in `03_blender/clay-values.json`, headless Blender renders one flat grey
 held until the clip is whole seconds, because Omni only takes whole seconds. That padded `<shot>_clay.mp4` is
 what Omni receives; `clay.json` records its real length so the restyled take can be trimmed back to it.
 
-The render writes `clay/progress.json`; one that was cut off is taken up again, keeping its finished drawings.
+The render writes `clay/progress.json`; a clay command that was cut off is taken up again, keeping its finished
+drawings.
 
 Approval hashes the mp4 (`approve <shot>:clay`). The clay is stale when the mp4's bytes differ from the approved
 ones; re-rendered identical pixels encode to identical bytes and stay approved.
@@ -293,10 +294,13 @@ def contact_sheet(images, out: Path, *, letterbox: str | None = None) -> Path:
 
 def _unfinished(sid: str, p: ClayPaths) -> bool:
     """True when the last render of this clay was cut off or failed, so its drawings are kept for the next one (the
-    render itself drops them when what they were made from changed). A render that is still running is refused."""
+    render itself drops them when what they were made from changed). That includes drawings Blender finished after
+    the command itself was stopped: no clay.json was written after them. A render still running is refused."""
     record = progress.read(p.progress)
-    if not record or record.get("state") == "done":
+    if not record:
         return False
+    if record.get("state") == "done":
+        return not p.json.is_file() or p.json.stat().st_mtime < record.get("updated", 0)
     if record.get("state") == "running" and not progress.is_interrupted(record):
         raise ProjectError(f"the clay render of {sid} is still running (process {record.get('pid')}, "
                            f"{record.get('frames_done')} of {record.get('frames_total')} frames done); wait for it, or "
