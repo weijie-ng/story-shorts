@@ -4,8 +4,8 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (conformance, folders, media, model_table, outcomes, prompt_checks, spend, video_inputs,
-                          video_models)
+from story_shorts import (conformance, edit_compare, folders, media, model_table, prompt_checks, spend, take_gate,
+                          video_inputs, video_models)
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -153,7 +153,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     res, est = plan.res, plan.usd
     if plan.note:
         print(plan.note)
-    outcomes.guard(root, [sid], dry_run)  # attempts and spend so far; refuses a patch loop
+    take_gate.first_checks(root, [sid], dry_run)
     for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
         print(line)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.restyle_model(cfg)}: {text}")
@@ -215,6 +215,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     notes = f"edit of {take}{extra}: {snippet}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
+    edit_compare.record(root, sid, tid, target, src, take, text)
+    print(f"next: story-shorts check-clip {sid} --take {tid} --dry-run (it compares the edit with its source)")
     return tid
 
 

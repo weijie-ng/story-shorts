@@ -12,13 +12,13 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, film_facts, folders, grouping, media, outcomes, records, shotfile, spend,
-                          timing, video_inputs, video_models)
+from story_shorts import (conformance, folders, grouping, media, records, shotfile, spend,
+                          take_gate, timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shot import (RAW, _alone_has_own_start, _alone_sends_group_refs, _check_frames_approved, _check_take, _chain_start, _plan,
-                               _ref_name, _rel, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note)
+                               _ref_name, _rel, approval_refusal, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note)
 
 # provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md)
 PROVISIONAL_CUT_MIN_STEP = 8.0  # grey levels: the smallest frame-to-frame change that counts as a cut
@@ -212,7 +212,7 @@ def _load(root, gid, cfg=None, backend=None):
 
 
 def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, check=True, video=None, refs=True,
-              allow_unapproved=False, skip_test=False) -> list:
+              allow_unapproved=False, skip_test=False, allow_prompt_warnings=False, allow_missing_refs=False) -> list:
     """Make `count` runs of group `gid`, one backend call each; returns the run ids made. Every refusal comes before
     any key is read or any call made."""
     root = Path(root)
@@ -221,11 +221,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     cfg, caps = _load(root, gid, backend=backend)
     g = shotfile.parse_group(root, gid)
     grouping.check_group_now(root, gid, caps)
-    outcomes.guard(root, [m.id for m in g.members], dry_run)  # attempts and spend; refuses a patch loop
-    if refusal := film_facts.route_refusal(root):
-        if not dry_run:
-            raise ProjectError(refusal)
-        print(f"warn  {refusal}")
+    take_gate.first_checks(root, [m.id for m in g.members], dry_run)
     res = res or caps.test_res
     durations = {m.id: m.dur for m in g.members}
     est = spend.estimate_group(cfg, durations, res)  # also rejects an unsupported res
@@ -240,7 +236,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     if not refs and g.mode == "r2v":
         raise ProjectError(f"{gid} is a reference group, so --no-refs would leave it nothing to send")
     chain, files = _plan(root, shot_like, caps)
-    _check_frames_approved(root, gid, files, allow_unapproved)
+    unapproved = approval_refusal(dry_run, _check_frames_approved, root, gid, files, allow_unapproved)
     n_frames = len(files) + (1 if chain else 0) if g.mode == "i2v" else 0
     top = caps.max_two_frames_s if g.mode == "i2v" and n_frames == 2 else caps.max_s
     if not caps.min_s <= g.total <= top:
@@ -262,6 +258,11 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     names += [f"ref {_ref_name(root, p)}" for p in files] if g.mode == "r2v" else [p.name for p in files]
     print(f"{gid}: group of {len(g.members)} shots ({_windows(g)}), {g.mode}, {g.total}s, {res}, {count} run(s), "
           f"{len(g.prompt.split())}-word prompt, inputs: {', '.join(names)}, backend: {cfg.backend}")
+    take_gate.before_take(root, gid, [m.id for m in g.members], files, takes_refs=g.mode == "r2v", dry_run=dry_run,
+                          refs=refs, group_prompt=g.prompt, allow_prompt_warnings=allow_prompt_warnings,
+                          allow_missing_refs=allow_missing_refs)
+    if unapproved:
+        raise unapproved
     if dry_run:
         if needs_test:
             print(f"note: {no_test}")
@@ -443,5 +444,6 @@ def run(args) -> int:
         return 0
     made = run_group(find_root(), gid, res=args.res, count=args.count, backend=args.backend, dry_run=args.dry_run,
                      check=not args.no_check, refs=not args.no_refs, allow_unapproved=args.allow_unapproved,
-                     skip_test=args.skip_test)
+                     skip_test=args.skip_test, allow_prompt_warnings=args.allow_prompt_warnings,
+                     allow_missing_refs=args.allow_missing_refs)
     return 1 if not args.dry_run and len(made) < args.count else 0

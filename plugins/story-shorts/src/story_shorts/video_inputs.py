@@ -91,6 +91,12 @@ def split(names, keep_sets: bool = False) -> tuple:
     return sendable, sets, review
 
 
+def characters_first(names) -> list:
+    """`names` with the character images first, each part in its own order: the order in which references are sent
+    after frames or a clay, so the model's image cap drops props before characters."""
+    return sorted(names, key=lambda n: "/characters/" not in "/" + str(n).replace("\\", "/"))
+
+
 def review_note(sid: str, review: list) -> str:
     """The note `shot` prints for images it leaves out because they are made for review, or "" for none."""
     if not review:

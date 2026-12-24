@@ -729,3 +729,14 @@ def test_a_free_added_take_is_not_one_of_the_paid_videos(shots):
     assert paid_results.lines(shots) == []
     paid(shots)
     assert paid_results.lines(shots)[0] == "Paid videos: 1 take; US$0.14 in all"
+
+
+def test_a_suggested_blocking_change_is_not_offered_as_a_free_fix(shots, capsys):
+    reject("S01", paid(shots))
+    stored = shots / "qc" / "clips" / "S01_T01.json"
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    for fix, offered in (("blocking", False), ("trim", True)):  # the take made from a blocking change is paid
+        stored.write_text(json.dumps({"suggested_fix": fix, "flags": []}), encoding="utf-8")
+        lines = outcomes.history(outcomes.Book(shots), "S01")
+        assert any("suggests a free fix for T01" in x for x in lines) is offered
+

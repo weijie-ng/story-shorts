@@ -54,7 +54,7 @@ def test_a_happywan_film_reads_frames_shots_with_its_rules_and_blender_shots_wit
     out = prompt_checks.warnings(project, spec)
     s1 = [line for line in out if line.startswith("warn  S01:")]
     assert s1 == ["warn  S01: dur 50s is outside HappyWan's 2-45 s"]  # Omni's negative check did not read it
-    assert any(line.startswith("warn  S02:") and "has a negative" in line for line in out)
+    assert any(line.startswith("block S02:") and "has a negative" in line for line in out)
 
 
 def test_the_common_rule_set_runs_for_a_family_with_no_rule_set(project, monkeypatch):

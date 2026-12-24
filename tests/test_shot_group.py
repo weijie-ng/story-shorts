@@ -604,3 +604,40 @@ def test_a_group_on_a_film_that_needs_route_reasons_is_refused_and_a_dry_run_war
         group_take.run_group(gfilm, "G01", video=fake)
     assert group_take.run_group(gfilm, "G01", dry_run=True, video=fake) == []
     assert "warn  01_story/brief.md says" in capsys.readouterr().out
+
+
+def test_a_group_that_leaves_out_a_locked_prop_is_refused_before_any_call(gfilm, capsys):
+    from test_shot import _png
+
+    folder = gfilm / "02_references" / "props" / "compass"
+    _png(folder / "hero.png")
+    (folder / "prop.md").write_text("# Prop: compass\n\n## Locked description\n> A brass compass.\n", encoding="utf-8")
+    spec_path = gfilm / "05_prompts" / "shots.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    spec["shots"][1]["action"] = "Hero lifts the compass."
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    from story_shorts.prompts import build_prompts
+
+    build_prompts(gfilm)
+    capsys.readouterr()
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="G01 names compass.*--allow-missing-refs"):
+        group_take.run_group(gfilm, "G01", video=fake, check=False)
+    assert fake.calls == [] and spend_lines(gfilm) == []
+    group_take.run_group(gfilm, "G01", video=fake, dry_run=True)
+    out = capsys.readouterr().out
+    assert "a real run would be refused: G01 names compass" in out and "dry run: nothing sent" in out
+    made, _ = run_group(gfilm, allow_missing_refs=True)
+    assert made and "sent anyway (--allow-missing-refs)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag", ["--allow-missing-refs", "--allow-prompt-warnings"])
+def test_the_command_line_hands_a_group_its_overrides(gfilm, monkeypatch, flag):
+    from story_shorts.cli import main
+
+    seen = {}
+    monkeypatch.setattr(group_take, "run_group", lambda root, gid, **kw: seen.update(kw) or [])
+    monkeypatch.chdir(gfilm)
+    main(["shot", "G01", "--dry-run", flag])
+    other = {"--allow-missing-refs": "allow_prompt_warnings", "--allow-prompt-warnings": "allow_missing_refs"}[flag]
+    assert seen[flag[2:].replace("-", "_")] is True and seen[other] is False

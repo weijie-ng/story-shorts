@@ -191,7 +191,7 @@ def _entry(n=1, **kw):
 
 
 def test_normalize_fix_accepts_the_five_types_and_spellings():
-    assert FIX_TYPES == ("edit", "retake", "trim", "hand fix", "accept")
+    assert FIX_TYPES == ("edit", "retake", "blocking", "trim", "hand fix", "accept")
     for t in FIX_TYPES:
         assert normalize_fix(t) == t
     assert normalize_fix("Hand-Fix") == "hand fix"
@@ -251,7 +251,7 @@ def test_flaw_command_logs_a_fix(film, monkeypatch, capsys):
 def test_flaw_command_rejects_a_bad_fix(film, monkeypatch, capsys):
     monkeypatch.chdir(film)
     assert main(["flaw", "S04", "T02", "x", "--fix", "nope"]) == 2
-    assert "--fix must be one of edit, retake, trim, hand fix, accept, not 'nope'" in capsys.readouterr().err
+    assert "--fix must be one of edit, retake, blocking, trim, hand fix, accept, not 'nope'" in capsys.readouterr().err
     assert main(["flaw", "S04", "T02", "x"]) == 0
     before = (film / "qc" / "flaws.json").read_text(encoding="utf-8")
     assert main(["flaw", "--answer", "1", "x", "--fix", "edit"]) == 2

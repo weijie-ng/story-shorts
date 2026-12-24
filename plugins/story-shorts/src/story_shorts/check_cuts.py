@@ -32,12 +32,15 @@ Sound onsets, over the whole cut (a free list, never a flag): every 20 ms window
 The first 0.25 s of the cut has no history and never lists one. Each onset not under narration gets a strip of
 three stills (0.2 s before, at, 0.2 s after) for the reviewer to find the action that makes the sound; an onset under
 narration is a note line only. The 12 dB and -40 dBFS were checked on one film's rough cuts (see ONSET_RISE_DB).
+Join sheets, free, one per cut: qc/cuts/<cut name>/join_<A>_<B>.png, four stills of the last second of shot A, four
+of the first second of shot B, and under them what each declares ("state_out" of A, "state_in" of B) and what differs
+(see continuity). report.json lists them under "join_sheets".
 Scene sheets, free, for every scene (shots.json "scene") that has two or more shots in the cut: qc/cuts/<cut name>/
 scene_<scene>.png, one labelled row per shot of the scene in cut order (its first, middle and last frame as cut), with
 the location's 02_references/locations/<scene>/establishing.png as the first tile when it exists. A door, a window or a
 set piece that differs between two shots of one place shows up when the rows are read down a column, even when the
-shots are not neighbours. At most MAX_SHEET_SHOTS rows: a longer scene keeps its first and last shot and evenly spaced
-ones between, and report.md names the shots left out. report.json lists them under "scene_sheets".
+shots are not neighbours. A sheet has at most MAX_SHEET_SHOTS rows: a longer scene goes on in scene_<scene>_p2.png and
+so on, so every shot is shown. report.json lists them under "scene_sheets".
 Writes qc/cuts/<cut name>/: report.json, report.md, a frame pair per cut, contact sheets and scene sheets.
 
 --added-to needs no edit list for either file: `check-cuts <effects mix> --added-to <the file it was mixed onto>` (free)
@@ -64,7 +67,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from story_shorts import folders, look_light, media, spend
+from story_shorts import folders, join_sheets, look_light, media, spend
 from story_shorts.look_light import lab_mean
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError, find_root, load_config, load_key
@@ -299,11 +302,12 @@ def establishing_image(root, scene) -> "Path | None":
     return d / "establishing.png" if d else None
 
 
-def _pick_evenly(items: list, cap: int) -> list:
-    """`items` cut to `cap`, keeping the first, the last and evenly spaced ones between."""
-    if len(items) <= cap:
-        return list(items)
-    return [items[round(i * (len(items) - 1) / (cap - 1))] for i in range(cap)]
+def _free_name(name: str, used: set) -> str:
+    """`name`, with "_2" added until it is new (Windows and macOS file names ignore case)."""
+    while name.lower() in used:
+        name += "_2"
+    used.add(name.lower())
+    return name
 
 
 def _fit_tile(img, size: tuple):
@@ -334,36 +338,33 @@ def scene_sheets(root, rows: list, folder: Path, still) -> tuple:
         scene = shots[0]["scene"]
         if len(shots) < 2:
             continue
-        kept = _pick_evenly(shots, MAX_SHEET_SHOTS)
-        dropped = [r["id"] for r in shots if r not in kept]
         est = establishing_image(root, scene)
         est_img = imread(est) if est else None
-        first = still(kept[0]["start_frame"])
+        first = still(shots[0]["start_frame"])
         k = SHEET_TILE / max(first.shape[:2])
         size = (max(1, round(first.shape[1] * k)), max(1, round(first.shape[0] * k)))
-        lines = []
-        for i, r in enumerate(kept):
-            n0, n = r["start_frame"], r["frames"]
-            tiles = []
-            for name, f in (("first", n0), ("middle", n0 + n // 2), ("last", n0 + n - 1)):
-                tiles.append(label(_fit_tile(still(f), size), f"{r['id']} {name} {f / FPS:.2f}s"))
-            head = (label(_fit_tile(est_img, size), f"{scene} establishing") if est_img is not None and i == 0
-                    else np.zeros((size[1], size[0], 3), np.uint8))
-            lines.append(np.hstack([head] + tiles))
         stem = re.sub(r"[^A-Za-z0-9_-]+", "_", scene).strip("_") or "scene"
-        while stem.lower() in used:  # Windows and macOS file names ignore case
-            stem += "_2"
-        used.add(stem.lower())
-        out = folder / f"scene_{stem}.png"
-        imwrite(out, np.vstack(lines))
-        entry = {"scene": scene, "image": out.relative_to(root).as_posix(), "shots": [r["id"] for r in kept],
-                 "dropped": dropped, "establishing": est_img is not None}
+        images = []
+        for page in range(0, len(shots), MAX_SHEET_SHOTS):
+            lines = []
+            for i, r in enumerate(shots[page:page + MAX_SHEET_SHOTS]):
+                n0, n = r["start_frame"], r["frames"]
+                tiles = []
+                for name, f in (("first", n0), ("middle", n0 + n // 2), ("last", n0 + n - 1)):
+                    tiles.append(label(_fit_tile(still(f), size), f"{r['id']} {name} {f / FPS:.2f}s"))
+                head = (label(_fit_tile(est_img, size), f"{scene} establishing") if est_img is not None and i == 0
+                        else np.zeros((size[1], size[0], 3), np.uint8))
+                lines.append(np.hstack([head] + tiles))
+            number = page // MAX_SHEET_SHOTS + 1
+            out = folder / f"scene_{_free_name(stem if number == 1 else f'{stem}_p{number}', used)}.png"
+            imwrite(out, np.vstack(lines))
+            images.append(out.relative_to(root).as_posix())
+        entry = {"scene": scene, "image": images[0], "images": images, "shots": [r["id"] for r in shots],
+                 "establishing": est_img is not None}
         sheets.append(entry)
-        note = (f"scene sheet {entry['image']}: {', '.join(entry['shots'])} in cut order, first/middle/last frame of "
-                f"each" + (", establishing image first" if est_img is not None else ", no establishing image found"))
-        if dropped:
-            note += f"; {', '.join(dropped)} left out (at most {MAX_SHEET_SHOTS} shots per sheet)"
-        notes.append(note)
+        notes.append(f"scene sheet {', '.join(images)}: {', '.join(entry['shots'])} in cut order, first/middle/last "
+                     "frame of each" + (", establishing image first" if est_img is not None
+                                        else ", no establishing image found"))
     return sheets, notes
 
 
@@ -670,6 +671,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
 
     folder = root / "qc" / KIND / edit.stem
     folder.mkdir(parents=True, exist_ok=True)
+    for old in [*folder.glob("scene_*.png"), *folder.glob("join_*.png")]:  # pages and joins of an earlier run
+        old.unlink()
     report = {"edit": edit.name, "shots": [], "cuts": []}
     for r in rows:
         a0, a1 = r["start_frame"] * SR // FPS, (r["start_frame"] + r["frames"]) * SR // FPS
@@ -788,7 +791,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
             notes.append(line)
             print("  " + line)
         report["scene_sheets"], sheet_notes = scene_sheets(root, rows, folder, still)
-    for line in sheet_notes:
+    report["join_sheets"], join_notes = join_sheets.write(root, spec, edit, rows, folder)
+    for line in sheet_notes + join_notes:
         notes.append(line)
         print("  " + line)
     if left_out or left_under:

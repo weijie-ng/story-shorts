@@ -382,9 +382,10 @@ def _approve_pilot(root: Path, item_id: str, override: str | None, shots: list |
 
 
 def _approve_animatic(root: Path, item_id: str, override: str | None) -> str:
-    from story_shorts import gates  # it imports this module
+    from story_shorts import animatic, gates  # they import this module
 
     _no_override(override)
+    animatic.check_current(root)
     return gates.approve_gate(root, "animatic")
 
 

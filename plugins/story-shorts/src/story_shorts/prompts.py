@@ -18,8 +18,8 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import (clay, clay_check, driver_files, film_facts, folders, frame_sentence, grouping, look_light,
-                          prompt_checks, records, shot_fields, video_models)
+from story_shorts import (attachments, clay, clay_check, continuity, driver_files, film_facts, folders,
+                          frame_sentence, grouping, look_light, prompt_checks, records, shot_fields, video_models)
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -408,7 +408,8 @@ def _group_file(root: Path, spec: dict, gid: str, windows: list, prompt: str, or
     return "\n".join(head) + "\n"
 
 
-def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
+def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int, int]:
+    """(the files written, the errors that stopped it, the blocking findings on what it built)."""
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
     if refusal := film_facts.route_refusal(root, spec):  # not in _load: other commands read the shots through it
@@ -430,11 +431,14 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
                 print(f"error {e}")
                 problems += 1
         group_lines += prompt_checks.group_warnings(root, spec, group_prompts)
-    for line in (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
-                 + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
-                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines
-                 + prompt_checks.instruction_warnings(root, spec) + _frame_job_warnings(root)):
+    findings = (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
+                + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
+                + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines
+                + prompt_checks.instruction_warnings(root, spec) + _frame_job_warnings(root)
+                + continuity.warnings(spec) + attachments.report(root, spec))
+    for line in findings:
         print(line)
+    blocked = [line.split()[1].rstrip(":") for line in findings if line.startswith("block ")]
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)
     order = [x["id"] for x in spec["shots"]]
@@ -520,7 +524,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
                         len(prompt.split()), "## Runs", RUNS_HEADER))
     if problems:  # a {VARIABLE} left in a prompt would reach Omni as written: write nothing
         print(f"nothing written: fix the {problems} error(s) above, then run `story-shorts prompts` again")
-        return [], problems
+        return [], problems, len(blocked)
     for out, text, words, marker, header in pending:
         with records.locked(out):  # the old table is read and the file written under one lock
             takes = header
@@ -531,7 +535,8 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             out.write_text(text + takes, encoding="utf-8", newline="\n")
         print(f"built  {out.relative_to(root).as_posix()} ({words} words)")
         built.append(out)
-    return built, problems
+    shown = {p.stem for p in built}  # with --only, what was built: a member brings its group's file along
+    return built, problems, sum(1 for item in blocked if not only or item in shown)
 
 
 def build_prompts(root, shots_path: Path | None = None, only: str | None = None) -> list[Path]:
@@ -541,8 +546,14 @@ def build_prompts(root, shots_path: Path | None = None, only: str | None = None)
 def register(sub) -> None:
     p = sub.add_parser("prompts", help=f"Build {folders.PROMPTS}/Sxx.md from {SHOTS_FILE}.")
     p.add_argument("--only", help="only build shots whose id contains this text")
+    p.add_argument("--allow-prompt-warnings", action="store_true",
+                   help="exit 0 with blocking findings (the files are written either way)")
 
 
 def run(args) -> int:
-    _, problems = _build(find_root(), None, args.only)
+    _, problems, blocked = _build(find_root(), None, args.only)
+    if blocked and not args.allow_prompt_warnings:
+        print(f"{blocked} blocking finding(s) above: paid `story-shorts shot` refuses them. Fix the text and run again, "
+              "or pass --allow-prompt-warnings to both")
+        return 1
     return 1 if problems else 0
