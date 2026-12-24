@@ -728,7 +728,8 @@ def _dissolves(rows) -> list:
             f.append(f"[tail{i - 1}][head{i}]blend=all_expr='A+(B-A)*(T*{FPS}+1)/{into + 1}+0.5'[mix{i}]")
             parts.append(f"[mix{i}]")
         parts.append(f"[body{i}]")
-    f.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0[v]")
+    # numbered again: concat gives a piece of one frame no length, so the next one would take its time and lose a frame
+    f.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0,setpts=N/({FPS}*TB)[v]")
     return f
 
 
