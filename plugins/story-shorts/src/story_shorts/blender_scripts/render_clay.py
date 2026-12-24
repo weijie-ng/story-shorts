@@ -1,6 +1,6 @@
 """Render a shot's value-coded clay pass. `story-shorts clay <shot>` runs this inside headless Blender:
 
-    blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json [--ones] [--measure-spec FILE]
+    blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json [--ones] [--measure-spec FILE] [--progress FILE]
     blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json --stills S05
 
 Writes DIR/clay_<local frame>.png for every drawing (odd local frames, on twos; every frame with --ones) and
@@ -20,15 +20,20 @@ DIR/SHOT_first.png and DIR/SHOT_last.png, and writes DIR/stills.json ({"shot", "
 "frames": [start, end], "camera", "camera_moves", "camera_at": [[x, y, z], [x, y, z]]}); "camera_moves" is true when
 the camera object, its world matrix, lens, ortho scale or shift differ between the two frames by more than 1e-4.
 No render.json, no measure.json.
+With --progress FILE it writes the render's progress there, and keeps the drawings in DIR that are whole and were made
+from the same inputs (the .blend and what it links, the values file, the clay code and the settings); other drawings
+in DIR are deleted. Every frame is still set and measured in order, so a render taken up again matches one that was
+never cut off.
 """
 import argparse
+import contextlib
 import json
 import os
 import sys
 
 import bpy
 
-from story_shorts import clay_values
+from story_shorts import clay_values, progress
 from story_shorts.blender_lib import scene as clay_scene
 from story_shorts.project import ProjectError
 
@@ -89,6 +94,15 @@ def _render_stills(scene, spec, out: str, prefix: str, start: int, end: int) -> 
     return 0
 
 
+def _fingerprint(values: str, settings: dict) -> str:
+    """What the drawings are made from: the .blend and the files it reads, the values file, the clay code, `settings`."""
+    used = (*bpy.data.libraries, *bpy.data.cache_files, *bpy.data.images, *bpy.data.volumes)
+    linked = [bpy.path.abspath(x.filepath, library=getattr(x, "library", None)) for x in used if x.filepath]
+    files = [bpy.data.filepath, values, __file__, clay_scene.__file__, clay_values.__file__,
+             *filter(os.path.isfile, linked)]  # a tiled or missing path is no file to hash
+    return progress.fingerprint(files, {**settings, "blender": bpy.app.version_string})
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="render_clay.py")
     ap.add_argument("--out", required=True, help="folder for the drawings and render.json")
@@ -97,6 +111,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--values", required=True, help="the clay values file (03_blender/clay-values.json)")
     ap.add_argument("--ones", action="store_true", help="render every frame instead of every second frame")
     ap.add_argument("--measure-spec", help="a JSON file naming the characters to measure; writes measure.json")
+    ap.add_argument("--progress", help="the progress file; finished drawings of the same inputs are kept")
     ap.add_argument("--stills", metavar="SHOT",
                     help="render only the first and last frame, as DIR/SHOT_first.png and DIR/SHOT_last.png")
     a = ap.parse_args(argv)
@@ -142,28 +157,41 @@ def main(argv: list[str]) -> int:
             measure = clay_measure.begin(scene, a.measure_spec, spec, step)
         except Exception as e:  # a measurement problem never fails the render
             measure_error = f"{type(e).__name__}: {e}"
-    for frame in range(start, end + 1, step):
-        local = frame - start + 1
-        scene.frame_set(frame)
+    locals_ = [f - start + 1 for f in range(start, end + 1, step)]
+    kept, reporting = set(), contextlib.nullcontext()
+    if a.progress:
+        fingerprint = _fingerprint(a.values, {"aspect": a.aspect, "res": a.res, "step": step, "frames": [start, end]})
+        kept = progress.resumable(out, fingerprint) & set(locals_)
+        if kept:
+            print(f"clay: keeping {len(kept)} of {len(locals_)} drawings from the render that was cut off", flush=True)
+        job = f"{os.path.splitext(os.path.basename(bpy.data.filepath))[0]} clay"
+        reporting = progress.Progress(a.progress, job, len(locals_), done=len(kept))
+    with reporting as report:
+        for local in locals_:
+            scene.frame_set(start + local - 1)  # every frame in order, kept or not: a simulation steps through them
+            if measure is not None and measure_error is None:
+                try:
+                    clay_measure.sample(measure, local)
+                except Exception as e:
+                    measure_error = f"{type(e).__name__}: {e} (on local frame {local})"
+            if local in kept:
+                continue
+            scene.render.filepath = os.path.join(out, f"clay_{local:04d}.png")
+            bpy.ops.render.render(write_still=True)
+            if report is not None:
+                report.step()
+        info = {"renderer": RENDERERS.get(scene.render.engine, scene.render.engine.lower()),
+                "lighting": clay_values.lighting(spec), "frame_start": start, "frame_end": end,
+                "frames": end - start + 1, "step": step, "clay_kind": scene[clay_scene.CLAY_KIND_KEY]}
+        with open(os.path.join(out, "render.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, indent=2)
         if measure is not None and measure_error is None:
             try:
-                clay_measure.sample(measure, local)
-            except Exception as e:
-                measure_error = f"{type(e).__name__}: {e} (on local frame {local})"
-        scene.render.filepath = os.path.join(out, f"clay_{local:04d}.png")
-        bpy.ops.render.render(write_still=True)
-    info = {"renderer": RENDERERS.get(scene.render.engine, scene.render.engine.lower()),
-            "lighting": clay_values.lighting(spec), "frame_start": start, "frame_end": end,
-            "frames": end - start + 1, "step": step, "clay_kind": scene[clay_scene.CLAY_KIND_KEY]}
-    with open(os.path.join(out, "render.json"), "w", encoding="utf-8") as f:
-        json.dump(info, f, indent=2)
-    if measure is not None and measure_error is None:
-        try:
-            clay_measure.visible_areas(measure)
-        except Exception as e:  # the pass records its own failures; this is the last guard
-            measure.vis_size, measure.vis_error = None, f"{type(e).__name__}: {e}"
-    if a.measure_spec:
-        _write_measure(out, measure, measure_error)
+                clay_measure.visible_areas(measure)
+            except Exception as e:  # the pass records its own failures; this is the last guard
+                measure.vis_size, measure.vis_error = None, f"{type(e).__name__}: {e}"
+        if a.measure_spec:
+            _write_measure(out, measure, measure_error)
     print(f"clay: {len(range(start, end + 1, step))} drawings, {info['renderer']}, {info['lighting']} lighting, "
           f"in {out}", flush=True)
     return 0
