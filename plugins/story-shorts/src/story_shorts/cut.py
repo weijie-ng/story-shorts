@@ -803,8 +803,11 @@ def build_plain(root, rows, out, size, lines=()):
 
 def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
     """Write the cut `out` and its edit list `<out stem>.edl.json`; returns `out`."""
-    require_ffmpeg()
     root, out = Path(root), Path(out)
+    if out.resolve().is_relative_to((root / folders.GENERATIONS).resolve()):
+        raise ProjectError(f"{out.name} would be written under {folders.GENERATIONS}/, where the takes are: a take is "
+                           f"paid for and never overwritten; write the cut under {folders.EDIT}/")
+    require_ffmpeg()
     aspect = load_config(root).aspect
     rows = edit_list(root, only)
     size = cut_size(rows, aspect)
