@@ -37,8 +37,10 @@ def _frames(clip: Path, numbers: list, folder: Path) -> dict:
     wanted = sorted(set(numbers))
     select = _any([f"eq(n\\,{n})" for n in wanted])
     scale = f"scale=w={TILE}:h={TILE}:force_original_aspect_ratio=decrease"
-    _run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"select={select},{scale}", "-fps_mode",
-          "passthrough", str(folder / "join_%05d.png")])
+    # the frames are renumbered so the gaps select leaves are not filled with copies: the option for that
+    # (-fps_mode, once -vsync) is not the same across ffmpeg versions
+    _run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"select={select},setpts=N/FRAME_RATE/TB,{scale}",
+          str(folder / "join_%05d.png")])
     return {n: imread(folder / f"join_{i:05d}.png") for i, n in enumerate(wanted, 1)}
 
 
