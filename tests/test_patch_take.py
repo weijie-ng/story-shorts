@@ -287,3 +287,32 @@ def test_a_patched_take_is_recorded_as_a_free_take_of_its_source(take, film, mon
     take_cmd.keep_take(film, "S01", "T03")
     assert [t.take for t in shotfile.takes(film, "S01") if t.kept] == ["T03"]
     assert outcomes.Book(film).latest["S01_T01_360p"]["outcome"] == "superseded"
+
+
+def test_a_small_patch_relights_only_around_its_mask(take, film, monkeypatch):
+    """The wide blur is the slow part: over the whole frame of every frame, a small patch takes minutes."""
+    import cv2
+
+    take()
+    real, blurred = cv2.GaussianBlur, []
+
+    def spy(src, ksize, sigma, *args, **kwargs):
+        if sigma == patch_take.RELIGHT_SIGMA:
+            blurred.append(src.shape[0] * src.shape[1])
+        return real(src, ksize, sigma, *args, **kwargs)
+
+    monkeypatch.setattr(cv2, "GaussianBlur", spy)
+    assert _patch() == 0
+    assert blurred and max(blurred) < W * H / 2
+
+
+@pytest.mark.parametrize("box", [(120, 60, 180, 110), (0, 0, 30, 20), (200, 100, 320, 180)])
+def test_relighting_around_the_mask_gives_what_the_whole_frame_gives(box):
+    frames = list(_frames())
+    mask = np.zeros((H, W), bool)
+    mask[box[1]:box[3], box[0]:box[2]] = True
+    plate, frame, use = frames[0], frames[18], ~mask
+    area = patch_take._around(mask)
+    whole = patch_take._relit(plate, frame, use, np.s_[:, :])[mask]
+    near = patch_take._relit(plate, frame, use, area)[mask[area]]
+    assert np.abs(whole - near).max() < 0.01
