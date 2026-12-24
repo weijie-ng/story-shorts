@@ -34,7 +34,7 @@ Inputs: `01_story/narration.json` (`voice`, and per line `id`, `shot`, `offset_s
    - **A new voice, or a changed locked voice, re-records nothing by itself.** The line hash covers the text and delivery only, so `narrate` prints `skipped, up to date (existing take used voice ...)`. Re-recording every line takes `story-shorts narrate --force --dry-run` for a new estimate, the user's yes, then the run with `--force`.
    - "exists with no takes.json entry": the WAV may be a recording `narrate` made and paid for whose takes.json save failed; add the entry the failed run printed by hand. Only a WAV made elsewhere is replaced with `--force`, which pays again.
 5. **Timings.** When every line is approved, run `story-shorts timing`. It writes `01_story/timing.json`: per shot, each line's `start_s` (its `offset_s`) and `end_s` (plus the recorded length), and `min_s`, the last `end_s` plus 0.5 s rounded up to whole seconds, never under 3. It refuses while any line lacks an up-to-date recording. `warn  S03: needs 17 s, more than <!-- models:begin restyle-max-length -->15 s<!-- models:end restyle-max-length -->: split the shot` goes to the director.
-   - It warns for every line that will not fit its slot, before it refuses a missing recording. A line with `"anchor": {"beat": "lid", "word": "open"}` in place of `offset_s` starts so that the word falls on that beat of its shot's `beats` in `shots.json`, so a rewrite refits by itself. Beats exist from stage 5; before that lines use `offset_s`.
+   - It warns for every line that will not fit its slot, before it refuses a missing recording. A line with `"anchor": {"beat": "lid", "word": "open"}` in place of `offset_s` starts so that the word falls on that beat of its shot's `beats` in `shots.json`, so a rewrite refits by itself. A beat is a second of the take (of its source take for an edit-only shot) and follows the shot's `edit`: `timing` and `cut` stop, naming the beat, when the edit leaves it out. Beats exist from stage 5; before that lines use `offset_s`.
    - Run it again after every re-record, and after the director moves a line (`shot`, `offset_s` or `anchor`). Tell the director each shot whose `min_s` rose above its `dur`: that shot needs a longer `dur` (camera) and new clay (layout). A lower `min_s` needs nothing.
 6. **Read-through over pictures.** Stage 4 is approved only after the user has heard every line in order over pictures, since a line that passes alone can sound wrong after its neighbour. Once stage 5 has written the shot rows in `shots.json`, run `story-shorts animatic --narration` (below); a change to a line goes back to step 4.
 
@@ -96,7 +96,7 @@ A shot's `"edit"` object in `shots.json` changes how the cut shows its take: fre
 
 After a `drop`, `speed` or `reverse`, check where the shot's narration line and effects now fall.
 
-**`tone`.** `match_prev` takes the previous shot's light at the head and eases to the shot's own by the tail, `match_next` is the mirror, `match_both` ramps between the two neighbours; `{"curve": [[20, 16], [60, 52]]}` bends L* (0 to 100) by hand, brightness only. Start from the line the `light` flag of `check-cuts` names. A shot under about 3 s may not close a large step from one side: read the figure `cut` prints after the arrow. The match was tuned on one film (provisional), so look at the faces.
+**`tone`.** `match_prev` takes the previous shot's light and colour at the head and eases to the shot's own by the tail, `match_next` is the mirror, `match_both` ramps between the two neighbours; `{"curve": [[20, 16], [60, 52]]}` bends L* (0 to 100) by hand, brightness only. Start from the line the `light` flag of `check-cuts` names. A shot under about 3 s may not close a large step from one side: read the figure `cut` prints after the arrow. The match was tuned on one film (provisional), so look at the faces.
 
 **`reframe`.**
 
@@ -172,7 +172,7 @@ story-shorts fix-frame 04_frames/S03_start.png --box 800,200,1000,600 --prompt "
 - For a take: patch from the chosen candidate, `story-shorts patch <take> --plate qc/frames/fix/<name>_s<seed>.png --box ...`.
 - It needs the user's ComfyUI running, with its models; `story-shorts doctor` says what is missing, and story-shorts never installs or starts it. `[local] comfy_url` in `story-shorts.toml` names it (`off`: never ask); another machine's address sends the pictures there. Without it, patch from a frame of the take, or ask the director for a paid edit.
 
-A clip fixed any other way becomes a take with `story-shorts take add <shot> <clip> --note "<how>" --cost 0`; the source file is not changed.
+A clip fixed any other way becomes a take with `story-shorts take add <shot> <clip> --note "<how>" --cost 0`, plus `--from <take>` when it was made from a take of that shot, so that `check-clip` compares the two; the source file is not changed.
 
 ## Stage 13: assemble and export
 
@@ -203,13 +203,9 @@ A clip fixed any other way becomes a take with `story-shorts take add <shot> <cl
    Watch it once, start to end.
 4. **Show the user** the final file and name it in your report. Their yes ends stage 13.
 
-## ffmpeg pitfalls that cost time before
+## ffmpeg by hand
 
-- **`-sseof -0.05` can write nothing and still exit 0.** Use `-sseof -0.5 -update 1` and check the file exists.
-- **The `-ac 1` downmix reads about 3 dB hot.** Measure the stereo track as it is.
-- **`amix` lowers every input** unless you add `normalize=0`.
-- **ffmpeg never creates folders**; it fails or writes nothing when the output folder is missing.
-- More in [ffmpeg.md](references/ffmpeg.md#pitfalls): Windows paths, captions, copying versus re-encoding.
+Read [ffmpeg.md](references/ffmpeg.md#pitfalls) before a command of your own: a still that is never written, a level that reads hot, a mix that drops every input and Windows paths are listed there.
 
 ## Report back
 
