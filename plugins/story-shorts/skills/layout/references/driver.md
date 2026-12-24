@@ -53,6 +53,7 @@ Stage 9 applies, with these differences.
 - **Resume.** Run the same command again after a failed or cut-off render: finished frames are kept while the `.blend` files, textures, overrides, clay values and render code and settings are unchanged, and a change to any renders them all again. `story-shorts status` shows a render as running, interrupted or failed. Wait for a running one before you start another of the same shot. After a session restart, run the command again before you report the driver as done: a background render can die with the session.
 - The full render writes `03_blender/shots/<shot>/driver/`: `<shot>_driver.mp4`, `driver.json`, `measure.json`, `beauty/`, `masks/<name>/` (each character, prop and moving set piece), `props_rgba/` (library props), the contact sheet, and `preview_top.png` and `preview_side.png` with the paths drawn over. It also prints the motion flags; the preview and a partial render do not.
 - Never edit the video or its frames. Approval hashes the mp4, so a render that changes any pixel needs the user's yes again.
+- Never delete `driver/sent/`: it holds the video each paid take was made from, which `check-clip` and `check-props` compare that take with.
 
 ## driver_overrides.json
 
