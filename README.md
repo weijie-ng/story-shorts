@@ -245,17 +245,24 @@ claude mcp add blender -- uvx --from "git+https://projects.blender.org/lab/blend
 On Windows, git needs `git config --global core.longpaths true` first, or the clone can fail on long paths.
 The plugin does not ship this connection.
 
-## Updating a film made before 0.18
+## Updating a film made with an earlier version
 
-The film keeps working, with these differences:
+The film keeps working, with these differences.
+
+Made before 0.19:
+
+- `export` now levels the sound to -14 LUFS with a true-peak limiter, so the same cut usually exports louder than
+  before. For the old file, run `story-shorts export --loudness off`: the sound keeps its own level, and music is only
+  turned down when it would clip. A `--music` track shorter than the film repeats with a crossfade either way. Earlier
+  exports stay in `08_exports/`.
+
+Made before 0.18, also:
 
 - A negative in an Omni shot's prompt, or an Omni prompt over 1,000 words, now stops it: `prompts` exits 1 and a paid
   `shot` refuses. Reword it, or pass `--allow-prompt-warnings` to send it as it is.
 - A paid `shot`, or a `frames` job, that names a prop with a locked description and a `hero.png` but sends no picture of
   it is refused. Attach the prop, or pass `--allow-missing-refs`.
 - A paid `shot` warns until you approve an animatic, and `prompts` warns of a shot with characters and no `eyeline`.
-- `export` now brings the sound to -14 LUFS, so the same cut exports louder than before; `--loudness off` keeps
-  its own level.
 - `cut` and `export` convert colour exactly and tag the file bt709, so its brightness matches the takes (before, it
   came out a little darker). A take with no colour tags is read as bt709.
 - A clay rendered again needs your approval once more, even when nothing in it changed. On a shot with `clay_checks`,
