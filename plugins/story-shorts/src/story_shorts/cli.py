@@ -36,6 +36,10 @@ SUBCOMMANDS: dict[str, str] = {
     "check-frame": "story_shorts.check_frame",
     "take": "story_shorts.take_cmd",
     "animatic": "story_shorts.animatic",
+    "check-faces": "story_shorts.faces",
+    "check-props": "story_shorts.check_props",
+    "fix-frame": "story_shorts.fix_frame",
+    "patch": "story_shorts.patch_take",
 }
 
 

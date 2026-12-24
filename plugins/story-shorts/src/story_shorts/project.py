@@ -56,6 +56,7 @@ class Config:
     blender: dict = field(default_factory=dict)
     cap_usd: float | None = None  # [budget] cap_usd: no cap when unset
     checks: dict = field(default_factory=lambda: dict(DEFAULT_CHECKS))  # [checks], over DEFAULT_CHECKS
+    local: dict = field(default_factory=dict)  # [local]: comfy_url (see comfy.py)
 
 
 def check_layout(root: Path) -> None:
@@ -95,7 +96,7 @@ def load_config(root: Path) -> Config:
         raise ProjectError(f"{CONFIG_NAME} not found in {root}") from None
     except tomllib.TOMLDecodeError as e:
         raise ProjectError(f"{CONFIG_NAME} is not valid TOML: {e}") from None
-    for table in ("models", "prices", "gflow", "blender", "budget", "checks"):
+    for table in ("models", "prices", "gflow", "blender", "budget", "checks", "local"):
         if not isinstance(data.get(table, {}), dict):
             raise ProjectError(f"{CONFIG_NAME}: [{table}] must be a table")
     backend = data.get("backend", "api")
@@ -136,6 +137,7 @@ def load_config(root: Path) -> Config:
         blender={**DEFAULT_BLENDER, **data.get("blender", {})},
         cap_usd=float(cap) if cap is not None else None,
         checks={**DEFAULT_CHECKS, **checks},
+        local=data.get("local", {}),
     )
 
 

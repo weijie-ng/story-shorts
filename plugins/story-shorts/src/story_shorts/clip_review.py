@@ -7,9 +7,10 @@ those `to_camera` names. `check_clip` asks; this module words the question and r
 from story_shorts import continuity, flaw_fixes, look_light, shot_fields
 from story_shorts.characters import meant_to_look
 from story_shorts.project import ProjectError
-from story_shorts.review import Flag
+from story_shorts.review import SEVERITIES, Flag
 
 LENS = "lens_look"
+SPACING_S = 0.5  # the review reads stills this far apart, so two readings of one look may miss each other by it
 
 
 def _changes(start: dict, end: dict) -> list:
@@ -121,7 +122,39 @@ def issue_flag(issue: dict) -> Flag:
         return Flag(category, severity, what, _time(issue.get("t")))
     start, end = _range(issue)
     when = "" if start is None else f" at {start:g}s" if end == start else f" from {start:g}s to {end:g}s"
-    return Flag(category, severity, f"{_who(issue)} looks into the lens{when}: {what}", start, until=end)
+    who = _who(issue)
+    return Flag(category, severity, f"{who} looks into the lens{when}: {what}", start, until=end,
+                who=None if who == "a character" else who)
+
+
+def same_look(a: dict, b: dict) -> bool:
+    """Whether two flags (as a report stores them) report one look into the lens: times that touch, and no two
+    different characters. A face the local check cannot name may be any of them."""
+    if a.get("category") != LENS or b.get("category") != LENS or a.get("at") is None or b.get("at") is None:
+        return False
+    ends = [f["at"] if f.get("until") is None else f["until"] for f in (a, b)]
+    if a["at"] > ends[1] + SPACING_S or b["at"] > ends[0] + SPACING_S:
+        return False
+    x, y = a.get("who"), b.get("who")
+    return not x or not y or meant_to_look([x], y) or meant_to_look([y], x)
+
+
+def one_flag_per_look(local: list, reviewed: list) -> list:
+    """`local` without the looks into the lens that the take review reports too: each is written into its flag in
+    `reviewed`, which then spans both readings and has the higher severity of the two. The local one's words are
+    kept, so nothing either saw is lost."""
+    out = []
+    for flag in local:
+        hit = next((r for r in reviewed if same_look(vars(flag), vars(r))), None)
+        if hit is None:
+            out.append(flag)
+            continue
+        end = max(f.at if f.until is None else f.until for f in (flag, hit))
+        hit.at, hit.until = min(hit.at, flag.at), end
+        hit.severity = min((flag.severity, hit.severity), key=lambda s: SEVERITIES.index(s) if s in SEVERITIES else 9)
+        hit.who = hit.who or flag.who
+        hit.text += f". The local face check reads it too: {flag.text}"
+    return out
 
 
 def drop_wanted_looks(spec: dict, sid: str, issues: list, notes: list) -> list:

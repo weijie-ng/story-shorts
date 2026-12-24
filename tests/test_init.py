@@ -201,3 +201,9 @@ def test_init_copies_the_colour_script_template(tmp_path):
     init_project(tmp_path / "film")
     text = (tmp_path / "film/02_references/style/_template/colour-script.md").read_text(encoding="utf-8")
     assert "## Plan" in text and "## Keys" in text and "| From | Key | Move | Reason |" in text
+
+
+def test_the_films_gitignore_keeps_this_machines_job_and_lock_files_out(tmp_path):
+    init_project(tmp_path / "film", title="The Lantern")
+    ignored = (tmp_path / "film" / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert {".story-shorts/claims/", ".story-shorts/locks/"} <= set(ignored)

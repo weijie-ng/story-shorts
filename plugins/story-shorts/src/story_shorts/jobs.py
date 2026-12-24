@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import attachments, conformance, model_table, prompt_checks, spend, versions
+from story_shorts import attachments, conformance, face_refs, media, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -176,10 +176,8 @@ def _largest_cell_difference(before, after) -> float:
 
 def _edit_difference(source: Path, result):
     """How far an edit's result is from the image it edited, or None when the source cannot be read as an image."""
-    from PIL import Image
-
     try:
-        with Image.open(source) as before:
+        with media.open_upright(source) as before:
             return _largest_cell_difference(before, result)
     except Exception:
         return None
@@ -250,7 +248,7 @@ def _build_local(root: Path, job: dict):
     if "lineup" in job:
         return lu.lineup(root, job, Image)
     if "crop" in job:  # {"image": path, "box": [left, top, right, bottom] in pixels}
-        return Image.open(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
+        return media.open_upright(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
     return lu.compose(root, job, Image)
 
 
@@ -261,6 +259,8 @@ def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model
         return None
     if "prompt" not in job:
         return "no prompt"
+    if why := face_refs.hero_refusal(root, job):
+        return why
     prompt = expand(job["prompt"], variables)
     name = job.get("model", model)
     record = model_table.image_model(name)
@@ -409,7 +409,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         prompt = expand(job["prompt"], variables) if not local else ""
         edit = not local and is_edit_job(job, prompt)
         refusal = _refusal(root, job, variables, character_refs, job_model, size)
-        if command == "frames" and not local:  # before a FAIL too: the dry run shows every job's table
+        # before a FAIL too: the dry run shows every job's table, except of a hero portrait that is never made (what it
+        # attaches is no matter)
+        if command == "frames" and not local and not face_refs.hero_refusal(root, job):
             why = attachments.check_job(root, job, prompt, spec.get("jobs") or jobs, dry_run, allow_missing_refs)
             refusal = refusal or why
         if refusal:

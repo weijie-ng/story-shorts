@@ -1,4 +1,4 @@
-"""ffmpeg/ffprobe helpers. Every function checks the tools exist first."""
+"""ffmpeg/ffprobe helpers, each of which checks the tools exist first, and the one way to open a picture."""
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +19,19 @@ _TAG_FIELDS = {"matrix": "color_space", "range": "color_range", "primaries": "co
 _MATRICES = ("bt709", "smpte170m", "bt470bg", "fcc", "smpte240m", "bt2020nc")  # what `scale` can convert with
 # The same coefficients under the names every ffmpeg's `scale` knows.
 _SCALE_NAMES = {"bt470bg": "smpte170m", "bt2020nc": "bt2020"}
+
+
+def open_upright(path):
+    """The picture at `path` as a PIL image the way it is shown. A phone stores a photo on its side and says in its EXIF
+    tag how to turn it: the face check reads it turned (cv2 does), and PIL does not. A picture with nothing to turn
+    comes back as opened, so its format stays known; a turned one has none."""
+    from PIL import Image, ImageOps
+
+    img = Image.open(path)
+    if img.getexif().get(0x0112, 1) == 1:  # the Orientation tag
+        return img
+    with img:
+        return ImageOps.exif_transpose(img)
 
 
 def require_ffmpeg() -> None:
@@ -211,6 +224,38 @@ def encode_args(size, fps, tags: dict = BT709, *, pix_fmt: str = "bgr24") -> lis
     return ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", pix_fmt, "-s", f"{w}x{h}", "-r", str(fps),
             "-i", "-", "-vf", encode_filter(tags), "-sws_flags", EXACT, "-c:v", "libx264", "-crf", "18",
             "-pix_fmt", "yuv420p"]
+
+
+def read_frames(clip, size=None):
+    """Yield the clip's frames as (h, w, 3) bgr24 arrays at `size` (w, h; its own when None), converted exactly
+    (decode_args). Close the generator to stop early."""
+    import numpy as np
+
+    w, h = size or clip_size(clip)
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen(decode_args(clip, size), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=err) as p:
+            done = False
+            try:
+                while len(raw := p.stdout.read(w * h * 3)) == w * h * 3:
+                    yield np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+                done = True
+            finally:
+                if not done:
+                    p.kill()
+        if p.returncode != 0:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed: {stderr_tail(err.read())}")
+
+
+def write_frames(frames, out, size, fps, tags: dict = BT709, *, options=()) -> Path:
+    """Write bgr24 `frames` of `size` (w, h) to `out` as encode_args does; `options` are further output options."""
+    import numpy as np
+
+    out = Path(out)
+    feed([*encode_args(size, fps, tags), *options, str(out)], (np.ascontiguousarray(f) for f in frames),
+         f"writing {out.name}")
+    return out
 
 
 def mean_luma(clip, frames=None, mask=None) -> float:
