@@ -454,6 +454,26 @@ def test_what_rests_on_furniture_or_hangs_flush_on_a_wall_is_held_up(tmp_path):
     pairs = mc.load_measure(root, "S01")["frames"][0]["pairs"]
     assert ["set_room_wall_far", "picture", 0.0] in pairs and ["set_room_table", "plate", 0.0] in pairs
 
+# The eyes where they were, their origins at the character's feet, as parts separated from one model have them.
+EYES_WITH_THE_MODELS_ORIGIN = """
+bpy.context.view_layer.update()
+for o in bpy.data.objects:
+    if "_eye_" in o.name:
+        for v in o.data.vertices:
+            v.co += o.location
+        o.location = (0.0, 0.0, 0.0)
+"""
+
+
+@pytest.mark.blender
+def test_the_eyes_are_where_they_are_drawn_not_where_their_origins_are(tmp_path):
+    root = make_film(tmp_path, EYES_WITH_THE_MODELS_ORIGIN, motion_checks=MEANT["motion_checks"])
+    driver.init_library(root)
+    driver.run_measure(root, "S01")
+    assert [f["id"] for f in mc.report(root, "S01")["flags"]] == ["S01:off_lens:mira"]
+    assert mc.load_measure(root, "S01")["frames"][0]["chars"]["mira"]["head"]["lens_deg"] < 35
+
+
 # A ball with its origin at its middle, resting on the floor, put away by a scale of nothing on frames 1-3.
 NOT_THERE_YET = """
 ball = box("ball", 0.2, 0.2, 0.2, x=0.3, y=-0.5, z=0.1)

@@ -435,6 +435,15 @@ def head_part(objects, name: str, suffix: str):
     return next((o for o in objects if o.name.lower().split(".")[0] == want), None)
 
 
+def _middle(o, dg) -> Vector:
+    """The middle of what an object draws, in scene units; an empty's own place. A mesh's origin need not be in it:
+    parts separated from one model keep the model's."""
+    if o.type == "EMPTY":
+        return o.evaluated_get(dg).matrix_world.translation.copy()
+    points, _source = _object_points(o, dg)
+    return Vector(points.mean(axis=0))
+
+
 def head_view(objects, name: str, centre, lens, dg, scale: float) -> "dict | None":
     """Where the head of `<name>_head` faces against the lens, or None when the angle cannot be told. `centre` is the
     head's centre and `lens` the camera's place, in metres. The head faces from its centre to the middle of
@@ -444,7 +453,7 @@ def head_view(objects, name: str, centre, lens, dg, scale: float) -> "dict | Non
     head = head_part(objects, name, "head")
     eyes = [head_part(objects, name, "eye_L"), head_part(objects, name, "eye_R")]
     if all(eyes):
-        mid = sum((e.evaluated_get(dg).matrix_world.translation for e in eyes), Vector()) / 2 * scale
+        mid = sum((_middle(e, dg) for e in eyes), Vector()) / 2 * scale
         forward, source = mid - Vector(centre), "eyes"
     else:
         forward, source = head.evaluated_get(dg).matrix_world.to_3x3() @ Vector((0, -1, 0)), "head"
