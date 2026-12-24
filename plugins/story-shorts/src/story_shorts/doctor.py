@@ -99,7 +99,12 @@ def run_checks(root: Path | None) -> list[Check]:
                 checks.append(Check("[models] video", False, str(e)))
             if shot_fields.has_driver_shot(root):  # only then: a film with none needs no key for the driver model
                 try:
-                    keys += [k for k in [video_models.driver_record(cfg).key_env] if k not in keys]
+                    driver = video_models.driver_record(cfg)
+                    keys += [k for k in [driver.key_env] if k not in keys]
+                    if driver.edit_needs_url:
+                        from story_shorts import source_host
+
+                        checks.append(Check(*source_host.doctor_line()))
                 except ProjectError as e:
                     checks.append(Check("[models] driver", False, str(e)))
             checks += [Check(note, True, "") for note in notes]  # said, so a typo is visible
