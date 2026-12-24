@@ -158,7 +158,7 @@ def _gate(root, sid: str, override: "str | None"):
 def approve_driver(root, sid: str, override: "str | None" = None, face_free: bool = False) -> str:
     """Record the sha256 of the driver mp4 as approved. Must-fix motion flags refuse unless `override` (the user's
     reason) accepts them. `face_free` records that the USER confirmed no real face and no private text is visible in
-    it: a driver take may put the file on a public URL."""
+    it: a driver take may put the file on a public URL. Without it an earlier confirmation is dropped."""
     from story_shorts import clay_check  # lazily: it pulls in numpy
 
     p = driver_paths(root, sid)
@@ -176,6 +176,7 @@ def approve_driver(root, sid: str, override: "str | None" = None, face_free: boo
         for line in result.warnings:
             print(f"warn  {line}")
     inputs = _inputs(root, sid, data)
+    dropped = []
 
     def approve(cur: dict) -> None:
         cur["approved_hash"] = digest
@@ -186,9 +187,15 @@ def approve_driver(root, sid: str, override: "str | None" = None, face_free: boo
             cur.pop("check_override", None)
         if face_free:
             cur["face_free"] = {"by": "user", "sha256": digest}
+        elif (cur.pop("face_free", None) or {}).get("sha256") == digest:
+            dropped.append(True)
 
     clay._update(root, p, approve)
-    return f"approved {sid}:driver: {p.mp4.relative_to(root).as_posix()}" + (" (face-free)" if face_free else "")
+    note = " (face-free)" if face_free else ""
+    if dropped:
+        note = (" (the face-free confirmation is dropped, so no driver take is sent; to give it again: "
+                f"story-shorts approve {sid}:driver --face-free)")
+    return f"approved {sid}:driver: {p.mp4.relative_to(root).as_posix()}{note}"
 
 
 def is_face_free(root, sid: str) -> bool:
