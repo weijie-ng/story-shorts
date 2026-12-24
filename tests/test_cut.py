@@ -534,3 +534,20 @@ def test_a_retimed_take_that_is_not_24_fps_is_refused_for_its_frame_rate(film, e
     (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": shots}), encoding="utf-8")
     with pytest.raises(ProjectError, match=r"S01_T01_360p.mp4 is 30 fps.*take add S01 S01_24fps.mp4"):
         build_cut(film, film / "07_edit" / "c.mp4")
+
+
+def test_cut_out_writes_over_no_file_but_an_earlier_cut_or_export(film, monkeypatch, capsys):
+    _setup(film, [("S01", "A", 0.5, None)], seconds=1.0)
+    monkeypatch.chdir(film)
+    for name in ("07_edit/vo/L01.wav", "04_frames/S01_start.png", "07_edit/other.mp4"):
+        (film / name).parent.mkdir(parents=True, exist_ok=True)
+        (film / name).write_bytes(b"keep me")
+        assert main(["cut", "--plain", "--out", name]) == 2
+        assert "is not an earlier cut or export" in capsys.readouterr().err
+        assert (film / name).read_bytes() == b"keep me"
+    assert main(["cut", "--plain", "--out", "07_edit/part.mp4"]) == 0
+    assert main(["cut", "--plain", "--out", "07_edit/part.mp4"]) == 0
+    export = film / "08_exports" / "test-film_v1.mp4"
+    export.parent.mkdir(exist_ok=True)
+    export.write_bytes(b"an earlier export")
+    assert main(["cut", "--plain", "--out", export.relative_to(film).as_posix()]) == 0
