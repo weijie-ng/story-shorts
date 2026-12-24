@@ -57,17 +57,15 @@ def read_mask(size, boxes, png):
 
 
 def soft_alpha(mask, feather: float):
-    """The mask as float alpha that fades over `feather` px wholly inside it (0 outside). A part thinner than the fade
-    gets a shorter one, under half its smaller side, so a small mask is never faded away to nothing."""
+    """The mask as float alpha that fades over `feather` px wholly inside it (0 outside). Where the mask is thinner than
+    the fade (a small mask, or an arm of a larger one) the fade is shorter, so it is not faded away to nothing."""
     import cv2
     import numpy as np
 
-    count, labels = cv2.connectedComponents(mask.astype(np.uint8))
     depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)  # px to the nearest pixel outside the mask
-    deepest = np.zeros(count, np.float32)  # of each connected part
-    np.maximum.at(deepest, labels, depth)
-    fade = np.maximum(np.minimum(deepest, feather), 1)
-    return np.clip(depth / fade[labels], 0, 1).astype(np.float32)
+    reach = max(1, int(np.ceil(min(feather, depth.max()))))
+    deepest = cv2.dilate(depth, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))  # the deepest point within reach
+    return np.clip(depth / np.clip(np.minimum(deepest, feather), 1, None), 0, 1).astype(np.float32)
 
 
 def _crop(mask) -> tuple:

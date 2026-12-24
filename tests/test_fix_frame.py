@@ -119,6 +119,9 @@ def test_soft_alpha_fades_inside_the_mask_only_and_never_erases_a_thin_part():
     assert not alpha[~mask].any()
     assert alpha[50, 50] == 1 and 0 < alpha[50, 10] < 0.2  # ramps in from the edge
     assert alpha[40:46, 150:180].max() == 1  # the 6 px bar reaches full strength
+    mask[65:75, 90:190] = True  # an arm on the square: past the square's own fade it is as strong as it would be alone
+    alpha = soft_alpha(mask, 16)
+    assert alpha[69, 120:180].min() == 1 and alpha[50, 50] == 1 and 0 < alpha[50, 10] < 0.2
 
 
 def test_apply_moves_the_old_frame_aside_and_the_approval_reads_changed(film, fake, capsys):
