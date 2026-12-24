@@ -127,9 +127,9 @@ def register(sub) -> None:
     p.add_argument("take", nargs="?", help="take id, e.g. T02")
     p.add_argument("text", nargs="?", help="what the flaw is, with its time")
     p.add_argument("--hand-fix", "--edit", dest="hand_fix", action="store_true", help="the flaw is one your hand fix in the cut hides (a reframe, a cut-away)")
-    p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, trim, hand-fix or accept")
-    p.add_argument("--set-fix", nargs=2, metavar=("N", "TYPE"), help="set the fix of logged entry N (edit, retake, trim, hand-fix or accept), "
-                   "instead of logging it again")
+    p.add_argument("--fix", metavar="TYPE", help="the cheapest fix: edit, retake, blocking, trim, hand-fix or accept")
+    p.add_argument("--set-fix", nargs=2, metavar=("N", "TYPE"), help="set the fix of logged entry N (edit, retake, blocking, trim, "
+                   "hand-fix or accept), instead of logging it again")
     p.add_argument("--answer", type=int, metavar="N", help="store the user's answer on entry N (the text argument)")
     p.add_argument("--list", action="store_true", help="print every logged flaw")
 

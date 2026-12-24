@@ -5,7 +5,9 @@ its default fix (one of known_flaws.FIX_TYPES); NOT_A_TAKE_FLAW names the kinds 
 check's). A check that adds a kind declares it in one of the two: tests/test_flaw_fixes.py fails otherwise.
 
 A suggestion is advisory: it is a starting point for the user, never a decision, and the fix typed with
-`story-shorts flaw --fix` always wins. Each fix type also declares how its price is derived (FREE_FIXES, PAID_FIXES):
+`story-shorts flaw --fix` always wins. It depends on the shot's route: what moves, where it stands and where it looks
+on a blender or driver shot comes from its blocking, so there such a flaw suggests `blocking` (change it in Blender,
+free) before another take. Each fix type also declares how its price is derived (FREE_FIXES, PAID_FIXES):
 cost_of_fix prices it with the estimate functions the paid commands quote with, so the block and --dry-run agree.
 This module only reads: nothing is sent and nothing is spent."""
 from dataclasses import dataclass
@@ -19,9 +21,13 @@ from story_shorts.project import ProjectError, load_config
 # 36 were more than 1 s from either end; 83 of 85 frozen flags lay within 0.5 s of an end. A report with no measured
 # length counts the tail by the free length fallback (known_flaws.take_seconds).
 EDGE_REACH_S = 0.5
-# cheapest first: a dearer fix also covers a cheaper one's flaw
+# a flaw that lasts (a look into the lens) is a trim only when it touches one end and is at most this share of the
+# take: cutting more leaves too little of the shot.
+TRIM_SHARE = 0.5
 TAKE_REPORT_KINDS = ("clips", "groups")  # the qc/<kind> folders whose reports carry a suggested fix
-RANK = ("accept", "trim", "hand fix", "edit", "retake")
+# least demanding first: a later fix also covers an earlier one's flaw (`blocking` is a retake after a blocking change)
+RANK = ("accept", "trim", "hand fix", "edit", "retake", "blocking")
+BLOCKED_ROUTES = ("blender", "driver")  # the routes whose motion, positions and looks are blocked in Blender
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,7 @@ class FixRule:
     edge_trim: bool = False  # a flag within EDGE_REACH_S of the take's head or tail is a trim
     high: "str | None" = None  # the fix instead of `fix` when the flag is high
     trim_at: bool = False  # a flag with an `at` is a trim: the flaw is a stretch at that time that can be cut off
+    blocking: bool = False  # on a blender or driver shot the fix is `blocking`: a retake alone would repeat the flaw
 
 
 FIX_FOR_KIND: dict = {
@@ -39,8 +46,10 @@ FIX_FOR_KIND: dict = {
     "object_permanence": FixRule("retake"), "logic_physics": FixRule("retake"), "set_continuity": FixRule("retake"),
     "prompt": FixRule("retake"), "rules": FixRule("retake"), "position": FixRule("retake"),
     "screen_direction": FixRule("retake"), "other": FixRule(None),
+    "eyeline": FixRule("retake", blocking=True), "lens_look": FixRule("retake", edge_trim=True, blocking=True),
+    "collateral": FixRule(None),  # an edit changed more than asked: keep its source, ask narrower, or retake
     # what the free measures see
-    "layout": FixRule("retake"), "timing": FixRule("retake"), "motion": FixRule("retake"),
+    "layout": FixRule("retake", blocking=True), "timing": FixRule("retake"), "motion": FixRule("retake", blocking=True),
     "shape": FixRule("retake"), "fps": FixRule("retake"), "length": FixRule("retake", trim_at=True),
     "frozen": FixRule("retake", edge_trim=True), "jump": FixRule("retake", edge_trim=True),
     "dissolve": FixRule("edit"), "pop": FixRule("edit"), "snap": FixRule("edit"), "tone": FixRule("edit"),
@@ -51,7 +60,7 @@ FIX_FOR_KIND: dict = {
 
 # Kinds that never reach a kept take: every clay check's, and the frame checks'.
 NOT_A_TAKE_FLAW: frozenset = frozenset({
-    "size", "facing", "same_grey", "travel", "reveal", "feet",  # clay_check.CHECKS
+    "size", "facing", "same_grey", "travel", "reveal", "feet", "off_lens",  # clay_check.CHECKS
     "silhouette", "safe-zone", "shift",  # stand-in and frame checks (a frame is remade, so it is never a kept take)
 })
 
@@ -60,10 +69,28 @@ def _get(flag, name):
     return flag.get(name) if isinstance(flag, dict) else getattr(flag, name, None)
 
 
-def suggest_fix(flag, video_s: "float | None" = None) -> "str | None":
-    """The fix a flag suggests (a Flag or a stored flag dict): 'accept' for a low flag, else its kind's fix, a trim
-    when the kind is edge_trim and the flag lies within EDGE_REACH_S of the take's head or tail (`video_s` is the
-    take's length; without it only the head counts). None for a kind with no suggestion or no row."""
+def route_of(root, shot_id: str) -> "str | None":
+    """The route of the shot's prompt file ("blender", "driver" or "frames"); None when it cannot be read."""
+    try:
+        return shotfile.parse_shot(root, shot_id).route
+    except (ProjectError, OSError, ValueError):
+        return None
+
+
+def _trimmable(at: float, until: "float | None", video_s: "float | None") -> bool:
+    """Whether a trim removes a flaw at `at` (lasting to `until` when it has one) of a take `video_s` long."""
+    head = at <= EDGE_REACH_S
+    if until is None:
+        return head or (video_s is not None and video_s - at <= EDGE_REACH_S)
+    tail = video_s is not None and video_s - until <= EDGE_REACH_S
+    return head != tail and (video_s is None or until - at <= video_s * TRIM_SHARE)
+
+
+def suggest_fix(flag, video_s: "float | None" = None, route: "str | None" = None) -> "str | None":
+    """The fix a flag suggests (a Flag or a stored flag dict): 'accept' for a low flag, else its kind's fix, 'blocking'
+    for a kind marked so on a shot of a blender or driver `route`, and a trim when the kind is edge_trim and the flag
+    lies at the take's head or tail (`video_s` is the take's length; without it only the head counts). None for a kind
+    with no suggestion or no row."""
     severity = _get(flag, "severity")
     if severity == "low":
         return "accept"
@@ -71,21 +98,24 @@ def suggest_fix(flag, video_s: "float | None" = None) -> "str | None":
     if rule is None:
         return None
     fix = rule.high if severity == "high" and rule.high else rule.fix
-    at = _get(flag, "at")
-    if isinstance(at, (int, float)) and not isinstance(at, bool):
+    if rule.blocking and route in BLOCKED_ROUTES:
+        fix = "blocking"
+    at, until = (v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+                 for v in (_get(flag, "at"), _get(flag, "until")))
+    if at is not None:
         if rule.trim_at and severity != "high":
             fix = "trim"
-        elif rule.edge_trim and (at <= EDGE_REACH_S or (video_s is not None and video_s - at <= EDGE_REACH_S)):
+        elif rule.edge_trim and _trimmable(at, until, video_s):
             fix = "trim"
     return fix if fix in FIX_TYPES else None
 
 
-def suggest_for_flags(flags, video_s: "float | None" = None) -> "str | None":
+def suggest_for_flags(flags, video_s: "float | None" = None, route: "str | None" = None) -> "str | None":
     """The fix for a whole take: the most demanding among its high flags (among all if none is high), since a dearer
     fix also covers a cheaper one's flaw. None when no flag in that set suggests one."""
     flags = [f for f in flags if isinstance(f, dict) or hasattr(f, "category")]
     pool = [f for f in flags if _get(f, "severity") == "high"] or flags
-    got = [x for x in (suggest_fix(f, video_s) for f in pool) if x]
+    got = [x for x in (suggest_fix(f, video_s, route) for f in pool) if x]
     return max(got, key=RANK.index) if got else None
 
 
@@ -96,6 +126,8 @@ def table_lines() -> list:
         text = rule.fix or "none: the reviewer chooses"
         if rule.high:
             text += f" (`{rule.high}` when high)"
+        if rule.blocking:
+            text += " (`blocking` on a blender or driver shot)"
         if rule.edge_trim:
             text += " (edge: `trim` near the head or tail)"
         if rule.trim_at:
@@ -106,8 +138,9 @@ def table_lines() -> list:
 
 # How each fix type is priced: no paid call, or the estimate a paid command quotes (a function below). A new fix type
 # joins one of the two; tests/test_flaw_fixes.py fails when a type is in neither.
-FREE_FIXES = ("trim", "hand fix", "accept")
 FREE_TEXT = "free, no paid call"
+FREE_FIXES = {"trim": FREE_TEXT, "hand fix": FREE_TEXT, "accept": FREE_TEXT,
+              "blocking": "free in Blender; the take made from it is a paid retake"}
 
 
 def _take_seconds(report, row, shot) -> float:
@@ -157,7 +190,7 @@ def cost_of_fix(root, cfg, fix, shot_id, take_id, report=None) -> str:
     never raises, so a missing file or setting cannot stop a cut, an export or a status. `cfg` may be None: it is
     then loaded, only when the fix is a paid one. Estimates, not quotes: --dry-run is the quote."""
     if fix in FREE_FIXES:
-        return FREE_TEXT
+        return FREE_FIXES[fix]
     price = PAID_FIXES.get(fix)
     if price is None:
         return ""

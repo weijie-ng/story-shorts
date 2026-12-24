@@ -96,9 +96,10 @@ def is_edit_only(raw_shot: dict) -> bool:
 
 
 def to_camera_ids(raw_shot: dict) -> "bool | set":
-    """Who is meant to look into the lens: True (anyone), a set of character ids, or False when the key is unset."""
+    """Who is meant to look into the lens: True (anyone), a set of character ids, or False when the key is unset.
+    A list item that is no id (`prompts` refuses it) is left out, so a command that skips that check still runs."""
     look = raw_shot.get("to_camera")
-    return set(look) if isinstance(look, list) else look is True
+    return {n for n in look if _text(n)} if isinstance(look, list) else look is True
 
 
 def beats(raw_shot: dict) -> dict:

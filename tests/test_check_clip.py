@@ -3553,7 +3553,7 @@ def test_look_and_light_are_categories_and_in_the_schema_and_answer_line():
     enum = cc.SCHEMA["properties"]["issues"]["items"]["properties"]["category"]["enum"]
     assert "look" in enum and "light" in enum
     prompt = cc.build_prompt(_shot_prompt(), {"shots": []}, None, False, [])
-    assert str(cc.CATEGORIES) in prompt
+    assert "'set_continuity', 'look', 'light', 'logic_physics'" in prompt  # in the answer's category list
 
 
 def test_look_and_light_are_not_sparse_wrong():
