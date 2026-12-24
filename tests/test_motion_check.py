@@ -734,7 +734,7 @@ def empty(name, parent=None):
 floor = box("set_floor", 4.0, 4.0, 0.1, z=-0.1)
 ana_root = empty("ana_root")
 ana = [ana_root, box("ana_body", 0.3, 0.2, 0.9, y=0.4, parent=ana_root)]
-ana += [box(f"ana_hand_{side}", 0.06, 0.06, 0.06, x=x, z=0.8, parent=ana_root) for side, x in (("L", 0.16), ("R", -0.16))]
+ana += [box(f"ana_hand_{s}", 0.06, 0.06, 0.06, x=x, z=0.8, parent=ana_root) for s, x in (("L", 0.16), ("R", -0.16))]
 ben_root = empty("ben_root", parent=ana[1])
 ben = [ben_root, box("ben_body", 0.2, 0.2, 0.3, y=1.0, z=0.5, parent=ben_root)]
 cup = box("cup", 0.22, 0.06, 0.06, z=0.8)  # 2 cm from each hand

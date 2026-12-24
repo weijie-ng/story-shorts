@@ -32,7 +32,8 @@ def test_a_render_on_the_gpu_denoises_there_too(tmp_path):
               "from story_shorts.blender_lib import driver_scene as ds\n"
               "got = []\n"
               "for cpu in (False, True):\n"
-              "    got.append([ds.setup_cycles(bpy.context.scene, 4, cpu), bpy.context.scene.cycles.denoising_use_gpu])\n"
+              "    device = ds.setup_cycles(bpy.context.scene, 4, cpu)\n"
+              "    got.append([device, bpy.context.scene.cycles.denoising_use_gpu])\n"
               "open(sys.argv[sys.argv.index('--') + 1], 'w').write(json.dumps(got))\n")
     run_in_blender(tmp_path, script, out)
     (device, on_gpu), on_cpu = json.loads(out.read_text(encoding="utf-8"))

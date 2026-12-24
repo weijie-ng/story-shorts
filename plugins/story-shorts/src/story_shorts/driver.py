@@ -317,8 +317,8 @@ def _measure_stamp(root, sid: str) -> dict:
     root = Path(root)
     files = [clay.clay_paths(root, sid).blend, overrides_path(root, sid), root / clay_values.VALUES,
              *library_files(root)]
-    return {"facts": MEASURE_FACTS, "sources": {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()},
-            "cast": _character_kinds(root, sid)}
+    sources = {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()}
+    return {"facts": MEASURE_FACTS, "sources": sources, "cast": _character_kinds(root, sid)}
 
 
 def measure_is_current(root, sid: str) -> bool:

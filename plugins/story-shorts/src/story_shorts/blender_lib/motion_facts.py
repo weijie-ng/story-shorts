@@ -29,10 +29,10 @@ C: "com" [x, y, z] volume-weighted centre of mass of its parts; "low_z" its lowe
    "hull" [[x, y], ...] the convex hull of the soles of the parts within PLANTED_M of their support;
    "head" null, or what clay_measure.head_view says ({"centre", "lens_deg", "yaw_deg", "source"}) with
    "on_screen" bool, "screen" [x, y] and "hidden_by" (name of what stands between the lens and the head, or null).
-P: "com", "low_z", "gap", "in_hands" (as above); "loc" and "rot" (quaternion w, x, y, z) of its root; "tilt_deg" angle between the
-   root's local z and world z; "parent" what holds it on this frame (a parent, or the target of a child-of or copy
-   constraint; for a library prop, what holds its stand-in), or null; "held_by" the entity that object belongs to,
-   or null (an empty that only carries the prop itself holds nothing).
+P: "com", "low_z", "gap", "in_hands" (as above); "loc" and "rot" (quaternion w, x, y, z) of its root; "tilt_deg"
+   angle between the root's local z and world z; "parent" what holds it on this frame (a parent, or the target of a
+   child-of or copy constraint; for a library prop, what holds its stand-in), or null; "held_by" the entity that
+   object belongs to, or null (an empty that only carries the prop itself holds nothing).
 M (a set piece that moves, such as a door): "loc", "rot"; "angle_deg" and "shift_m" its turn and travel since frame 1;
    "clearance" {static set piece that is not ground: nearest surface distance, m}; "screen_gap" {the same: distance
    between the two silhouettes' convex hulls on screen, as a fraction of the frame's width; 0 when they overlap;
@@ -173,7 +173,7 @@ def bodies(objects, depsgraph, scale: float, built: dict, still: bool = False) -
                 mesh = (*mesh[:2], np.array(o.evaluated_get(depsgraph).matrix_world, dtype=float))
             else:
                 mesh = _mesh(o, depsgraph)
-            made_from = place if still else tuple(a.tobytes() for a in mesh)  # an armature or a shape key moves no matrix
+            made_from = place if still else tuple(a.tobytes() for a in mesh)  # an armature moves no matrix
             if body is None or was != made_from:
                 body = Body(o.name, *mesh, scale)
                 built[o.name] = (made_from, body, mesh)

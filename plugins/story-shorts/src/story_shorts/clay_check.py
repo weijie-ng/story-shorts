@@ -1318,11 +1318,11 @@ def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
 
 def check_feet(m: dict, intents: dict, ctx: dict):
     """Contact parts recorded on a character (layout Stage 8): a part that comes into the frame from outside it more
-    than ENTRY_LIFT_M above the surface under it, which reads as a jump or a drop (must-fix only for a whole part, at or above ENTRY_LIFT_MUST_M),
-    and more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (MAX_STEPS_PER_S for each pair of parts),
-    which reads as a scurry. A part is lifted by its sole height less the support height measured under it, or, where
-    the file has none, less the character's robust low sole (`foot_floor`). A character with no contact data is not
-    judged and gives no note."""
+    than ENTRY_LIFT_M above the surface under it, which reads as a jump or a drop (must-fix only for a whole part, at
+    or above ENTRY_LIFT_MUST_M), and more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S
+    (MAX_STEPS_PER_S for each pair of parts), which reads as a scurry. A part is lifted by its sole height less the
+    support height measured under it, or, where the file has none, less the character's robust low sole
+    (`foot_floor`). A character with no contact data is not judged and gives no note."""
     names: list = []
     for d in m.get("drawings", []):
         for n, c in _lower(d.get("chars")).items():
