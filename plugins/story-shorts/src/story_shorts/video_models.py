@@ -83,6 +83,7 @@ def video_model_for(cfg, route: str) -> VideoModel:
              else video_model(cfg.models["video"]))
     if cfg.backend == "gflow" and model.backend != OMNI.backend:
         name = driver_model(cfg) if route == "driver" else cfg.models["video"]
+        other = "" if route == "driver" else ", or use an Omni model"  # a driver take is never sent to Omni
         raise ProjectError(f'backend = "gflow" runs Omni only, but [models] {key} is "{name}"; '
-                           'set backend = "api", or use an Omni model')
+                           f'set backend = "api"{other}')
     return model

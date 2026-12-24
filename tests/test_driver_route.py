@@ -65,8 +65,9 @@ def test_the_driver_model(film):
     assert vm.driver_record(omni) is model_table.OMNI
     with pytest.raises(ProjectError, match=r"\[models\] driver = 'acme/x'"):
         vm.driver_model(dataclasses.replace(cfg, models={**cfg.models, "driver": "acme/x"}))
-    with pytest.raises(ProjectError, match=r'\[models\] driver is "alibaba/happywan"'):
+    with pytest.raises(ProjectError, match=r'\[models\] driver is "alibaba/happywan"') as refused:
         vm.video_model_for(dataclasses.replace(cfg, backend="gflow"), "driver")
+    assert "Omni model" not in str(refused.value)  # an Omni driver is refused too: only the backend can change
 
 
 def test_a_model_without_the_role_cannot_drive(film, monkeypatch):
