@@ -250,7 +250,7 @@ def _build_local(root: Path, job: dict):
     if "lineup" in job:
         return lu.lineup(root, job, Image)
     if "crop" in job:  # {"image": path, "box": [left, top, right, bottom] in pixels}
-        return Image.open(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
+        return lu.open_upright(root / job["crop"]["image"], Image).crop(tuple(job["crop"]["box"]))
     return lu.compose(root, job, Image)
 
 

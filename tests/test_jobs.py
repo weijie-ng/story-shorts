@@ -209,6 +209,22 @@ def test_crop_and_lineup(project):
     assert Image.open(project / "crop.png").size == (100, 100)
 
 
+def test_local_jobs_turn_a_photo_as_its_exif_rotation_says(project):
+    photo = Image.new("RGB", (80, 40), (0, 0, 255))
+    photo.paste((255, 0, 0), (0, 0, 40, 40))  # red on the left as stored, on top once turned
+    exif = Image.Exif()
+    exif[0x0112] = 6  # show it turned a quarter clockwise
+    photo.save(project / "phone.jpg", exif=exif)
+    jobs = write_jobs(project, [
+        {"id": "crop", "out": "crop.png", "crop": {"image": "phone.jpg", "box": [0, 0, 40, 40]}},
+        {"id": "sheet", "out": "sheet.png", "compose": ["phone.jpg"], "height": 80}])
+    r = run_jobs(project, jobs)
+    assert [x.status for x in r] == ["built", "built"], [x.note for x in r]
+    top = Image.open(project / "crop.png").getpixel((20, 20))
+    assert top[0] > 200 and top[2] < 60
+    assert Image.open(project / "sheet.png").size == (40, 80)
+
+
 def test_missing_key_stops_before_any_work(project, monkeypatch):
     from story_shorts.project import DEFAULT_PRICES, ProjectError
 
