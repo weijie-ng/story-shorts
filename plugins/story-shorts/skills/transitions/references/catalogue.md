@@ -105,7 +105,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** continuity of thought, anticipation; the next place is heard before it is seen.
 - **Not when:** the early sound is confusing (it plays under a tense moment in A and spoils it).
 - **Budget:** quiet. Use freely on narrated jumps.
-- **Built:** edit and sound. Director confirms the narration lines so one can start early. Editor moves B's sound (narration, ambience, music) back by 0.3 to 1 s.
+- **Built:** edit and sound. Director confirms the narration lines so one can start early. For a narration line, the director moves it (`offset_s`); the editor moves B's ambience or effects back by 0.3 to 1 s.
 - **AI risk:** low. Omni fades a clip's sound in over about 0.75 s, so lift the sound from a handle or from a separate bed rather than from the start of B's own audio.
 
 ### L-cut

@@ -75,7 +75,7 @@ Pick the smallest framework that holds your film together. Beats are listed in o
 
 How the feature studios de-risk story, scaled down to a short.
 
-- **Story reel first.** Board the whole film and cut it as a reel before committing to expensive production. In this pipeline that is the clay pass, blocked to the recorded narration: lock pacing and edit rhythm before any video spend.
+- **Story reel first.** Board the whole film and cut it as a reel before committing to expensive production. In this pipeline that is `story-shorts animatic` (free): the clays, driver renders and frames cut end to end with the recorded narration. Lock pacing and edit rhythm on it before any video spend.
 - **Story is king.** Spectacle serves story, never the reverse. A gorgeous shot that does not move the beat forward is cut. Decide what each shot is FOR before you decide how it looks.
 - **The Braintrust.** Pixar's review model: candid, honest, specific feedback with no obligation to be nice and no authority to dictate the fix. Solicit "what is not working" hard, separate from "here is what I would do".
 - **Iterate, do not perfect ("be wrong fast").** Story is testing, not refining (#18). Get a complete, watchable, wrong version quickly, then fix what the whole reveals. Do not polish a beat that may be cut.
