@@ -2,7 +2,8 @@
 
 `approve` marks a frame in 04_frames/frames.json approved. A frame counts as approved only while its
 image is still the one that was approved (`is_approved`). `<shot>:clay` approves a shot's clay instead
-(clay.approve_clay records the sha256 of its mp4).
+(clay.approve_clay records the sha256 of its mp4), `<shot>:driver` its driver render (driver_files.approve_driver),
+and `pilot` or `animatic` a film-level gate (gates.py).
 
 An approval also records what the item was built from (`inputs`: a sha256 for each rule section of its
 characters' `character.md`, and for a clay its stand-ins, the shot's `.blend` and the scripts in the shot's folder
@@ -168,6 +169,20 @@ def frame_inputs(root: Path, job: dict) -> dict:
 
 # ---------------------------------------------------------------- state
 
+def render_state(root: Path, data: "dict | None", video: Path, inputs) -> str:
+    """The approval state of a rendered video (a clay, a driver) from its record `data` and recorded `inputs`:
+    "missing" (no record or no video), "unapproved", "stale" (the video is not the approved one), "review" (it is, but
+    an input changed since) or "approved"."""
+    digest = _sha256(video)
+    if data is None or digest is None:
+        return "missing"
+    if not data.get("approved_hash"):
+        return "unapproved"
+    if digest != data["approved_hash"]:
+        return "stale"
+    return "review" if review_reasons(root, inputs) else "approved"
+
+
 def is_approved(job: dict, root: Path) -> bool:
     """Approved, and its image is still the one that was approved."""
     return (job.get("status") == "approved" and bool(job.get("approved_hash"))
@@ -227,7 +242,7 @@ def frame_review(root: Path) -> list[str]:
 
 @dataclass(frozen=True)
 class FileState:
-    """What the approval of one file says now. `kind` is the sort of item ("frame", "clay"), `id` what `story-shorts
+    """What the approval of one file says now. `kind` is the sort of item ("frame", "clay", ...), `id` what `story-shorts
     approve` takes for it, `state` one of STATES, `reasons` why an approved item needs review, `command` what the
     user's next step runs, `approved_hash` the sha256 of the version that was approved (None when none was)."""
     kind: str
@@ -255,31 +270,74 @@ def _frame_file_state(root: Path, rel: str) -> "FileState | None":
                      job.get("approved_hash") or None)
 
 
+def _render_shot(rel: str, folder: str) -> "str | None":
+    """The shot id when `rel` is 03_blender/shots/<shot>/<folder>/<shot>_<folder>.mp4, else None."""
+    parts = rel.replace("\\", "/").split("/")
+    shots = folders.BLENDER_SHOTS.split("/")
+    n = len(shots)
+    if len(parts) != n + 3 or parts[:n] != shots or parts[n + 1] != folder or parts[n + 2] != f"{parts[n]}_{folder}.mp4":
+        return None
+    return parts[n]
+
+
+def _render_file_state(root: Path, kind: str, sid: str, state: str, data: dict, video: Path, inputs,
+                       rerender: str) -> "FileState | None":
+    """The FileState of a clay or driver video from its `render_state`; `rerender` is the command that renders it."""
+    if state == "missing":
+        return None
+    item, approve_cmd = f"{sid}:{kind}", f"story-shorts approve {sid}:{kind}"
+    approved = data.get("approved_hash")
+    if state == "approved":
+        return FileState(kind, item, "ok", approve_cmd, (), approved)
+    if state == "review":
+        return FileState(kind, item, "review", approve_cmd, tuple(review_reasons(root, inputs)), approved)
+    if state == "stale":
+        if data.get("sha256") and _sha256(video) != data["sha256"]:  # approving it is refused
+            return FileState(kind, item, "rerender", rerender, (), approved)
+        return FileState(kind, item, "changed", approve_cmd, (), approved)
+    return FileState(kind, item, "unapproved", approve_cmd)
+
+
 def _clay_file_state(root: Path, rel: str) -> "FileState | None":
     from story_shorts import clay  # clay imports this module
 
-    parts = rel.replace("\\", "/").split("/")
-    shots = clay.SHOTS.split("/")
-    n = len(shots)
-    if len(parts) != n + 3 or parts[:n] != shots or parts[n + 1] != "clay" or parts[n + 2] != f"{parts[n]}_clay.mp4":
+    sid = _render_shot(rel, "clay")
+    if sid is None:
         return None
-    sid = parts[n]
-    state = clay.clay_state(root, sid)
-    if state == "missing":
+    p = clay.clay_paths(root, sid)
+    data = clay._load(root, p) or {}
+    return _render_file_state(root, "clay", sid, clay.clay_state(root, sid), data, p.mp4, clay._inputs_of(data),
+                              f"story-shorts clay {sid}")
+
+
+def _driver_file_state(root: Path, rel: str) -> "FileState | None":
+    from story_shorts import driver_files  # it imports this module
+
+    sid = _render_shot(rel, "driver")
+    if sid is None:
         return None
-    data = clay._load(root, clay.clay_paths(root, sid)) or {}
-    approve_cmd = f"story-shorts approve {sid}:clay"
-    if state == "approved":
-        return FileState("clay", f"{sid}:clay", "ok", approve_cmd, (), data.get("approved_hash"))
-    if state == "review":
-        return FileState("clay", f"{sid}:clay", "review", approve_cmd,
-                         tuple(review_reasons(root, clay._inputs_of(data))), data.get("approved_hash"))
-    if state == "stale":
-        digest = _sha256(clay.clay_paths(root, sid).mp4)
-        if data.get("sha256") and digest != data["sha256"]:  # approve_clay refuses it
-            return FileState("clay", f"{sid}:clay", "rerender", f"story-shorts clay {sid}", (), data.get("approved_hash"))
-        return FileState("clay", f"{sid}:clay", "changed", approve_cmd, (), data.get("approved_hash"))
-    return FileState("clay", f"{sid}:clay", "unapproved", approve_cmd)
+    data = driver_files.load(root, sid) or {}
+    return _render_file_state(root, "driver", sid, driver_files.driver_state(root, sid), data,
+                              driver_files.driver_paths(root, sid).mp4, data.get("inputs"), f"story-shorts driver {sid}")
+
+
+def _gate_file_state(name: str) -> Callable:
+    """The resolver of gate `name`: judged per file, so a restored version can be traced to the approved one."""
+    def resolve(root: Path, rel: str) -> "FileState | None":
+        from story_shorts import gates  # it imports this module
+
+        rel = rel.replace("\\", "/")
+        record = gates.entry(root, name)
+        digest = _sha256(Path(root) / rel)
+        if record is None or rel not in record["files"] or digest is None:
+            return None
+        command = f"story-shorts approve {name}"
+        if not record.get("approved_hash"):
+            return FileState(name, name, "unapproved", command)
+        approved = record["files"][rel]
+        return FileState(name, name, "ok" if digest == approved else "changed", command, (), approved)
+
+    return resolve
 
 
 @dataclass(frozen=True)
@@ -298,10 +356,36 @@ def _approve_clay_item(root: Path, item_id: str, override: str | None) -> str:
     return approve_clay(root, item_id[: -len(":clay")], override)
 
 
-def _approve_frame_item(root: Path, item_id: str, override: str | None) -> str:
+def _approve_driver_item(root: Path, item_id: str, override: str | None, face_free: bool = False) -> str:
+    from story_shorts.driver_files import approve_driver  # it imports this module
+
+    return approve_driver(root, item_id[: -len(":driver")], override, face_free)
+
+
+def _no_override(override: str | None) -> None:
     if override is not None:
-        raise ProjectError("--override applies only to <shot>:clay")
+        raise ProjectError("--override applies only to <shot>:clay and <shot>:driver")
+
+
+def _approve_frame_item(root: Path, item_id: str, override: str | None) -> str:
+    _no_override(override)
     return _approve_frame(root, item_id)
+
+
+def _approve_pilot(root: Path, item_id: str, override: str | None, shots: list | None = None) -> str:
+    from story_shorts import gates  # it imports this module
+
+    _no_override(override)
+    if shots is not None:
+        gates.register(root, "pilot", gates.pilot_files(root, shots))
+    return gates.approve_gate(root, "pilot")
+
+
+def _approve_animatic(root: Path, item_id: str, override: str | None) -> str:
+    from story_shorts import gates  # it imports this module
+
+    _no_override(override)
+    return gates.approve_gate(root, "animatic")
 
 
 # Every kind of approvable item, once: `approve` takes the first kind that owns the id (the frame kind owns the
@@ -309,6 +393,9 @@ def _approve_frame_item(root: Path, item_id: str, override: str | None) -> str:
 # described by `restore`; a test fails when a kind's states have no sentence in `describe` or it has no resolver.
 APPROVABLE = (
     Approvable("clay", _clay_file_state, lambda i: i.endswith(":clay"), _approve_clay_item),
+    Approvable("driver", _driver_file_state, lambda i: i.endswith(":driver"), _approve_driver_item),
+    Approvable("pilot", _gate_file_state("pilot"), lambda i: i == "pilot", _approve_pilot),
+    Approvable("animatic", _gate_file_state("animatic"), lambda i: i == "animatic", _approve_animatic),
     Approvable("frame", _frame_file_state, lambda i: True, _approve_frame_item),
 )
 
@@ -343,15 +430,28 @@ def describe(fs: FileState) -> str:
     return f"{fs.id} has no approval yet. Look at it and, after the user's yes, run {fs.command}"
 
 
-def approve(root: Path, item_id: str, override: str | None = None) -> str:
-    """Mark a frame (frames.json) approved, with the sha256 of its image; `<shot>:clay` approves the shot's clay
-    (`override` is the user's reason for accepting must-fix clay checks; it applies to the clay only)."""
+def approve(root: Path, item_id: str, override: str | None = None, *, face_free: bool = False,
+            shots: list | None = None) -> str:
+    """Mark a frame (frames.json) approved, with the sha256 of its image; `<shot>:clay` and `<shot>:driver` approve the
+    shot's clay or driver render, `pilot` and `animatic` the gate. `override` is the user's reason for accepting
+    must-fix checks (clay and driver only); `face_free` the user's word that a driver shows no real face or private
+    text; `shots` the shot ids whose takes the pilot covers."""
     root = Path(root)
     if override is not None:
         override = override.strip()
         if not override:
             raise ProjectError("--override needs a reason: the user's words for accepting the must-fix flags")
-    return next(k for k in APPROVABLE if k.owns(item_id)).approve(root, item_id, override)
+    kind = next(k for k in APPROVABLE if k.owns(item_id))
+    extra = {}
+    if face_free:
+        if kind.kind != "driver":
+            raise ProjectError("--face-free applies only to <shot>:driver")
+        extra["face_free"] = True
+    if shots is not None:
+        if kind.kind != "pilot":
+            raise ProjectError("--shots applies only to approve pilot")
+        extra["shots"] = shots
+    return kind.approve(root, item_id, override, **extra)
 
 
 def _approve_frame(root: Path, item_id: str) -> str:
