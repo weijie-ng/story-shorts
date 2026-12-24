@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 from story_shorts.backends.openrouter import _NoRedirect
 from story_shorts.project import ProjectError
 
-TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+TUNNEL_URL = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com")  # api.: named when a request fails
 REGISTERED = "Registered tunnel connection"
 URL_WAIT_S, REGISTER_WAIT_S = 90, 60
 # A new tunnel name asked for too early is cached by Windows as "does not exist" for minutes, so wait before the first

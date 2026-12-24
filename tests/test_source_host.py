@@ -95,6 +95,12 @@ def test_a_tunnel_that_does_not_come_up_submits_nothing(monkeypatch, tmp_path, s
             pass
 
 
+def test_the_api_address_in_an_error_is_not_taken_for_the_tunnel():
+    line = 'ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": timeout'
+    assert source_host.TUNNEL_URL.search(line) is None
+    assert source_host.TUNNEL_URL.search(f"INF |  {TUNNEL_HOST}  |")[0] == TUNNEL_HOST
+
+
 def test_a_tunnel_that_does_not_serve_the_video_submits_nothing(monkeypatch, tmp_path):
     opened = fake_cloudflared(monkeypatch, tmp_path)
     monkeypatch.setattr(source_host, "_fetch", lambda url, headers, limit: (530, b""))
