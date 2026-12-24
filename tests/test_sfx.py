@@ -1,17 +1,27 @@
-"""A shot's "sfx" that names a sound file, in the cut."""
+"""`story-shorts sfx` against a stand-in ComfyUI, and a shot's "sfx" that names a sound file in the cut."""
 import json
 import subprocess
 
 import numpy as np
 import pytest
 
-from story_shorts import cut, sfx
+from fakes_comfy import SFX, FakeComfy, knock, use
+from story_shorts import cut, media, sfx
 from story_shorts.cli import main
 from story_shorts.edit_ops import check_edit
 from story_shorts.project import ProjectError
 from story_shorts.prompts import FIELDS, build_prompts
 
 SR = 48000
+PEAK = 10 ** (-6 / 20)
+
+
+def _tags(path) -> dict:
+    raw = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json",
+                          str(path)], capture_output=True, text=True, check=True).stdout
+    found = json.loads(raw)
+    return {**found.get("format", {}).get("tags", {}),
+            **{k: v for s in found.get("streams", []) for k, v in s.get("tags", {}).items()}}
 
 
 def _burst(at_s, seconds=2.0, amp=0.5, rate=SR):
@@ -44,6 +54,112 @@ def test_a_quiet_creak_before_and_a_long_ring_after_are_not_the_hit():
     x += np.where(t >= 1.1, 0.8 * np.exp(-(t - 1.1) * 3), 0) * np.sin(2 * np.pi * 90 * t + 1.5)  # the slam, ringing
     assert sfx.hit_s(x) == pytest.approx(1.1, abs=0.005)
     assert sfx.hit_s(np.zeros(SR)) == 0.0
+
+
+# ---- the command
+
+@pytest.mark.ffmpeg
+def test_sfx_writes_takes_of_the_length_and_peak_asked_with_a_record(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    with FakeComfy() as fake:
+        use(film, fake.url)
+        assert main(["sfx", "a wooden door closing", "--seconds", "1.6", "--name", "door", "--takes", "2",
+                     "--seed", "7"]) == 0
+    out = capsys.readouterr().out
+    folder = film / "07_edit" / "sfx"
+    assert sorted(p.name for p in folder.iterdir()) == ["door_v1.json", "door_v1.wav", "door_v2.json", "door_v2.wav"]
+    for n, seed in ((1, 7), (2, 8)):
+        x = cut.read_audio(folder / f"door_v{n}.wav")
+        assert len(x) == round(1.6 * SR)
+        assert np.abs(x).max() == pytest.approx(PEAK, abs=1e-3)
+        assert np.abs(x[-1]).max() == 0 and np.abs(x[-48:]).max() < 0.01  # faded out: no click
+        assert _tags(folder / f"door_v{n}.wav") == {}
+        record = json.loads((folder / f"door_v{n}.json").read_text(encoding="utf-8"))
+        assert record == {"words": "a wooden door closing", "prompt": "TrackType: SFX, a wooden door closing",
+                          "seconds": 1.6, "seed": seed, "model": SFX, "hit_s": pytest.approx(0.4, abs=0.003)}
+        assert f"saved 07_edit/sfx/door_v{n}.wav: 1.6 s, hit at {record['hit_s']:.3f} s, seed {seed}" in out
+    asked = fake.graphs[0]
+    assert asked["3"]["inputs"]["text"] == "TrackType: SFX, a wooden door closing"
+    assert asked["5"]["inputs"]["seconds"] == 1.6 and asked["6"]["inputs"]["seed"] == 7
+    assert not (film / ".story-shorts" / "spend.jsonl").exists()
+
+
+@pytest.mark.ffmpeg
+def test_sfx_never_writes_over_a_file_and_asks_the_model_for_its_shortest_length(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    mine = film / "07_edit" / "sfx" / "a-short-soft-whoosh_v3.wav"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"mine")
+    with FakeComfy() as fake:
+        use(film, fake.url)
+        assert main(["sfx", "A short, soft whoosh past the ear", "--seconds", "0.5", "--takes", "1"]) == 0
+    assert mine.read_bytes() == b"mine"
+    assert len(cut.read_audio(mine.with_name("a-short-soft-whoosh_v4.wav"))) == SR // 2
+    assert fake.graphs[0]["5"]["inputs"]["seconds"] == 1.0
+    assert isinstance(fake.graphs[0]["6"]["inputs"]["seed"], int)
+
+
+@pytest.mark.ffmpeg
+def test_a_sound_that_comes_back_near_silent_is_said_and_not_raised(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    with FakeComfy(sound=lambda seconds, seed: knock(seconds, seed) / 500) as fake:
+        use(film, fake.url)
+        assert main(["sfx", "a moth", "--seconds", "1", "--takes", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "near silent (peak -" in out and "not raised" in out
+    assert np.abs(cut.read_audio(film / "07_edit" / "sfx" / "a-moth_v1.wav")).max() < 0.001
+
+
+def test_sfx_without_comfyui_or_its_models_says_what_is_missing_and_writes_nothing(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    args = ["sfx", "rain on a window", "--seconds", "4"]
+    assert main(args) == 2  # turned off for tests
+    assert "needs a local ComfyUI with Stable Audio 3 Small SFX: turned off" in capsys.readouterr().err
+    use(film, "http://127.0.0.1:1")
+    assert main(args) == 2
+    err = capsys.readouterr().err
+    assert "no ComfyUI answers at http://127.0.0.1:1" in err and "07_edit/sfx/" in err and '"file"' in err
+    toml = film / "story-shorts.toml"
+    with FakeComfy(lacks={SFX}) as fake:
+        toml.write_text(f'title = "T"\n[local]\ncomfy_url = "{fake.url}"\n', encoding="utf-8")
+        assert main(args) == 2
+        assert f"lacks model checkpoints/{SFX}" in capsys.readouterr().err
+        assert main([*args, "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert f"not usable (ComfyUI at {fake.url} lacks" in out and "dry run: nothing sent" in out
+    assert not fake.graphs and not (film / "07_edit" / "sfx").exists()
+
+
+def test_a_dry_run_shows_the_prompt_and_sends_nothing(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    with FakeComfy() as fake:
+        use(film, fake.url)
+        assert main(["sfx", "rain", "--seconds", "4", "--seed", "3", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "3 take(s) of 4 s, seeds 3 to 5, to ComfyUI at " + fake.url in out and "prompt: TrackType: SFX, rain" in out
+    assert "local ComfyUI: ready" in out and not fake.graphs and not (film / "07_edit" / "sfx").exists()
+
+
+@pytest.mark.parametrize("args, says", [
+    (["  ", "--seconds", "1"], "say what is heard"),
+    (["rain", "--seconds", "0"], "--seconds must be from 0.1 to 120"),
+    (["rain", "--seconds", "121"], "--seconds must be from 0.1 to 120"),
+    (["rain", "--seconds", "nan"], "--seconds must be from 0.1 to 120"),
+    (["rain", "--seconds", "1", "--takes", "0"], "--takes must be 1 or more"),
+    (["rain", "--seconds", "1", "--seed", "-1"], "--seed must be 0 or more"),
+    (["rain", "--seconds", "1", "--name", "../door"], "--name goes into a file name"),
+])
+def test_sfx_refuses_what_it_cannot_make(film, monkeypatch, capsys, args, says):
+    monkeypatch.chdir(film)
+    assert main(["sfx", *args]) == 2
+    assert says in capsys.readouterr().err
+
+
+def test_the_words_sent_to_another_machine_are_said_to_leave_this_one():
+    from story_shorts import comfy
+
+    text = comfy.destination("http://10.0.0.5:8188", sfx.STAYS)
+    assert "not this machine: what is sent leaves this one and stays in that ComfyUI's history" in text
 
 
 # ---- a "sfx" entry that names a file

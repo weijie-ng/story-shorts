@@ -20,12 +20,37 @@ QWEN = "qwen_image_2.1_turbo_int8_convrot.safetensors"
 TEXT = "qwen3vl_8b_int8_convrot.safetensors"
 VAE = "qwen_image_2.1_vae_bf16.safetensors"
 FILM = "film_net_fp16.safetensors"
+SFX = "stable_audio_3_small_sfx.safetensors"
+SFX_TEXT = "t5gemma_b_b_ul2.safetensors"
+MODELS = {"UNETLoader": [QWEN], "CLIPLoader": [TEXT, SFX_TEXT], "VAELoader": [VAE],
+          "FrameInterpolationModelLoader": [FILM], "CheckpointLoaderSimple": [SFX]}
+RATE = 44100  # what ComfyUI saves Stable Audio's sound at
 
 
 def _png(array) -> bytes:
     buf = io.BytesIO()
     Image.fromarray(array).save(buf, "PNG")
     return buf.getvalue()
+
+
+def knock(seconds, seed):
+    """Quiet noise with one loud knock a quarter of the way in: the stand-in's sound, a little longer than asked."""
+    out = np.random.default_rng(seed).uniform(-0.002, 0.002, (round((seconds + 0.04) * RATE), 2))
+    at = round(seconds / 4 * RATE)
+    n = min(len(out) - at, RATE // 20)
+    out[at:at + n] += (0.2 * np.sin(2 * np.pi * 900 * np.arange(n) / RATE) * np.exp(-np.arange(n) / (RATE / 100))
+                       )[:, None]
+    return out
+
+
+def _flac(samples, tag) -> bytes:
+    """The samples as ComfyUI saves a sound: 16 bit FLAC with the whole prompt in its tags."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out.flac"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "-",
+                        "-metadata", f"prompt={tag}", "-sample_fmt", "s16", str(out)],
+                       input=np.clip(samples, -1, 1).astype(np.float32).tobytes(), check=True)
+        return out.read_bytes()
 
 
 def use(film, url):
@@ -38,10 +63,13 @@ def use(film, url):
 
 class FakeComfy:
     """`lacks` names node classes and model files this server does not have; `error` makes every run fail with it;
-    `paint(picture, seed)` returns the edited picture; `tint` is added to every interpolated frame."""
+    `paint(picture, seed)` returns the edited picture; `tint` is added to every interpolated frame; `sound(seconds,
+    seed)` returns the sound made, (n, 2) floats at RATE."""
 
-    def __init__(self, *, lacks=(), error=None, paint=None, tint=0, combo_form=False, subfolder=""):
+    def __init__(self, *, lacks=(), error=None, paint=None, tint=0, combo_form=False, subfolder="",
+                 sound=knock):
         self.lacks, self.error, self.tint, self.combo_form = set(lacks), error, tint, combo_form
+        self.sound = sound
         self.paint = paint or (lambda picture, seed: np.full_like(picture, (40 * seed % 256, 200, 80)))
         self.subfolder = subfolder  # the folder models are listed under, as a user may keep them
         self.files, self.graphs, self.requests, self.history = {}, [], [], {}
@@ -100,8 +128,7 @@ class FakeComfy:
             return {}
         required = {}
         if cls in comfy.MODEL_INPUTS:
-            names = [self.subfolder + m for m in {"UNETLoader": [QWEN], "CLIPLoader": [TEXT], "VAELoader": [VAE],
-                                                  "FrameInterpolationModelLoader": [FILM]}[cls] if m not in self.lacks]
+            names = [self.subfolder + m for m in MODELS[cls] if m not in self.lacks]
             key = comfy.MODEL_INPUTS[cls][0]
             required[key] = ["COMBO", {"options": names}] if self.combo_form else [names, {}]
         return {cls: {"input": {"required": required}}}
@@ -127,6 +154,13 @@ class FakeComfy:
                 ["execution_error", {"exception_message": self.error}]]}, "outputs": {}}
             return {"prompt_id": pid}
         classes = {n["class_type"]: k for k, n in graph.items()}
+        if "PreviewAudio" in classes:
+            node = graph[classes["KSampler"]]["inputs"]
+            seconds = graph[classes["EmptyLatentAudio"]]["inputs"]["seconds"]
+            self.files[f"{pid}.flac"] = _flac(self.sound(seconds, node["seed"]), json.dumps(graph))
+            self.history[pid] = {"status": {"status_str": "success", "completed": True}, "outputs": {
+                classes["PreviewAudio"]: {"audio": [{"filename": f"{pid}.flac", "subfolder": "", "type": "temp"}]}}}
+            return {"prompt_id": pid}
         if "FrameInterpolate" in classes:
             frames = self.interpolate(graph, classes)
         else:

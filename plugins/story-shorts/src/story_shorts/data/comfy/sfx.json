@@ -1,0 +1,19 @@
+{
+  "1": {"class_type": "CheckpointLoaderSimple", "_meta": {"title": "Stable Audio 3 small SFX (model and VAE)"},
+        "inputs": {"ckpt_name": "stable_audio_3_small_sfx.safetensors"}},
+  "2": {"class_type": "CLIPLoader", "_meta": {"title": "Text encoder"},
+        "inputs": {"clip_name": "t5gemma_b_b_ul2.safetensors", "type": "stable_audio", "device": "default"}},
+  "3": {"class_type": "CLIPTextEncode", "_meta": {"title": "What is heard (filled in)"},
+        "inputs": {"clip": ["2", 0], "text": ""}},
+  "4": {"class_type": "CLIPTextEncode", "_meta": {"title": "Empty negative"},
+        "inputs": {"clip": ["2", 0], "text": ""}},
+  "5": {"class_type": "EmptyLatentAudio", "_meta": {"title": "Length in seconds (filled in)"},
+        "inputs": {"seconds": 1.0, "batch_size": 1}},
+  "6": {"class_type": "KSampler", "_meta": {"title": "8 steps (seed filled in)"},
+        "inputs": {"model": ["1", 0], "positive": ["3", 0], "negative": ["4", 0], "latent_image": ["5", 0],
+                   "seed": 0, "steps": 8, "cfg": 1.0, "sampler_name": "lcm", "scheduler": "simple", "denoise": 1.0}},
+  "7": {"class_type": "VAEDecodeAudio", "_meta": {"title": "Decode the sound"},
+        "inputs": {"samples": ["6", 0], "vae": ["1", 2]}},
+  "8": {"class_type": "PreviewAudio", "_meta": {"title": "The sound (kept in ComfyUI's temp folder)"},
+        "inputs": {"audio": ["7", 0]}}
+}
