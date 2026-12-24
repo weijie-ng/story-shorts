@@ -781,8 +781,8 @@ def test_scene_with_two_shots_gets_a_sheet_listed_in_the_report(film):
     assert not (folder / "scene_B.png").exists()  # a scene with one shot has no sheet
     data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     (entry,) = data["scene_sheets"]
-    assert entry["scene"] == "A" and entry["shots"] == ["S01", "S03"] and entry["dropped"] == []
-    assert entry["image"] == "qc/cuts/t/scene_A.png" and entry["establishing"] is False
+    assert entry["scene"] == "A" and entry["shots"] == ["S01", "S03"]
+    assert entry["images"] == [entry["image"]] == ["qc/cuts/t/scene_A.png"] and entry["establishing"] is False
     md = (folder / "report.md").read_text(encoding="utf-8")
     assert "scene_A.png" in md and "S01, S03" in md
 
@@ -873,19 +873,24 @@ def test_sheet_finds_a_location_folder_by_its_normalised_name(film):
     assert check_cuts is not None
 
 
-def test_sheet_caps_the_rows_and_says_what_is_dropped(film):
+def test_a_long_scene_shows_every_shot_across_its_sheets(film):
     from story_shorts.check_cuts import MAX_SHEET_SHOTS, check_cuts
 
     ids = [f"S{i:02d}" for i in range(1, MAX_SHEET_SHOTS + 4)]
     out = _build(film, tuple((i, "A") for i in ids))
+    stale = film / "qc" / "cuts" / "t" / "scene_A_p3.png"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_bytes(b"from a longer cut")
     folder = check_cuts(film, out)
     data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     (entry,) = data["scene_sheets"]
-    assert len(entry["shots"]) == MAX_SHEET_SHOTS and len(entry["dropped"]) == 3
-    assert entry["shots"][0] == ids[0] and entry["shots"][-1] == ids[-1]
-    assert set(entry["shots"]) | set(entry["dropped"]) == set(ids)
-    assert "left out" in (folder / "report.md").read_text(encoding="utf-8")
-    assert _sheet(folder, "A").shape[0] < 4000
+    assert entry["shots"] == ids
+    assert entry["images"] == ["qc/cuts/t/scene_A.png", "qc/cuts/t/scene_A_p2.png"]
+    one, two = _sheet(folder, "A"), _sheet(folder, "A_p2")
+    assert one.shape[1] == two.shape[1] and one.shape[0] // MAX_SHEET_SHOTS == two.shape[0] // 3  # 8 rows, then 3
+    md = (folder / "report.md").read_text(encoding="utf-8")
+    assert "scene_A_p2.png" in md and ids[-1] in md
+    assert not stale.exists()
 
 
 def test_sheet_works_for_a_landscape_cut_and_odd_scene_names(film):
@@ -1035,3 +1040,43 @@ def test_a_shot_that_comes_back_to_a_scene_is_compared_with_its_earlier_shot(fil
 def test_neighbours_in_one_scene_are_not_listed_as_returns(film):
     data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x808080"})
     assert data["returns"] == []
+
+
+def test_each_cut_has_a_join_sheet_of_both_sides_and_the_declared_states(film):
+    from story_shorts.check_cuts import check_cuts
+    from story_shorts.join_sheets import STILLS, TILE
+    from story_shorts.review import imread
+
+    colors = {"S01": ["red"], "S02": ["blue"], "S03": ["green"]}
+    fields = {"S01": {"state_out": {"light": "day", "entities": {"ball": {"at": "floor"}}}},
+              "S02": {"state_in": {"light": "night", "entities": {"ball": {"at": "shelf"}}}},
+              "S03": {"state_reason": "another place"}}
+    out = _build(film, (("S01", "A"), ("S02", "B"), ("S03", "C")), colors=colors, fields=fields)
+    stale = film / "qc" / "cuts" / "t" / "join_S08_S09.png"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_bytes(b"from another cut")
+    folder = check_cuts(film, out)
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    first, second = data["join_sheets"]
+    assert (first["cut"], second["cut"]) == ("S01>S02", "S02>S03") and not stale.exists()
+    assert first["image"] == "qc/cuts/t/join_S01_S02.png"
+    assert first["state_out"]["light"] == "day" and first["state_in"]["light"] == "night"
+    assert first["unexplained"] == ["light day -> night", "ball moved from floor to shelf"]
+    assert second["unexplained"] == [] and second["state_in"] == {}
+    md = (folder / "report.md").read_text(encoding="utf-8")
+    assert "join_S01_S02.png: not explained: light day -> night" in md and "join_S02_S03.png" in md
+
+    img = imread(folder / "join_S01_S02.png")
+    width, spare = divmod(img.shape[1] - 6, 2 * STILLS)  # 9:16 stills either side of a 6 px bar
+    assert spare == 0 and abs(width - TILE * 9 / 16) < 2 and img.shape[0] > TILE  # the states are written under them
+    left = img[TILE // 2, width * STILLS // 2]
+    right = img[TILE // 2, width * STILLS + 6 + width * STILLS // 2]
+    assert left[2] > 150 and left[0] < 90 and right[0] > 150 and right[2] < 90  # red before the cut, blue after
+
+
+def test_a_one_shot_cut_has_no_join_sheet(film):
+    from story_shorts.check_cuts import check_cuts
+
+    out = _build(film, (("S01", "A"),))
+    data = json.loads((check_cuts(film, out) / "report.json").read_text(encoding="utf-8"))
+    assert data["join_sheets"] == []
