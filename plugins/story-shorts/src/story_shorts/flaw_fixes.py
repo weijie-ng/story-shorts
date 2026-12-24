@@ -45,6 +45,8 @@ FIX_FOR_KIND: dict = {
     "frozen": FixRule("retake", edge_trim=True), "jump": FixRule("retake", edge_trim=True),
     "dissolve": FixRule("edit"), "pop": FixRule("edit"), "snap": FixRule("edit"), "tone": FixRule("edit"),
     "audio": FixRule("hand fix"),
+    # what the local face checks see
+    "likeness": FixRule("edit"), "lens_look": FixRule("retake", edge_trim=True),
     # what the cut review sees
     "sound": FixRule("hand fix"), "story": FixRule(None),
 }

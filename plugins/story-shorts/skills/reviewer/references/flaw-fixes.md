@@ -36,6 +36,8 @@ The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps th
 | `snap` | edit |
 | `tone` | edit |
 | `audio` | hand fix |
+| `likeness` | edit |
+| `lens_look` | retake (edge: `trim` near the head or tail) |
 | `sound` | hand fix |
 | `story` | none: the reviewer chooses |
 <!-- flaw-fixes:end -->
