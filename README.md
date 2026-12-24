@@ -79,7 +79,7 @@ GEMINI_API_KEY=your-key-here
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
 something on the machine changes; its lines on optional tools are information, apart from `cloudflared` on a film
-with a `driver` shot) and, once per film, `story-shorts doctor --live` (small paid calls, one for each route the film uses; about <!-- models:begin doctor-live-cost -->US$0.25<!-- models:end doctor-live-cost --> for every route, that show a changed request before a film
+with a `driver` shot) and, once per film, `story-shorts doctor --live` (small paid calls, one for each route the film uses, though none yet for a `driver` take; about <!-- models:begin doctor-live-cost -->US$0.25<!-- models:end doctor-live-cost --> for every route, that show a changed request before a film
 depends on it; a film on HappyWan sends its own model's clip, <!-- models:begin doctor-clip-probe -->a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime<!-- models:end doctor-clip-probe -->, in place of the
 Omni one; a film with no `blender` shot skips the restyle call; `--route <!-- models:begin doctor-routes -->restyle|frames|image|tts<!-- models:end doctor-routes -->` probes one route). A
 wrong-shape take points at the probe of its own route. Each session starts with
