@@ -94,6 +94,18 @@ def test_route_problems_name_each_shot_and_key(project):
     assert ff.route_problems(project, spec) == []
 
 
+@pytest.mark.parametrize("lines, type_line, cause", [
+    ({"film_kind": "mixed"}, "animal", "01_story/brief.md says the film is mixed"),
+    ({"real_people": "a_one"}, "animal", "01_story/brief.md lists real people"),
+    ({}, "real person", "02_references/characters/a_one/character.md says real person")])
+def test_the_refusal_names_the_file_that_holds_the_cause(project, lines, type_line, cause):
+    brief(project, **lines)
+    character(project, "a_one", f"- **Type:** {type_line}")
+    text = ff.route_refusal(project, {"shots": [{"id": "S01"}]})
+    assert text.startswith(f"{cause}, so every shot")
+    assert ("brief.md" in text) == ("brief.md" in cause)
+
+
 def test_prompts_refuses_and_lists_the_shots(project):
     _refs(project)
     brief(project, film_kind="mixed")
