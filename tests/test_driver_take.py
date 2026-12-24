@@ -536,6 +536,19 @@ def test_a_recovered_job_cheaper_than_estimated_or_with_no_figure(driver, clips,
     assert sum(c.usd for c in outcomes.Book(driver).calls()) == pytest.approx(spent)
 
 
+def test_the_bytes_sent_are_the_ones_judged(driver, clips, served, monkeypatch):
+    """A render that lands between the approval's check and the read is neither approved nor cleared of faces."""
+    def rendered_meanwhile(root, sid):
+        driver_files.driver_paths(root, sid).mp4.write_bytes(clips[1])
+        served[URL] = clips[1]  # the user's copy follows the file
+
+    monkeypatch.setattr(motion_check, "refusal", rendered_meanwhile)
+    video = backend()
+    with pytest.raises(ProjectError, match="changed while it was being read"):
+        take(driver, video)
+    assert not video._http.calls and claim_of(driver) is None
+
+
 @pytest.mark.parametrize("later", [
     _json({"status": "failed", "error": "could not fetch the input video"}), _json({"error": "gone"}, 404),
 ], ids=["failed", "gone"])

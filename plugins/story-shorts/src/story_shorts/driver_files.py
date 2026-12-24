@@ -186,6 +186,16 @@ def approve_driver(root, sid: str, override: "str | None" = None, face_free: boo
 
 def is_face_free(root, sid: str) -> bool:
     """True while the user's face-free confirmation is for the driver mp4 that is on disk now."""
-    record = (load(root, sid) or {}).get("face_free")
-    digest = _sha256(driver_paths(root, sid).mp4)
+    return _confirmed(load(root, sid) or {}, _sha256(driver_paths(root, sid).mp4))
+
+
+def _confirmed(data: dict, digest: "str | None") -> bool:
+    record = data.get("face_free")
     return bool(digest) and isinstance(record, dict) and record.get("by") == "user" and record.get("sha256") == digest
+
+
+def cleared(data: dict, blob: bytes) -> bool:
+    """True when `data` (driver.json) records exactly the bytes `blob` as approved and face-free. For the command that
+    sends them: the states say what the file was when they read it."""
+    digest = hashlib.sha256(blob).hexdigest()
+    return data.get("approved_hash") == digest and _confirmed(data, digest)

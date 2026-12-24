@@ -166,11 +166,13 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     per_take = estimate.lines[0][1] / count
     seconds = estimate.seconds  # the driver render's length, else the shot's
     refusals = _driver_refusals(root, shot, cfg, rec, allow_unapproved)
-    if refusals and not dry_run:
-        raise ProjectError(refusals[0])
-    data = driver_files.load(root, sid) or {}  # {} only in a dry run of a shot with no render yet
+    data = driver_files.load(root, sid) or {}  # {} only for a shot with no render yet
     mp4 = driver_files.driver_paths(root, sid).mp4
     blob = mp4.read_bytes() if data and mp4.is_file() else None
+    if not refusals and not driver_files.cleared(data, blob or b""):  # judge the very bytes that are sent
+        refusals = [f"{sid}'s driver changed while it was being read; run the command again"]
+    if refusals and not dry_run:
+        raise ProjectError(refusals[0])
     ref_paths, dropped = shot_cmd._frame_refs(root, shot, 0, rec) if refs else ([], [])
     ref_paths, people, lacking = _face_images_first(root, shot, data, ref_paths)
     if dropped:
