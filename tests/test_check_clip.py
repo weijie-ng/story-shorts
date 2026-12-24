@@ -3956,3 +3956,10 @@ def test_motion_is_judged_by_the_busiest_stretch(tmp_path):
     for name, x_of in (("still.mp4", lambda k: 20), ("blink.mp4", lambda k: 20 if k < 71 else None)):
         flags, _ = clip(name, x_of)
         assert "almost no motion in the whole clip" in [f.text for f in flags], name
+
+
+def test_the_ends_image_makes_its_folder(tmp_path):
+    from story_shorts.check_clip import write_ends_image
+
+    clip = make_clip(tmp_path / "c.mp4", seconds=1.0)
+    assert write_ends_image(clip, tmp_path / "qc" / "clips" / "c_ends.png").is_file()

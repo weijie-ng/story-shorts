@@ -1932,6 +1932,7 @@ def write_ends_image(clip, out: Path) -> Path:
     blend = cv2.addWeighted(frames[0], 0.5, frames[2], 0.5, 0)
     tiles = [label(f, f"{t:.2f}s") for f, t in zip(frames, times)]
     tiles.append(label(blend, f"blend {times[0]:.2f}s + {times[2]:.2f}s"))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     imwrite(out, np.hstack(tiles))
     return Path(out)
 
