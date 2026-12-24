@@ -14,6 +14,7 @@ import re
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
+from story_shorts import folders
 from story_shorts.media import FPS
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import SHOT_ID
@@ -27,8 +28,8 @@ RETIMING = ("from", "drop", "reverse", "speed", "hold_s", "pingpong_s")  # these
 FROM_KEYS = ("shot", "take", "start_s", "end_s")
 SFX_KEYS = ("shot", "take", "file", "in_s", "out_s", "at_s", "gain_db", "under_narration")
 SFX_EXAMPLE = ('[{"shot": "S03", "in_s": 1.0, "out_s": 1.6, "at_s": 0.5, "gain_db": -6}] or [{"file": '
-               '"07_edit/sfx/door_v1.wav", "at_s": 0.5}] ("take", "gain_db" and "under_narration" are optional, and '
-               'with a "file" so are "in_s" and "out_s")')
+               f'"{folders.EDIT}/sfx/door_v1.wav", "at_s": 0.5}}] ("take", "gain_db" and "under_narration" are optional, '
+               'and with a "file" so are "in_s" and "out_s")')
 
 
 def _number(value) -> bool:
