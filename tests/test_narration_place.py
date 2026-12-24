@@ -70,7 +70,7 @@ def test_an_anchor_puts_the_word_on_the_beat(film):
     record(film, x, TWO_CLAUSES)
     wav = film / "07_edit" / "vo" / "N01.wav"
     assert narration_place.offset_s(film, x, wav=wav) == pytest.approx(3.0 - 1.2, abs=0.02)
-    assert narration_place.offset_s(film, x, wav=wav, head_s=0.5) == pytest.approx(3.0 - 0.5 - 1.2, abs=0.02)
+    assert narration_place.offset_s(film, x, wav=wav, row={"first_frame": 12}) == pytest.approx(3.0 - 0.5 - 1.2, abs=0.02)
 
 
 def test_an_anchor_without_a_word_puts_the_first_sound_on_the_beat(film):
@@ -141,7 +141,7 @@ def test_cut_and_captions_place_an_anchored_line(film):
     out = build_cut(film, film / "07_edit" / "t.mp4")
     at = json.loads(out.with_suffix(".edl.json").read_text(encoding="utf-8"))["narration"][0]["at_s"]
     assert at == pytest.approx(2.0 + 1.5 - 1.2, abs=0.02)
-    assert caption_cues(film, out)[0][0] == at
+    assert caption_cues(film, out)[0].start == pytest.approx(at + 0.2, abs=0.05)  # its words begin 0.2 s into the file
 
 
 @pytest.mark.ffmpeg
@@ -360,3 +360,71 @@ def test_cut_says_that_a_reworded_line_still_plays_the_old_recording(film, capsy
     write_lines(film, [{**x, "text": "Now open it."}])
     build_cut(film, film / "07_edit" / "b.mp4", smooth=False)
     assert "warn  narration N01: its words changed since it was recorded" in capsys.readouterr().out
+
+
+# ---- the shot's edit ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("edit, at", [
+    ({"speed": 2}, 1.5),
+    ({"drop": [[0.0, 1.0]]}, 2.0),
+    ({"reverse": True}, 71 / 24),  # take frame 72 of 144, seen from the other end
+    ({"hold_s": 1.0, "pingpong_s": 1.0}, 3.0),
+    ({"from": {"shot": "S02", "start_s": 2.0, "end_s": 4.0}}, 1.0),
+])
+def test_a_beat_is_heard_where_the_shots_edit_shows_it(film, edit, at):
+    write_shots(film, {**BEATS, "edit": edit})
+    x = line("N01", "S01", "Hi.", anchor={"beat": "lid"})
+    write_lines(film, [x])
+    record(film, x, ((0.0, 0.5),))
+    run_timing(film)
+    assert timed_lines(film)["S01"]["lines"][0]["start_s"] == pytest.approx(at, abs=0.01)
+
+
+def test_a_beat_the_edit_leaves_out_is_refused_by_name(film):
+    write_shots(film, {**BEATS, "edit": {"drop": [[2.5, 3.5]]}})
+    with pytest.raises(ProjectError, match='beat "lid" .*"edit" of S01 leaves out'):
+        narration_place.offset_s(film, line("N01", "S01", "Hi.", anchor={"beat": "lid"}))
+
+
+def test_a_beat_at_the_very_end_of_a_retimed_take_is_its_last_frame(film):
+    write_shots(film, {"id": "S01", "dur": "4s", "beats": {"shut": 4.0}, "edit": {"speed": 2}})
+    at = narration_place.offset_s(film, line("N01", "S01", "Hi.", anchor={"beat": "shut"}))
+    assert at == pytest.approx(47 / 24, abs=0.001)
+
+
+@pytest.mark.parametrize("first, second, end", [
+    ({}, {}, 6.0),
+    ({"speed": 2}, {}, 3.0),
+    ({"hold_s": 1.5}, {}, 7.5),
+    ({"drop": [[1.0, 3.0]]}, {}, 4.0),
+    ({}, {"dissolve_s": 1.0}, 5.0),
+    ({"from": {"shot": "S02", "start_s": 0.0, "end_s": 2.5}}, {}, 2.5),
+])
+def test_a_slot_counts_the_shots_edit(film, first, second, end):
+    write_shots(film, {"id": "S01", "dur": "6s", "edit": first}, {"id": "S02", "dur": "4s", "edit": second})
+    found, errors = narration_place.slots(film, [line("N01", "S01", "Hi.")], {})
+    assert not errors and found[0].end_s == pytest.approx(end - narration_place.TAIL_S)
+
+
+def test_an_edit_only_shot_with_no_dur_still_has_a_slot(film):
+    write_shots(film, {"id": "S01", "edit": {"from": {"shot": "S02", "start_s": 1.0, "end_s": 3.0}}},
+                {"id": "S02", "dur": "4s"})
+    found, _ = narration_place.slots(film, [line("N01", "S01", TEN)], {})
+    assert found[0].max_words == 3
+
+
+@pytest.mark.ffmpeg
+def test_cut_places_an_anchored_line_in_an_edit_only_shot_that_dissolves(film):
+    from story_shorts.cut import build_cut
+
+    _cut_film(film, {"id": "S01"})
+    write_shots(film, {"id": "S01", "scene": "a"},
+                {"id": "S02", "scene": "a", "beats": {"lid": 1.5},
+                 "edit": {"from": {"shot": "S01", "start_s": 0.5, "end_s": 2.0}, "speed": 2, "dissolve_s": 0.25}})
+    x = line("N01", "S02", "Open it.", anchor={"beat": "lid"})
+    write_lines(film, [x])
+    record(film, x, ((0.0, 0.5),))
+    out = build_cut(film, film / "07_edit" / "t.mp4", smooth=False)
+    edl = json.loads(out.with_suffix(".edl.json").read_text(encoding="utf-8"))
+    # S02 starts 6 frames before the 2 s of S01 end; take second 1.5 is (1.5 - 0.5) / 2 = 0.5 s into it
+    assert edl["narration"][0]["at_s"] == pytest.approx(2.0 - 0.25 + 0.5, abs=1.5 / 24)  # the nearest frame

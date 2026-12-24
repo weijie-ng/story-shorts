@@ -5,9 +5,10 @@ trim, then "drop"), its direction and speed ("reverse", "speed"), what it adds a
 "hold_s"), then "tone", then "reframe"; "dissolve_s" then joins the finished shot to the one before it. "tone" comes
 after every change that picks or reorders frames, so what it measures is what the cut shows, and before "reframe".
 
-Times in "from", "drop" and "sfx" "in_s"/"out_s" are seconds of the take; "sfx" "at_s" is seconds into the shot as the
-cut shows it, like a narration line's "offset_s". `plan` says which frame of the take each frame of the shot shows, and
-`shot_s` maps a take's second to the shot's, for whatever was measured on the take."""
+Times in "from", "drop", "sfx" "in_s"/"out_s" and a shot's "beats" are seconds of the take; "sfx" "at_s" is seconds
+into the shot as the cut shows it, like a narration line's "offset_s". `plan` says which frame of the take each frame of
+the shot shows, `shot_s` maps a take's second to the shot's, for whatever was measured or planned on the take, and
+`planned_row` gives a shot that is not cut yet the same timeline."""
 import math
 import re
 from typing import NamedTuple
@@ -144,9 +145,24 @@ def plan(first: int, end: int, edit: dict) -> Plan:
     return Plan(frames, reverse, length, tail)
 
 
+def planned_row(edit: dict, dur_s: float) -> "dict | None":
+    """The edit-list row a shot is planned to give before the cut makes it: the frames of its "from" range, else of its
+    `dur_s` planned seconds, with its "edit". None when neither says which frames of a take it shows."""
+    source = edit.get("from")
+    if source:
+        first, end = frame_range(source["start_s"], source["end_s"])
+    elif dur_s:
+        first, end = frame_range(0, dur_s)
+    else:
+        return None
+    p = plan(first, end, edit)
+    return {"range": [first, end], "frames": p.length + len(p.tail), "edit": edit}
+
+
 def shot_s(row: dict, take_s: float) -> "float | None":
     """The second of the edit-list row `row`, as the cut shows it, at which the take's second `take_s` first appears;
-    None when the shot leaves that moment out. The shot starts at row["start_frame"] / 24 in the cut."""
+    None when the shot leaves that moment out. The very end of the shot's range counts as its last frame. The shot
+    starts at row["start_frame"] / 24 in the cut."""
     if "range" in row:
         p = plan(*row["range"], row.get("edit") or {})
         positions, step = p.positions(), max(1.0, len(p.frames) / p.length)
@@ -154,6 +170,8 @@ def shot_s(row: dict, take_s: float) -> "float | None":
         first = row.get("first_frame", 0)
         positions, step = range(first, first + row["frames"]), 1.0
     want = int(take_s * FPS + 1e-6)  # the take frame on screen at take_s
+    end = row["range"][1] if "range" in row else row.get("first_frame", 0) + row["frames"]
+    want -= want == end
     k = min(range(len(positions)), key=lambda i: abs(positions[i] - want))
     return k / FPS if abs(positions[k] - want) <= step / 2 + 1e-6 else None
 
