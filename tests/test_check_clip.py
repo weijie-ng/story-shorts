@@ -3958,6 +3958,20 @@ def test_motion_is_judged_by_the_busiest_stretch(tmp_path):
         assert "almost no motion in the whole clip" in [f.text for f in flags], name
 
 
+@pytest.mark.parametrize("notes, trimmed", [("added: a shot film of my own, US$0", False), ("api, clay restyle", True),
+                                            ("api, 6s, clay restyle, trim to 5.5s", True)])
+def test_only_a_clay_restyle_was_cut_to_the_clays_length(film, notes, trimmed):
+    from story_shorts.check_clip import planned_length
+    from story_shorts.shotfile import parse_shot, takes
+    from test_shot import _blender_film, _fake_clay
+
+    _blender_film(film, attach=[])
+    _fake_clay(film, real_s=5.5, padded_s=6, clip=False)
+    keep(film, "S04", "T01", notes=notes)
+    (row,) = takes(film, "S04")
+    assert planned_length(film, parse_shot(film, "S04"), row) == (5.5, trimmed)
+
+
 def test_the_ends_image_makes_its_folder(tmp_path):
     from story_shorts.check_clip import write_ends_image
 

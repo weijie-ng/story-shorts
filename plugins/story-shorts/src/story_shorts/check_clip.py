@@ -224,15 +224,17 @@ def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = 
 def planned_length(root, shot, row) -> tuple:
     """(seconds, trimmed): how long a take should be, and whether it was cut to exactly that length.
 
-    A Blender take is trimmed to its clay's real length, which its notes record ("trim to 4.5s"; the clay's
-    clay.json when they don't), so it should be exactly that long. A driver take keeps its driver render's length.
-    Any other take is planned at the shot's length."""
+    A restyle of a Blender shot's clay is trimmed to the clay's real length, which its notes record ("trim to 4.5s";
+    the clay's clay.json when they only say "clay restyle"), so it should be exactly that long. Any other take of a
+    Blender shot (one added by hand, say) is planned at the clay's length and was not cut to it. A driver take keeps
+    its driver render's length. Any other take is planned at the shot's length."""
     if shot.route == "blender":
         m = TRIMMED_TO.search(row.notes) if row else None
         if m:
             return float(m.group(1)), True
         try:
-            return float(json.loads(clay.clay_paths(root, shot.id).json.read_text(encoding="utf-8"))["real_s"]), True
+            real = float(json.loads(clay.clay_paths(root, shot.id).json.read_text(encoding="utf-8"))["real_s"])
+            return real, bool(row) and "clay restyle" in row.notes
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if shot.route == "driver" and (seconds := driver_files.seconds(root, shot.id)):
