@@ -165,14 +165,17 @@ def _clean_alpha(path: Path) -> None:
 
 def _write_masks(ids_dir: Path, masks: Path, ids: dict, frames: int) -> tuple:
     """masks/<name>/f_0001.png (white = that group's visible pixels) from the id frames; (names written, names left
-    out because they show on no frame)."""
+    out because they show on no frame). They are written beside the old ones and swapped in at the end."""
     import numpy as np
     from PIL import Image
 
-    shutil.rmtree(masks, ignore_errors=True)
+    new, old = (masks.with_name(f"{masks.name}_{x}") for x in ("new", "old"))
+    for left in (new, old):
+        shutil.rmtree(left, ignore_errors=True)
     seen: set = set()
+    new.mkdir(parents=True)
     for name in ids:
-        (masks / name).mkdir(parents=True, exist_ok=True)
+        (new / name).mkdir()
     for n in range(1, frames + 1):
         with Image.open(_frame(ids_dir, n)) as im:
             found = clay_ids.id_map(np.asarray(im.convert("RGB")))
@@ -180,9 +183,17 @@ def _write_masks(ids_dir: Path, masks: Path, ids: dict, frames: int) -> tuple:
             mask = found == number
             if mask.any():
                 seen.add(name)
-            Image.fromarray(mask.astype(np.uint8) * 255).save(_frame(masks / name, n))
+            Image.fromarray(mask.astype(np.uint8) * 255).save(_frame(new / name, n))
     for name in set(ids) - seen:
-        shutil.rmtree(masks / name)
+        shutil.rmtree(new / name)
+    try:
+        if masks.exists():
+            os.replace(masks, old)
+        os.replace(new, masks)
+    except OSError as e:  # Windows: a mask is open in a viewer
+        raise ProjectError(f"could not replace {masks.name}/ ({e}); close anything that has a mask open and run the "
+                           "driver command again") from None
+    shutil.rmtree(old, ignore_errors=True)
     return sorted(seen), sorted(set(ids) - seen)
 
 
@@ -322,13 +333,13 @@ def _stamp(path: Path, stamp: dict) -> None:
     path.write_text(json.dumps({**data, **stamp}), encoding="utf-8")
 
 
-def run_measure(root, sid: str, *, cpu: bool = False) -> Path:
+def run_measure(root, sid: str) -> Path:
     """Write the shot's motion facts (driver/measure.json) from the blocking as it is now, rendering nothing."""
     root = Path(root)
     cfg = load_config(root)
     p = driver_files.driver_paths(root, sid)
     overrides = load_overrides(overrides_path(root, sid))
-    spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=cpu)
+    spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=False)  # no picture is rendered
     p.dir.mkdir(parents=True, exist_ok=True)
     stamp = _measure_stamp(root, sid)  # before the run: a change made during it is measured again
     with tempfile.TemporaryDirectory() as tmp:
@@ -349,6 +360,8 @@ def run_driver(root, sid: str, *, preview: bool = False, frames: "list | None" =
     res = PREVIEW_RES if preview else RES
     samples = PREVIEW_SAMPLES if preview else overrides.get("samples", SAMPLES)
     spec = _spec(root, sid, cfg, overrides, res=res, samples=samples, cpu=cpu)
+    # before any frame is looked at: the ones a running render has not finished would be deleted as unreadable
+    clay.refuse_running(progress.read(p.progress), f"the driver render of {sid}")
     require_ffmpeg()  # before a render that can take minutes
     size = frame_size(cfg.aspect, res)
     beauty = p.dir / "preview" if preview else p.beauty

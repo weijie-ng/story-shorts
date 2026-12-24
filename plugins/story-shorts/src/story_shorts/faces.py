@@ -152,10 +152,8 @@ class Engine:
         import cv2
         import numpy as np
 
-        problems = model_problems()
-        if problems:
-            raise ProjectError("the face models are missing (" + "; ".join(problems)
-                               + "): run `story-shorts check-faces --setup`")
+        if model_problems():  # its lines name this machine's cache folder, and a film's reports keep this message
+            raise ProjectError("the face models are missing: run `story-shorts check-faces --setup`")
         data = [np.fromfile(str(cache_dir() / m.file), np.uint8) for m in MODELS]  # any path, as bytes
         empty = np.empty(0, np.uint8)
         level = cv2.utils.logging.getLogLevel()

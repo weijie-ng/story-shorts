@@ -228,8 +228,9 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if row is not None:
         extra = (f", trim {row.trim:g}s" if row.trim is not None else "") + (f", head {row.head:g}s" if row.head is not None else "")
         shot = parse_shot(root, sid)
-        if shot.route == "blender":  # the edit has no "trim to" of its own: keep the source's planned length
-            extra += f", trim to {planned_length(root, shot, row)[0]:g}s"
+        if shot.route == "blender":  # the edit has no "trim to" of its own: keep the source's, when it was cut to one
+            length, trimmed = planned_length(root, shot, row)
+            extra += f", trim to {length:g}s" if trimmed else ""
     else:
         extra = f", src {src.relative_to(root).as_posix() if src.is_relative_to(root) else src.name}"
     if ref_paths:

@@ -84,6 +84,7 @@ def test_check_frame_says_what_is_missing_without_the_models(film_ann, monkeypat
     data = _frame_report(film_ann)
     assert any("faces: not checked" in n and "check-faces --setup" in n for n in data["notes"])
     assert "faces" not in data
+    assert "no-cache" not in json.dumps(data)  # the report is the film's to keep; the cache is this machine's folder
 
 
 def test_check_frame_does_not_flag_an_unnamed_face_of_a_shot_with_a_deliberate_look(film, monkeypatch):

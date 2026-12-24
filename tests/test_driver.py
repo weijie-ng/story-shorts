@@ -78,6 +78,49 @@ def test_a_shot_without_blocking_or_library_says_what_to_do(film):
         driver.init_library(film)
 
 
+def test_a_second_run_while_one_renders_the_shot_is_refused(film, monkeypatch):
+    """It would delete the frames the first is still writing."""
+    blocked(film)
+    library = film / "03_blender" / "library" / "library.blend"
+    library.parent.mkdir(parents=True)
+    library.write_bytes(b"never opened")
+    p = driver_files.driver_paths(film, "S01")
+    half = p.beauty / "f_0001.png"
+    half.parent.mkdir(parents=True)
+    half.write_bytes(b"being written")
+    monkeypatch.setattr(driver.blender, "run_blender", lambda *a, **k: pytest.fail("Blender must not start"))
+    with progress.Progress(p.progress, "driver S01", 6):
+        for preview in (False, True):
+            with pytest.raises(ProjectError, match="the driver render of S01 is still running"):
+                driver.run_driver(film, "S01", preview=preview)
+    assert half.read_bytes() == b"being written"
+
+
+def test_masks_of_a_run_cut_off_while_writing_them_stay_as_they_were(tmp_path, monkeypatch):
+    ids, masks = tmp_path / "ids", tmp_path / "masks"
+    ids.mkdir()
+    for n in (1, 2):
+        Image.new("RGB", (8, 8)).save(ids / f"f_{n:04d}.png")
+        (masks / "box").mkdir(parents=True, exist_ok=True)
+        (masks / "box" / f"f_{n:04d}.png").write_bytes(b"of the approved driver")
+    seen = []
+
+    def cut_off(image):
+        if seen:
+            raise KeyboardInterrupt
+        seen.append(1)
+        return np.ones(image.shape[:2], int)
+
+    monkeypatch.setattr(driver.clay_ids, "id_map", cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        driver._write_masks(ids, masks, {"box": 1}, 2)
+    assert [p.read_bytes() for p in sorted(masks.glob("box/*.png"))] == [b"of the approved driver"] * 2
+    monkeypatch.setattr(driver.clay_ids, "id_map", lambda image: np.ones(image.shape[:2], int))
+    assert driver._write_masks(ids, masks, {"box": 1, "cup": 2}, 2) == (["box"], ["cup"])
+    assert [p.name for p in sorted(masks.iterdir())] == ["box"] and Image.open(masks / "box" / "f_0002.png").size == (8, 8)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ids", "masks"]  # nothing left beside them
+
+
 def test_an_existing_library_is_never_saved_over(film):
     library = film / "03_blender" / "library" / "library.blend"
     library.parent.mkdir(parents=True)

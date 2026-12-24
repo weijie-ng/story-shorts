@@ -71,6 +71,14 @@ def test_doctor_names_the_gpu_and_what_each_feature_lacks(film):
     assert names[1].endswith("ready") and names[2].endswith("ready")
 
 
+def test_doctor_does_not_wait_long_for_a_comfyui_that_stalls_after_its_first_answer(film, monkeypatch):
+    monkeypatch.setattr(comfy, "PROBE_S", 0.5)
+    with FakeComfy(stall=3) as fake:
+        use(film, fake.url)
+        lines = _lines(film)
+    assert [c.ok for c in lines] == [True] and "did not answer /object_info/" in lines[0].name
+
+
 def test_an_open_port_that_is_not_comfyui_is_not_one(film):
     with FakeComfy() as fake:
         use(film, fake.url + "/other")  # answers 404
