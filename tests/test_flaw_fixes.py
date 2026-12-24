@@ -81,6 +81,12 @@ def test_stored_flag_dicts_work_like_flags():
     assert suggest_for_flags([{"category": "snap", "severity": "medium"}]) == "edit"
 
 
+def test_a_stored_flag_that_names_its_fix_keeps_it_as_a_flag_does():
+    assert suggest_for_flags([Flag("look", "high", "x", fix="retake")]) == "retake"
+    assert suggest_for_flags([{"category": "look", "severity": "high", "fix": "retake"}]) == "retake"
+    assert suggest_for_flags([{"category": "look", "severity": "high", "fix": "no such fix"}]) == "edit"
+
+
 def test_a_take_gets_the_most_demanding_fix_of_its_high_flags():
     both = [Flag("look", "high", "x"), Flag("motion", "high", "y")]
     assert suggest_for_flags(both) == "retake"
