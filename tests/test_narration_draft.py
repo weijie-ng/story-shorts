@@ -206,3 +206,12 @@ def test_a_draft_the_user_marked_up_is_not_written_over(story):
     md.write_text("my marks", encoding="utf-8")  # its .json was tidied away
     assert run_draft(story, reviewer=FakeReviewer(REPLY)).name == "draft_v2.md"
     assert md.read_text(encoding="utf-8") == "my marks"
+
+
+def test_a_draft_call_is_money_spent_and_no_take_of_any_shot(story):
+    from story_shorts import outcomes, paid_results
+
+    run_draft(story, reviewer=FakeReviewer(REPLY))
+    assert [x["command"] for x in spend_lines(story)] == ["narrate"]
+    assert outcomes.Book(story).calls() == [] and outcomes.status_lines(story) == []
+    assert paid_results.lines(story) == []
