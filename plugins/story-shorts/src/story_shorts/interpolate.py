@@ -6,7 +6,6 @@ ComfyUI interpolates a whole multiple of the frames, so it is asked for a high o
 takes the nearest: at most 1/(2 x MULTIPLIER) of a source frame off in time. A frame that falls on a source frame is the
 source's own, so the first and last are kept exactly."""
 import io
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -38,11 +37,9 @@ def _lossless(frames, size) -> bytes:
     w, h = size
     with tempfile.TemporaryDirectory(prefix="story-shorts-retime-") as tmp:
         out = Path(tmp) / "frames.mp4"
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
-                            "-r", str(media.FPS), "-i", "-", "-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast",
-                            str(out)], input=b"".join(f.tobytes() for f in frames), capture_output=True)
-        if r.returncode != 0:
-            raise ProjectError(f"ffmpeg failed: {r.stderr.decode('utf-8', 'replace').strip()[-400:]}")
+        media.capture(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
+                       "-r", str(media.FPS), "-i", "-", "-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast",
+                       str(out)], b"".join(f.tobytes() for f in frames))
         return out.read_bytes()
 
 

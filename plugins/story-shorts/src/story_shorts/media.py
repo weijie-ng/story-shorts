@@ -230,32 +230,16 @@ def read_frames(clip, size=None):
                     p.kill()
         if p.returncode != 0:
             err.seek(0)
-            raise ProjectError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-400:]}")
+            raise ProjectError(f"ffmpeg failed: {stderr_tail(err.read())}")
 
 
 def write_frames(frames, out, size, fps, tags: dict = BT709, *, options=()) -> Path:
     """Write bgr24 `frames` of `size` (w, h) to `out` as encode_args does; `options` are further output options."""
+    import numpy as np
+
     out = Path(out)
-    with tempfile.TemporaryFile() as err:
-        with subprocess.Popen([*encode_args(size, fps, tags), *options, str(out)], stdin=subprocess.PIPE,
-                              stderr=err) as p:
-            try:
-                for frame in frames:
-                    try:
-                        p.stdin.write(frame.tobytes())
-                    except OSError:  # ffmpeg stopped: its message is raised below
-                        break
-            except BaseException:
-                p.kill()
-                raise
-            finally:
-                try:
-                    p.stdin.close()  # here, since closing on a stopped ffmpeg may fail and would hide its message
-                except OSError:
-                    pass
-        if p.returncode != 0:
-            err.seek(0)
-            raise ProjectError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-400:]}")
+    feed([*encode_args(size, fps, tags), *options, str(out)], (np.ascontiguousarray(f) for f in frames),
+         f"writing {out.name}")
     return out
 
 
