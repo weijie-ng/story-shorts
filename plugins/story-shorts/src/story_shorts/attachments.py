@@ -19,11 +19,12 @@ from typing import NamedTuple
 from story_shorts import folders, look_light, video_inputs, video_models
 from story_shorts.characters import _words, named_characters
 from story_shorts.project import ProjectError, load_config
-from story_shorts.props import HERO, named_props, prop_locked, shot_action
-from story_shorts.variables import expand
+from story_shorts.props import HERO, name_pattern, named_props, prop_locked, prop_names, shot_action
+from story_shorts.variables import expand, read_md_section
 
 _KINDS = {"character": folders.CHARACTERS, "prop": folders.PROPS, "location": folders.LOCATIONS}
 _NOT_PICTURES = ("floor-plan",)  # a location's plan has no people to copy
+_POSSESSIVE = re.compile(r"\b[\w-]+['\u2019]s\b")  # "at her chest height": a size, not a person in the picture
 _NO_PEOPLE = re.compile(r"\b(?:no|without|empty of|free of|zero)\s+(?:\w+\s+)?(?:people|persons?|characters?|figures?|"
                         r"one|humans?|crowds?|m[ae]n|wom[ae]n|child(?:ren)?)\b|\bnobody\b", re.I)
 _PEOPLE = re.compile(r"\b(?:people|persons?|man|men|woman|women|child|children|boys?|girls?|figures?|crowds?|someone|"
@@ -76,9 +77,31 @@ def _carried(root: Path, paths, jobs: list) -> list:
 
 def _removed(folder: Path, text: str) -> bool:
     """True when `text` only takes the named thing out of the picture ("the cup is gone")."""
-    from story_shorts.jobs import _only_removed  # lazily: jobs imports this module
+    from story_shorts.jobs import _only_removed, _removes  # lazily: jobs imports this module
 
-    return _only_removed(folder, text)
+    if folder.parent.name != Path(folders.PROPS).name:
+        return _only_removed(folder, text)
+    pattern = "|".join(name_pattern(n) for n in prop_names(folder))  # its names are in prop.md, not character.md
+    clauses = [c for c in re.split(r"[.;,!?\n]+", text) if re.search(rf"\b(?:{pattern})\b", c, re.I)]
+    return bool(clauses) and all(_removes(c, pattern) for c in clauses)
+
+
+def _place_named(root: Path, folder: Path, text: str) -> bool:
+    """True when `text` names the location: by folder name, by the name in its location.md heading, or by its locked
+    description pasted in (a `{VARIABLE}`)."""
+    md = folder / "location.md"
+    try:
+        heading = re.search(r"^#\s*Location:\s*([^\n(<]+)", md.read_text(encoding="utf-8"), re.M)
+    except (OSError, UnicodeDecodeError):
+        heading = None
+    names = [folder.name] + ([heading.group(1).strip()] if heading else [])
+    if any(re.search(rf"\b{_words(n)}\b", text, re.I) for n in names if n):
+        return True
+    try:
+        locked = read_md_section(root, f"@{md.relative_to(root).as_posix()}#Locked description")
+    except (ProjectError, OSError, UnicodeDecodeError):
+        return False
+    return " ".join(locked.split())[:40] in " ".join(text.split()) if locked.strip() else False
 
 
 def _rows(root: Path, characters: list, props: list, location: "Path | None", sent: list, carried: list,
@@ -189,7 +212,7 @@ def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene
     if location is None:
         base = root / folders.LOCATIONS
         named = [d for d in (sorted(base.iterdir()) if base.is_dir() else [])
-                 if d.is_dir() and not d.name.startswith("_") and re.search(rf"\b{_words(d.name)}\b", prompt, re.I)]
+                 if d.is_dir() and not d.name.startswith("_") and _place_named(root, d, prompt)]
         location = named[0] if len(named) == 1 else None
     if location is not None and out.startswith(location.relative_to(root).as_posix() + "/"):
         location = None
@@ -300,7 +323,10 @@ def people_warnings(root, label: str, refs) -> list:
     for ref in dict.fromkeys(_ref(r) for r in refs):
         if not ref.startswith(f"{folders.LOCATIONS_DIR}/") or Path(ref).name.startswith(_NOT_PICTURES):
             continue
-        words = _NO_PEOPLE.sub(" ", _job_words(root, f"{folders.REFERENCES}/{ref}.png"))
+        words = _job_words(root, f"{folders.REFERENCES}/{ref}.png")
+        if _NO_PEOPLE.search(words):  # the job asks for an empty place; what else it names is scale or layout
+            continue
+        words = _POSSESSIVE.sub(" ", words)
         found = [d.name for d in named_characters(root, words) if not _removed(d, words)]
         found += [m.group(0).lower() for m in _PEOPLE.finditer(words)]
         if found:

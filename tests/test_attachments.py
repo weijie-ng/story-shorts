@@ -208,3 +208,79 @@ def test_a_dry_run_says_a_frame_built_on_a_refused_one_waits(film, capsys):
     first, second = run_jobs(film, film / "04_frames" / "frames.json", command="frames", character_refs=True,
                              dry_run=True)
     assert (first.status, second.status) == ("fail", "wait")
+
+
+LOCKED = "A small round brass pocket dial with a cracked glass lid."
+
+
+@pytest.mark.parametrize("words", ["mira lifts the {THING}", "mira lifts the two Pocket Compasses.",
+                                   "mira lifts the compasses."], ids=["variable", "heading plural", "folder plural"])
+def test_a_prop_named_by_variable_or_in_the_plural_is_asked_for(film, words):
+    """A prompt writes a prop as {VARIABLE} (the pasted description, no name) as often as by name."""
+    write_character(film, "mira")
+    _prop(film, locked=LOCKED)
+    (film / "02_references" / "props" / "compass" / "prop.md").write_text(
+        f"# Prop: Pocket compass (brass)\n\n## Locked description\n> {LOCKED}\n", encoding="utf-8")
+    spec = {"variables": {"PLACE": "glade", "THING": "@02_references/props/compass/prop.md#Locked description"}}
+    (film / "02_references" / "refs.json").write_text(json.dumps(spec), encoding="utf-8")
+    _shots(film, [_shot("S01", action=words, attach=[COMPASS])])
+    build_prompts(film)
+    with pytest.raises(ProjectError, match="names compass"):
+        _run(film, FakeVideo())
+    assert spend_lines(film) == []
+
+
+def test_a_word_that_holds_a_props_name_is_not_the_prop(film, capsys):
+    _film(film, [_act(action="mira draws a compassionate face and encompasses the room.", attach=[COMPASS])])
+    assert "prop compass" not in capsys.readouterr().out
+
+
+def test_a_prop_taken_out_by_its_heading_name_is_not_asked_for(film, capsys):
+    _film(film, [_act(attach=[COMPASS])])
+    (film / "02_references" / "props" / "compass" / "prop.md").write_text(
+        "# Prop: Brass dial\n\n## Locked description\n> A brass dial.\n", encoding="utf-8")
+    capsys.readouterr()
+    job = {"id": "x", "out": "04_frames/x.png", "prompt": "The table, the brass dial is gone."}
+    assert attachments.table(film, job) == []
+
+
+def test_a_location_is_found_in_a_job_by_its_heading_name_or_pasted_description(film):
+    folder = film / "02_references" / "locations" / "room_1"
+    folder.mkdir(parents=True)
+    (folder / "location.md").write_text("# Location: Boat shed\n\n## Locked description\n> A tarred shed of "
+                                        "weathered planks on stilts.\n", encoding="utf-8")
+    for words in ("Inside the boat shed.", "A tarred shed of weathered planks on stilts."):
+        job = {"id": "x", "out": "04_frames/x.png", "prompt": words}
+        assert [(r.kind, r.name, r.state) for r in attachments.table(film, job)] == [("location", "room_1", "missing")]
+
+
+@pytest.mark.parametrize("words, warned", [
+    ("A quiet attic, no people. The window is at mira's chest height.", False),
+    ("A shelf as high as mira's waist, by the window.", False),
+    ("mira's chair, and a man beside it.", True)])
+def test_a_size_given_against_someone_is_not_a_person_in_the_location(film, words, warned):
+    ref = "locations/attic/wide"
+    _png(film / "02_references" / f"{ref}.png")
+    write_character(film, "mira")
+    spec = {"jobs": [{"id": "w", "out": f"02_references/{ref}.png", "prompt": words}]}
+    (film / "02_references" / "refs.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert bool(attachments.people_warnings(film, "S01", [ref])) is warned
+
+
+def test_a_prompt_file_that_is_behind_shots_json_is_named_before_it_is_sent(film, capsys):
+    """The checks read shots.json and the call sends the built file, so a fix without `prompts` is said."""
+    _film(film, [_act(attach=[COMPASS, HERO])])
+    capsys.readouterr()
+    _run(film, FakeVideo(), dry_run=True)
+    assert "is behind" not in capsys.readouterr().out
+    _shots(film, [_act(attach=[COMPASS, HERO], action="mira sets the compass down.")])
+    _run(film, FakeVideo(), dry_run=True)
+    out = capsys.readouterr().out
+    assert "warn  S01: 05_prompts/S01.md is behind 05_prompts/shots.json (action)" in out
+
+
+def test_a_broken_shots_json_still_checks_the_words_that_are_sent(film):
+    _film(film, [_act(attach=[COMPASS])])
+    (film / "05_prompts" / "shots.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ProjectError, match="names compass"):
+        take_gate.before_take(film, "S01", ["S01"], [])

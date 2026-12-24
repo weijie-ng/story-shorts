@@ -43,15 +43,25 @@ def prop_locked(root: Path, folder: Path) -> str:
         return ""
 
 
+def name_pattern(name: str) -> str:
+    """A regex for `name` as words write it: its words split by spaces, "_" or "-", one or several of it."""
+    return _words(name) + ("(?:es)?" if re.search(r"(?:[sxz]|ch|sh)$", name, re.I) else "s?")
+
+
+def prop_names(folder: Path) -> list:
+    """What a prop is called: its folder name and the name in its prop.md heading."""
+    return [n for n in (folder.name, prop_display_name(folder)) if n and re.search(r"\w", n)]
+
+
 def is_named(folder: Path, text: str) -> bool:
-    names = [n for n in (folder.name, prop_display_name(folder)) if n and re.search(r"\w", n)]
-    return any(re.search(rf"\b{_words(n)}\b", text, re.I) for n in names)
+    return any(re.search(rf"\b{name_pattern(n)}\b", text, re.I) for n in prop_names(folder))
 
 
 def named_props(root: Path, text: str) -> list:
-    """The prop folders that `text` names, by folder name or by the name in the prop.md heading (whole words;
-    "brass compass" matches the folder brass-compass)."""
-    return [d for d in prop_dirs(root) if is_named(d, text)]
+    """The prop folders that `text` names: by folder name or by the name in the prop.md heading (whole words, the
+    plural too; "brass compass" matches the folder brass-compass), or by its locked description pasted in, which is
+    how a `{VARIABLE}` reaches an expanded prompt."""
+    return [d for d in prop_dirs(root) if is_named(d, text) or described_in(root, d, text)]
 
 
 def described_in(root: Path, folder: Path, text: str) -> bool:
