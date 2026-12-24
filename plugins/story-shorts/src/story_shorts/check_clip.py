@@ -2034,6 +2034,10 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
             m = drift["mean_edge_corr"]
             extra["notes"].append(f"vs clay: edge match {'n/a' if m is None else f'{m:.2f}'}, "
                                   f"offset {drift['offset_s']:+.2f}s")
+    if shot.route == "driver":  # the take against its driver render: camera and prop sizes
+        from story_shorts import framing
+
+        framing.check_take(root, sid, clip, flags, metrics, extra["notes"])
     ends = qc / f"{sid}_{take}_ends.png"
     try:  # free; a still camera shows a changing set as a double image in the last tile
         write_ends_image(clip, ends)
