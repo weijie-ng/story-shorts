@@ -12,7 +12,7 @@ import pytest
 
 import facekit
 from facekit import A1, A2, B1, B2, CHECK, FAIL, PASS, person, picture
-from story_shorts import faces
+from story_shorts import faces, flaw_fixes
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
 
@@ -213,6 +213,7 @@ def _clip(path, frames):
 @pytest.mark.ffmpeg
 def test_a_clip_reports_each_person_with_times_and_the_looks_into_the_lens(cast):
     root, _ = cast
+    shutil.rmtree(root / "02_references" / "characters" / "ben")  # so the face unlike ann is nobody else's
     face = lambda colour, yaw=30: [((320, 180), 120, colour, yaw)]
     _clip(root / "c.mp4", [(1.0, face(PASS)), (1.5, face(FAIL)), (1.0, face(PASS, 0))])
     faces.check_faces(root, "c.mp4", ["ann"])
@@ -223,7 +224,7 @@ def test_a_clip_reports_each_person_with_times_and_the_looks_into_the_lens(cast)
     texts = [f["text"] for f in data["flags"]]
     assert any(t.startswith("ann scores") and "under the check line" in t for t in texts)  # the run, not the median
     look = next(f for f in data["flags"] if f["category"] == "lens_look")
-    assert look["at"] == pytest.approx(2.5, abs=0.3) and "head direction only" in look["text"]
+    assert look["at"] == pytest.approx(3.25, abs=0.3) and "head direction only" in look["text"]  # its tail end
     line = next(n for n in data["notes"] if n.startswith("ann: median"))
     assert "fail 1." in line and "pass 0.00-" in line
 
@@ -249,3 +250,50 @@ def test_the_real_engine_finds_and_embeds_a_drawn_face():
     vector = engine.embed(img, found[0])
     assert vector.shape == (128,) and np.linalg.norm(vector) == pytest.approx(1.0)
     assert engine.detect(np.zeros((360, 640, 3), np.uint8)) == []
+
+
+@pytest.mark.ffmpeg
+def test_a_person_who_leaves_is_not_scored_on_the_one_who_stays(cast):
+    root, _ = cast
+    face = lambda colour, x: ((x, 180), 120, colour, 30)
+    _clip(root / "c.mp4", [(1.0, [face(PASS, 200), face(B1, 450)]), (2.0, [face(B1, 450)])])
+    faces.check_faces(root, "c.mp4", ["ann"])
+    data = _report(root, "c")
+    ann = data["result"]["people"]["ann"]
+    assert ann["verdict"] == "pass" and ann["judged"] == 4 and ann["not_found"] == 8
+    assert data["flags"] == []
+
+
+def test_a_face_unlike_everyone_is_still_scored(cast):
+    root, _ = cast
+    picture(root / "F1.png", ((320, 180), 120, FAIL))
+    faces.check_faces(root, "F1.png", ["ann"])
+    assert _report(root, "F1")["result"]["people"]["ann"]["verdict"] == "fail"
+
+
+def test_pictures_with_names_that_are_not_ascii_keep_their_own_reports(cast):
+    root, _ = cast
+    for name in ("é.png", "ü.png"):
+        picture(root / name, ((320, 180), 120, PASS))
+        faces.check_faces(root, name)
+    assert _report(root, "é")["source"] == "é.png" and _report(root, "ü")["source"] == "ü.png"
+
+
+def test_the_cached_embeddings_stay_out_of_git_and_go_with_their_photo(cast):
+    root, _ = cast
+    faces.Judge(root)
+    cache = root / faces.CACHE
+    assert (cache.parent / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert len(json.loads(cache.read_text(encoding="utf-8"))["people"]["ann"]) == 2
+    (root / "02_references" / "characters" / "ann" / "source" / "photo2.png").unlink()
+    faces.Judge(root)
+    assert len(json.loads(cache.read_text(encoding="utf-8"))["people"]["ann"]) == 1
+
+
+@pytest.mark.parametrize("start,end,fix", [(0.0, 1.0, "trim"), (4.75, 5.75, "trim"), (0.0, 5.75, "retake"),
+                                           (1.0, 1.5, "retake"), (2.5, 3.0, "retake")])
+def test_a_trim_is_suggested_only_for_a_look_at_the_head_or_tail(start, end, fix):
+    looks = [{"t": start + i * faces.STEP_S, "name": "ann", "severity": "medium", "basis": "head", "off_deg": 5}
+             for i in range(int((end - start) / faces.STEP_S) + 1)]
+    flag, = faces.lens_flags(looks, seconds=6.0)
+    assert flaw_fixes.suggest_fix(flag, 6.0) == fix

@@ -2,6 +2,7 @@
 dry run and doctor. The engine is a stand-in (facekit.py)."""
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -116,6 +117,17 @@ def test_check_clip_lists_likeness_per_person_with_frame_times(film_ann):
     assert {"likeness", "lens_look"} <= cats
 
 
+@pytest.mark.parametrize("kind", ["animated", "photoreal"])
+def test_check_clip_spends_no_time_on_faces_when_no_one_is_real(film, monkeypatch, kind):
+    facekit.use(monkeypatch)
+    person(film, "ann", A1, real=False)
+    (film / "01_story").mkdir(exist_ok=True)
+    (film / "01_story" / "brief.md").write_text(f"- **Film kind:** {kind}\n", encoding="utf-8")
+    _shots(film)
+    monkeypatch.setattr(faces, "Judge", lambda *a, **k: pytest.fail("the faces were read"))
+    assert face_hooks.clip_hook(film, "S01", film / "no.mp4") == ([], [], None)
+
+
 # ---------------------------------------------------------------- approving a reference
 
 def _sheet(root, colour=PASS, px=120):
@@ -135,6 +147,14 @@ def test_a_reference_under_the_line_needs_an_override(film_ann):
     record = _approved(film_ann)[SHEET]
     assert record["override"]["reason"] == "the user says it is right"
     assert record["likeness"]["verdict"] == "fail" and "likeness: fail" in said
+
+
+@pytest.mark.parametrize("typed", [lambda root: "./" + SHEET, lambda root: str(root / SHEET),
+                                   lambda root: SHEET.replace("/", "\\")])
+def test_a_reference_path_is_approved_however_it_is_typed(film_ann, typed):
+    _sheet(film_ann)
+    assert approvals.approve(film_ann, typed(film_ann)).startswith(f"approved {SHEET} (ann)")
+    assert list(_approved(film_ann)) == [SHEET]
 
 
 @pytest.mark.parametrize("colour,px,match", [(PASS, 40, "too small to score"), (None, 0, "shows no face")])
@@ -264,6 +284,19 @@ def test_a_shot_without_the_models_says_so_and_goes_on(film_ann, capsys, monkeyp
     monkeypatch.chdir(film_ann)
     out = _dry_shot(film_ann, capsys)
     assert "faces not checked before this shot" in out and "dry run: nothing sent" in out
+
+
+@pytest.mark.ffmpeg
+def test_a_chained_start_frame_is_judged_before_the_take_is_paid_for(film_ann, capsys):
+    _shots(film_ann)
+    png = picture(film_ann / "p.png", _face(FAIL, 0), size=(360, 640))
+    clip = film_ann / "06_generations" / "S00_T01_360p.mp4"
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(png), "-t", "0.5", "-r", "24", "-pix_fmt",
+                    "yuv444p", "-c:v", "libx264", "-crf", "8", str(clip)], check=True, capture_output=True)
+    face_hooks.shot_warnings(film_ann, ["S01"], chain=(clip, SimpleNamespace(trim=None)))
+    out = capsys.readouterr().out
+    assert "warn  S01: the last frame of S00_T01_360p.mp4: ann scores" in out
 
 
 def test_approving_a_frame_warns_and_still_approves(film_ann, capsys):

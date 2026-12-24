@@ -11,6 +11,7 @@ used: they are licensed for non-commercial research only.
 
 It is a lead for the reviewer, never a verdict (LIMITS)."""
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import characters, film_facts, folders, gaze, media, records
+from story_shorts.approvals import _sha256
 from story_shorts.project import ProjectError, find_root
 
 CACHE_ENV = "STORY_SHORTS_CACHE"  # a folder to keep the models in instead of the user's cache folder
@@ -44,7 +46,8 @@ RECOGNISER = Model("face_recognition_sface_2021dec.onnx",
 MODELS = (DETECTOR, RECOGNISER)
 
 SOURCE_DIR = "source"  # a person's photos: 02_references/characters/<id>/source/
-CACHE = f"{folders.STATE}/faces.json"  # embeddings of those photos, by the sha256 of each
+# the embeddings of those photos, by person and the sha256 of each, in a folder that ignores itself in git
+CACHE = f"{folders.STATE}/faces/cache.json"
 MIN_PX = 60  # a face narrower than this cannot be scored: "untrusted", never a pass
 SAME_PERSON = 0.363  # OpenCV's same-person cosine for SFace: no calibrated line goes under it
 FIXED_PASS = 0.55  # the pass line while a person has too few photos to calibrate (from one film, not calibrated)
@@ -79,13 +82,6 @@ def cache_dir() -> Path:
     return base / "story-shorts" / "models"
 
 
-def _sha256(path: Path) -> "str | None":
-    try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
 def model_problems() -> list:
     """One line for each face model that is not there or is not the pinned file; [] when both are."""
     out = []
@@ -113,7 +109,7 @@ def setup() -> None:
         try:
             with urllib.request.urlopen(m.url, timeout=300) as r:
                 data = r.read()
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise ProjectError(f"could not download {m.file}: {e}") from None
         got = hashlib.sha256(data).hexdigest()
         if got != m.sha256:
@@ -243,7 +239,7 @@ class Line:
 
 def gallery(root: Path, name: str, engine) -> list:
     """The largest face of each photo of `name`, its embedding taken from the cache when the photo and the models
-    are unchanged."""
+    are unchanged. The cache keeps only the photos that are there now."""
     import numpy as np
 
     from story_shorts.review import imread
@@ -252,13 +248,12 @@ def gallery(root: Path, name: str, engine) -> list:
     cache_file = root / CACHE
     try:
         cache = json.loads(cache_file.read_text(encoding="utf-8"))
-        known = dict(cache["photos"]) if cache["engine"] == engine.id else {}
-    except (OSError, ValueError, KeyError, TypeError):
+        known = dict(cache["people"].get(name, {})) if cache["engine"] == engine.id else {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         known = {}
-    out, new = [], {}
+    out, now = [], {}
     for path in photos(root, name):
         digest = _sha256(path)
-        rel = path.relative_to(root).as_posix()
         entry = known.get(digest)
         if entry is None:
             img = imread(path)
@@ -266,16 +261,18 @@ def gallery(root: Path, name: str, engine) -> list:
             best = max(faces, key=lambda f: f.px * f.px * f.det, default=None)
             entry = {"px": 0, "emb": None} if best is None else {
                 "px": best.px, "emb": [round(float(v), 6) for v in engine.embed(img, best)]}
-            new[digest] = entry
+        now[digest] = entry
         emb = None if entry["emb"] is None else np.array(entry["emb"], dtype=np.float64)
-        out.append(Photo(rel, digest, entry["px"], emb))
-    if new:
+        out.append(Photo(path.relative_to(root).as_posix(), digest, entry["px"], emb))
+    if now != known:
         def keep(data):
             if data.get("engine") != engine.id:
                 data.clear()
             data.setdefault("engine", engine.id)
-            data.setdefault("photos", {}).update(new)
+            data.setdefault("people", {})[name] = now
 
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        (cache_file.parent / ".gitignore").write_text("*\n", encoding="utf-8")
         records.update_json(cache_file, keep, default={}, kind=dict)
     return out
 
@@ -323,10 +320,10 @@ def verdict(score: float, px: int, line: Line) -> str:
 class Judge:
     """The engine, the gaze reader and every person's photos and line, loaded once for a run."""
 
-    def __init__(self, root, names=(), engine=None, reader=None):
+    def __init__(self, root, names=()):
         self.root = Path(root)
-        self.engine = engine or load_engine()
-        self.reader = reader or gaze.load_reader()
+        self.engine = load_engine()
+        self.reader = gaze.load_reader()
         every = dict.fromkeys([*sorted(film_facts.real_people(root)), *names])  # strangers for the others' lines
         self.galleries = {n: g for n in every if (g := gallery(self.root, n, self.engine))}
         self.lines = calibrate(self.galleries)
@@ -370,15 +367,23 @@ class Judge:
                          "score": round(scores[name], 3) if name else None, "look": look}, emb))
         return out
 
+    def _anothers(self, emb, name: str) -> bool:
+        """The face is clearly someone else's: under `name`'s check line and at another person's pass line. So a person
+        who has left the picture is not scored on whoever is still in it."""
+        if self._score(emb, name) >= self.lines[name].check - SLACK:
+            return False
+        return any(self._score(emb, n) >= line.pass_ - SLACK for n, line in self.lines.items() if n != name)
+
     def picture(self, img, expect=()) -> dict:
         """{"faces": [...], "people": {expected id: {"verdict", "score", "px"}}}. Each expected person takes the face
-        most like their photos, no face twice. Verdicts: those of `verdict`, plus "turned away" (the head is too
-        far round to compare), "not found" (no face left for them) and "no photos"."""
+        most like their photos, no face twice and none that is clearly another person's. Verdicts: those of
+        `verdict`, plus "turned away" (the head is too far round to compare), "not found" (no face left for them) and
+        "no photos"."""
         found = self.faces(img)
         people = {n: {"verdict": "not found" if n in self.lines else "no photos", "score": None, "px": None}
                   for n in expect}
         pairs = sorted(((self._score(emb, n), n, i) for n in people if n in self.lines
-                        for i, (_, emb) in enumerate(found)), key=lambda x: -x[0])
+                        for i, (_, emb) in enumerate(found) if not self._anothers(emb, n)), key=lambda x: -x[0])
         taken, done = set(), set()
         for score, name, i in pairs:
             if i in taken or name in done:
@@ -473,16 +478,17 @@ def summarise(samples: list, line: "Line | None") -> dict:
 
 
 def judge_clip(judge: Judge, clip, expect=()) -> dict:
-    """{"step", "people": {id: summarise}, "looks": [{"t", "name", "severity", "basis", "off_deg"}], "faces": n}."""
+    """{"step", "seconds", "people": {id: summarise}, "looks": [{"t", "name", "severity", "basis", "off_deg"}],
+    "faces": n}."""
     people = {n: [] for n in expect}
-    looks, faces = [], 0
+    looks, faces, t = [], 0, 0.0
     for t, img in clip_samples(clip):
         got = judge.picture(img, expect)
         faces += len(got["faces"])
         for n in expect:
             people[n].append({"t": t, **got["people"][n]})
         looks += [{"t": t, "name": f["name"], **f["look"]} for f in got["faces"] if f["look"]["severity"]]
-    return {"step": STEP_S, "faces": faces, "looks": looks,
+    return {"step": STEP_S, "seconds": t + STEP_S, "faces": faces, "looks": looks,
             "people": {n: summarise(s, judge.lines.get(n)) for n, s in people.items()}}
 
 
@@ -518,7 +524,16 @@ def _skip(look: dict, to_camera) -> bool:
     return to_camera is True or bool(to_camera) and look["name"] in to_camera
 
 
-def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool = True) -> list:
+def _trim_point(a: float, b: float, seconds: "float | None") -> float:
+    """Where a flag of the stretch a-b is `at`, which is what says whether a trim can remove it (flaw_fixes): the start
+    of a stretch in the clip's first half, the end of one in its second, and the middle for one that runs across it,
+    so that a look through the whole take never reads as one at its head."""
+    half = (seconds or 0) / 2
+    return a if seconds is None or b < half else b if a > half else half
+
+
+def lens_flags(looks: list, to_camera=False, step: float = STEP_S, seconds: "float | None" = None,
+               timed: bool = True) -> list:
     """A flag for each stretch in which a face looks into the lens. `to_camera` (True or character ids) is the shot's
     deliberate look: those faces are not judged."""
     from story_shorts.review import Flag
@@ -536,7 +551,8 @@ def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool =
             what = f"{who} looks into the lens" if worst["basis"] == "iris" else f"{who}'s head faces the lens"
             hint = f" (deliberate? add {who} to the shot's \"to_camera\")" if name and to_camera else ""
             out.append(Flag("lens_look", worst["severity"],
-                            f"{what}{' ' + _when(a, b) if timed else ''} ({how}){hint}", a if timed else None))
+                            f"{what}{' ' + _when(a, b) if timed else ''} ({how}){hint}",
+                            _trim_point(a, b, seconds) if timed else None))
     return sorted(out, key=lambda f: f.at or 0)
 
 
@@ -560,7 +576,7 @@ def clip_flags(got: dict, to_camera=False) -> list:
                 out.append(_likeness_flag(name, "fail", p["worst"]["score"], p["below_at"]))
         if flag:
             out.append(flag)
-    return out + lens_flags(got["looks"], to_camera, got["step"])
+    return out + lens_flags(got["looks"], to_camera, got["step"], got["seconds"])
 
 
 # ---------------------------------------------------------------- CLI
@@ -590,7 +606,7 @@ def check_faces(root, what: str, expect=()) -> Path:
                                f"the characters are {known}")
     judge = Judge(root, expect)
     rel = path.relative_to(root.resolve()) if path.is_relative_to(root.resolve()) else Path(path.name)
-    item = re.sub(r"[^A-Za-z0-9_.-]+", "_", rel.with_suffix("").as_posix())
+    item = re.sub(r"[^\w.-]+", "_", rel.with_suffix("").as_posix())
     extra = {"source": rel.as_posix(), "gaze": judge.reader.basis}
     notes = [judge.reader.note, *judge.notes(expect)]
     if path.suffix.lower() in VIDEO:

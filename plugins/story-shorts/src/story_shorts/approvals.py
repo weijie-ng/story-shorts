@@ -394,7 +394,8 @@ def _approve_animatic(root: Path, item_id: str, override: str | None) -> str:
 
 
 def _is_reference_id(item_id: str) -> bool:
-    return item_id.replace("\\", "/").startswith(f"{folders.REFERENCES}/")
+    """A path through the references folder, however it is typed (absolute, "./", backslashes): no frame id is one."""
+    return folders.REFERENCES in item_id.replace("\\", "/").split("/")[:-1]
 
 
 def _reference_file_state(root: Path, rel: str) -> "FileState | None":

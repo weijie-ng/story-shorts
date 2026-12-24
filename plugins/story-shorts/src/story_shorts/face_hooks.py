@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from story_shorts import characters, face_refs, faces, film_facts, gaze, shot_fields
+from story_shorts.approvals import _sha256
 from story_shorts.project import ProjectError
 
 
@@ -89,7 +90,7 @@ def frame_hook(root, frame: str, path) -> tuple:
             photos = face_refs.provenance(root, rel, person)["photos"]
             missing = judge.missing(person)
             got = {"people": {} if missing else
-                   {person: judge.reference(img, person, {faces._sha256(root / p) for p in photos})}, "faces": []}
+                   {person: judge.reference(img, person, {_sha256(root / p) for p in photos})}, "faces": []}
         else:
             got = judge.picture(img, expect)
         flags = faces.picture_flags(got, to_camera(root, [sid] if sid else []), gaze_on=not person)
@@ -102,9 +103,10 @@ def frame_hook(root, frame: str, path) -> tuple:
 
 def clip_hook(root, sid: str, clip) -> tuple:
     """(flags, notes, data) for `check-clip`: likeness per real person with the times of each verdict, and the
-    stretches in which a face looks into the lens."""
+    stretches in which a face looks into the lens. Only a film with real people pays the time of reading every sample
+    of a take; `check-faces <clip>` does it for any other."""
     root = Path(root)
-    if not applies(root):
+    if not film_facts.real_people(root):
         return [], [], None
     try:
         expect = expected(root, sid, _prompt(root, sid))
@@ -136,12 +138,10 @@ def shot_warnings(root, sids, frames=(), refs=(), chain=None) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pictures = [(Path(p), Path(p).name) for p in frames]
             if chain:
-                clip, take = chain
-                out = Path(tmp) / "chain.png"
-                from story_shorts import media
+                from story_shorts.check_clip import _last_frame_of  # lazy: it imports this module
 
-                media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
-                pictures.insert(0, (out, f"the last frame of {Path(clip).name}"))
+                clip, take = chain
+                pictures.insert(0, (_last_frame_of(clip, take, Path(tmp)), f"the last frame of {clip.name}"))
             _warn_pictures(root, label, judge, expect, pictures, [Path(p) for p in refs], to_camera(root, sids))
     except Exception as e:  # a warning that cannot be worked out never stops a shot
         print(f"note: {label}: faces not checked before this shot: {e}")
@@ -163,7 +163,7 @@ def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, delibe
         if person is None or judge.missing(person):
             continue
         photos = face_refs.provenance(root, rel, person)["photos"]
-        got = judge.reference(imread(path), person, {faces._sha256(root / p) for p in photos})
+        got = judge.reference(imread(path), person, {_sha256(root / p) for p in photos})
         if got["faces"]:
             shown.add(person)
         if got["verdict"] in faces.BELOW:
