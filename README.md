@@ -40,7 +40,7 @@ A stylised film with invented characters needs none of these. None is shipped wi
 | Tool | For | How to get it | Licence |
 |---|---|---|---|
 | [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) | `shot --tunnel` on a `driver` shot; not needed if you host the video yourself (`--source-url`) | Windows `winget install Cloudflare.cloudflared`; other systems, the linked page | Apache-2.0 |
-| [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which you install and run yourself | `fix-frame`, and slow motion in the cut (`speed` below 1) | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
+| [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, and slow motion in the cut (`speed` below 1) | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
 | YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
 | mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
 
