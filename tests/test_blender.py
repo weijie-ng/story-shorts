@@ -1,5 +1,8 @@
+import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +10,7 @@ import pytest
 
 from conftest import PLUGIN
 from story_shorts import blender as bl
+from story_shorts import progress
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
 
@@ -40,6 +44,46 @@ def test_find_none_raises(monkeypatch):
     monkeypatch.setattr(bl, "_standard_candidates", lambda: [])
     with pytest.raises(ProjectError, match=r"\[blender\] path"):
         bl.find_blender(None)
+
+
+def _command_running_blender(script: str) -> list:
+    """A command whose `run_blender` runs `script` with this Python where Blender would be."""
+    return [sys.executable, "-c", "import sys\n"
+            "from story_shorts import blender as bl\n"
+            "bl.find_blender = lambda cfg: 'blender'\n"
+            f"bl.blender_argv = lambda *a, **k: [sys._base_executable, '-c', {script!r}]\n"
+            "sys.exit(bl.run_blender(None, 'script.py'))\n"]
+
+
+def test_blender_output_and_exit_code_come_through():
+    run = subprocess.run(_command_running_blender("print('frame 1 done'); raise SystemExit(3)"),
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    assert run.returncode == 3 and "frame 1 done" in run.stdout, run.stderr
+
+
+def test_a_killed_command_takes_blender_with_it(tmp_path):
+    """A kill runs no `finally`: Blender, here a script that sleeps, must end anyway."""
+    pid_file = tmp_path / "pid.txt"
+    script = (f"import os, time; f = open({str(pid_file) + '.part'!r}, 'w'); f.write(str(os.getpid())); f.close(); "
+              f"os.replace(f.name, {str(pid_file)!r}); time.sleep(120)")
+    command = subprocess.Popen(_command_running_blender(script), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 60
+        while not pid_file.is_file() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        pid = int(pid_file.read_text())
+        assert progress._alive(pid)
+    finally:
+        command.kill()
+        command.wait(30)
+    deadline = time.monotonic() + 30
+    while progress._alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = progress._alive(pid)
+    if left:
+        os.kill(pid, signal.SIGTERM)
+    assert not left
 
 
 def test_version_parse():
