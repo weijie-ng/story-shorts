@@ -249,14 +249,16 @@ def follow_props(scene, library: str, excluded: set) -> tuple:
 
 
 class Visibility:
-    """A library prop shows on the frames its stand-in would have; the stand-in itself never renders."""
+    """A library prop shows on the frames its stand-in would have, so not while the stand-in is hidden or scaled to
+    nothing (the prop copies its place and turn only); the stand-in itself never renders."""
 
     def __init__(self, scene, follows: list):
         self.follows = follows
         self.shown: dict = {}
         for frame in range(scene.frame_start, scene.frame_end + 1):
             scene.frame_set(frame)
-            self.shown[frame] = [not stand_in.hide_render for _tree, stand_in, _under in follows]
+            self.shown[frame] = [not stand_in.hide_render and max(map(abs, stand_in.matrix_world.to_scale())) > 1e-6
+                                 for _tree, stand_in, _under in follows]
         for tree, _stand_in, under in follows:
             for o in under:
                 _still_hidden(o)

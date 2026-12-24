@@ -151,6 +151,11 @@ def render(spec: dict) -> dict:
         poses[key] = {name: ds.pose(objs) for name, objs in shot.groups.items()}
     camera = ds.camera_record(scene, frames, shot.set_frame)
 
+    def members(names) -> dict:
+        """{mask group: its objects' names}: a group's colour in "ids" comes from these, and they follow the shot's
+        cast, which is in no fingerprinted file."""
+        return {name: sorted(o.name for o in shot.groups.get(name, [])) for name in names}
+
     empty_props = []
     todo = {}
     if "beauty" in passes:
@@ -158,7 +163,7 @@ def render(spec: dict) -> dict:
         todo["beauty"] = [f for f in wanted if f not in done]
     if "props" in passes and shot.locked:
         done = progress.resumable(spec["props"], shot.fingerprint(res=spec["res"], samples=spec["samples"],
-                                                                  name="props"))
+                                                                  name="props", groups=members(shot.locked)))
         kept = [o for name in shot.locked for o in shot.groups.get(name, [])]
         todo["props"] = []
         for f in wanted:
@@ -168,7 +173,8 @@ def render(spec: dict) -> dict:
             elif f not in done:
                 todo["props"].append(f)
     if "ids" in passes:
-        done = progress.resumable(spec["ids"], shot.fingerprint(res=spec["res"], name="ids"))
+        done = progress.resumable(spec["ids"], shot.fingerprint(res=spec["res"], name="ids",
+                                                                groups=members(shot.groups)))
         todo["ids"] = [f for f in wanted if f not in done]
 
     rendered = {name: [] for name in todo}

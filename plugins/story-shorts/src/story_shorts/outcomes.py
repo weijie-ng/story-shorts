@@ -98,7 +98,9 @@ class Book:
         self.lines = records.read_jsonl(self.root / LOG)
         self.latest = {x["item"]: x for x in self.lines
                        if isinstance(x.get("item"), str) and x.get("outcome") in OUTCOMES}
-        self.entries = [e for e in spend.entries(self.root) if _is_video(e)]
+        log = spend.entries(self.root)
+        self.over = paid_results.over_jobs(log)  # calls with nothing left to recover
+        self.entries = [e for e in log if _is_video(e)]
         self._takes: dict = {}
 
     def takes(self, sid: str) -> dict:
@@ -150,7 +152,7 @@ class Book:
                     if iid in paid_results.RECOVERED.findall(t.notes)]
             if back:
                 return _combined(back)
-            return "open" if iid and entry.get("recoverable") is not False else "rejected"
+            return "open" if iid and iid not in self.over and entry.get("recoverable") is not False else "rejected"
         off = entry.get("off")
         if isinstance(off, list) and any(k == "unreadable" or (k in conformance.PROPS and conformance.PROPS[k].refuse)
                                          for k in off):
