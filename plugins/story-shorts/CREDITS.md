@@ -108,3 +108,10 @@ What it says about facing and travel, figures and props lost in long takes and a
 includes findings reworded from https://github.com/scenario-labs/skills (path `skills/scenario-happywan-films`) at commit
 `208936255772598e9e64f83a5f6873ea882c474f`, MIT licence, Copyright (c) 2026 Scenario Inc. (the notice is printed above,
 with the Blender skills).
+
+## Reaction, planned pause and join checks (reviewer and camera skills)
+
+Reworded from https://github.com/zenstory-ai/drama-skills at commit `745075395ed19b2e9ba354851b62876a2eda9e0d`
+(`skills/short-drama-review/references/generated-media.md`, `skills/short-drama-edit/references/editing-guide.md`,
+`skills/short-drama-storyboard/references/stage-contract.md`), MIT licence, Copyright (c) 2026 drama-skills
+contributors (the permission notice is the MIT text printed above).
