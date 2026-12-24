@@ -4,7 +4,7 @@ A name in the words with no picture beside it is drawn from the words alone, so 
 lettering from shot to shot. `table` gives one row per name; `prompts`, `frames --dry-run` and `shot --dry-run` print
 it (`lines`), every run warns for what is missing (`warnings`), and a paid call that names a prop which has a locked
 description and a hero image, and is sent without any image of it, is refused (`refusal`; --allow-missing-refs goes
-on). A picture made from another counts what that one was made with: a start frame carries the prop it was built with.
+on; a name matched only in its plural warns). A picture made from another counts what that one was made with: a start frame carries the prop it was built with.
 
 A location's reference is never sent with a clay or a start frame (a set reference makes the take drift), so it is
 only reported there. A location reference that was made with people in it is warned about (`people_warnings`), read
@@ -19,7 +19,8 @@ from typing import NamedTuple
 from story_shorts import folders, look_light, video_inputs, video_models
 from story_shorts.characters import _words, named_characters
 from story_shorts.project import ProjectError, load_config
-from story_shorts.props import HERO, name_pattern, named_props, prop_locked, prop_names, shot_action
+from story_shorts.props import (HERO, described_in, is_named, name_pattern, named_props, prop_locked, prop_names,
+                                shot_action)
 from story_shorts.variables import expand, read_md_section
 
 _KINDS = {"character": folders.CHARACTERS, "prop": folders.PROPS, "location": folders.LOCATIONS}
@@ -36,7 +37,7 @@ class Row(NamedTuple):
     name: str      # its folder under 02_references/
     images: list   # the reference names sent ("characters/mira/pose-sheet")
     state: str     # "sent", "carried" (by a picture it is made from), "missing", "frames only" or "set"
-    refuses: bool  # a locked prop with a hero image, left out of a call that could carry it
+    refuses: bool  # a locked prop with a hero image, named as written, left out of a call that could carry it
 
 
 def _ref(name) -> str:
@@ -104,7 +105,7 @@ def _place_named(root: Path, folder: Path, text: str) -> bool:
     return " ".join(locked.split())[:40] in " ".join(text.split()) if locked.strip() else False
 
 
-def _rows(root: Path, characters: list, props: list, location: "Path | None", sent: list, carried: list,
+def _rows(root: Path, text: str, characters: list, props: list, location: "Path | None", sent: list, carried: list,
           takes_refs: bool, set_ref: bool) -> list:
     rows = []
     for kind, dirs in (("character", characters), ("prop", props), ("location", [location] if location else [])):
@@ -119,7 +120,8 @@ def _rows(root: Path, characters: list, props: list, location: "Path | None", se
             else:
                 state = "missing" if takes_refs else "frames only"
             refuses = (kind == "prop" and state == "missing" and bool(prop_locked(root, folder))
-                       and (folder / HERO).is_file())
+                       and (folder / HERO).is_file()
+                       and (is_named(folder, text, plural=False) or described_in(root, folder, text)))
             rows.append(Row(kind, folder.name, images, state, refuses))
     return rows
 
@@ -190,7 +192,7 @@ def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | Non
     location = look_light.location_dir(root, shot.get("scene"))
     carried = _carried(root, frames, _jobs(root, f"{folders.FRAMES}/frames.json"))
     set_ref = shot.get("route", "blender") != "frames" or bool(frames)
-    return _rows(root, characters, props, location, sent_names, carried, can, set_ref)
+    return _rows(root, action, characters, props, location, sent_names, carried, can, set_ref)
 
 
 def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene=None) -> list:
@@ -216,8 +218,8 @@ def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene
         location = named[0] if len(named) == 1 else None
     if location is not None and out.startswith(location.relative_to(root).as_posix() + "/"):
         location = None
-    rows = _rows(root, wanted(named_characters(root, prompt)), wanted(named_props(root, prompt)), location, sent,
-                 _carried(root, sources, jobs or []), True, False)
+    rows = _rows(root, prompt, wanted(named_characters(root, prompt)), wanted(named_props(root, prompt)), location,
+                 sent, _carried(root, sources, jobs or []), True, False)
     if is_edit_job(job, prompt):
         rows = [r._replace(state="carried", refuses=False) if r.state == "missing" else r for r in rows]
     return rows

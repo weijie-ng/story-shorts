@@ -136,7 +136,8 @@ def _check_refs(root: Path, label: str, sids: list, sent: list, takes_refs: bool
     for sid in sids:
         for row in attachments.shot_table(root, spec, sid, sent=sent, takes_refs=takes_refs,
                                           prompt=_sent_prompt(root, sid)):
-            rows.setdefault((row.kind, row.name), row)
+            if row.refuses or (row.kind, row.name) not in rows:  # one member's refusal stands for the group
+                rows[row.kind, row.name] = row
     rows = list(rows.values())
     out = attachments.lines(label, rows) if dry_run else []
     out += attachments.warnings(root, label, rows) + attachments.people_warnings(root, label, sent_refs(root, sent))
