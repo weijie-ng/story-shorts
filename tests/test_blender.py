@@ -1,7 +1,9 @@
+import _thread
 import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -84,6 +86,15 @@ def test_a_killed_command_takes_blender_with_it(tmp_path):
     if left:
         os.kill(pid, signal.SIGTERM)
     assert not left
+
+
+def test_ctrl_c_does_not_wait_for_blender_to_finish():
+    """Blender may take a Ctrl+C between two frames for nothing: the command raises it, which closes the tether."""
+    threading.Timer(1.0, _thread.interrupt_main).start()
+    start = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        bl._run_tethered([sys._base_executable, "-c", "import time; time.sleep(60)"])
+    assert time.monotonic() - start < 30
 
 
 def test_version_parse():

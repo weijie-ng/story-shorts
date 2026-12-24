@@ -1,4 +1,5 @@
 """Find and run Blender headless."""
+import contextlib
 import glob
 import re
 import shutil
@@ -85,7 +86,9 @@ def _run_tethered(argv) -> subprocess.CompletedProcess:
     """`subprocess.run`, except that Blender ends when this process does, however it ends: tether.py runs it, and
     this process holds the other end of the tether's stdin. Blender writes straight to this process's output."""
     with subprocess.Popen([sys.executable, "-I", "-S", tether.__file__, *argv], stdin=subprocess.PIPE) as tethered:
-        tethered.wait()
+        while tethered.poll() is None:  # a wait with a limit lets Ctrl+C in on Windows; it ends with Blender
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                tethered.wait(0.5)
     return subprocess.CompletedProcess(argv, tethered.returncode)
 
 
