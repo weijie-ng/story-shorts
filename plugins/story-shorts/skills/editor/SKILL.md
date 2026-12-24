@@ -186,7 +186,9 @@ A clip fixed any other way becomes a take with `story-shorts take add <shot> <cl
      ```
      `i` counts the line's phrases from 0 (a wrong one prints the list); `dx` and `dy` are fractions of the frame; `start_s` and `end_s` are seconds from the start of the recording; a phrase takes `"hide": true` too. With `text_sha1`, export warns when the words have changed since.
    - **A `warn  unplanned light step` line** means a large jump is still in the cut: close it with `edit.tone` and cut again, or report it.
-   - **Music:** `--music 07_edit/music.mp3`. Looped to the film's length (a shorter track repeats with a hard seam, so prefer one at least as long as the film), at −18 dB, lowered 8 dB under each narration line with 0.15 s ramps, faded out over the last second, with no fade-in; peaks held under −1 dBFS. Music and effects come from the user; ask them to confirm they may use each track.
+   - **Music:** `--music 07_edit/music.mp3`. At −18 dB, lowered 8 dB under each narration line with 0.15 s ramps, faded out over the last second, with no fade-in. A track shorter than the film loses its silent ends and repeats with a crossfade; the `music:` line says where: ask the user to listen there. Music and effects come from the user; ask them to confirm they may use each track.
+   - **Loudness:** the sound is brought to −14 LUFS, its true peak kept under −1 dBTP (`--loudness N` asks for another level, `off` leaves the film's own). Copy the `sound:` line and any `warn  sound` line into your report; where the limiter takes a lot off, the user listens at that time.
+   - **A `warn  black picture`, `still picture` or `no sound at all` line:** look at that time in the export. A fault is fixed in the cut; a planned one is named as such in your report. A hold, a muted, ducked or reversed shot, a short dip, a fade and a title or last picture that stays are not reported, so still watch the film.
    - **Letterbox:** applied when `story-shorts.toml` has `aspect = "16:9"` and `letterbox = "2.39"`: black bars top and bottom, leaving a 2.39 band.
    - Export reads each line's time from the cut's edit list (`<cut>.edl.json`). A file you made by hand has none, so its export would have no captions and an unducked music bed: always export a `story-shorts cut` file, and do hand work afterwards.
 2. **Hand steps, only what the plan asks for,** each into a new file named after the export (`08_exports/<slug>_v1_sfx.mp4`), never over it. Recipes in [ffmpeg.md](references/ffmpeg.md). In this order, because a dissolve moves every later time:
@@ -197,7 +199,7 @@ A clip fixed any other way becomes a take with `story-shorts take add <shot> <cl
 3. **Check the final file:**
    - its size: 720×1280 for 9:16 or 1280×720 for 16:9 with 720p keepers (`ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 <file>`);
    - its length: the cut's length minus every dip and hand dissolve;
-   - audio present, and the peak under −1 dBFS (`volumedetect`);
+   - audio present; in a file made by hand, loudness within 1 LU of the export's and true peak at or under −1 dBTP ([ffmpeg.md](references/ffmpeg.md#check-the-final-file));
    - stills: the letterbox bars, captions inside the safe band and clear of the platform buttons, faces and key props, nothing key cut off by the bars.
 
    Watch it once, start to end.

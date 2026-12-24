@@ -107,6 +107,11 @@ films also record why each shot has its route, and try 2 or 3 shots as a pilot b
 takes, `story-shorts animatic` cuts the whole film from free pictures for you to approve. Details are in the
 [director skill](plugins/story-shorts/skills/director/SKILL.md).
 
+`story-shorts export` (free) finishes the film: captions burned in, the sound brought to -14 LUFS with a true-peak
+limiter (`--loudness N` for another level, `off` to leave it), an optional music bed (`--music`, a short track
+repeated with a crossfade) and the 2.39 letterbox. It then warns about black, still or silent stretches, with their
+time and shot.
+
 **Real people.** The brief lists them, and each one's `character.md` says `**Type:** real person`. Put their own photos
 in `02_references/characters/<name>/source/`, at least two different ones, cropped to that person. A photo is their
 identity reference, so no hero portrait is generated for them. `story-shorts check-faces` scores likeness on your
@@ -238,6 +243,8 @@ The film keeps working, with these differences:
 - A paid `shot`, or a `frames` job, that names a prop with a locked description and a `hero.png` but sends no picture of
   it is refused. Attach the prop, or pass `--allow-missing-refs`.
 - A paid `shot` warns until you approve an animatic, and `prompts` warns of a shot with characters and no `eyeline`.
+- `export` now brings the sound to -14 LUFS, so the same cut exports louder than before; `--loudness off` keeps
+  its own level.
 - `cut` and `export` convert colour exactly and tag the file bt709, so its brightness matches the takes (before, it
   came out a little darker). A take with no colour tags is read as bt709.
 - A clay rendered again needs your approval once more, even when nothing in it changed. On a shot with `clay_checks`,

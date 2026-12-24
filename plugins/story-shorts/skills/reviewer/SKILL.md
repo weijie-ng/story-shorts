@@ -261,7 +261,7 @@ Beyond the `check-cuts` numbers (per cut: `jump`, the change as a multiple of th
    ffmpeg -v error -y -ss 3.0 -t 2 -i qc/cuts/listen_S03.mp4 -lavfi "showspectrumpic=s=800x400:stop=4000" qc/cuts/listen_S03_spectrum.png
    ```
 
-   For loudness, `ffmpeg -hide_banner -i <file> -vn -af volumedetect -f null -` on the stereo track; never after `-ac 1`, which reads about 3 dB hot.
+   For loudness and true peak, `ffmpeg -hide_banner -nostats -i <file> -vn -af ebur128=peak=true:framelog=verbose -f null -` on the stereo track (an export aims at −14 LUFS and −1 dBTP); never after `-ac 1`, which reads about 3 dB hot.
 
 A flag that survives both is confirmed. Anything else goes to the user as "judge by ear".
 

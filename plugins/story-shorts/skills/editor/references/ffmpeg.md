@@ -22,10 +22,10 @@ Size, frame rate and duration:
 ffprobe -v error -show_entries stream=codec_type,width,height,r_frame_rate:format=duration -of compact 08_exports/my-film_v1.mp4
 ```
 
-Levels. `max_volume` is the true peak across both channels:
+Levels. In the summary, `I:` is the loudness (export aims at −14 LUFS) and `Peak:` the true peak (keep it at or under −1 dBFS). `volumedetect` reads only the sample peak, which can be several dB under the true one:
 
 ```
-ffmpeg -hide_banner -i 08_exports/my-film_v1.mp4 -vn -af volumedetect -f null -
+ffmpeg -hide_banner -nostats -i 08_exports/my-film_v1.mp4 -vn -af ebur128=peak=true:framelog=verbose -f null -
 ```
 
 One still at a time:
@@ -54,7 +54,7 @@ ffmpeg -v error -y -ss 2.00 -i 06_generations/S03_T02_720p.mp4 -frames:v 1 -vf "
 
 ## Sound effects, bridges and pre-laps
 
-Times come from the rough cut's edit list (`07_edit/roughcut_vN.edl.json`: each shot's `start`); the export keeps them. This puts:
+Times come from the rough cut's edit list (`07_edit/roughcut_vN.edl.json`: each shot's `start`); the export keeps them. The export is already near −14 LUFS, so set each level against it, not against the takes or an older, quieter export. This puts:
 - a door effect at 7.25 s, at −6 dB. `adelay` takes milliseconds, once per channel;
 - a rain bed as a sound bridge across a cut at 5.0 s: a 3 s file, from 4.0 s, faded in over 0.5 s and out over its last second, at −12 dB. The fades come before `adelay`, so their times are the file's own: the fade-out's `st` is the file's length minus 1 (here 3 - 1 = 2; `ffprobe -v error -show_entries format=duration -of csv=p=0 07_edit/rain.wav` gives the length).
 
@@ -71,7 +71,7 @@ ffmpeg -v error -y -ss 7.05 -i 08_exports/my-film_v1_sfx.mp4 -frames:v 1 qc/cuts
 - To list the sounds the mix adds (not one quieter than -36 dBFS below 4 kHz), with that strip of stills for each, run `story-shorts check-cuts 08_exports/my-film_v1_sfx.mp4 --added-to 08_exports/my-film_v1.mp4` (free) before any dissolve.
 - One effect only: drop the third input and its chain, and use `amix=inputs=2`.
 - `duration=first` ends the mix with the picture. `normalize=0` keeps each input at its own level, so the narration and the music stay where the export put them.
-- The picture is copied, not re-encoded. Measure the peak afterwards; above −1 dB, lower the loudest effect and mix again.
+- The picture is copied, not re-encoded. Measure the true peak afterwards (the levels command above); above −1 dBFS, lower the loudest effect and mix again.
 
 ## Captions for `DLG` or `TEXT` lines
 
@@ -125,12 +125,12 @@ ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0
 ffprobe -v error -show_entries format=duration -of csv=p=0 08_exports/my-film_v1_dissolve.mp4
 ```
 
-Expect 720×1280 (9:16) or 1280×720 (16:9), and the rough cut's length minus every `D`. Then `volumedetect` for the peak (under −1 dB) and stills for the bars and the captions.
+Expect 720×1280 (9:16) or 1280×720 (16:9), and the rough cut's length minus every `D`. Then the levels command of [Look before you change anything](#look-before-you-change-anything) (loudness within 1 LU of the export's, true peak at or under −1 dBFS) and stills for the bars and the captions.
 
 ## Pitfalls
 
 - **`-sseof -0.05` can write nothing and still exit 0.** It lands past the last frame. Use `-sseof -0.5 -update 1` and check that the file exists.
-- **The `-ac 1` downmix reads about 3 dB hot.** It can make a track look as if it clips when it doesn't. Measure the stereo track as it is with `volumedetect`. For a mono figure, average the channels with `-af "pan=mono|c0=0.5*c0+0.5*c1"`.
+- **The `-ac 1` downmix reads about 3 dB hot.** It can make a track look as if it clips when it doesn't. Measure the stereo track as it is. For a mono figure, average the channels with `-af "pan=mono|c0=0.5*c0+0.5*c1"`.
 - **`amix` without `normalize=0`** scales every input down, so the film's own mix drops when you add an effect.
 - **ffmpeg never creates folders.** Make the output folder first.
 - **`-c copy` cannot apply a filter.** Burning captions, a dissolve or a level change re-encodes the picture or the sound.
