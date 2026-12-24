@@ -33,6 +33,7 @@ from pathlib import Path
 
 from story_shorts import folders
 from story_shorts.check_cuts import camera_move
+from story_shorts.edit_ops import EDIT_KEYS
 from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
 from story_shorts.media import FPS, SR, clip_frames, clip_size, frame_size, has_audio, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
@@ -59,6 +60,10 @@ def _shots(root: Path) -> list:
         raise ProjectError(f'{folders.PROMPTS}/shots.json: expected an object with a "shots" list of {{"id": ...}}')
     for s in shots:
         edit = s.get("edit")
+        unknown = [k for k in edit if k not in EDIT_KEYS] if isinstance(edit, dict) else []
+        if unknown:
+            raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: unknown "edit" key(s) '
+                               f'{", ".join(map(repr, unknown))}; the known keys are {", ".join(EDIT_KEYS)}')
         if edit is not None and not (isinstance(edit, dict) and _valid_reframe(edit.get("reframe"))):
             raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: "edit" must be like {{"reframe": {{"zoom": 1.06, '
                                f'"anchor_y": 0.5, "ease_in_s": 1.5}}}}, with numbers ("zoom" is required)')
