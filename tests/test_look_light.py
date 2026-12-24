@@ -752,4 +752,5 @@ def test_an_edit_only_shot_has_the_light_of_the_take_it_shows(project):
     ]}
     assert ll.light_states(project, spec, "S02") == ["Dusk"]
     assert ll.change_planned(project, spec, "S02", "S03") == "light: Dusk to Night"
-    assert ll.light_states(project, spec, "S04") == ["Night", "Dusk"]
+    assert ll.light_states(project, spec, "S04") == ["Dusk", "Night"]  # the take's own order, for its review
+    assert ll.change_planned(project, spec, "S01", "S04") == "light: Dusk to Night"  # the cut shows its end first

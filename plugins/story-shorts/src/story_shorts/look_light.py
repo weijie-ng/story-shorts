@@ -261,16 +261,15 @@ def light_states(root, spec: dict, sid: str) -> list:
     Only a state repeated straight after itself (compared without case) is collapsed, so a shot that goes back
     to an earlier state lists it again: Dusk, Lamp on, Dusk. The first is the state the shot starts in and the
     last is the one it ends in. An edit-only shot with no `lighting` of its own is seen in its source's take, so it
-    has the source's states; a shot played in reverse has its states the other way round."""
+    has the source's states."""
     raw = next((s for s in _shots(spec) if s.get("id") == sid), {})
-    edit = raw.get("edit") if isinstance(raw.get("edit"), dict) else {}
-    if shot_fields.is_edit_only(raw) and "lighting" not in raw and isinstance(edit["from"], dict):
-        sid = edit["from"].get("shot")
+    if shot_fields.is_edit_only(raw) and "lighting" not in raw and isinstance(raw["edit"]["from"], dict):
+        sid = raw["edit"]["from"].get("shot")
     out = []
     for _name, _folder, heading in _lighting_refs(root, spec, sid):
         if not out or out[-1].lower() != heading.lower():
             out.append(heading)
-    return out[::-1] if edit.get("reverse") else out
+    return out
 
 
 def state_variables(refs: dict, folder: str, states) -> list:
@@ -369,6 +368,13 @@ def prompt_line(prompt: str, label: str) -> str:
     return ""
 
 
+def _states_as_cut(root, spec: dict, sid: str) -> list:
+    """light_states in the order the cut shows them: the other way round for a shot played in reverse."""
+    edit = next((s.get("edit") for s in _shots(spec) if s.get("id") == sid), None)
+    states = light_states(root, spec, sid)
+    return states[::-1] if isinstance(edit, dict) and edit.get("reverse") else states
+
+
 def change_planned(root, spec: dict, a_id: str, b_id: str) -> "str | None":
     """Why a look or light change between shot a and the shot b after it is planned, as a short phrase, or None.
     1. colour_change(...) gives a Row: "colour script: <reason> change at <from_shot>".
@@ -379,7 +385,7 @@ def change_planned(root, spec: dict, a_id: str, b_id: str) -> "str | None":
     if row is not None:
         return f"colour script: {row.reason} change at {row.from_shot}" if row.reason \
             else f"colour script: change at {row.from_shot}"
-    a, b = light_states(root, spec, a_id), light_states(root, spec, b_id)
+    a, b = _states_as_cut(root, spec, a_id), _states_as_cut(root, spec, b_id)
     if a and b and a[-1].lower() != b[0].lower():
         return f"light: {a[-1]} to {b[0]}"
     return None
