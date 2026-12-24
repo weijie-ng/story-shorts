@@ -609,7 +609,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
 
         return driver_take.run_shot(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
                                     refs=refs, allow_unapproved=allow_unapproved, tunnel=tunnel,
-                                    source_url=source_url, retry_shape=retry_shape)
+                                    source_url=source_url, retry_shape=retry_shape,
+                                    allow_prompt_warnings=allow_prompt_warnings,
+                                    allow_missing_refs=allow_missing_refs)
     if shot.route == "blender":
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
                              refs=refs, retry_shape=retry_shape, allow_unapproved=allow_unapproved,

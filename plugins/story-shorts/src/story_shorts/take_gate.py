@@ -26,7 +26,8 @@ from story_shorts.project import ProjectError
 from story_shorts.variables import expand
 
 
-def _refuse(text: str, dry_run: bool) -> None:
+def refuse(text: str, dry_run: bool) -> None:
+    """Refuse the call with `text` (ProjectError); a dry run only says that a real run would be refused."""
     if not dry_run:
         raise ProjectError(text)
     print(f"warn  a real run would be refused: {text}")
@@ -91,7 +92,7 @@ def _check_prompts(root: Path, sids: list, prompts_by_gid: dict, dry_run: bool, 
             print(line)
         print("note: sent anyway (--allow-prompt-warnings)")
         return
-    _refuse("the prompt has blocking finding(s):\n" + "\n".join(lines) + "\nFix the text in "
+    refuse("the prompt has blocking finding(s):\n" + "\n".join(lines) + "\nFix the text in "
             f"{prompts.SHOTS_FILE} and run `story-shorts prompts`, or pass --allow-prompt-warnings", dry_run)
 
 
@@ -112,7 +113,7 @@ def _check_refs(root: Path, label: str, sids: list, sent: list, takes_refs: bool
         if allow or not refs:
             print(f"warn  {refusal}: sent anyway ({'--allow-missing-refs' if allow else '--no-refs'})")
         else:
-            _refuse(refusal, dry_run)
+            refuse(refusal, dry_run)
 
 
 def sent_refs(root: Path, sent: list) -> list:

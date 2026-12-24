@@ -10,7 +10,8 @@ import re
 from pathlib import Path
 
 from story_shorts import (characters, claims, conformance, driver_files, film_facts, folders, look_light, media,
-                          model_table, shot_fields, source_host, spend, video_inputs, video_models)
+                          model_table, motion_check, shot_fields, source_host, spend, take_gate, video_inputs,
+                          video_models)
 from story_shorts import shot as shot_cmd  # shot imports this module only when it meets a driver shot
 from story_shorts.backends import video_backend_for
 from story_shorts.model_docs import money
@@ -36,49 +37,43 @@ def _backend(root, cfg):
     return video_backend_for(own, root)
 
 
-def _check_motion(root, sid: str, data: dict) -> None:
-    """Refuse must-fix motion flags that the approval did not accept (the checks may be newer than the approval)."""
-    prior = data.get("check_override") if isinstance(data.get("check_override"), dict) else None
-    result = driver_files._gate(root, sid, prior.get("reason") if prior else None)
-    if result is None:
-        return
-    new = sorted(set(result.overridden) - set(prior.get("flags") or [])) if prior else []
-    if result.refuse or new:
-        raise ProjectError(result.message or f"{sid}: the motion checks have must-fix flags that the approval did not "
-                           f"accept ({', '.join(new)}): fix the driver, or approve it again with --override")
-    for line in result.warnings:
-        print(f"warn  {line}")
-
-
-def _approved_driver(root: Path, shot, cfg, rec, allow_unapproved: bool) -> tuple:
-    """(driver.json, the mp4's bytes, its seconds), refusing before any key is read, tunnel opened or call made."""
+def _driver_refusals(root: Path, shot, cfg, rec, allow_unapproved: bool) -> list:
+    """Why the shot's driver cannot be sent, the one to settle first first: its approval, the user's word that it shows
+    no real face, its motion checks (they may be newer than the approval), its length and its shape. [] when it can."""
     sid = shot.id
     p = driver_files.driver_paths(root, sid)
     state = driver_files.driver_state(root, sid)
     approve = f"after the user's yes, run `story-shorts approve {sid}:driver --face-free`"
+    out = []
     if state == "missing":
-        raise ProjectError(f"{sid} is a driver shot with no driver render yet: render it with `story-shorts driver "
-                           f"{sid}`, check it and, {approve}")
-    if state == "unapproved":
-        raise ProjectError(f"{sid}'s driver is not approved: check {shot_cmd._rel(root, p.mp4)} and, {approve}")
-    if state == "stale":
-        raise ProjectError(f"{sid}'s driver changed after it was approved: check the new render and, {approve}")
-    if state == "review":
-        if not allow_unapproved:
-            raise ProjectError(f"{sid}'s driver was approved before an input changed: have the reviewer check it "
-                               f"against the change and, {approve} (--allow-unapproved goes on anyway)")
+        out.append(f"{sid} is a driver shot with no driver render yet: render it with `story-shorts driver {sid}`, "
+                   f"check it and, {approve}")
+    elif state == "unapproved":
+        out.append(f"{sid}'s driver is not approved: check {shot_cmd._rel(root, p.mp4)} and, {approve}")
+    elif state == "stale":
+        out.append(f"{sid}'s driver changed after it was approved: check the new render and, {approve}")
+    elif state == "review" and not allow_unapproved:
+        out.append(f"{sid}'s driver was approved before an input changed: have the reviewer check it against the change "
+                   f"and, {approve} (--allow-unapproved goes on anyway)")
+    elif state == "review":
         print(f"warning: {sid}'s driver needs review: an input changed since its approval")
-    data = driver_files.load(root, sid)
-    _check_motion(root, sid, data)
+    if state != "missing" and not driver_files.is_face_free(root, sid):
+        out.append(f"the user has not confirmed that {sid}'s driver shows no real face and no private text (printed "
+                   f"names count): look at it with them and, after their yes, run `story-shorts approve {sid}:driver "
+                   "--face-free`")
+    if motion := motion_check.refusal(root, sid):
+        out.append(motion)
+    if state == "missing":
+        return out
     seconds = driver_files.seconds(root, sid)
     if not seconds or not rec.min_s <= seconds <= rec.max_s:
-        raise ProjectError(f"{sid}'s driver is {seconds or 0:g} s, but {rec.family} edits {rec.min_s} to {rec.max_s} s; "
-                           f"change the shot's length and run `story-shorts driver {sid}` again")
-    size = data.get("size")
+        out.append(f"{sid}'s driver is {seconds or 0:g} s, but {rec.family} edits {rec.min_s} to {rec.max_s} s; change "
+                   f"the shot's length and run `story-shorts driver {sid}` again")
+    size = (driver_files.load(root, sid) or {}).get("size")
     if isinstance(size, list) and len(size) == 2 and not media.aspect_ok(*size, cfg.aspect):
-        raise ProjectError(f"{sid}'s driver is {size[0]}x{size[1]}, not the film's {cfg.aspect}, and an edit keeps the "
-                           f"source's shape; run `story-shorts driver {sid}` again")
-    return data, p.mp4.read_bytes(), seconds
+        out.append(f"{sid}'s driver is {size[0]}x{size[1]}, not the film's {cfg.aspect}, and an edit keeps the source's "
+                   f"shape; run `story-shorts driver {sid}` again")
+    return out
 
 
 def _face_images_first(root: Path, shot, data: dict, paths: list) -> tuple:
@@ -161,8 +156,10 @@ def _no_video(claim, video, root, sid: str, res: str, item: str) -> None:
 
 
 def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, allow_unapproved, tunnel, source_url,
-             retry_shape) -> list:
-    """`count` takes of a driver shot, one edit of its approved driver each; returns the take ids made."""
+             retry_shape, allow_prompt_warnings, allow_missing_refs) -> list:
+    """`count` takes of a driver shot, one edit of its approved driver each; returns the take ids made. It refuses in
+    the order of every paid take (take_gate): shot.run_shot has made the first checks, then come the driver's own
+    (_driver_refusals), then the prompt and reference gate. A dry run says each and still shows the price."""
     sid = shot.id
     if retry_shape:
         raise ProjectError("--retry-shape does not go with a driver shot: a paid driver take is never sent again on its "
@@ -172,8 +169,13 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     rec = _record(cfg)
     estimate = shot_cmd.retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
     per_take = estimate.lines[0][1] / count
-    data, blob, seconds = _approved_driver(root, shot, cfg, rec, allow_unapproved)
-    face_free = driver_files.is_face_free(root, sid)
+    seconds = estimate.seconds  # the driver render's length, else the shot's
+    refusals = _driver_refusals(root, shot, cfg, rec, allow_unapproved)
+    if refusals and not dry_run:
+        raise ProjectError(refusals[0])
+    data = driver_files.load(root, sid) or {}  # {} only in a dry run of a shot with no render yet
+    mp4 = driver_files.driver_paths(root, sid).mp4
+    blob = mp4.read_bytes() if data and mp4.is_file() else None
     ref_paths, dropped = shot_cmd._frame_refs(root, shot, 0, rec) if refs else ([], [])
     ref_paths, people = _face_images_first(root, shot, data, ref_paths)
     if dropped:
@@ -186,20 +188,22 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     if ref_paths:  # the order can differ from "attach" (faces first), and a prompt may name images by number
         print("reference images, in the order sent: "
               + ", ".join(f"{i} {shot_cmd._ref_name(root, p)}" for i, p in enumerate(ref_paths, 1)))
-    _print_leaving(root, shot, rec, len(blob), seconds, ref_paths, people, source_url, tunnel,
-                   cfg.models["review"] if check else None)
-    confirm = (f"the user has not confirmed that {sid}'s driver shows no real face and no private text (printed names "
-               f"count): look at it with them and, after their yes, run `story-shorts approve {sid}:driver "
-               "--face-free`")
+    for text in refusals:  # a dry run only: a real one has stopped
+        take_gate.refuse(text, dry_run)
+    take_gate.before_take(root, sid, [sid], ref_paths, dry_run=dry_run, refs=refs,
+                          allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
+    if blob is not None:
+        _print_leaving(root, shot, rec, len(blob), seconds, ref_paths, people, source_url, tunnel,
+                       cfg.models["review"] if check else None)
     if dry_run:
+        try:
+            claims.check(root, f"{sid}_{res}")
+        except ProjectError as e:
+            take_gate.refuse(str(e), dry_run)
         print(spend.format_estimate(estimate.lines, root, cfg))
         print(_price_line(cfg, rec, res, seconds))
-        if not face_free:
-            print(f"warn  a real run refuses: {confirm}")
         print("dry run: nothing sent")
         return []
-    if not face_free:
-        raise ProjectError(f"{confirm}. Nothing was sent.")
     if not (tunnel or source_url):
         raise ProjectError(f"{rec.family} fetches the driver video itself, so it must be on a public https URL while the "
                            "job runs: add --tunnel (a temporary Cloudflare quick tunnel from this machine; needs "

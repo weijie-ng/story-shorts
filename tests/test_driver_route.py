@@ -91,11 +91,15 @@ def test_an_unknown_driver_name_is_noted(film):
     assert any("[models] driver = 'acme/x'" in n for n in model_table.unrecorded_notes(models))
 
 
-def test_the_paid_step_without_an_approved_driver_sends_nothing(film):
+def test_the_paid_step_without_an_approved_driver_sends_nothing(film, capsys):
     build(film, driver_shot())
-    for dry_run in (False, True):
-        with pytest.raises(ProjectError, match="no driver render yet: render it with `story-shorts driver S01`"):
-            run_shot(film, "S01", dry_run=dry_run)
+    refusal = "no driver render yet: render it with `story-shorts driver S01`"
+    with pytest.raises(ProjectError, match=refusal):
+        run_shot(film, "S01")
+    capsys.readouterr()
+    assert run_shot(film, "S01", dry_run=True) == []  # a dry run says what a real run refuses, and the price
+    out = capsys.readouterr().out
+    assert refusal in out and "price: 5 source s" in out
     assert not (film / ".story-shorts" / "spend.jsonl").exists()
 
 

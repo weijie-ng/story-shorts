@@ -3,6 +3,7 @@ OpenRouter's HTTP layer is faked; no request leaves the machine."""
 import dataclasses
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,7 +18,9 @@ from PIL import Image
 from conftest import spend_lines
 from fakes import TUNNEL_HOST, fake_cloudflared
 from helpers import _clay_shot, _shot, _shots, make_clip
-from story_shorts import claims, driver_files, progress, shot as shot_mod, source_host, spend
+from story_shorts import (claims, clay_check, driver_files, motion_check, outcomes, paid_results, progress,
+                          prompt_checks, shot as shot_mod, source_host, spend, take_cmd)
+from story_shorts import status as status_mod
 from story_shorts.approvals import approve
 from story_shorts.backends import openrouter as orv
 from story_shorts.backends.openrouter import OpenRouterVideo
@@ -267,20 +270,30 @@ def test_a_driver_approved_before_an_input_changed_needs_the_flag(driver, clips)
     assert take(driver, backend(*ok_replies(clips)), allow_unapproved=True) == ["T01"]
 
 
+def _motion_flags(monkeypatch, *ids, status="fresh", message=""):
+    """The motion checks now find these must-fix flags."""
+    flags = [clay_check.Flag(i, "off_lens", clay_check.HIGH, 1.0, 2.0, [], {}, f"flag {i}.", "Turn the head.")
+             for i in ids]
+    monkeypatch.setattr(motion_check, "gate",
+                        lambda *a: clay_check.GateResult(status, flags, message=message, refuse=bool(flags)))
+
+
 def test_must_fix_motion_flags_refuse(driver, monkeypatch):
-    result = SimpleNamespace(refuse=True, message="S01: a head faces the lens", warnings=[], overridden=[])
-    monkeypatch.setattr(driver_files, "_gate", lambda *a: result)
-    with pytest.raises(ProjectError, match="a head faces the lens"):
+    _motion_flags(monkeypatch, "a")
+    with pytest.raises(ProjectError, match="1 must-fix motion flag is open:\n  flag a"):
+        take(driver, backend())
+    _motion_flags(monkeypatch, status="stale", message="S01: the motion facts are of other blocking")
+    with pytest.raises(ProjectError, match="of other blocking"):
         take(driver, backend())
 
 
 def test_a_flag_the_approval_did_not_accept_refuses(driver, clips, monkeypatch):
     _edit(driver_files.driver_paths(driver, "S01").json, check_override={"reason": "the user's words", "flags": ["a"]})
-    result = SimpleNamespace(refuse=False, message="", warnings=[], overridden=["a", "b"])
-    monkeypatch.setattr(driver_files, "_gate", lambda root, sid, override: result)
-    with pytest.raises(ProjectError, match=r"did not accept \(b\)"):
+    _motion_flags(monkeypatch, "a", "b")
+    with pytest.raises(ProjectError, match=r"flag b\.") as refused:
         take(driver, backend())
-    result.overridden = ["a"]
+    assert "flag a." not in str(refused.value)
+    _motion_flags(monkeypatch, "a")
     assert take(driver, backend(*ok_replies(clips))) == ["T01"]
 
 
@@ -673,3 +686,71 @@ def test_a_real_person_with_only_source_photos_still_warns(driver, capsys, liste
     capsys.readouterr()
     run_shot(driver, "S01", dry_run=True)
     assert "warn  S01 shows anna, a real person, and no face image of them is attached" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- one order of refusals, shared with the other routes
+
+def _named_prop(root):
+    """A locked prop with a hero picture, which the driver shot's action names and does not attach."""
+    folder = root / "02_references" / "props" / "compass"
+    folder.mkdir(parents=True)
+    (folder / "prop.md").write_text("# Prop: compass\n\n## Locked description\n> A brass compass with a cracked lid.\n",
+                                    encoding="utf-8")
+    Image.new("RGB", (90, 160), (10, 20, 30)).save(folder / "hero.png")
+
+
+def _in_order(out, *parts):
+    places = [out.index(p) for p in parts]
+    assert places == sorted(places), out
+
+
+def test_a_driver_take_refuses_in_the_order_of_every_paid_take_and_a_dry_run_says_all(driver, clips, monkeypatch,
+                                                                                      capsys):
+    _named_prop(driver)
+    build(driver, driver_shot(action="Hero lifts the compass."), _shot("S02"))
+    for n in (8, 9):
+        item = f"S01_T0{n}_480p"
+        spend.record(driver, "shot", item, 0.1, "openrouter")
+        outcomes.record_outcome(driver, item, "rejected", "anatomy", "six fingers")
+    (driver / "01_story" / "brief.md").write_text("- **Film kind:** photoreal\n", encoding="utf-8")
+    p = driver_files.driver_paths(driver, "S01")
+    _edit(p.json, drop="approved_hash")
+    _edit(p.json, drop="face_free")
+    _motion_flags(monkeypatch, "a")
+    monkeypatch.setattr(driver_files, "_gate", lambda *a: None)  # the flag turned up after the approvals below
+    monkeypatch.setattr(prompt_checks, "blocking", lambda *a: ["block S01: a word too many"])
+    video = backend()
+    capsys.readouterr()
+
+    assert run_shot(driver, "S01", video=video, dry_run=True) == []
+    _in_order(capsys.readouterr().out, "01_story/brief.md says", "S01 has 2 rejected paid results",
+              "driver is not approved", "has not confirmed", "must-fix motion flag", "a word too many",
+              "names compass", "price: 5 source s", "dry run: nothing sent")
+
+    def refused(match, **kw):
+        with pytest.raises(ProjectError, match=match):
+            take(driver, video, **kw)
+
+    refused("route_reason")
+    build(driver, driver_shot(action="Hero lifts the compass."), _shot("S02", route_reason="nothing to block"))
+    refused("2 rejected paid results")
+    take_cmd.add_cause(driver, "S01", "the hands", "blocking")
+    refused("driver is not approved")
+    approve(driver, "S01:driver")
+    refused("has not confirmed")
+    approve(driver, "S01:driver", face_free=True)
+    refused("must-fix motion flag")
+    _motion_flags(monkeypatch)
+    refused("a word too many")
+    refused("names compass", allow_prompt_warnings=True)
+    assert not video._http.calls and claim_of(driver) is None
+    paid = backend(*ok_replies(clips))
+    assert take(driver, paid, allow_prompt_warnings=True, allow_missing_refs=True) == ["T01"]
+
+
+def test_a_dry_run_with_no_render_yet_still_shows_the_price(driver, capsys):
+    shutil.rmtree(driver_files.driver_paths(driver, "S01").dir)
+    capsys.readouterr()
+    assert run_shot(driver, "S01", dry_run=True) == []
+    out = capsys.readouterr().out
+    assert "no driver render yet" in out and "price: 5 source s" in out and "has not confirmed" not in out
