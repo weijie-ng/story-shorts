@@ -20,7 +20,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import folders, media
+from story_shorts import folders, media, shot_fields
 from story_shorts.project import DEFAULT_CHECKS, ProjectError, load_config
 from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.review import Flag
@@ -260,12 +260,17 @@ def light_states(root, spec: dict, sid: str) -> list:
     come from refs.json (spec["variables_from"], else 02_references/refs.json) and spec["variables"], unresolved.
     Only a state repeated straight after itself (compared without case) is collapsed, so a shot that goes back
     to an earlier state lists it again: Dusk, Lamp on, Dusk. The first is the state the shot starts in and the
-    last is the one it ends in."""
+    last is the one it ends in. An edit-only shot with no `lighting` of its own is seen in its source's take, so it
+    has the source's states; a shot played in reverse has its states the other way round."""
+    raw = next((s for s in _shots(spec) if s.get("id") == sid), {})
+    edit = raw.get("edit") if isinstance(raw.get("edit"), dict) else {}
+    if shot_fields.is_edit_only(raw) and "lighting" not in raw and isinstance(edit["from"], dict):
+        sid = edit["from"].get("shot")
     out = []
     for _name, _folder, heading in _lighting_refs(root, spec, sid):
         if not out or out[-1].lower() != heading.lower():
             out.append(heading)
-    return out
+    return out[::-1] if edit.get("reverse") else out
 
 
 def state_variables(refs: dict, folder: str, states) -> list:

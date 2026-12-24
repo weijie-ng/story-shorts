@@ -739,3 +739,17 @@ def test_state_variables_names_the_variables_of_a_state():
              "C": "@02_references/locations/attic/location.md#Night"}
     assert ll.state_variables(refs_, "attic", ["dusk"]) == ["A"]
     assert ll.state_variables(refs_, "attic", ["Dusk", "Night"]) == ["A", "C"]
+
+
+def test_an_edit_only_shot_has_the_light_of_the_take_it_shows(project):
+    refs = {"DUSK": "@02_references/locations/den/location.md#Dusk",
+            "NIGHT": "@02_references/locations/den/location.md#Night"}
+    spec = {"variables": refs, "shots": [
+        {"id": "S01", "lighting": "{DUSK}"},
+        {"id": "S02", "edit": {"from": {"shot": "S01", "start_s": 0, "end_s": 1}}},
+        {"id": "S03", "lighting": "{NIGHT}"},
+        {"id": "S04", "lighting": "{DUSK} then {NIGHT}", "edit": {"reverse": True}},
+    ]}
+    assert ll.light_states(project, spec, "S02") == ["Dusk"]
+    assert ll.change_planned(project, spec, "S02", "S03") == "light: Dusk to Night"
+    assert ll.light_states(project, spec, "S04") == ["Night", "Dusk"]
