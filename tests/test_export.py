@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from helpers import make_clip
+from test_cut import _setup
 
 from story_shorts.cli import main
 from story_shorts.export import run_export
@@ -483,7 +484,7 @@ TALK = "0.05*sin(2*PI*440*t)*between(t,20,22)"
     ("0.003*sin(2*PI*440*t)", None, [], 0),  # faint room tone
     (HIT, 3.0, [(3.0, 0.5)], -18),  # a narration line
 ])
-def test_the_music_is_lowered_as_far_as_what_is_under_it_needs(tmp_path, sound, laid, spans, db):
+def test_the_music_is_lowered_as_far_as_what_is_under_it_needs(tmp_path, capsys, sound, laid, spans, db):
     from story_shorts.export import mix_music
 
     track = tmp_path / "music.wav"
@@ -496,6 +497,37 @@ def test_the_music_is_lowered_as_far_as_what_is_under_it_needs(tmp_path, sound, 
                                                 encoding="utf-8")
     bed = np.abs(mix_music(cut, track, spans)[48000, 0])  # where the cut itself is silent or faint
     assert bed == pytest.approx(0.354 * 10 ** (db / 20), abs=0.01)
+    said = capsys.readouterr().out
+    assert (f"music: at {db} dB, " if db else "music: at its own level, ") in said
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("smooth", [True, False])
+def test_a_bed_laid_across_talking_takes_does_not_turn_the_music_up(film, capsys, smooth):
+    """Only the cut knows the takes' own sound once an effect lies over all of it."""
+    from story_shorts.cut import build_cut
+    from story_shorts.export import mix_music
+
+    track = film / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=4", str(track)],
+                   check=True)
+    _setup(film, [("S01", "A", None, None), ("S02", "B", None, None)])
+    path = film / "05_prompts" / "shots.json"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    said = []
+    for bed in (False, True):
+        if bed:
+            sfx = film / "07_edit" / "sfx" / "bed.wav"
+            sfx.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.1*sin(2*PI*220*t):d=4",
+                            str(sfx)], check=True)
+            spec["shots"][0]["edit"] = {"sfx": [{"file": "07_edit/sfx/bed.wav", "at_s": 0}]}
+            path.write_text(json.dumps(spec), encoding="utf-8")
+        cut = build_cut(film, film / "07_edit" / f"bed{bed:d}.mp4", smooth=smooth)
+        capsys.readouterr()
+        mix_music(cut, track, [])
+        said.append(capsys.readouterr().out)
+    assert said[0] == said[1] and "music: at -18 dB" in said[0]
 
 
 @pytest.mark.ffmpeg
@@ -506,4 +538,4 @@ def test_a_shortfall_nobody_can_hear_is_not_mentioned(tmp_path, capsys):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=19.99", str(track)],
                    check=True)
     mix_music(_sound_cut(tmp_path, "0", seconds=20.0), track, [])
-    assert "music:" not in capsys.readouterr().out
+    assert "listen there" not in capsys.readouterr().out

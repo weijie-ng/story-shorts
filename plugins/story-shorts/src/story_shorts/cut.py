@@ -613,6 +613,18 @@ def _has_sfx(rows) -> bool:
     return any(op["op"] == "sfx" for r in rows for op in r.get("ops", []))
 
 
+OWN_SOUND = 10 ** (-40 / 20)  # a 0.1 s window of sound counts as heard from this level (rms; provisional)
+
+
+def heard_s(sound) -> float:
+    """Seconds of `sound` in 0.1 s windows at or above OWN_SOUND. The cut writes it into its edit list for the takes'
+    sound before any "sfx" is laid on it: after that the two cannot be told apart, and export needs the takes' own."""
+    import numpy as np
+    window = SR // 10
+    return sum(float(np.sqrt(np.square(sound[a:a + window]).mean())) >= OWN_SOUND
+               for a in range(0, len(sound), window)) / 10
+
+
 SILENT = 0.001  # -60 dBFS: what a sound loses at an edge of the cut goes unsaid below this
 
 
@@ -730,7 +742,9 @@ def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
         for i, r in enumerate(rows):
             if (r.get("edit") or {}).get("tone"):
                 r["tone"] = _tone_record(rows, i, raw, ends)
-        mix = add_sfx(mix[:frames_total * SR // FPS], root, rows, under=True)
+        mix = mix[:frames_total * SR // FPS]
+        own = heard_s(mix)  # the takes' own sound, before anything is laid on it
+        mix = add_sfx(mix, root, rows, under=True)
         if lines:
             mix = lay_narration(mix, lines)
         mix = add_sfx(mix, root, rows, under=False)
@@ -744,7 +758,8 @@ def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
               "-shortest", str(out)])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return {"peak_dbfs_before": round(20 * math.log10(peak + 1e-9), 1), "gain_db": round(20 * math.log10(gain), 1)}
+    return {"peak_dbfs_before": round(20 * math.log10(peak + 1e-9), 1), "gain_db": round(20 * math.log10(gain), 1),
+            "own_sound_s": own}
 
 
 def _dissolves(rows) -> list:
@@ -824,6 +839,7 @@ def build_plain(root, rows, out, size, lines=()):
         _run([*cmd, str(bare)])
         mix = _plain_sound(root, rows, sources) if overlap else read_audio(bare)
         mix = mix[:total_frames(rows) * SR // FPS]  # not AAC's padding: a sound past the end is cut at the picture's
+        own = heard_s(mix)
         mix = add_sfx(mix, root, rows, under=True)
         if lines:
             mix = lay_narration(mix, lines)
@@ -834,7 +850,7 @@ def build_plain(root, rows, out, size, lines=()):
               "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return {}
+    return {"own_sound_s": own}
 
 
 def _refuse_overwrite(root: Path, out: Path, slug: str) -> None:

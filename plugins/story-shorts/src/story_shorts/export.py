@@ -16,7 +16,7 @@ from pathlib import Path
 
 from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
-from story_shorts.cut import _tail, duck_envelope, read_audio
+from story_shorts.cut import OWN_SOUND, _tail, duck_envelope, read_audio
 from story_shorts.dead_stretches import dead_stretches
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
 from story_shorts.loudness import LUFS, set_loudness
@@ -27,9 +27,8 @@ MUSIC_DB = -18.0
 SEAM_S = 2.0  # a short music track repeats with a crossfade this long ...
 SILENT_END = 10 ** (-50 / 20)  # ... from which its silent head and tail are taken off (both provisional)
 SHORT_END_S = 5.0  # music that stops this little before the film does is not repeated (provisional)
-# with no narration: the bed is at MUSIC_DB when the takes' own sound is above OWN_SOUND (rms over 0.1 s) for OWN_S in
-# all, at EFFECTS_DB when only laid effects are, and else keeps its own level (all four numbers provisional)
-OWN_SOUND = 10 ** (-40 / 20)
+# with no narration: the bed is at MUSIC_DB when the takes' own sound is heard (cut.OWN_SOUND) for OWN_S in all, at
+# EFFECTS_DB when only laid effects are, and else keeps its own level (all provisional)
 OWN_S = 1.0
 EFFECTS_DB = -10.0
 EXPORT_DIR = folders.EXPORTS
@@ -165,13 +164,14 @@ def loop_bed(bed, n: int) -> tuple:
     return out[:n], seams
 
 
-def _bed_db(cut: Path, sound) -> float:
-    """The bed's level under the cut's `sound` when no narration is laid. The takes' own sound is what lies outside the
-    edit list's "sfx" ranges; without an edit list, all of it."""
+def _bed_db(cut: Path, sound) -> tuple:
+    """(the bed's level under the cut's `sound` when no narration is laid, why). The takes' own sound is as the cut
+    counted it; for an edit list without the count, what lies outside its "sfx" ranges; without an edit list, all."""
     import numpy as np
 
     edl = cut.with_suffix(".edl.json")
-    rows = json.loads(edl.read_text(encoding="utf-8")).get("shots") or [] if edl.is_file() else []
+    record = json.loads(edl.read_text(encoding="utf-8")) if edl.is_file() else {}
+    rows = record.get("shots") or []
     laid = np.zeros(len(sound), bool)
     for r in rows:
         for x in r.get("ops", []):
@@ -186,9 +186,11 @@ def _bed_db(cut: Path, sound) -> float:
                 effects += 1
             else:
                 takes += 1
-    if takes * window >= OWN_S * SR:
-        return MUSIC_DB
-    return EFFECTS_DB if effects else 0.0
+    if record.get("own_sound_s", takes * window / SR) >= OWN_S:  # the cut's own count, where it wrote one
+        return MUSIC_DB, "the takes have sound of their own"
+    if effects:
+        return EFFECTS_DB, "only laid effects are heard"
+    return 0.0, "the cut is silent or nearly so"
 
 
 def mix_music(cut: Path, music: Path, spans):
@@ -214,7 +216,9 @@ def mix_music(cut: Path, music: Path, spans):
               "film does; listen there")
     fade = min(end, SR)
     bed[end - fade:end] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
-    level = MUSIC_DB if spans else _bed_db(cut, mix)
+    level, why = (MUSIC_DB, "ducked under the narration") if spans else _bed_db(cut, mix)
+    print(f"music: {f'at {level:g} dB' if level else 'at its own level'}, "
+          f"{why if spans else 'with no narration: ' + why}")
     mix += bed * np.float32(10 ** (level / 20)) * _duck_envelope(n, spans)[:, None]
     return mix
 
