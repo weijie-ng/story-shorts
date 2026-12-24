@@ -6,31 +6,12 @@ other still is. Every character, people and animals alike, is judged for a look 
 those `to_camera` names. `check_clip` asks; this module words the question and reads the answer. Free, no network."""
 import re
 
-from story_shorts import flaw_fixes, look_light, shot_fields
+from story_shorts import continuity, flaw_fixes, look_light, shot_fields
 from story_shorts.characters import _words
 from story_shorts.project import ProjectError
 from story_shorts.review import Flag
 
 LENS = "lens_look"
-
-
-def _where(entity: dict) -> str:
-    """One declared entity in words; "present" when the plan names it and says nothing more."""
-    at, parts = entity.get("at"), []
-    if at:
-        held = f"held by {at[5:]}" if at.startswith("held:") else f"at: {at}"
-        parts.append({"in": "in the frame", "out": "out of the frame"}.get(at, held))
-    parts += [f"screen {entity['screen']}"] if "screen" in entity else []
-    parts += [f"facing {entity['facing']}"] if "facing" in entity else []
-    parts += [{"rest": "at rest", "moving": "moving"}[entity["motion"]]] if "motion" in entity else []
-    return ", ".join(parts) or "present"
-
-
-def _state_line(state: dict) -> str:
-    bits = [f"{key} {state[key]}" for key in ("room", "light") if key in state]
-    bits += [f"door {door} {word}" for door, word in state.get("doors", {}).items()]
-    bits += [f"{who}: {_where(entity)}" for who, entity in state.get("entities", {}).items()]
-    return "; ".join(bits)
 
 
 def _changes(start: dict, end: dict) -> list:
@@ -69,8 +50,8 @@ def plan_text(spec: dict, sid: str, notes: "list | None" = None) -> str:
     reason = shot.get("state_reason")
     if isinstance(reason, dict):
         reason = "; ".join(f"{key}: {text}" for key, text in reason.items())
-    lines = [f"{label}: {line}" for label, state in (("At the start", start), ("At the end", end))
-             if (line := _state_line(state))]
+    lines = [f"{label}: {'; '.join(continuity.describe(state))}"  # worded as the join sheet words it
+             for label, state in (("At the start", start), ("At the end", end)) if state]
     lines += _changes(start, end)
     lines += [f"Planned difference from the previous shot: {reason}"] if reason else []
     if not lines:

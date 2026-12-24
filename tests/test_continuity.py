@@ -2,7 +2,7 @@
 import pytest
 from helpers import _clay_shot, _refs, _shots
 
-from story_shorts import continuity
+from story_shorts import clip_review, continuity
 from story_shorts.cli import main
 from story_shorts.prompts import build_prompts
 
@@ -96,3 +96,12 @@ def test_a_join_warning_never_blocks(project, capsys, monkeypatch, reason):
 
 def test_a_place_written_with_another_capital_is_the_same_place():
     assert continuity.differences(_state(ball={"at": "By the door"}), _state(ball={"at": "by the door "})) == []
+
+
+def test_the_review_and_the_sheets_word_a_state_the_same_way():
+    state = {"doors": {"back": "open"}, "entities": {"cup": {"at": "held:girl", "motion": "rest"}, "fox": {"at": "out"}}}
+    lines = continuity.describe(state)
+    assert lines == ["door back open", "cup: held by girl, at rest", "fox: out of the picture"]
+    told = clip_review.plan_text({"shots": [{"id": "S01", "state_in": state}]}, "S01")
+    assert "At the start: " + "; ".join(lines) in told
+

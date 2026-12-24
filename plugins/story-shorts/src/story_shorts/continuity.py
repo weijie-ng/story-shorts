@@ -45,13 +45,19 @@ def _same_place(a: str, b: str) -> bool:
     return a == b or ("in" in (a, b) and "out" not in (a, b))
 
 
+def _place(at: str) -> str:
+    """An entity's "at" in words, for every reader: the join warnings and sheets, the animatic's table and what the
+    take review is told."""
+    if at.startswith("held:"):
+        return f"held by {at[5:]}"
+    return {"in": "in the picture", "out": "out of the picture"}.get(at, f"at {at}")
+
+
 def _where(entity, out: str) -> str:
     """Where `entity` is, in words; `out` for one that is out of the picture or not listed."""
     if not _present(entity):
         return out
-    place = entity.get("at")
-    said = "in the picture" if place in (None, "in") else place.replace("held:", "held by ") if ":" in place \
-        else f"at {place}"
+    said = _place(entity.get("at", "in"))
     return f"{said}, at rest" if entity.get("motion") == "rest" else said
 
 
@@ -166,10 +172,11 @@ def describe(state: dict) -> list:
     if not state:
         return ["no state declared"]
     head = [f"{key} {state[key]}" for key in ("room", "light") if key in state]
-    head += [f"{door} {word}" for door, word in state.get("doors", {}).items()]
+    head += [f"door {door} {word}" for door, word in state.get("doors", {}).items()]
     lines = [", ".join(head)] if head else []
     for who, e in state.get("entities", {}).items():
-        said = [e["at"]] if "at" in e else []
-        said += [f"{key} {e[key]}" for key in shot_fields.ENTITY_WORDS if key in e]
-        lines.append(f"{who}: {', '.join(said) or 'there'}")
+        said = [_place(e["at"])] if "at" in e else []
+        said += [f"{key} {e[key]}" for key in ("screen", "facing") if key in e]
+        said += [{"rest": "at rest", "moving": "moving"}[e["motion"]]] if "motion" in e else []
+        lines.append(f"{who}: {', '.join(said) or 'present'}")
     return lines

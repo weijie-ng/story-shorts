@@ -113,7 +113,7 @@ def test_a_planned_exit_is_told_to_the_review_and_an_unplanned_vanishing_still_f
     check_clip(film, "S01", reviewer=rev)
     prompt = rev.calls[0][1]
     for needle in ("DECLARED STATES", "planned exit: fox leaves the frame during the shot", "door back goes from closed to open",
-                   "cup: held by girl", "cup: at: table, at rest", "fox: in the frame, screen left",
+                   "cup: held by girl", "cup: at table, at rest", "fox: in the picture, screen left",
                    "Planned difference from the previous shot: cup: filled off screen", "out of sight",
                    "Report as object_permanence every other thing that appears or vanishes"):
         assert needle in prompt, needle
