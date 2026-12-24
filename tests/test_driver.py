@@ -95,6 +95,8 @@ def test_command_refuses_an_edit_only_shot_and_a_missing_id(film, monkeypatch, c
     assert "no driver of its own" in capsys.readouterr().err
     assert main(["driver"]) == 2
     assert "name a shot" in capsys.readouterr().err
+    assert main(["driver", "--init-library", "--cpu"]) == 2
+    assert "takes no shot and no other flag" in capsys.readouterr().err
 
 
 def test_a_partial_run_names_the_frames_still_to_render(film, monkeypatch, capsys):

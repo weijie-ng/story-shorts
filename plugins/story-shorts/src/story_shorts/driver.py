@@ -466,7 +466,7 @@ def _motion_checks(root, sid: str) -> int:
 def run(args) -> int:
     root = find_root()
     if args.init_library:
-        if args.shot or args.preview or args.frames:
+        if args.shot or args.preview or args.frames or args.cpu:
             raise ProjectError("--init-library takes no shot and no other flag")
         rooms = init_library(root)
         print(f"Library: {LIBRARY}/{STARTING_LIBRARY} with the set of {', '.join(rooms)}, plain materials, an empty "
