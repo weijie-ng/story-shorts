@@ -25,6 +25,7 @@ CELL_H = 240
 PER_LINE = 8  # cells before a prop's row wraps
 MIN_SIDE = 12  # a prop narrower or lower than this many pixels in the plan is too small to measure
 MIN_CONTRAST = 8  # the least distance in Lab between the prop's middle and its surroundings for an outline to be read
+SHAPE_TOLERANCE = 0.02  # a picture whose width/height is further than this from the plan's cannot be laid over it
 
 
 def _norm(name: str) -> str:
@@ -133,13 +134,13 @@ def blender_masks(root, sid: str, props) -> dict:
     if not values.is_file():
         raise ProjectError(f"{clay_values.VALUES} is not there")
     out = root / OUT / "_masks" / sid
+    aspect = load_config(root).aspect
     stamp = hashlib.sha256(b"".join(p.read_bytes() for p in (blend, values, SCRIPT))
-                           + ",".join(props).encode("utf-8")).hexdigest()
+                           + ",".join([aspect, *props]).encode("utf-8")).hexdigest()
     stamp_file = out / "stamp.txt"
     if not (stamp_file.is_file() and stamp_file.read_text(encoding="utf-8") == stamp):
         shutil.rmtree(out, ignore_errors=True)
-        args = ["--out", out.resolve(), "--aspect", load_config(root).aspect, "--values", values.resolve(), "--props",
-                ",".join(props)]
+        args = ["--out", out.resolve(), "--aspect", aspect, "--values", values.resolve(), "--props", ",".join(props)]
         code = blender.run_blender(root, SCRIPT, blend.resolve(), args)
         if code != 0:
             raise ProjectError(f"Blender exit code {code}")
@@ -154,6 +155,18 @@ def blender_masks(root, sid: str, props) -> dict:
 
 
 # ---------------------------------------------------------------- shots and pictures
+
+def plan_masks(root: Path, sid: str, props, blender: bool = True) -> dict:
+    """{prop: [(local frame, mask)]} of the plan the shot's take is made from: a driver shot's driver render, a
+    blender shot's .blend (its driver masks when it has none). A frames shot has no plan, whatever an earlier route
+    left behind. With `blender` False no .blend is rendered."""
+    route = shot_fields.shot_entry(root, sid).get("route", "blender")
+    if route == "frames":
+        return {}
+    if route != "driver" and clay.clay_paths(root, sid).blend.is_file():
+        return blender_masks(root, sid, props) if blender else {}
+    return driver_masks(root, sid, props)
+
 
 def _shots(root: Path) -> list:
     """The shot ids of shots.json that are generated, in order."""
@@ -217,7 +230,8 @@ def _pixels(box_pct: dict, shape) -> tuple:
 
 def measure_shot(root: Path, sid: str, masks: "list | None", box: "dict | None" = None) -> dict:
     """One prop in one shot: {"shot", "take", "width_ratio", "height_ratio", "note"} and "crop", the picture for the
-    sheet. `masks` are the plan's [(local frame, mask)] (None or all empty: nothing to measure against)."""
+    sheet. `masks` are the plan's [(local frame, mask)] (None or all empty: nothing to measure against). `box` is the
+    prop's place in the take read by eye; it is used only when there is a take and a plan."""
     import cv2
     import numpy as np
 
@@ -231,39 +245,49 @@ def measure_shot(root: Path, sid: str, masks: "list | None", box: "dict | None" 
     take = _take(root, sid)
     if take:
         clip, row["take"] = take
-        picture = _picture(clip, (frame_no - 1) / fps if mask is not None else media.clip_duration(clip) / 2)
+        try:
+            picture = _picture(clip, (frame_no - 1) / fps if mask is not None else media.clip_duration(clip) / 2)
+        except ProjectError:  # one broken file must not cost every other row
+            picture, row["note"] = None, "its take cannot be read"
     else:
         picture, row["note"] = _planned_picture(root, sid, frame_no, fps)
+
+    def unmeasured(why: str, crop) -> dict:
+        unused = "--box not used" if box is not None else ""
+        row["note"], row["crop"] = "; ".join(x for x in (row["note"], why, unused) if x), crop
+        return row
+
     if picture is None:
-        return row
+        return unmeasured("", None)
     if mask is None:
-        row["note"] = "; ".join(x for x in (row["note"], "no clay or driver mask: not measured") if x)
-        row["crop"] = picture
-        return row
+        return unmeasured("hidden in the plan: not measured" if masks else "no clay or driver mask: not measured",
+                          picture)
     h, w = picture.shape[:2]
+    if abs((w / h) / (mask.shape[1] / mask.shape[0]) - 1) > SHAPE_TOLERANCE:
+        return unmeasured(f"its shape ({w} x {h}) is not the plan's: not measured", picture)
     if mask.shape != (h, w):
         mask = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0
     plan = mask_box(mask)
     if plan is None:
-        row["note"], row["crop"] = "too small to measure", picture
-        return row
-    drawn = None
-    if box is not None:
-        drawn, why = _pixels(box, picture.shape), "box given by eye"
-    elif take:
-        drawn, why = take_box(picture, mask)
-    else:
-        why = row["note"]
-    row["note"] = why
+        return unmeasured("too small to measure", picture)
+    if not take:
+        return unmeasured("", picture[_around(plan)])
+    drawn, row["note"] = (_pixels(box, picture.shape), "box given by eye") if box is not None else \
+        take_box(picture, mask)
     if drawn:
         row["width_ratio"] = round((drawn[2] - drawn[0]) / (plan[2] - plan[0]), 3)
         row["height_ratio"] = round((drawn[3] - drawn[1]) / (plan[3] - plan[1]), 3)
-    around = drawn or plan
-    l, t = min(plan[0], around[0]), min(plan[1], around[1])
-    r, b = max(plan[2], around[2]), max(plan[3], around[3])
-    mx, my = round((r - l) * MARGIN), round((b - t) * MARGIN)
-    row["crop"] = picture[max(0, t - my):b + my, max(0, l - mx):r + mx]
+    both = drawn or plan
+    row["crop"] = picture[_around((min(plan[0], both[0]), min(plan[1], both[1]), max(plan[2], both[2]),
+                                   max(plan[3], both[3])))]
     return row
+
+
+def _around(box: tuple) -> tuple:
+    """The slices of a picture that show `box` with MARGIN around it."""
+    left, top, right, bottom = box
+    mx, my = round((right - left) * MARGIN), round((bottom - top) * MARGIN)
+    return slice(max(0, top - my), bottom + my), slice(max(0, left - mx), right + mx)
 
 
 def off(ratio: "float | None", limit_pct: float) -> bool:
@@ -329,22 +353,24 @@ def check_props(root, names=(), boxes=None) -> Path:
     media.require_ffmpeg()
     limit = load_config(root).checks["prop_size_pct"]
     boxes = boxes or {}
+    shots = _shots(root)
+    for sid, prop in boxes:  # a box that could never be used is a typing mistake
+        if sid not in shots or prop not in wanted:
+            raise ProjectError(f"--box {sid}:{prop}: give a shot of shots.json ({', '.join(shots) or 'none'}) and a "
+                               f"prop that is checked ({', '.join(wanted)})")
     notes, found = [], {n: [] for n in wanted}
-    blender_off = ""
-    for sid in _shots(root):
-        masks = driver_masks(root, sid, wanted)
-        if not driver_files.driver_paths(root, sid).masks.is_dir() and clay.clay_paths(root, sid).blend.is_file():
-            if not blender_off:
-                try:
-                    masks = blender_masks(root, sid, wanted)
-                except (ProjectError, OSError, ValueError, KeyError, TypeError) as e:
-                    notes.append(f"{sid}: no prop masks from its .blend: {e}")
-                    if "not found" in str(e):  # no Blender: say it once
-                        blender_off = str(e)
+    blender = True
+    for sid in shots:
+        try:
+            masks = plan_masks(root, sid, wanted, blender)
+        except (ProjectError, OSError, ValueError, KeyError, TypeError) as e:
+            masks = {}
+            notes.append(f"{sid}: no prop masks: {e}")
+            blender = blender and "not found" not in str(e)  # no Blender: say it once
         named = _named(root, sid)
         for prop in wanted:
             shows = any(m.any() for _, m in masks.get(prop, []))
-            if prop in named or shows:
+            if prop in named or shows or (sid, prop) in boxes:
                 found[prop].append(measure_shot(root, sid, masks.get(prop), boxes.get((sid, prop))))
     flags, rows, report = [], [], {}
     table = ["| Prop | Shot | Take | Width | Height | Note |", "|---|---|---|---|---|---|"]
