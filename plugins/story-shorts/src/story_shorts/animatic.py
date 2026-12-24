@@ -19,8 +19,8 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-from story_shorts import (approvals, clay, continuity, driver_files, edit_ops, folders, gates, look_light, media,
-                          shot_fields)
+from story_shorts import (approvals, clay, continuity, driver_files, edit_ops, folders, gates, known_flaws, look_light,
+                          media, shot_fields)
 from story_shorts.join_sheets import sans
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -325,10 +325,7 @@ def build(root, *, narration_text: bool = False) -> Path:
         raise ProjectError(f"{folders.PROMPTS}/shots.json has no shots to show")
     folder = root / DIR
     folder.mkdir(parents=True, exist_ok=True)
-    n = 1
-    while any((folder / f"animatic_v{n:02d}{end}").exists() for end in (".mp4", ".md")):
-        n += 1
-    out = folder / f"animatic_v{n:02d}.mp4"
+    out = known_flaws.next_numbered(folder, "animatic", digits=2)
     placed = _rows(film)  # refuses a dissolve the cut would refuse, before anything is written
     frames = _write_video(root, film, placed, out, narration_text)
     out.with_suffix(".md").write_text(_table(root, film, placed, out.stem), encoding="utf-8", newline="\n")
