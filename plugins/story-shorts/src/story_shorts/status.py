@@ -135,9 +135,9 @@ def format_status(title: str, prod: Production, stale_clay: Sequence[str] = (),
     return lines
 
 
-def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozenset, str] | None":
-    """(task, model, resolution, what is off or None when unreadable, portrait sentence sent, the properties the
-    call recorded as asked, a note on its pixel size: "unknown", "unverified" or "") for a spend line of a
+def _result_call(entry: dict) -> "tuple[str, str, str, bool, list | None, bool, frozenset, str] | None":
+    """(task, model, resolution, a driver take, what is off or None when unreadable, portrait sentence sent, the
+    properties the call recorded as asked, a note on its pixel size: "unknown", "unverified" or "") for a spend line of a
     paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
     doctor probes). Rows written before `task` existed are read from their detail text, which
     `conformance.Result.detail` writes: change both together."""
@@ -149,8 +149,9 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozen
         got = entry.get("got")
         got = got if isinstance(got, dict) else {}
         note = "unknown" if got.get("size_known") is False else "unverified" if got.get("size_unverified") else ""
-        return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), off, \
-            entry.get("frame_sentence") is True, _asked_props(asked if isinstance(asked, dict) else {}), note
+        return task, str(entry.get("model") or "unknown model"), entry.get("res") or _resolution(entry), \
+            entry.get("route") == "driver", off, entry.get("frame_sentence") is True, \
+            _asked_props(asked if isinstance(asked, dict) else {}), note
     detail = entry.get("detail")
     if "task" in entry or not isinstance(detail, str) or detail.startswith("billed"):
         return None
@@ -158,8 +159,8 @@ def _result_call(entry: dict) -> "tuple[str, str, str, list | None, bool, frozen
     if (command == "shot" and "clay restyle" in detail) or (command == "edit" and "edit of" in detail):
         task = "restyle" if command == "shot" else "edit"
         if "video was unreadable" in detail:  # the old detail wrote "wrong shape" for an unreadable video too
-            return task, "unknown model", _resolution(entry), None, False, frozenset(), ""
-        return task, "unknown model", _resolution(entry), ["shape"] if "wrong shape" in detail else [], False, \
+            return task, "unknown model", _resolution(entry), False, None, False, frozenset(), ""
+        return task, "unknown model", _resolution(entry), False, ["shape"] if "wrong shape" in detail else [], False, \
             frozenset(["shape"]), ""
     return None
 
@@ -205,17 +206,17 @@ def spec_report(entries, *, pooled: bool = False) -> list[str]:
             continue
         retry = entry.get("retry")
         rerun = pooled and isinstance(retry, int) and retry > 0
-        key = (*call[:3], rerun)
-        groups.setdefault(key, []).append(call[3:])
+        key = (*call[:3], rerun, call[3])  # a driver take is its own line: its advice differs
+        groups.setdefault(key, []).append(call[4:])
         films.setdefault(key, set()).add(entry.get(FILM_KEY))
         old_rows += entry.get("task") not in conformance.TASKS
     lines: list[str] = []
     for key in sorted(groups, key=lambda k: (conformance.TASKS.index(k[0]), k[2][:-1].isdigit() is False,
-                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1], k[3])):
-        task, model, res, rerun = key
+                                             int(k[2][:-1]) if k[2][:-1].isdigit() else 0, k[1], k[3], k[4])):
+        task, model, res, rerun, driver = key
         calls = groups[key]
         read = [c for c in calls if c[0] is not None]
-        label = f"Off spec, {task} on {model} at {res}"
+        label = f"Off spec, {'driver ' if driver else ''}{task} on {model} at {res}"
         if pooled:
             label += ", reruns" if rerun else ""
             label += f" ({len(films[key])} film{'' if len(films[key]) == 1 else 's'})"
@@ -230,8 +231,9 @@ def spec_report(entries, *, pooled: bool = False) -> list[str]:
             kinds = ", ".join(f"{p.label} {sum(k in c[0] for c in read)}" for k, p in conformance.PROPS.items()
                               if any(k in c[0] for c in read))
             lines.append(f"{label}: {len(off)} of {_calls(len(read))} ({round(100 * len(off) / len(read))}%; {kinds})."
-                         + "".join(" " + conformance.retry_note(task, k) for k in conformance.PROPS
-                                   if any(k in c[0] for c in off)) + few)
+                         + "".join(" " + note for note in dict.fromkeys(
+                             conformance.retry_note(task, k, driver) for k in conformance.PROPS
+                             if any(k in c[0] for c in off))) + few)
         recorded: dict = {}  # how many read calls recorded each property, grouped by that count
         for k, p in conformance.PROPS.items():
             n = sum(k in c[2] for c in read)
@@ -249,8 +251,9 @@ def spec_report(entries, *, pooled: bool = False) -> list[str]:
                              f"wrong shape. " + (f"Without it: {sum('shape' in o for o in without)} of {len(without)}."
                                                  if without else "Without it: none sent."))
         for note, text in (("unknown", "had no pixel size to be judged against: the model's record lists none for this size and shape"),
-                           ("unverified", "came back outside the record's unverified size list (noted, not judged); "
-                                          f"run {conformance.probe_command(task)} to measure the sizes")):
+                           ("unverified", "came back outside the record's unverified size list (noted, not judged)"
+                                          + ("" if driver else
+                                             f"; run {conformance.probe_command(task)} to measure the sizes"))):
             n = sum(c[3] == note for c in read)
             if n:
                 lines.append(f"  {n} result{'' if n == 1 else 's'} {text}.")

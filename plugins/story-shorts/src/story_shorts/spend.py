@@ -97,9 +97,13 @@ def _write_reservations(root: Path, entries: list[dict]) -> None:
 
 
 def _outlook(root: Path, cfg: Config, usd: float) -> tuple[float, float, bool]:
-    """(spent, reserved by running commands, whether `usd` more fits under the cap). Call it under the lock."""
+    """(spent, reserved by running commands and by sent jobs not yet logged, whether `usd` more fits under the cap).
+    Call it under the lock."""
+    from story_shorts import claims
+
     spent = total(root)
-    reserved = sum(e["usd"] for e in _read_reservations(root))
+    live = _read_reservations(root)
+    reserved = sum(e["usd"] for e in live) + claims.unlogged_usd(root, {e.get("label") for e in live}, entries(root))
     return spent, reserved, cfg.cap_usd is None or spent + reserved + usd <= cfg.cap_usd + 1e-9
 
 
@@ -125,7 +129,8 @@ def reserve(root: Path, cfg: Config, usd: float, label: str = ""):
             _write_reservations(root, _read_reservations(root))  # drops stale entries
             raise ProjectError(
                 f"the budget cap is US${cfg.cap_usd:.2f} and this call would pass it: US${spent:.2f} spent, "
-                f"US${reserved:.2f} reserved by commands that are running, this call is estimated at US${usd:.2f}. "
+                f"US${reserved:.2f} reserved by running commands and by sent jobs not yet fetched, this call is estimated at "
+                f"US${usd:.2f}. "
                 "Nothing was paid. Raise [budget] cap_usd in story-shorts.toml to go on.")
         try:
             _write_reservations(root, [*_read_reservations(root),

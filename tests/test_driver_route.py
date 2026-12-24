@@ -8,7 +8,7 @@ from helpers import _clay_shot, _refs, _shot, _shots
 from story_shorts import check_clip, check_frame, doctor, model_table, spend, video_models as vm
 from story_shorts.project import ProjectError, load_config
 from story_shorts.prompts import DRIVER_EDIT, DRIVER_REFS, build_prompts
-from story_shorts.shot import recover_take, retake_estimate, run_shot
+from story_shorts.shot import retake_estimate, run_shot
 from story_shorts.shotfile import parse_shot
 from story_shorts.timing import run_timing
 
@@ -61,12 +61,17 @@ def test_the_driver_model(film):
     assert vm.driver_model(cfg) == "alibaba/happywan" and vm.driver_record(cfg) is vm.video_model("alibaba/happywan")
     assert vm.video_model_for(cfg, "driver") is vm.driver_record(cfg)
     assert vm.driver_model(dataclasses.replace(cfg, models={"video": cfg.models["video"]})) == "alibaba/happywan"
-    omni = dataclasses.replace(cfg, models={**cfg.models, "driver": "gemini-omni-1.2-flash"})
-    assert vm.driver_record(omni) is model_table.OMNI
+    prime = dataclasses.replace(cfg, models={**cfg.models, "driver": "alibaba/happywan-prime"})
+    assert vm.driver_record(prime) is vm.video_model("alibaba/happywan-prime")
+    with pytest.raises(ProjectError, match=r"cannot edit a driver video; use one of 'alibaba/happywan'"):
+        vm.driver_model(dataclasses.replace(cfg, models={**cfg.models, "driver": "gemini-omni-1.2-flash"}))
+    # the role is the one gate, so every record that has it can be sent a driver take: the video goes by URL
+    assert all(r.edit_needs_url for r in model_table.VIDEO_MODELS.values() if "driver" in r.roles)
     with pytest.raises(ProjectError, match=r"\[models\] driver = 'acme/x'"):
         vm.driver_model(dataclasses.replace(cfg, models={**cfg.models, "driver": "acme/x"}))
-    with pytest.raises(ProjectError, match=r'\[models\] driver is "alibaba/happywan"'):
+    with pytest.raises(ProjectError, match=r'\[models\] driver is "alibaba/happywan"') as refused:
         vm.video_model_for(dataclasses.replace(cfg, backend="gflow"), "driver")
+    assert "Omni model" not in str(refused.value)  # no Omni model can drive: only the backend can change
 
 
 def test_a_model_without_the_role_cannot_drive(film, monkeypatch):
@@ -91,13 +96,15 @@ def test_an_unknown_driver_name_is_noted(film):
     assert any("[models] driver = 'acme/x'" in n for n in model_table.unrecorded_notes(models))
 
 
-def test_the_paid_step_stops_and_sends_nothing(film):
+def test_the_paid_step_without_an_approved_driver_sends_nothing(film, capsys):
     build(film, driver_shot())
-    for dry_run in (False, True):
-        with pytest.raises(ProjectError, match="driver route's paid step is not available yet"):
-            run_shot(film, "S01", dry_run=dry_run)
-    with pytest.raises(ProjectError, match="not available yet"):
-        recover_take(film, "S01", "job-1", res="480p")
+    refusal = "no driver render yet: render it with `story-shorts driver S01`"
+    with pytest.raises(ProjectError, match=refusal):
+        run_shot(film, "S01")
+    capsys.readouterr()
+    assert run_shot(film, "S01", dry_run=True) == []  # a dry run says what a real run refuses, and the price
+    out = capsys.readouterr().out
+    assert refusal in out and "price: 5 source s" in out
     assert not (film / ".story-shorts" / "spend.jsonl").exists()
 
 

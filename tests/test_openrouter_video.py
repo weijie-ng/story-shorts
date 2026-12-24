@@ -309,6 +309,6 @@ def test_recover_says_why_it_failed(tmp_path, capsys):
     assert "no reply" in capsys.readouterr().out
 
 
-def test_edit_is_refused():
-    with pytest.raises(ProjectError, match="HappyWan has no edit in story-shorts yet"):
+def test_an_edit_of_a_file_on_disk_is_refused():
+    with pytest.raises(ProjectError, match="public https URL"):
         backend(Http()).edit(Path("c.mp4"), "x", "480p", Path("o.mp4"))

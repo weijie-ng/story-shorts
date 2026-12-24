@@ -1593,7 +1593,7 @@ def test_feet_without_data_is_silent_no_note():
 
 
 def test_evaluate_runs_reveal_and_feet_after_travel():
-    assert [n for n, _fn in cc.CHECKS] == ["size", "facing", "same_grey", "travel", "reveal", "feet"]
+    assert [n for n, _fn in cc.CHECKS] == ["size", "facing", "same_grey", "travel", "reveal", "feet", "off_lens"]
     m = feet_measure([HIDDEN] * 2 + [0.05] + PLANTED)
     flags, _n, _f = cc.evaluate_flags(m, cc.parse_intents(None, "w"), ctx())
     assert [f.id for f in flags] == ["S04:feet:entry:mira"]

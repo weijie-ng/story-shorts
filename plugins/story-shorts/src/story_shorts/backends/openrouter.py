@@ -146,7 +146,13 @@ def _image_part(path, max_side: int, **extra) -> dict:
 
 
 class OpenRouterVideo:
-    """A VideoBackend for HappyWan on OpenRouter: submit, poll, download.
+    """A VideoBackend for HappyWan on OpenRouter: submit, poll, download. `generate` makes a clip from images; `edit`
+    edits a video that sits on a public https URL, and `resume` fetches such a job sent earlier.
+
+    `job`, when the caller sets it, is told `sent()` just before the POST and `submitted(job id)` as soon as the reply
+    names one (or `resume` finds the job), so a paid job is on disk before anything waits for it. After a call, `may_have_started` is True when a
+    job may exist on OpenRouter (anything but a clear 4xx refusal of a request that was sent), and `job_state` is
+    "failed", "cancelled", "expired" or "gone" for a job that will never give a video.
 
     After each call: `last_id` is the job id (None when none was made), `billed` is the US$ a call that gave no
     video is known to have cost (else None), `billed_note` says how that is known when it is only an estimate, and
@@ -162,6 +168,7 @@ class OpenRouterVideo:
         self.prices = prices
         self.aspect = aspect
         self.caps = video_models.video_model(model)
+        self.job = None
         self._reset()
         self.last_shape = ""
 
@@ -171,6 +178,9 @@ class OpenRouterVideo:
         self.billed_note = None
         self.cost_note = ""
         self.recoverable = True
+        self.may_have_started = False
+        self.job_state = ""
+        self._editing = False  # an edit is priced per source second, by the record's edit prices
 
     # -- public interface -------------------------------------------------------------------
 
@@ -192,6 +202,9 @@ class OpenRouterVideo:
             kinds = ("first_frame", "last_frame")
             body["frame_images"] = [_image_part(p, FRAME_MAX_SIDE, frame_type=kinds[i]) for i, p in enumerate(frames)]
             self.last_shape = "frame_images, first and last frame" if two else "frame_images, first frame"
+        return self._run(body, res, duration, out)
+
+    def _run(self, body, res, duration, out):
         job = self._submit(body)
         if job is None:
             return None
@@ -214,9 +227,45 @@ class OpenRouterVideo:
             return False
         return self._download(job_id, reply, Path(out))
 
-    def edit(self, *a, **k):
-        raise ProjectError("HappyWan has no edit in story-shorts yet; Blender restyles and `story-shorts edit` "
-                           "run on Omni")
+    def edit(self, clip, instruction, res, out, refs=(), audio=True, *, seconds=None):
+        """The edit task: the video at the public https URL `clip`, changed as `instruction` says, with the images
+        `refs` as data URLs. `seconds` is the source's length, which the estimate and the wait need. No duration,
+        aspect or size is sent (OpenRouter refuses them: the output follows the source). Returns the cost, or None."""
+        self._reset()
+        if not str(clip).startswith("https://") or not seconds:
+            raise ProjectError(f"{self.caps.family} edits a video from a public https URL of a known length only; a "
+                               "driver shot sends one with `story-shorts shot` (`story-shorts edit` runs on Omni)")
+        if len(refs) > self.caps.max_images:
+            raise ProjectError(f"{self.caps.family} takes at most {self.caps.max_images} images, got {len(refs)}")
+        self._editing = True
+        body = {"model": self.model, "task": "edit", "prompt": instruction, "resolution": res,
+                "generate_audio": audio,
+                "input_references": [{"type": "video_url", "video_url": {"url": str(clip)}},
+                                     *(_image_part(p, REF_MAX_SIDE) for p in refs)]}
+        self.last_shape = f"edit, video_url and {len(refs)} images"
+        return self._run(body, res, seconds, out)
+
+    def resume(self, job_id, res, seconds, out):
+        """Wait for an edit job sent earlier and save its video, without sending anything new: the cost, or None
+        (the reason is printed, and `job_state` says when the job will never give a video)."""
+        self._reset()
+        self._editing = True
+        self.last_id = job_id
+        url = f"{BASE}/videos/{job_id}"
+        status, data = self._call("GET", url)
+        reply = self._parse(status, data)
+        if reply is None:
+            self.job_state = "gone" if status in (404, 410) else ""
+            print(f"OpenRouter answered {status or 'no reply'} for job {job_id}: "
+                  f"{self._say(data.decode(errors='replace'))[:300]}")
+            return None
+        if self.job:  # the job exists: a run that recorded no id for it has one now
+            self.job.submitted(job_id)
+        if reply.get("status") != "completed":
+            reply = self._wait(job_id, url, res, seconds)
+            if reply is None:
+                return None
+        return self._finish(job_id, reply, res, seconds, Path(out))
 
     # -- internals --------------------------------------------------------------------------
 
@@ -260,8 +309,12 @@ class OpenRouterVideo:
     def _submit(self, body):
         """POST the job: (job id, poll url), or None with the reason printed. Nothing is retried: a second POST
         can create a second paid job."""
+        if self.job:
+            self.job.sent()
+        self.may_have_started = True
         status, data = self._call("POST", f"{BASE}/videos", body)
         if status not in (200, 202):
+            self.may_have_started = not (400 <= status < 500 and status != 408)
             text = data.decode(errors="replace")
             try:
                 err = json.loads(text).get("error")
@@ -270,7 +323,7 @@ class OpenRouterVideo:
             except (ValueError, AttributeError):
                 msg, code = text[:500], ""
             msg = self._say(msg or text[:500])
-            if status == 0 or status == 408 or status >= 500:  # anything but a clear 4xx leaves the job's state unknown
+            if self.may_have_started:  # anything but a clear 4xx leaves the job's state unknown
                 head = "could not reach OpenRouter" if status == 0 else f"OpenRouter error {status}"
                 print(f"{head}: {msg}; the job may have started on OpenRouter; story-shorts did not send it "
                       f"again. Check {ACTIVITY} before you run the shot again")
@@ -286,11 +339,13 @@ class OpenRouterVideo:
         job_id = str(reply["id"])
         self.last_id = job_id
         print(f"job id: {job_id}", flush=True)
+        if self.job:
+            self.job.submitted(job_id)
         url = reply.get("polling_url")
         return job_id, url if isinstance(url, str) and _is_openrouter(url) else f"{BASE}/videos/{job_id}"
 
     def _estimate(self, res, duration) -> float:
-        return duration * self.prices[model_table.video_price_key(self.caps, res)]
+        return duration * self.prices[model_table.video_price_key(self.caps, res, edit=self._editing)]
 
     def _unconfirmed(self, job_id, res, duration, why,
                      state="still running when story-shorts stopped waiting") -> None:
@@ -345,6 +400,7 @@ class OpenRouterVideo:
 
     def _failed(self, job_id, reply, state) -> None:
         self.last_id = job_id
+        self.job_state = state
         self.recoverable = False
         cost = (reply.get("usage") or {}).get("cost") if isinstance(reply.get("usage"), dict) else None
         print(f"OpenRouter job {job_id} {state}{self._error_text(reply)}")

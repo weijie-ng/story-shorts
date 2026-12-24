@@ -24,6 +24,8 @@ local space of the object that surface belongs to (so it holds still on a floor 
 [x, y] in that same space (null with no support; older files have no sixth element). A foot that turns on the spot keeps
 a point of its sole still, and a slide moves them all.
 `characters[name]["feet"]` lists the part names.
+A character also has `head`: null, or where its `<name>_head` faces against the lens (see `head_view`), with
+`on_screen` and `hidden_by`. `characters[name]["head"]` names the head object, or is null when there is none.
 
 The set is measured too: every rendered object with a clay rule that is not part of a character is a candidate. At
 the end `classify` gives each a kind (`excluded`, `moving`, `ground` for a still floor, `backdrop` or `mass`) and a
@@ -60,6 +62,7 @@ mover or foot that still gets no id (more objects than MAX_ID, or no mesh to dra
 """
 import fnmatch
 import json
+import math
 import os
 import re
 import shutil
@@ -359,7 +362,9 @@ def _support(ctx, point, own, top_z=None, also=()):
             continue
         ev = o.evaluated_get(ctx.dg)
         matrix = placed if placed is not None else ev.matrix_world
-        inv = matrix.inverted()
+        inv = matrix.inverted(False)  # without a fallback a singular matrix raises
+        if inv is False:  # scaled to nothing: there is nothing to stand on
+            continue
         hit, loc, _n, _i = ev.ray_cast(inv @ origin, (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
         if not hit:
             continue
@@ -420,6 +425,87 @@ def _add_feet(ctx, name, found, entry) -> None:
         feet[o.name] = [_r(zmin * ctx.unit_scale), seen, None, z, place, ends]
     if feet:
         entry["feet"] = feet
+
+
+# ---------------------------------------------------------------- the head
+
+def head_part(objects, name: str, suffix: str):
+    """The character's `<name>_<suffix>` object (a `.001` copy counts), or None."""
+    want = f"{name}_{suffix}".lower()
+    return next((o for o in objects if o.name.lower().split(".")[0] == want), None)
+
+
+def _middle(o, dg) -> Vector:
+    """The middle of what an object draws, in scene units; an empty's own place. A mesh's origin need not be in it:
+    parts separated from one model keep the model's."""
+    if o.type == "EMPTY":
+        return o.evaluated_get(dg).matrix_world.translation.copy()
+    points, _source = _object_points(o, dg)
+    return Vector(points.mean(axis=0))
+
+
+def head_view(objects, name: str, centre, lens, dg, scale: float) -> "dict | None":
+    """Where the head of `<name>_head` faces against the lens, or None when the angle cannot be told. `centre` is the
+    head's centre and `lens` the camera's place, in metres. The head faces from its centre to the middle of
+    `<name>_eye_L` and `_eye_R`, or along its local -Y when the eyes are not both there. "lens_deg" is 0 into the
+    lens, 90 in profile and 180 away; "yaw_deg" is the same seen from above, positive when turned to the camera's
+    right. The motion facts of a driver and the clay measurement both use it."""
+    head = head_part(objects, name, "head")
+    eyes = [head_part(objects, name, "eye_L"), head_part(objects, name, "eye_R")]
+    if all(eyes):
+        mid = sum((_middle(e, dg) for e in eyes), Vector()) / 2 * scale
+        forward, source = mid - Vector(centre), "eyes"
+    else:
+        forward, source = head.evaluated_get(dg).matrix_world.to_3x3() @ Vector((0, -1, 0)), "head"
+    to_lens = Vector(lens) - Vector(centre)
+    if forward.length < 1e-9 or to_lens.length < 1e-9:
+        return None
+    flat_f, flat_l = forward.to_2d(), to_lens.to_2d()
+    yaw = math.degrees(math.atan2(flat_l.x * flat_f.y - flat_l.y * flat_f.x, flat_l.dot(flat_f)))
+    return {"centre": [_r(v) for v in centre], "lens_deg": _r(math.degrees(forward.angle(to_lens)), 1),
+            "yaw_deg": _r(yaw, 1), "source": source}
+
+
+def _add_head(ctx, name, found, entry) -> None:
+    """Add `head` to the character's per-drawing sample: `head_view` of its `<name>_head` with "on_screen" and
+    "hidden_by" (what stands between the lens and the head), or None when no head renders on this drawing."""
+    parts = _parts(ctx, found)
+    head = head_part(parts, name, "head")
+    entry["head"] = None
+    if head is None:
+        return
+    pts, _src = _object_points(head, ctx.dg)
+    if not len(pts):
+        return
+    centre = pts.mean(axis=0)
+    lens = ctx.cam["obj"].matrix_world.translation
+    sc = ctx.unit_scale
+    seen = head_view(found["parts_fn"](), name, [v * sc for v in centre], lens * sc, ctx.dg, sc)
+    if seen is None:
+        return
+    x, y, d = _screen(ctx, centre[None, :])
+    seen["on_screen"] = bool(d[0] > _EPS and 0 <= x[0] <= 1 and 0 <= y[0] <= 1)
+    seen["hidden_by"] = _in_the_way(ctx, lens, Vector(centre), {o.name_full for o in found["parts_fn"]()})
+    entry["head"] = seen
+
+
+def _in_the_way(ctx, origin, point, own) -> "str | None":
+    """The name of a rendered mesh, not one of `own`, that the line from `origin` to `point` passes through before it
+    gets there."""
+    nearest, who = (point - origin).length - 0.02 / ctx.unit_scale, None
+    tries = [(o, None) for o in ctx.rendered_list] + [(o, matrix) for _key, o, matrix in ctx.instances]
+    for o, placed in tries:
+        if o.type != "MESH" or o.name_full in own:
+            continue
+        ev = o.evaluated_get(ctx.dg)
+        matrix = placed if placed is not None else ev.matrix_world
+        inv = matrix.inverted(False)  # without a fallback a singular matrix raises
+        if inv is False:  # scaled to nothing: it hides nothing
+            continue
+        hit, loc, _n, _i = ev.ray_cast(inv @ origin, (inv.to_3x3() @ (point - origin)).normalized())
+        if hit and (matrix @ loc - origin).length < nearest:
+            nearest, who = (matrix @ loc - origin).length, o.name
+    return who
 
 
 def _cast_objects(ctx) -> set:
@@ -601,6 +687,7 @@ def sample_characters(ctx, local) -> dict:
         entry = _character_sample(ctx, found)
         _add_facing(ctx, name, found, entry)
         _add_feet(ctx, name, found, entry)
+        _add_head(ctx, name, found, entry)
         out[name] = entry
     return out
 
@@ -636,6 +723,8 @@ def _character_summary(ctx) -> dict:
         feet = sorted(o.name for o in found["parts_fn"]() if geo.is_contact(o.name, name) and not _excluded(ctx, o))
         if feet:
             entry["feet"] = feet
+        head = head_part(found["parts_fn"](), name, "head")
+        entry["head"] = None if head is None else head.name
         if len(names) > 1:
             entry["note"] = f"{len(names)} instances; the first ({names[0]}) is measured"
         out[name] = entry

@@ -64,6 +64,7 @@ FIX_FOR_KIND: dict = {
 # Kinds that never reach a kept take: every clay check's, and the frame checks'.
 NOT_A_TAKE_FLAW: frozenset = frozenset({
     "size", "facing", "same_grey", "travel", "reveal", "feet", "off_lens",  # clay_check.CHECKS
+    "gravity", "slide", "contact", "hover", "balance", "overlap", "rest", "sweep", "screen_gap",  # motion_check.CHECKS
     "silhouette", "safe-zone", "shift",  # stand-in and frame checks (a frame is remade, so it is never a kept take)
 })
 

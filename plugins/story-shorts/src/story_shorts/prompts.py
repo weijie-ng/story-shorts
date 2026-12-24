@@ -19,7 +19,8 @@ import re
 from pathlib import Path
 
 from story_shorts import (attachments, clay, clay_check, continuity, driver_files, film_facts, folders,
-                          frame_sentence, grouping, look_light, prompt_checks, records, shot_fields, video_models)
+                          frame_sentence, grouping, look_light, motion_check, prompt_checks, records, shot_fields,
+                          video_models)
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
@@ -120,6 +121,8 @@ def _check(spec, name: str, family: str = "the restyle model") -> None:
         if "solo" in shot and not isinstance(shot["solo"], bool):
             raise ProjectError(f'{name}: {sid} has "solo" {shot["solo"]!r}; expected true or false')
         shot_fields.check_shot(shot, f"{name}: {sid}")
+        if "motion_checks" in shot:  # check-motion and approve read it: a bad one is said here, with the shot
+            motion_check.parse_limits(shot["motion_checks"], f"{name}: {sid}")
         if edit_only:
             if dropped := [k for k in ("group", "chain", "frames") if raw.get(k)]:
                 raise ProjectError(f"{name}: {sid} is edit-only (made from another shot's take), so it takes no "

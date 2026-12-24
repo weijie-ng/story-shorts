@@ -33,15 +33,20 @@ def unmarked(value: str) -> str:
     return re.sub(r"[`*]", "", value)
 
 
-def is_real_person(folder: Path) -> bool:
-    """True when the folder's character.md says `**Type:** real person` (the template's unfilled list of types does
-    not)."""
+def character_type(folder: Path) -> str:
+    """The `**Type:**` line of the folder's character.md, lower case; "" when there is none."""
     try:
         text = (Path(folder) / "character.md").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return False
+        return ""
     m = re.search(r"^[ \t]*(?:[-*][ \t]+)?\*\*Type:\*\*[ \t]*(.*)$", text, re.M | re.I)
-    return bool(m) and unmarked(m.group(1)).strip().lower().startswith("real person")
+    return unmarked(m.group(1)).strip().lower() if m else ""
+
+
+def is_real_person(folder: Path) -> bool:
+    """True when the folder's character.md says `**Type:** real person` (the template's unfilled list of types does
+    not)."""
+    return character_type(folder).startswith("real person")
 
 
 def images_in(folder: Path) -> list:
@@ -50,6 +55,13 @@ def images_in(folder: Path) -> list:
 
 def _words(name: str) -> str:
     return r"[\s_-]+".join(re.escape(w) for w in re.split(r"[\s_-]+", name.strip()) if w)
+
+
+def meant_to_look(wanted, who: str) -> bool:
+    """Whether `to_camera` (as shot_fields.to_camera_ids reads it) covers `who`: a character's id, or a reply's words
+    for one. Case, spaces, hyphens and underscores do not count. The one reading of it: off_lens on a clay or a driver
+    and lens_look on a take both ask here."""
+    return wanted is True or any(re.search(rf"\b{_words(n)}\b", who, re.I) for n in wanted or ())
 
 
 def _display_name(folder: Path) -> str:

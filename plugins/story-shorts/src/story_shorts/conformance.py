@@ -131,9 +131,16 @@ def retry_refusal(task: str, prop: str = "shape") -> str:
     return f"a rerun is only for a call whose request cannot set the {PROPS[prop].label}. " + retry_note(task, prop)
 
 
-def retry_note(task: str, prop: str = "shape") -> str:
+# A driver take has no rerun flag and its route no probe: the two pieces of advice an edit otherwise gets.
+_DRIVER_NOTE = ("A driver take is never sent again on its own, and the driver route has no probe: look at the kept "
+                "video, and pay for another take only on the user's yes.")
+
+
+def retry_note(task: str, prop: str = "shape", driver: bool = False) -> str:
     """The retry rule for a task whose result missed `prop` (see the module docstring). A property that is not refused
-    is recorded and left to check-clip, whatever the task."""
+    is recorded and left to check-clip, whatever the task. `driver`: the call was a driver take."""
+    if driver and (PROPS[prop].refuse or PROPS[prop].advice):
+        return _DRIVER_NOTE
     if PROPS[prop].refuse:
         return _SHAPE_RETRY[task]
     if PROPS[prop].advice:

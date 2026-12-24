@@ -4,10 +4,8 @@ A shot may declare who and what is where when it starts and ends (`state_in`, `s
 is told the planned exits, entries and hiding places, so a planned one is not reported as a thing vanishing while any
 other still is. Every character, people and animals alike, is judged for a look into the lens with a time range, except
 those `to_camera` names. `check_clip` asks; this module words the question and reads the answer. Free, no network."""
-import re
-
 from story_shorts import continuity, flaw_fixes, look_light, shot_fields
-from story_shorts.characters import _words
+from story_shorts.characters import meant_to_look
 from story_shorts.project import ProjectError
 from story_shorts.review import Flag
 
@@ -131,9 +129,7 @@ def drop_wanted_looks(spec: dict, sid: str, issues: list, notes: list) -> list:
     wanted = shot_fields.to_camera_ids(look_light.merged(spec, sid))
 
     def is_wanted(issue) -> bool:
-        if not isinstance(issue, dict) or issue.get("category") != LENS:
-            return False
-        return wanted is True or any(re.search(rf"\b{_words(n)}\b", _who(issue), re.I) for n in wanted or ())
+        return isinstance(issue, dict) and issue.get("category") == LENS and meant_to_look(wanted, _who(issue))
 
     kept = [i for i in issues if not is_wanted(i)]
     if len(kept) < len(issues):

@@ -4,6 +4,7 @@ Blender records raw facts for every drawing of the clay (the boxes, heights and 
 `blender_lib/clay_measure.py`). `clay` stores them in `qc/clay/<shot>.json`, bound to the sha256 of the clay mp4.
 The checks here run in plain Python on those facts and the shot's `clay_checks` in shots.json, so a changed
 intent is re-checked with no new render. The approval gate runs them again and never trusts a stored result.
+`off_lens` needs no `clay_checks`: it judges every head unless the shot's `to_camera` says the look is meant.
 
 A drawing is one measured row: every odd frame on twos, every frame with `--ones`. Runs are counted in seconds
 (drawings times the step over the frame rate), so ones and twos behave the same.
@@ -21,7 +22,9 @@ from pathlib import Path
 from story_shorts import clay_geometry as geo
 from story_shorts import clay_values
 from story_shorts import folders
-from story_shorts.project import ProjectError, find_root
+from story_shorts import shot_fields
+from story_shorts.characters import meant_to_look
+from story_shorts.project import DEFAULT_CHECKS, ProjectError, find_root, load_config
 
 # share of a character's box inside the frame below which a drawing is not judged: a figure mostly off-screen
 # cannot be compared
@@ -80,6 +83,13 @@ TIGHT_SHARE = 0.85  # the ask is tight when it is above this share of the true r
 CRAFT_GAP = 0.12
 # the same rule for a colour-coded film: the measured edge threshold (0.14 gives no Canny edge, 0.15 a full one)
 CRAFT_GAP_COLOUR = 0.15
+
+# A look into the lens (`off_lens`), for the clay and for a driver. Judged where a look is most likely to be copied into
+# the take: while the head holds its place, and at the end of the shot. A long look is flagged wherever it is.
+LENS_HOLD_S = 0.5  # a head that keeps its place this long is a hold
+HOLD_SPEED_M_S = 0.05  # ... keeping its place: slower than this
+LENS_END_S = 1.5  # the last seconds of the shot
+LENS_RUN_S = 1.0  # facing the lens this long is must-fix wherever it happens
 
 VERSION = 1
 FPS = 24
@@ -1362,16 +1372,113 @@ def _join_and(items: list) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
+# ---------------------------------------------------------------- the lens-look check (#111)
+
+def holds(positions: list, step_s: float, min_s: float) -> list:
+    """True per sample where the point keeps its place (slower than HOLD_SPEED_M_S) for at least `min_s` seconds.
+    `positions` are [x, y, z] in metres, or None where there is no reading."""
+    still = [a is not None and b is not None and math.dist(a, b) <= HOLD_SPEED_M_S * step_s + _EPS
+             for a, b in zip(positions, positions[1:])]
+    out = [False] * len(positions)
+    for first, last, _s in geo.runs(still, step_s):  # the samples first .. last + 1
+        if (last - first + 2) * step_s >= min_s - _EPS:
+            out[first:last + 2] = [True] * (last - first + 2)
+    return out
+
+
+def lens_flag(sid: str, name: str, heads: list, frames: list, step_s: float, limit: float, breaks=()):
+    """The `off_lens` flag of one character, or None. `heads` holds, per sample, what clay_measure.head_view says with
+    "on_screen" and "hidden_by", or None; `frames` the samples' local frames (from 1). A head is facing the lens when
+    it shows and is under `limit` degrees off it. Judged samples are the holds and the last LENS_END_S; a facing run of
+    LENS_RUN_S or more is judged, and is must-fix, wherever it is. A shorter one is at most should-fix, by every check's
+    `severity`: this check is on by default, so it refuses nothing a shorter look than that was not asked to."""
+    seen = [bool(h) and h.get("on_screen") is True and not h.get("hidden_by") for h in heads]
+    facing = [s and h["lens_deg"] < limit for s, h in zip(seen, heads)]
+    long_runs = [(a, b) for a, b, s in geo.runs(facing, step_s, breaks) if s >= LENS_RUN_S - _EPS]
+    long = {i for a, b in long_runs for i in range(a, b + 1)}
+    held = holds([h.get("centre") if h else None for h in heads], step_s, LENS_HOLD_S)
+    tail = len(heads) - round(LENS_END_S / step_s)
+    judged = [s and (held[i] or i >= tail or i in long) for i, s in enumerate(seen)]
+    marks = [f and j for f, j in zip(facing, judged)]
+    found = geo.runs(marks, step_s, breaks)
+    if not found:
+        return None
+    flagged, total = sum(marks), sum(judged)
+    longest = max(s for _a, _b, s in found)
+    level = severity(flagged, total, longest)
+    if long:
+        level = HIGH
+    elif level is None:
+        return None
+    else:
+        level = MEDIUM
+    step = round(step_s * FPS)
+    spans = [(frames[a], frames[b] + step - 1) for a, b, _s in found]
+    wi = min((i for i, m in enumerate(marks) if m), key=lambda i: heads[i]["lens_deg"])
+    where = ", ".join(f"{a}-{b}" for a, b in spans)
+    text = (f"{sid}: {name} faces the lens on frames {where} (longest {longest:.1f} s), down to "
+            f"{heads[wi]['lens_deg']:.0f} degrees off it; under {limit:g} reads as a look into the camera, which a "
+            "take copies.")
+    fix = (f"Turn {name}'s head at least {limit:g} degrees off the lens towards something named (a profile reads "
+           f'safest), or re-block the move so it leaves in profile. If the look is meant, list {name} in the shot\'s '
+           '"to_camera".')
+    worst = {"i": wi, "frame": frames[wi], "t": (frames[wi] - 1) / FPS, "deg": heads[wi]["lens_deg"]}
+    return Flag(f"{sid}:off_lens:{name}", "off_lens", level, flagged / total, longest,
+                [[(a - 1) / FPS, b / FPS] for a, b in spans], worst, text, fix)
+
+
+def check_off_lens(m: dict, intents: dict, ctx: dict):
+    """Each character's head against the lens on every drawing (`lens_flag`), unless the shot's `to_camera` names it.
+    A measurement taken before head directions were recorded is not judged, and says so; so does a character with no
+    `<name>_head`."""
+    sid, step_s = ctx["sid"], ctx["step_s"]
+    meant = ctx.get("to_camera", False)
+    if meant is True:
+        return [], [], []
+    drawings = m.get("drawings", [])
+    cast = {n: v for n, v in _lower(m.get("characters")).items() if isinstance(v, dict) and not v.get("unmeasured")}
+    if m.get("measured") and cast and not any("head" in v for v in cast.values()):  # a report from an older clay
+        return [], [f"off_lens: not measured; this clay was measured before head directions were recorded (render it "
+                    f"again with story-shorts clay {sid})"], []
+    fs = int(m.get("frame_start", 1))
+    frames = [d["frame"] - fs + 1 if "frame" in d else 1 + i * round(step_s * FPS) for i, d in enumerate(drawings)]
+    names = list(dict.fromkeys([n for d in drawings for n in _lower(d.get("chars"))] + list(cast)))
+    flags: list = []
+    notes: list = []
+    for name in names:
+        if meant_to_look(meant, name):
+            continue
+        heads = [(_lower(d.get("chars")).get(name) or {}).get("head") for d in drawings]
+        if not any(heads):
+            if "head" in cast.get(name, {}) and cast[name]["head"] is None:
+                notes.append(f"off_lens: {name} not measured; it has no `{name}_head` object")
+            continue
+        flag = lens_flag(sid, name, heads, frames, step_s, ctx.get("lens_deg", DEFAULT_CHECKS["lens_deg"]),
+                         _breaks(drawings))
+        if flag is not None:
+            flags.append(flag)
+    return flags, notes, []
+
+
 # the checks in the order they run: (name, fn(measure, intents, ctx) -> (flags, notes, facts))
 CHECKS: list = [("size", check_size), ("facing", check_facing), ("same_grey", check_same_grey),
-                ("travel", check_travel), ("reveal", check_reveal), ("feet", check_feet)]
+                ("travel", check_travel), ("reveal", check_reveal), ("feet", check_feet),
+                ("off_lens", check_off_lens)]
 
 
 # ---------------------------------------------------------------- evaluate
 
+def lens_limit(root) -> float:
+    """[checks] lens_deg of story-shorts.toml, or its default when the file cannot be read."""
+    try:
+        return load_config(root).checks["lens_deg"]
+    except (ProjectError, OSError):
+        return DEFAULT_CHECKS["lens_deg"]
+
+
 def make_ctx(root, sid: str, measure: dict) -> dict:
-    """What the checks need besides the measurement: shot id, seconds per drawing, the clay values and the true
-    heights (height_cm) of the scale line-up."""
+    """What the checks need besides the measurement: shot id, seconds per drawing, the clay values, the true
+    heights (height_cm) of the scale line-up, the lens limit and who the shot means to look into the lens."""
     from story_shorts import clay_values
 
     spec: dict = {}
@@ -1386,7 +1493,9 @@ def make_ctx(root, sid: str, measure: dict) -> dict:
         heights = lineup_heights(Path(root))
     except (ProjectError, OSError, ValueError):
         pass
-    return {"sid": sid, "step_s": step_seconds(measure), "fps": FPS, "spec": spec, "heights": heights}
+    return {"sid": sid, "step_s": step_seconds(measure), "fps": FPS, "spec": spec, "heights": heights,
+            "lens_deg": lens_limit(root),
+            "to_camera": shot_fields.to_camera_ids(shot_fields.shot_entry(Path(root), sid))}
 
 
 def step_seconds(measure: dict) -> float:

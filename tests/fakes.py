@@ -130,3 +130,39 @@ class FakeTts:
             w.setframerate(48000)
             w.writeframes(b"\x00\x00" * 48000)
         return 0.001
+
+
+TUNNEL_HOST = "https://made-up-words-here.trycloudflare.com"
+_FAKE_CLOUDFLARED = """
+import os, sys, time
+with open(sys.argv[1], "w") as f:
+    f.write(f"{os.getpid()}\\n{sys.argv[sys.argv.index('--url') + 1]}")
+print("INF |  %s  |", file=sys.stderr, flush=True)
+print("INF Registered tunnel connection connIndex=0", file=sys.stderr, flush=True)
+time.sleep(120)
+""" % TUNNEL_HOST
+
+
+def fake_cloudflared(monkeypatch, tmp_path):
+    """Stand a script in for cloudflared, and send requests for its public address to the local server it was given.
+    Returns a function giving (the script's pid, that server's address) of the tunnel opened last."""
+    import sys
+
+    from story_shorts import source_host
+
+    script, seen = tmp_path / "fake_cloudflared.py", tmp_path / "tunnel.txt"
+    script.write_text(_FAKE_CLOUDFLARED, encoding="utf-8")
+
+    def opened():
+        pid, origin = seen.read_text(encoding="utf-8").splitlines()
+        return int(pid), origin
+
+    fetch = source_host._fetch
+    monkeypatch.setattr(source_host, "_command", lambda: [sys.executable, str(script), str(seen)])
+    monkeypatch.setattr(source_host, "_fetch",
+                        lambda url, headers, limit: fetch(url.replace(TUNNEL_HOST, opened()[1]), headers, limit))
+    monkeypatch.setattr(source_host, "_flush_dns", lambda: None)
+    monkeypatch.setattr(source_host, "DNS_SETTLE_S", 0)
+    monkeypatch.setattr(source_host, "VERIFY_GAP_S", 0)
+    return opened
+
