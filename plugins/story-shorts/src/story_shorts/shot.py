@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (approvals, check_clip, clay, conformance, driver_files, film_facts, folders, frame_sentence,
-                          media, shot_fields, spend, video_inputs, video_models)
+                          media, outcomes, shot_fields, spend, video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -530,6 +530,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
                            "so there is nothing to generate")
     shot = parse_shot(root, sid)
     _no_driver_step(shot)
+    outcomes.guard(root, [sid], dry_run)  # attempts and spend so far; refuses a patch loop
     if refusal := film_facts.route_refusal(root):
         if not dry_run:
             raise ProjectError(refusal)
