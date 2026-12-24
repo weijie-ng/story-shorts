@@ -11,6 +11,7 @@ ACTION:         The <colour, or grey on grey clay> <figure> is <Name>, and <she>
 VOICE:          <one of the lines below>
 SOUND:          <ambience>. <one sound effect, timed to the action>. <music, or "No music.">
 ON-SCREEN TEXT: none
+EYELINES:       <where each character looks, in positive words; from the shot's `eyeline`>
 ```
 
 This is the `blender` form. The shot's `mood` names its colour-script key, and its `style` pastes the key after the locked style; a film with no colour script keeps `{STYLE} {MOTION}`. A `frames` shot's camera field has no `{RESTYLE}`; it reads `<the start frame's shot size, height and angle>. <one camera move, with its times>. One continuous shot, no jump cuts.`
