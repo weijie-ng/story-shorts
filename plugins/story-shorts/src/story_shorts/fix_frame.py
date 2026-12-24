@@ -13,7 +13,7 @@ import shutil
 import time
 from pathlib import Path
 
-from story_shorts import approvals, comfy, folders, records, versions
+from story_shorts import approvals, comfy, folders, media, records, versions
 from story_shorts.project import ProjectError, find_root
 
 OUT_DIR = f"{folders.QC}/frames/fix"
@@ -25,11 +25,11 @@ RES = 1024  # the model is sent about RES x RES pixels, in multiples of 32
 SHEET_H = 480
 
 
-def read_mask(size, boxes, png):
+def read_mask(root: Path, size, boxes, png):
     """The area to change as an (h, w) bool array for an image of `size` (w, h): the union of the `--box` rectangles
-    ("x0,y0,x1,y1" in pixels) and of a mask PNG (white = change), which must be the image's size."""
+    ("x0,y0,x1,y1" in pixels) and of a mask PNG (white = change), which must be the image's size and is looked for as
+    typed, else from the film folder `root`."""
     import numpy as np
-    from PIL import Image
 
     w, h = size
     mask = np.zeros((h, w), bool)
@@ -42,8 +42,9 @@ def read_mask(size, boxes, png):
             raise ProjectError(f"--box {box} is not inside the {w}x{h} image (x0 < x1 <= {w}, y0 < y1 <= {h})")
         mask[y0:y1, x0:x1] = True
     if png:
+        path = Path(png) if Path(png).is_file() else Path(root) / png
         try:
-            with Image.open(png) as img:
+            with media.open_upright(path) as img:
                 got, drawn = img.size, np.asarray(img.convert("L")) >= 128
         except OSError as e:
             raise ProjectError(f"could not read the mask {png} ({e})") from None
@@ -57,17 +58,15 @@ def read_mask(size, boxes, png):
 
 
 def soft_alpha(mask, feather: float):
-    """The mask as float alpha that fades over `feather` px wholly inside it (0 outside). A part thinner than the fade
-    gets a shorter one, under half its smaller side, so a small mask is never faded away to nothing."""
+    """The mask as float alpha that fades over `feather` px wholly inside it (0 outside). Where the mask is thinner than
+    the fade (a small mask, or an arm of a larger one) the fade is shorter, so it is not faded away to nothing."""
     import cv2
     import numpy as np
 
-    count, labels = cv2.connectedComponents(mask.astype(np.uint8))
     depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)  # px to the nearest pixel outside the mask
-    deepest = np.zeros(count, np.float32)  # of each connected part
-    np.maximum.at(deepest, labels, depth)
-    fade = np.maximum(np.minimum(deepest, feather), 1)
-    return np.clip(depth / fade[labels], 0, 1).astype(np.float32)
+    reach = max(1, int(np.ceil(min(feather, depth.max()))))
+    deepest = cv2.dilate(depth, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))  # the deepest point within reach
+    return np.clip(depth / np.clip(np.minimum(deepest, feather), 1, None), 0, 1).astype(np.float32)
 
 
 def _crop(mask) -> tuple:
@@ -111,10 +110,8 @@ def _inside(root: Path, name: str) -> tuple:
 
 
 def _load(path: Path):
-    from PIL import Image
-
     try:
-        with Image.open(path) as img:
+        with media.open_upright(path) as img:
             img.load()
     except OSError as e:
         raise ProjectError(f"could not read the picture {path.name} ({e})") from None
@@ -183,7 +180,7 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
         raise ProjectError("at most 3 --ref pictures (the model's image 2 to 4)")
     ref_images = [_load(ref).convert("RGB") for ref, _ in ref_paths]
     rgb = np.asarray(original.convert("RGB"))
-    mask = read_mask(original.size, boxes, mask_png)
+    mask = read_mask(root, original.size, boxes, mask_png)
     x0, y0, x1, y1 = _crop(mask)
     sent = _sent_size(x1 - x0, y1 - y0)
     text = prompt.strip()
@@ -192,9 +189,11 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
     for i, (_, ref_rel) in enumerate(ref_paths):
         if f"<image{i + 2}>" not in text:
             print(f"warning: the prompt does not mention <image{i + 2}> ({ref_rel}), so the model may ignore it")
-    print(f"{rel}: mask {100 * mask.mean():.1f} % of the frame; sends the area {x0},{y0},{x1},{y1} at "
-          f"{sent[0]}x{sent[1]}, {seeds} seed(s)")
     client, graph, why = comfy.ready(root, "qwen_edit")
+    whole = "".join(f" and {ref_rel} whole" for _, ref_rel in ref_paths)
+    to = f", to {comfy.destination(client.url)}" if client else ""
+    print(f"{rel}: mask {100 * mask.mean():.1f} % of the frame; sends the area {x0},{y0},{x1},{y1} at "
+          f"{sent[0]}x{sent[1]}{whole}, {seeds} seed(s){to}")
     if dry_run:
         print(f"prompt: {text}")
         print("local ComfyUI: ready" if client else f"local ComfyUI: not usable ({why or 'turned off'})")

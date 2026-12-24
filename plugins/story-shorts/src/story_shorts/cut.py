@@ -41,6 +41,7 @@ The edit list is written next to the cut as <name>.edl.json; check-cuts reads it
 """
 import json
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -802,14 +803,32 @@ def build_plain(root, rows, out, size, lines=()):
     return {}
 
 
+def _refuse_overwrite(root: Path, out: Path, slug: str) -> None:
+    """Refuse to write over a file of the film: only an earlier cut (its edit list names it) or export is replaced."""
+    if not out.exists():
+        return
+    if out.resolve().parent == (root / folders.EXPORTS).resolve() and re.fullmatch(rf"{re.escape(slug)}_v\d+\.mp4",
+                                                                                 out.name):
+        return
+    try:
+        if json.loads(out.with_suffix(".edl.json").read_text(encoding="utf-8"))["cut"] == out.name:
+            return
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise ProjectError(f"{out.name} is already there and is not an earlier cut or export, so the cut is not written "
+                       "over it: give --out a new name, or move the file away first")
+
+
 def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
     """Write the cut `out` and its edit list `<out stem>.edl.json`; returns `out`."""
     root, out = Path(root), Path(out)
     if out.resolve().is_relative_to((root / folders.GENERATIONS).resolve()):
         raise ProjectError(f"{out.name} would be written under {folders.GENERATIONS}/, where the takes are: a take is "
                            f"paid for and never overwritten; write the cut under {folders.EDIT}/")
+    cfg = load_config(root)
+    _refuse_overwrite(root, out, cfg.slug)
     require_ffmpeg()
-    aspect = load_config(root).aspect
+    aspect = cfg.aspect
     rows = edit_list(root, only)
     size = cut_size(rows, aspect)
     out.parent.mkdir(parents=True, exist_ok=True)

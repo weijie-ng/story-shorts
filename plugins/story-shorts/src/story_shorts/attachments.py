@@ -205,7 +205,7 @@ def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene
 
     root = Path(root)
     out = str(job.get("out", "")).replace("\\", "/")
-    sources = [str(s).replace("\\", "/") for s in _sources(job)]
+    sources = [s.replace("\\", "/") for s in _sources(job)]
     sent = [_ref(s) for s in sources]
 
     def wanted(found: list) -> list:  # not the job that makes this thing's own reference, nor what it takes out

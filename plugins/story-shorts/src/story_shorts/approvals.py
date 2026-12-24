@@ -162,9 +162,9 @@ def frame_inputs(root: Path, job: dict) -> dict:
     keys = character_keys(root, characters.named_characters(root, prompt))
     try:  # the images it is built from: its refs, or the source of a crop or compose job
         sources = jobs._sources(job)
-    except (KeyError, TypeError):
-        sources = job.get("refs", [])
-    keys += [r.replace("\\", "/") for r in sources if isinstance(r, str)]
+    except ProjectError:  # not listed as paths: `frames` says so
+        sources = []
+    keys += [r.replace("\\", "/") for r in sources]
     return record_inputs(root, keys)
 
 

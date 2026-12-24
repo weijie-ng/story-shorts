@@ -1,4 +1,4 @@
-"""ffmpeg/ffprobe helpers. Every function checks the tools exist first."""
+"""ffmpeg/ffprobe helpers, each of which checks the tools exist first, and the one way to open a picture."""
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +19,19 @@ _TAG_FIELDS = {"matrix": "color_space", "range": "color_range", "primaries": "co
 _MATRICES = ("bt709", "smpte170m", "bt470bg", "fcc", "smpte240m", "bt2020nc")  # what `scale` can convert with
 # The same coefficients under the names every ffmpeg's `scale` knows.
 _SCALE_NAMES = {"bt470bg": "smpte170m", "bt2020nc": "bt2020"}
+
+
+def open_upright(path):
+    """The picture at `path` as a PIL image the way it is shown. A phone stores a photo on its side and says in its EXIF
+    tag how to turn it: the face check reads it turned (cv2 does), and PIL does not. A picture with nothing to turn
+    comes back as opened, so its format stays known; a turned one has none."""
+    from PIL import Image, ImageOps
+
+    img = Image.open(path)
+    if img.getexif().get(0x0112, 1) == 1:  # the Orientation tag
+        return img
+    with img:
+        return ImageOps.exif_transpose(img)
 
 
 def require_ffmpeg() -> None:
@@ -371,6 +384,15 @@ def pad_to_whole_seconds(src: Path, out: Path) -> tuple[float, int]:
     vf = f"tpad=stop_mode=clone:stop={extra}" if extra else "null"
     _ffmpeg(["-i", str(src), "-an", "-vf", vf, "-frames:v", str(padded * FPS), *_H264, *_STABLE, str(out)])
     return round(frames / FPS, 4), padded
+
+
+def hold_to(src: Path, out: Path, seconds: float) -> Path:
+    """Copy a clip that is under a second short of `seconds` to `out`, its last frame (and silence) held up to them."""
+    require_ffmpeg()
+    out = Path(out)
+    _ffmpeg(["-i", str(src), "-vf", "tpad=stop_mode=clone:stop_duration=1", "-af", "apad", "-t", f"{seconds:.4f}",
+             *_H264, "-c:a", "aac", "-ar", str(SR), str(out)])
+    return out
 
 
 def trim(src: Path, out: Path, seconds: float) -> Path:

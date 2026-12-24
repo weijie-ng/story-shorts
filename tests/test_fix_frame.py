@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 
 from fakes_comfy import QWEN, FakeComfy, use
-from story_shorts import approvals
+from story_shorts import approvals, comfy
 from story_shorts.cli import main
 from story_shorts.fix_frame import OUT_DIR, soft_alpha
 from story_shorts.project import ProjectError
@@ -111,6 +111,13 @@ def test_a_mask_png_and_a_small_box_still_change_their_pixels(film, fake):
     assert np.array_equal(got[mask == 0], was[mask == 0])
 
 
+def test_from_a_subfolder_a_mask_named_from_the_film_folder_is_found(film, fake, monkeypatch):
+    _frame(film)
+    Image.fromarray(np.where(_inside(), 255, 0).astype(np.uint8)).save(film / "mask.png")
+    monkeypatch.chdir(film / "04_frames")
+    assert main(["fix-frame", "04_frames/S01_start.png", "--mask", "mask.png", "--prompt", "x", "--seeds", "1"]) == 0
+
+
 def test_soft_alpha_fades_inside_the_mask_only_and_never_erases_a_thin_part():
     mask = np.zeros((100, 200), bool)
     mask[10:90, 10:90] = True
@@ -119,6 +126,9 @@ def test_soft_alpha_fades_inside_the_mask_only_and_never_erases_a_thin_part():
     assert not alpha[~mask].any()
     assert alpha[50, 50] == 1 and 0 < alpha[50, 10] < 0.2  # ramps in from the edge
     assert alpha[40:46, 150:180].max() == 1  # the 6 px bar reaches full strength
+    mask[65:75, 90:190] = True  # an arm on the square: past the square's own fade it is as strong as it would be alone
+    alpha = soft_alpha(mask, 16)
+    assert alpha[69, 120:180].min() == 1 and alpha[50, 50] == 1 and 0 < alpha[50, 10] < 0.2
 
 
 def test_apply_moves_the_old_frame_aside_and_the_approval_reads_changed(film, fake, capsys):
@@ -237,3 +247,23 @@ def test_a_file_outside_the_film_is_refused(film, fake, tmp_path):
     outside = _picture(tmp_path / "x.png")
     with pytest.raises(ProjectError, match="not inside the film"):
         fix_frame(film, str(outside), boxes=[BOX], prompt="x")
+
+
+def test_the_run_says_where_the_pictures_go_and_when_that_is_another_machine(film, fake, monkeypatch, capsys):
+    _frame(film)
+    _picture(film / "ref.png", size=(64, 64), seed=2)
+    assert _run("--ref", "ref.png") == 0
+    out = capsys.readouterr().out
+    assert f"and ref.png whole, 2 seed(s), to ComfyUI at {fake.url}" in out and "leaves this one" not in out
+    away = "http://192.0.2.1:8188"  # never dialled: a dry run with the check of it stubbed
+    monkeypatch.setattr(comfy, "ready", lambda root, name: (comfy.Comfy(away), {}, ""))
+    assert _run("--dry-run") == 0
+    out = capsys.readouterr().out
+    assert f"ComfyUI at {away} (not this machine: what is sent leaves this one" in out and "input/story-shorts" in out
+
+
+@pytest.mark.parametrize("url,here", [("http://127.0.0.1:8188", True), ("http://localhost:8188", True),
+                                      ("http://[::1]:8188", True), ("http://10.0.0.5:8188", False),
+                                      ("https://gpu.example.com", False), ("http://127.0.0.1.example.com", False)])
+def test_only_a_loopback_address_is_this_machine(url, here):
+    assert ("leaves this one" not in comfy.destination(url)) is here

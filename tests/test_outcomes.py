@@ -478,16 +478,25 @@ def test_status_shows_a_running_render_and_marks_a_dead_one_interrupted(shots, c
 def test_status_lists_paid_jobs_that_were_never_fetched(shots, capsys):
     claims = shots / ".story-shorts" / "claims"
     claims.mkdir(parents=True)
-    for label, state, job in (("S01_T01_720p", "submitted", "job-1"), ("S02_T01_720p", "sent", None),
-                              ("S02_T02_720p", "claimed", None), ("S02_T03_720p", "done", "job-3")):
-        (claims / f"{label}.claim").write_text(json.dumps({"label": label, "state": state, "job_id": job, "ts": 0}),
-                                               encoding="utf-8")
-    (claims / "junk.claim").write_text("not json", encoding="utf-8")
+    for label, state, job in (("S01_720p", "submitted", "job-1"), ("S02_720p", "sent", None),
+                              ("S03_720p", "claimed", None), ("S04_720p", "done", "job-3")):
+        (claims / f"{label}.json").write_text(json.dumps({"label": label, "state": state, "job_id": job, "ts": 0}),
+                                              encoding="utf-8")
+    (claims / "junk.json").write_text("not json", encoding="utf-8")
     assert main(["status"]) == 0
     out = capsys.readouterr().out
-    assert "S01_T01_720p (job job-1" in out and "story-shorts shot S01 --recover job-1 --res 720p" in out
-    assert "may have started: S02_T01_720p" in out
-    assert "S02_T02" not in out and "S02_T03" not in out
+    assert "S01_720p (job job-1" in out and "story-shorts shot S01 --recover job-1 --res 720p" in out
+    assert "may have started: S02_720p" in out
+    assert "S03_720p" not in out and "S04_720p" not in out
+
+
+def test_only_the_records_in_the_claims_folder_are_paid_jobs(shots):
+    state = shots / ".story-shorts"
+    record = json.dumps({"state": "submitted", "job_id": "job-1", "ts": 0})
+    for name in ("claims/S01_720p.claim", "S02_720p.job.json", "jobs/S03_720p.json", "claims/old/S04_720p.json"):
+        (state / name).parent.mkdir(parents=True, exist_ok=True)
+        (state / name).write_text(record, encoding="utf-8")
+    assert outcomes.job_records(shots) == []
 
 
 @pytest.mark.ffmpeg
@@ -540,6 +549,34 @@ def test_takes_added_at_once_get_their_own_ids(shots, monkeypatch):
     assert sorted(t.take for t in takes(shots, "S01")) == ["T01", "T02"]
     saved = sorted((shots / "06_generations").glob("S01_*.mp4"))
     assert sorted(map(sha, saved)) == sorted(map(sha, clips))  # neither wrote over the other
+
+
+@pytest.mark.ffmpeg
+def test_the_same_add_run_twice_at_once_logs_the_money_once(shots, monkeypatch):
+    clip = make_clip(shots / "fix.mp4", seconds=2.0)
+    real = take_cmd._refuse_logged
+
+    def slow(*a):
+        real(*a)
+        time.sleep(0.5)
+
+    monkeypatch.setattr(take_cmd, "_refuse_logged", slow)
+    refused = []
+
+    def add():
+        try:
+            take_cmd.add_take(shots, "S01", clip, note="x", cost=0.5)
+        except ProjectError as e:
+            refused.append(str(e))
+
+    runs = [threading.Thread(target=add) for _ in range(2)]
+    for t in runs:
+        t.start()
+    for t in runs:
+        t.join()
+    assert len(spend_lines(shots)) == 1 and len(takes(shots, "S01")) == 1
+    assert len(refused) == 1 and "already in the spend log" in refused[0]
+    assert not list((shots / "06_generations").glob("_adding_*"))
 
 
 def test_status_tells_a_job_a_process_is_on_from_one_left_behind(shots):

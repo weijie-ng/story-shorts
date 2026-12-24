@@ -239,9 +239,10 @@ def test_the_command_reports_and_names_the_next_step(rendered, tmp_path, monkeyp
     shots.write_text(json.dumps(spec), encoding="utf-8")
     assert main(["driver", "S01"]) == 0  # judged again from the facts on disk, with no new render
     out = capsys.readouterr().out
-    assert "MUST-FIX: S01: mira faces the lens on frames 1-6" in out and "Fix the 2 must-fix motion flags" in out
+    assert "should-fix: S01: mira faces the lens on frames 1-6" in out  # a look under a second warns only
+    assert "MUST-FIX: S01: mira's planted contact part slides" in out and "Fix the 1 must-fix motion flag in" in out
     assert "approve S01:driver" not in out
-    with pytest.raises(ProjectError, match="2 must-fix motion flags"):
+    with pytest.raises(ProjectError, match="1 must-fix motion flag:"):
         approve(root, "S01:driver")
     shots.write_text(meant, encoding="utf-8")
 
@@ -410,6 +411,38 @@ def test_the_library_dresses_the_shot_and_locks_its_props(copy, tmp_path):
     assert red > 0 and blue > 0
 
 
+# a prop of the library's for a stand-in that the blocking puts away by a scale of nothing on frames 1-3
+BALL_PROP = COMMON + """
+box("ball", 0.2, 0.2, 0.2, coll=bpy.data.collections["PROPS"])
+bpy.ops.wm.save_mainfile()
+"""
+BALL_STAND_IN = COMMON + """
+ball = box("ball", 0.2, 0.2, 0.2, x=0.3, y=-0.5)
+for frame, size in ((1, 0.0), (4, 1.0)):
+    ball.scale = (size, size, size)
+    ball.keyframe_insert("scale", frame=frame)
+for layer in ball.animation_data.action.layers:
+    for strip in layer.strips:
+        for bag in strip.channelbags:
+            for fc in bag.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "CONSTANT"
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_library_prop_is_put_away_with_its_stand_in(copy, tmp_path):
+    run_in_blender(tmp_path, BALL_PROP, copy, copy / "03_blender" / "library" / "library.blend")
+    run_in_blender(tmp_path, BALL_STAND_IN, copy, clay.clay_paths(copy, "S01").blend)
+    assert driver.run_driver(copy, "S01")["complete"]
+    p = driver_files.driver_paths(copy, "S01")
+    for n, shown in ((1, False), (3, False), (4, True), (6, True)):
+        assert bool(_mask(copy, "ball", n).any()) == shown, n
+        with Image.open(p.props_rgba / f"f_{n:04d}.png") as im:
+            assert bool(np.asarray(im.convert("RGBA"))[..., 3].any()) == shown, n
+
+
 @blender_test
 def test_a_library_without_the_room_or_the_lights_says_so(copy, tmp_path):
     _override(copy, light_state="dusk")
@@ -496,6 +529,35 @@ def test_a_move_shifts_a_whole_character_once_and_in_world_metres(copy, tmp_path
     assert measured() - before == pytest.approx(np.array([[0.2, 0, 0], [0.2, 0, 0]]), abs=1e-3)
 
 
+# a second character's parts, loose in the blocking until the shot's row lists it, when they become one mask group
+SECOND = COMMON + """
+box("bo_body", 0.3, 0.2, 0.5, x=0.35, y=-0.3)
+box("bo_head", 0.2, 0.2, 0.2, x=0.35, y=-0.3, z=0.5)
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_changed_cast_draws_the_id_colours_again(copy, tmp_path):
+    run_in_blender(tmp_path, SECOND, copy, clay.clay_paths(copy, "S01").blend)
+    driver.run_driver(copy, "S01")
+    mira = _mask(copy, "mira")
+    folder = copy / "02_references" / "characters" / "bo"
+    folder.mkdir(parents=True)
+    (folder / "character.md").write_text("# Character: Bo\n\n- **Type:** animal\n", encoding="utf-8")
+    Image.new("RGB", (8, 8), (20, 40, 200)).save(folder / "character-sheet.png")
+    shots = copy / "05_prompts" / "shots.json"
+    spec = json.loads(shots.read_text(encoding="utf-8"))
+    spec["shots"][0]["characters"] = ["mira", "bo"]
+    shots.write_text(json.dumps(spec), encoding="utf-8")
+
+    result = driver.run_driver(copy, "S01")
+
+    assert result["rendered"] == {"beauty": [], "ids": [1, 2, 3, 4, 5, 6]}
+    assert "bo" in result["masks"] and "mira" in result["masks"] and "bo_head" not in result["masks"]
+    assert np.array_equal(_mask(copy, "mira"), mira)  # not read with the colours of the old numbering
+
+
 TWO_NAMES = COMMON + """
 box("\u676f", 0.1, 0.1, 0.1, x=-0.2, y=-0.4)
 box("\u706f", 0.1, 0.1, 0.1, x=0.2, y=-0.4)
@@ -540,9 +602,10 @@ def test_a_switch_drawn_on_twos_stays_a_switch(copy, tmp_path):
     run_in_blender(tmp_path, SWITCHES, copy, clay.clay_paths(copy, "S01").blend)
     driver.run_measure(copy, "S01")
     rows = _measure(copy)["frames"][:3]
-    cup, dot = ([r["props"][name]["com"] for r in rows] for name in ("cup", "dot"))
+    cup = [r["props"]["cup"]["com"] for r in rows]
     assert cup[1] == cup[0] and cup[2] != cup[0]  # not half taken on the frame between
-    assert dot[1] == dot[0] and dot[2][2] == pytest.approx(0.2, abs=1e-3)  # nor half grown
+    assert ["dot" in r["props"] for r in rows] == [False, False, True]  # nor half grown: nothing, then whole
+    assert rows[2]["props"]["dot"]["com"][2] == pytest.approx(0.2, abs=1e-3)
 
 
 # a sheet of paper, a mesh with no thickness, that drops through the air

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from story_shorts import conformance, folders, paid_results, progress, records, shotfile, spend
+from story_shorts import claims, conformance, folders, paid_results, progress, records, shotfile, spend
 from story_shorts.flaw_fixes import FREE_FIXES, FREE_TEXT, route_of
 from story_shorts.known_flaws import CLIP_NAME, _group_reject, take_report
 from story_shorts.project import ProjectError
@@ -34,7 +34,6 @@ OUTCOMES = ("used", "rejected", "superseded", "test")
 CHANGES = ("route", "reference", "blocking", "model", "prompt", "trim")
 STOP_AFTER = 2  # rejected paid results on a shot, with no cause recorded since, before another call is refused
 NO_KIND = ("", "other")  # kinds that say nothing about a flaw two shots could share
-_JOB_DIRS = ("claims", "jobs", "hw_claims")  # .story-shorts/ folders whose .json files are job records
 
 
 def _now() -> str:
@@ -98,7 +97,9 @@ class Book:
         self.lines = records.read_jsonl(self.root / LOG)
         self.latest = {x["item"]: x for x in self.lines
                        if isinstance(x.get("item"), str) and x.get("outcome") in OUTCOMES}
-        self.entries = [e for e in spend.entries(self.root) if _is_video(e)]
+        log = spend.entries(self.root)
+        self.over = paid_results.over_jobs(log)  # calls with nothing left to recover
+        self.entries = [e for e in log if _is_video(e)]
         self._takes: dict = {}
 
     def takes(self, sid: str) -> dict:
@@ -150,7 +151,7 @@ class Book:
                     if iid in paid_results.RECOVERED.findall(t.notes)]
             if back:
                 return _combined(back)
-            return "open" if iid and entry.get("recoverable") is not False else "rejected"
+            return "open" if iid and iid not in self.over and entry.get("recoverable") is not False else "rejected"
         off = entry.get("off")
         if isinstance(off, list) and any(k == "unreadable" or (k in conformance.PROPS and conformance.PROPS[k].refuse)
                                          for k in off):
@@ -500,27 +501,22 @@ def render_lines(root) -> list:
 
 
 def job_records(root) -> list:
-    """The records of paid jobs under .story-shorts/: {"label", "state": claimed|sent|submitted|done, "job_id",
-    "ts"}, from *.claim files, *.job.json files and the .json files of a claims or jobs folder."""
-    base = Path(root) / folders.STATE
+    """The records of paid jobs (claims.py): {"label": <shot>_<res>, "state": claimed|sent|submitted|done, "job_id",
+    "ts", "pid"}. One that cannot be read is left out: its own shot refuses to run and says why."""
     out = []
-    for path in sorted(base.rglob("*")) if base.is_dir() else []:
-        name = path.name
-        if not (name.endswith((".claim", ".job.json")) or (name.endswith(".json") and path.parent.name in _JOB_DIRS)):
-            continue
+    for path in sorted((Path(root) / claims.DIR).glob("*.json")):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # a record written as one line per state: the last line stands
-            lines = records.read_jsonl(path)
-            data = lines[-1] if lines else None
-        if isinstance(data, dict) and data.get("state"):
-            out.append({"label": path.stem, **data})
+            record = claims.read(root, path.stem)
+        except ProjectError:
+            continue
+        if record:
+            out.append({**record, "label": path.stem})
     return out
 
 
 def job_lines(root) -> list:
     """The paid jobs that may have been billed and whose video is not in the film: those a process is still on, and
-    those left behind. A label is <shot>_<res> or <shot>_<take>_<res>; any other is named with its job id only."""
+    those left behind."""
     out = []
     for job in job_records(root):
         label, state, iid = job.get("label"), job.get("state"), job.get("job_id")
@@ -535,9 +531,8 @@ def job_lines(root) -> list:
             out.append(f"Paid job running: {label} (job {iid or 'id not known yet'}{since}); process {pid} is still on "
                        "it. Do not submit it again")
             continue
-        m = re.fullmatch(rf"({SHOT_ID})_(?:T\d+_)?(\d+p)", str(label))
-        how = (f"story-shorts shot {m.group(1)} --recover {iid or '<job id>'} --res {m.group(2)}" if m
-               else "fetch it with its job id")
+        sid, _, res = label.rpartition("_")
+        how = f"story-shorts shot {sid} --recover {iid or '<job id>'} --res {res}"
         if not iid:
             out.append(f"Paid job may have started: {label} (sent, no job id{since}). Check the provider's activity "
                        f"page before anything is submitted again; if the job is there: {how}")

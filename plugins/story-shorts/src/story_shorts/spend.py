@@ -12,7 +12,7 @@ from pathlib import Path
 from story_shorts import locks, model_table, records
 from story_shorts.project import Config, ProjectError
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 LOCK_TIMEOUT_S = 60
 LOCK_FILE = Path(".story-shorts") / "spend.lock"
 
@@ -25,6 +25,14 @@ def _file_lock(path: Path):
 LOG = Path(".story-shorts") / "spend.jsonl"
 RESERVATIONS = Path(".story-shorts") / "reservations.json"
 RESERVATION_TTL_S = 3600  # the longest paid call times out at 30 minutes; a killed process must not block the film
+
+
+@contextlib.contextmanager
+def locked(root: Path):
+    """Held across a read of the log and the `record` that depends on it: the thread lock for this process (Windows
+    emulates O_APPEND as seek+write), the file lock across processes."""
+    with _LOCK, _file_lock(Path(root) / LOCK_FILE):
+        yield
 
 
 def record(root: Path, command: str, item: str, usd: float, detail: str = "", extra: dict | None = None) -> None:
@@ -40,8 +48,7 @@ def record(root: Path, command: str, item: str, usd: float, detail: str = "", ex
         "detail": detail,
     }
     line = json.dumps(entry) + "\n"
-    # Thread lock for in-process writers (Windows emulates O_APPEND as seek+write), file lock across processes.
-    with _LOCK, _file_lock(Path(root) / LOCK_FILE):
+    with locked(root):
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
         try:
             os.write(fd, line.encode("utf-8"))

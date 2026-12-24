@@ -4,6 +4,7 @@ import pytest
 
 from conftest import spend_lines
 from fakes import FakeVideo
+from story_shorts import media
 from story_shorts.cli import main
 from story_shorts.edit import run_edit
 from story_shorts.project import ProjectError
@@ -378,6 +379,34 @@ def test_edit_of_a_non_whole_second_happywan_clip_says_so(film):
     with pytest.raises(ProjectError, match="HappyWan's clip is not a whole number of seconds; Omni edits need that"):
         run_edit(film, "S01", "T01", instruction="Add rain.", video=v)
     assert v.calls == [] and spend_lines(film) == []
+
+
+class _Sent(FakeVideo):
+    """Notes how long the clip it was sent is, while it is still on disk."""
+
+    def edit(self, clip, *args, **kw):
+        self.sent_s = media.clip_duration(clip)
+        return super().edit(clip, *args, **kw)
+
+
+@pytest.mark.parametrize("audio", [True, False])
+def test_a_take_a_few_frames_short_of_whole_seconds_is_held_to_send_and_trimmed_back(film, capsys, audio):
+    from helpers import make_clip
+
+    build_film(film)
+    happywan_film(film)
+    keep(film, "S01", "T01", res="480p")
+    make_clip(film / "06_generations" / "S01_T01_480p.mp4", seconds=117 / 24, audio=audio)
+    assert run_edit(film, "S01", "T01", instruction="Add rain.", video=FakeVideo(), dry_run=True) == ""
+    out = capsys.readouterr().out
+    assert "holds its last frame up to 5 s, and the result is trimmed back to 4.88 s" in out
+    assert "edit 360p 5.0s" in out
+    v = _Sent(seconds=5.0)
+    tid = run_edit(film, "S01", "T01", instruction="Add rain.", video=v)
+    assert v.sent_s == pytest.approx(5.0, abs=0.05)
+    assert media.clip_frames(film / "06_generations" / f"S01_{tid}_360p.mp4") == 117
+    assert media.clip_frames(film / "06_generations" / "_raw" / f"S01_{tid}_360p.mp4") == 120  # the paid result
+    assert [e["command"] for e in spend_lines(film)] == ["edit"]
 
 
 def test_edit_of_a_happywan_take_outside_omnis_length_is_refused(film, capsys):

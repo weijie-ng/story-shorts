@@ -2,7 +2,8 @@
 
 A video model that edits a clip fetches it itself, so the clip must be on the open web. Two ways, both asked for by
 the user: a Cloudflare quick tunnel from this machine (no account; one random path on a loopback server that holds
-the video's bytes and nothing else; closed when the command ends, however it ends), or a URL the user hosts. Free
+the video's bytes and nothing else; closed when the command ends, however it ends: cloudflared runs under `tether`,
+so it goes even when the command is killed), or a URL the user hosts. Free
 file hosts are not used: they serve web pages for direct links, fail often, and keep copies.
 
 Only the bytes handed in are served: nothing is read from the film folder while the tunnel is open."""
@@ -24,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from story_shorts import tether
 from story_shorts.backends.openrouter import _NoRedirect
 from story_shorts.project import ProjectError
 
@@ -175,13 +177,14 @@ def check_url(url: str, data: bytes) -> None:
 # ---------------------------------------------------------------- the tunnel
 
 def _stop(process) -> None:
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(15)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(15)
+    """End cloudflared by closing its tether's pipe; a kill of the tether alone could leave cloudflared running."""
+    with contextlib.suppress(OSError):
+        process.stdin.close()
+    try:
+        process.wait(tether.STOP_WAIT_S + 15)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(15)
 
 
 def _wait_for(lines: list, process, reader, pattern, seconds: float, what: str) -> str:
@@ -214,8 +217,9 @@ def quick_tunnel(data: bytes):
     with serve(data) as (port, path):
         try:
             process = subprocess.Popen(
-                [*command, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"], stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+                [sys.executable, "-I", tether.__file__, *command, "tunnel", "--no-autoupdate", "--url",
+                 f"http://127.0.0.1:{port}"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace")
         except OSError as e:
             raise ProjectError(f"cloudflared could not be started ({e}). Nothing was submitted.") from None
         atexit.register(_stop, process)

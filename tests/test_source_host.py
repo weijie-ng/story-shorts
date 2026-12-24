@@ -1,7 +1,12 @@
 """The public URL of a driver video: the one-file server, the quick tunnel (cloudflared is a fake script here; the
 server is the real one) and the checks on a URL. Nothing leaves the machine."""
+import os
 import shutil
+import signal
+import subprocess
+import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,6 +98,31 @@ def test_a_tunnel_that_does_not_come_up_submits_nothing(monkeypatch, tmp_path, s
     with pytest.raises(ProjectError, match=message + ".*Nothing was submitted"):
         with source_host.quick_tunnel(VIDEO):
             pass
+
+
+def test_a_killed_command_takes_cloudflared_with_it(monkeypatch, tmp_path):
+    opened = fake_cloudflared(monkeypatch, tmp_path)
+    killed = f"""
+import os, sys
+from story_shorts import source_host
+source_host._command = lambda: [sys.executable, {str(tmp_path / "fake_cloudflared.py")!r}, {str(tmp_path / "tunnel.txt")!r}]
+source_host._flush_dns = lambda: None
+source_host.DNS_SETTLE_S = 0
+source_host.url_problem = lambda url, expect=None: ""
+with source_host.quick_tunnel({VIDEO[:64]!r}):
+    os._exit(9)  # no finally and no atexit runs, as after a kill
+"""
+    run = subprocess.run([sys.executable, "-c", killed], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, timeout=120)
+    assert run.returncode == 9
+    pid = opened()[0]
+    deadline = time.monotonic() + 30
+    while progress._alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    left = progress._alive(pid)
+    if left:
+        os.kill(pid, signal.SIGTERM)
+    assert not left
 
 
 def test_the_api_address_in_an_error_is_not_taken_for_the_tunnel():

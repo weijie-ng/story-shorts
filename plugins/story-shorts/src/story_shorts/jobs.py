@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import attachments, conformance, face_refs, model_table, prompt_checks, spend, versions
+from story_shorts import attachments, conformance, face_refs, media, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
@@ -100,14 +100,29 @@ def resolve_spec(root: Path, spec: dict, read_style: bool = True) -> dict:
     return spec
 
 
+_INPUT_SHAPES = {"lineup": '{"items": [{"image": "<path>", "height_cm": 30}]}', "floorplan": '"<path>"',
+                 "crop": '{"image": "<path>", "box": [left, top, right, bottom]}', "compose": '["<path>", ...]',
+                 "refs": '["<path>", ...]'}
+
+
 def _sources(job: dict) -> list[str]:
-    if "lineup" in job:
-        return [i["image"] for i in job["lineup"]["items"]]
-    if "floorplan" in job:
-        return [job["floorplan"]]
-    if "crop" in job:
-        return [job["crop"]["image"]]
-    return job.get("compose", job.get("refs", []))
+    """The images a job is made from, as it names them; a ProjectError naming the job when they are not paths."""
+    key = next((k for k in ("lineup", "floorplan", "crop", "compose") if k in job), "refs")
+    try:
+        if key == "lineup":
+            found = [i["image"] for i in job[key]["items"]]
+        elif key == "floorplan":
+            found = [job[key]]
+        elif key == "crop":
+            found = [job[key]["image"]]
+        else:
+            found = job.get(key, [])
+    except (KeyError, TypeError):
+        found = None
+    if not (isinstance(found, list) and all(isinstance(p, str) for p in found)):
+        raise ProjectError(f'job {job.get("id") or job.get("out")}: "{key}" must be like {_INPUT_SHAPES[key]}, with '
+                           "each path as text")
+    return found
 
 
 def is_edit_job(job: dict, prompt: str) -> bool:
@@ -176,10 +191,8 @@ def _largest_cell_difference(before, after) -> float:
 
 def _edit_difference(source: Path, result):
     """How far an edit's result is from the image it edited, or None when the source cannot be read as an image."""
-    from PIL import Image
-
     try:
-        with Image.open(source) as before:
+        with media.open_upright(source) as before:
             return _largest_cell_difference(before, result)
     except Exception:
         return None
@@ -250,7 +263,7 @@ def _build_local(root: Path, job: dict):
     if "lineup" in job:
         return lu.lineup(root, job, Image)
     if "crop" in job:  # {"image": path, "box": [left, top, right, bottom] in pixels}
-        return Image.open(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
+        return media.open_upright(root / job["crop"]["image"]).convert("RGB").crop(tuple(job["crop"]["box"]))
     return lu.compose(root, job, Image)
 
 
@@ -351,6 +364,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
     backends: dict[str, ImageBackend] = {}  # by the backend id of the record
     results: list[JobResult] = []
     estimate: list[tuple[str, float]] = []
+
+    for job in jobs:  # a job whose inputs are not paths stops the run here, before it is read any further
+        _sources(job)
 
     def finish(job, status, note="", usd=0.0, line=None):
         results.append(JobResult(job["id"], job["out"], status, note, usd))

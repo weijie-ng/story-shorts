@@ -124,8 +124,8 @@ def clip_hook(root, sid: str, clip) -> tuple:
 def shot_warnings(root, sids, frames=(), refs=(), chain=None, said=()) -> None:
     """Print what the pictures of a paid shot say before it is paid for: a face under a person's line, a look into the
     lens in a frame, and a person whose face no picture sent shows large enough. `frames` are the start and end frames,
-    `refs` the reference images, `chain` (clip, take) a chained start frame, `said` the people the command has already
-    warned that no picture of theirs is sent."""
+    `refs` the reference images, `chain` (previous shot, clip, take) a chained start frame, `said` the people the
+    command has already warned that no picture of theirs is sent."""
     root = Path(root)
     label = "+".join(sids)
     try:
@@ -139,10 +139,11 @@ def shot_warnings(root, sids, frames=(), refs=(), chain=None, said=()) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pictures = [(Path(p), Path(p).name) for p in frames]
             if chain:
-                from story_shorts.check_clip import _last_frame_of  # lazy: it imports this module
+                from story_shorts.check_clip import chain_picture  # lazy: it imports this module
 
-                clip, take = chain
-                pictures.insert(0, (_last_frame_of(clip, take, Path(tmp)), f"the last frame of {clip.name}"))
+                prev, clip, take = chain
+                pictures.insert(0, (chain_picture(root, prev, clip, take, Path(tmp) / "chain.png"),
+                                    f"the last frame of {clip.name}"))
             _warn_pictures(root, label, judge, expect, pictures, [Path(p) for p in refs], to_camera(root, sids), said)
     except Exception as e:  # a warning that cannot be worked out never stops a shot
         print(f"note: {label}: faces not checked before this shot: {e}")
@@ -206,6 +207,12 @@ def doctor_checks(root) -> list:
     if problems:
         models += f": NOT ready, so no face is checked; run `story-shorts check-faces --setup` ({'; '.join(problems)})"
     notes = [models, gaze.available()[1]]
-    notes += [f"{n}: a real person with no photos in {characters.CHARACTERS}/{n}/{faces.SOURCE_DIR}/, so likeness is "
-              "not measured" for n in sorted(film_facts.real_people(root)) if not faces.photos(root, n)]
+    ids = [d.name for d in characters.character_dirs(root)]
+    for n in sorted(film_facts.real_people(root)):
+        if n not in ids:
+            notes.append(f'{n}: under "Real people" in {film_facts.BRIEF}, but there is no {characters.CHARACTERS}/{n}/ '
+                         f"(the folders: {', '.join(ids) or 'none'}), so no picture is read as theirs")
+        elif not faces.photos(root, n):
+            notes.append(f"{n}: a real person with no photos in {characters.CHARACTERS}/{n}/{faces.SOURCE_DIR}/, so "
+                         "likeness is not measured")
     return [(note, True, "") for note in notes]

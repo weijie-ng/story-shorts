@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from datetime import date
 
-from story_shorts import records
+from story_shorts import records, shot_fields
 from story_shorts.known_flaws import CLIP_NAME, FIX_TYPES, FLAWS_FILE, display_kind, entry_default_fix, latest_cut, next_step, normalize_fix, suggested_for_entry, take_report
 from story_shorts.project import ProjectError, find_root
 from story_shorts.shotfile import SHOT_ID
@@ -50,6 +50,7 @@ def log_flaw(root, shot: str, take: str, text: str, kind: str = KIND_MUST_FIX, f
         raise ProjectError(f"{take!r} is not a take like T02")
     if not text.strip():
         raise ProjectError("say what the flaw is, with its time")
+    shot_fields.refuse_edit_only(root, shot)  # the cut lists a flaw under the take it shows, the other shot's
     path = root / FLAWS_FILE
     _read(path)  # a file that cannot be read stops here with its own message
     entry = {}

@@ -78,9 +78,11 @@ def test_retime_stretches_the_frames_and_keeps_the_ends_colour_and_tags(engine, 
 
 
 @pytest.mark.ffmpeg
-def test_a_long_piece_goes_to_comfyui_in_parts_at_a_high_multiple(engine, film, tmp_path):
+def test_a_long_piece_goes_to_comfyui_in_parts_at_a_high_multiple(engine, film, tmp_path, capsys):
     clip = _clip(tmp_path / "take.mp4")
     interpolate.retime(clip, 0, 40, 60, tmp_path / "slow.mp4", film)
+    out = capsys.readouterr().out  # once, not once a part
+    assert out.count(f"sends 40 of its frames to ComfyUI at {engine.url}") == 1
     assert len(engine.graphs) == 3  # 39 frame pairs, 16 to a call
     assert {g["4"]["inputs"]["multiplier"] for g in engine.graphs} == {8}
     assert all(n["_meta"]["title"] for g in engine.graphs for n in g.values())

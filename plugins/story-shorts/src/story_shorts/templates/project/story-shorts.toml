@@ -83,7 +83,8 @@ tts_per_s = 0.00025
 [local]
 # A ComfyUI you run yourself, for the free local fixes (fix-frame, and slow motion in the cut). story-shorts only
 # talks to it, and only doctor and those commands do. "off" never asks. Remove the "#" to change the address.
-# An address on another machine sends your frames there.
+# fix-frame sends it the area around the mask and each --ref picture whole, a slow-down the frames it slows. With
+# another machine's address they leave this one (unencrypted over http) and stay in that ComfyUI's input/story-shorts.
 # comfy_url = "http://127.0.0.1:8188"
 
 [budget]

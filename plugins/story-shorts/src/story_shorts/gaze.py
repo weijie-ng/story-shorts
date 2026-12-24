@@ -1,8 +1,8 @@
 """Does a face look into the lens? Read from a detected human face, free and local.
 
 With the optional `mediapipe` package and its face_landmarker.task file (Apache-2.0) in the models' cache, the iris
-says where the eyes point ("iris"). Without them only the head's direction is estimated from the detector's five
-landmarks ("head"): coarser, and said so wherever it is reported.
+says where the eyes point ("iris"). Without them only the head's turn to the left or right is estimated from the
+detector's five landmarks ("head"): coarser, and said so wherever it is reported.
 
 The limits are from one film (two looks found, one false one behind glasses): a lead, never a verdict. Printed or
 drawn faces and animals are not read reliably."""
@@ -22,8 +22,10 @@ _HEAD_3D = ((-31.5, 0, 0), (31.5, 0, 0), (0, 35, -30), (-25, 68, -6), (25, 68, -
 
 
 def head_off(landmarks, size) -> float:
-    """The angle in degrees between the way the head faces and the line from it to the camera (0 is straight into the
-    lens), from the five landmarks of a face in a picture of `size` (w, h). 90 when it cannot be fitted."""
+    """How many degrees to the left or right of the line to the camera the head faces (its yaw; 0 is straight into the
+    lens), from the five landmarks of a face in a picture of `size` (w, h). 90 when it cannot be fitted. The tilt up or
+    down is left out: five points and one plain head do not fix it (one frontal portrait read 2 to 50 degrees of tilt
+    at different sizes), so a bowed head facing forward reads as facing the lens."""
     import cv2
     import numpy as np
 
@@ -35,8 +37,8 @@ def head_off(landmarks, size) -> float:
         return 90.0
     rotation, _ = cv2.Rodrigues(rvec)
     facing, to_camera = rotation @ np.array([0.0, 0.0, -1.0]), -tvec.ravel()
-    cos = float(facing @ to_camera / max(np.linalg.norm(to_camera), 1e-9))
-    return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+    turn = math.atan2(facing[0], facing[2]) - math.atan2(to_camera[0], to_camera[2])
+    return abs(math.degrees(math.remainder(turn, math.tau)))
 
 
 def iris_off(points, rotation) -> "float | None":
@@ -73,7 +75,7 @@ class Reader:
         self._landmarker = landmarker
         self.basis = "iris" if landmarker else "head"
         self.note = ("gaze: read from the iris (mediapipe)" if landmarker else
-                     f"gaze: head direction only, the eyes are not read ({why})")
+                     f"gaze: head direction only, and yaw only (not the tilt), the eyes are not read ({why})")
 
     def _iris(self, img, face) -> "tuple | None":
         """(head_deg, gaze_deg or None) from a 384 px crop centred on the face, so the crop's axis is the line of

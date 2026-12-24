@@ -90,6 +90,8 @@ def retime(clip, first: int, count: int, out_n: int, out, root) -> Path:
     made = {g: source[g // MULTIPLIER] for g in picks if g % MULTIPLIER == 0}
     between = sorted({g for g in picks if g % MULTIPLIER})
     graph["4"]["inputs"]["multiplier"] = MULTIPLIER
+    if between:
+        print(f"interpolating {clip.name}: sends {count} of its frames to {comfy.destination(client.url)}")
     for chunk in sorted({g // MULTIPLIER // INTERVALS for g in between}):
         lo = chunk * INTERVALS
         hi = min(lo + INTERVALS, count - 1)

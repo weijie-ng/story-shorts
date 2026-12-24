@@ -1,7 +1,8 @@
 """`story-shorts check-faces <image|clip> --expect <ids>`: is it them, and do they look into the lens? Free and local.
 
 Likeness is the SFace cosine between a face in the picture and the person's own photos in
-02_references/characters/<id>/source/. The line a score must reach is calibrated per person by leaving one photo out:
+02_references/characters/<id>/source/ (a photo that matches none of the others is left out and named: it may show
+someone else). The line a score must reach is calibrated per person by leaving one photo out:
 the weakest of those best matches is what their own photos reach ("pass"), and half way between it and the closest
 stranger is "check". Looks into the lens are read by gaze.py on every face found, named or not.
 
@@ -236,6 +237,8 @@ class Line:
     check: float
     basis: str  # "leave-one-out over N photos" or "fixed, not calibrated"
     notes: list
+    photos: tuple = ()  # the person's photos a score is taken against
+    strays: tuple = ()  # those of their photos that do not match the others: until that is settled the line is in doubt
 
 
 def gallery(root: Path, name: str, engine) -> list:
@@ -278,34 +281,55 @@ def gallery(root: Path, name: str, engine) -> list:
     return out
 
 
+def _alone(mine: list) -> dict:
+    """{path: its best match} of one person's photos that match none of their other photos (a group photo where
+    someone else's face is the largest)."""
+    if len(mine) < 2:
+        return {}
+    best = {p.path: max(cosine(p.emb, q.emb) for q in mine if q is not p) for p in mine}
+    return {path: score for path, score in best.items() if score < SAME_PERSON}
+
+
 def calibrate(galleries: dict) -> dict:
-    """{name: Line} for every person with at least one usable photo (a face of MIN_PX or more)."""
+    """{name: Line} for every person with at least one usable photo (a face of MIN_PX or more). A photo that matches
+    none of the others is left out, of the line and of the scores, unless that would leave no photo."""
     usable = {n: [p for p in g if p.emb is not None and p.px >= MIN_PX] for n, g in galleries.items()}
+    left_out = {}
+    for name, mine in usable.items():
+        alone = _alone(mine)
+        if len(alone) < len(mine):
+            left_out[name] = alone
+            usable[name] = [p for p in mine if p.path not in alone]
     out = {}
     for name, mine in usable.items():
         if not mine:
             continue
-        notes = []
+        strays = list(left_out.get(name, ()))
+        notes = [f"{name}: {path} does not match the other photos ({score:.2f}): is it them, alone? Crop it to their "
+                 "face. It is left out of the line and of the scores"
+                 for path, score in left_out.get(name, {}).items()]
         best = {}
         for p in mine:  # the best match of each photo among the person's other pictures
             others = [s for s in (cosine(p.emb, q.emb) for q in mine if q is not p) if s < DUPLICATE]
             if others:
                 best[p.path] = max(others)
         if len(best) < 2:
-            out[name] = Line(FIXED_PASS, SAME_PERSON, "fixed, not calibrated",
-                             [f"{name}: add at least 2 different photos to source/ to calibrate the line"])
+            notes.append(f"{name}: add at least 2 different photos to source/ to calibrate the line")
+            out[name] = Line(FIXED_PASS, SAME_PERSON, "fixed, not calibrated", notes, tuple(mine), tuple(strays))
             continue
         worst, floor = min(best.items(), key=lambda kv: kv[1])
         strangers = [cosine(p.emb, q.emb) for p in mine for n, g in usable.items() if n != name for q in g]
         ceil = max(strangers, default=UNKNOWN)
         pass_ = max(floor, SAME_PERSON)
         if floor < SAME_PERSON:
+            strays.append(worst)
             notes.append(f"{name}: {worst} does not match the other photos ({floor:.2f}): is it them, alone? Crop it "
                          f"to their face. The line is held at {SAME_PERSON:.2f}")
         if ceil >= pass_:
             notes.append(f"{name}: the photos do not tell {name} from the others (a stranger reaches {ceil:.2f}), so "
                          "the score says little")
-        out[name] = Line(pass_, min(pass_, (pass_ + ceil) / 2), f"leave-one-out over {len(best)} photos", notes)
+        out[name] = Line(pass_, min(pass_, (pass_ + ceil) / 2), f"leave-one-out over {len(best)} photos", notes,
+                         tuple(mine), tuple(strays))
     return out
 
 
@@ -351,7 +375,8 @@ class Judge:
         return out
 
     def _score(self, emb, name: str, exclude=()) -> "float | None":
-        mine = [p for p in self.galleries.get(name, ()) if p.emb is not None and p.px >= MIN_PX]
+        line = self.lines.get(name)
+        mine = () if line is None else line.photos
         mine = [p for p in mine if p.sha256 not in exclude] or mine
         return max((cosine(emb, p.emb) for p in mine), default=None)
 
@@ -523,19 +548,20 @@ def _likeness_flag(name: str, what: str, score, at=None):
 
 def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool = True) -> list:
     """A flag for each stretch in which a face looks into the lens, from `at` to `until` when `timed`. `to_camera`
-    (True or character ids) is the shot's deliberate look: those faces are not judged."""
+    (True or character ids) is the shot's deliberate look: those faces are not judged, and nor is a face that cannot be
+    named (an invented character, an animal, a poor likeness), which may be any of them."""
     from story_shorts.review import Flag
 
     by_name = {}
     for look in looks:
-        if not meant_to_look(to_camera, look["name"] or ""):
+        if not (meant_to_look(to_camera, look["name"]) if look["name"] else to_camera):
             by_name.setdefault(look["name"], []).append(look)
     out = []
     for name, mine in by_name.items():
         for a, b, worst in gaze.ranges(mine, step):
             who = name or "a face"
             how = (f"gaze {worst['off_deg']:.0f} deg off the lens" if worst["basis"] == "iris" else
-                   f"head direction only, the eyes are not read: {worst['off_deg']:.0f} deg off the lens")
+                   f"head direction only, yaw only, the eyes are not read: {worst['off_deg']:.0f} deg off the lens")
             what = f"{who} looks into the lens" if worst["basis"] == "iris" else f"{who}'s head faces the lens"
             hint = f" (deliberate? add {who} to the shot's \"to_camera\")" if name and to_camera else ""
             out.append(Flag("lens_look", worst["severity"],

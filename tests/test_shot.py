@@ -9,7 +9,7 @@ from PIL import Image
 
 from conftest import spend_lines
 from fakes import FakeVideo
-from helpers import make_clip
+from helpers import make_clip, make_color_clip
 from story_shorts import check_clip as cc
 from story_shorts import clay, media
 from story_shorts import shot as shot_mod
@@ -941,6 +941,26 @@ def test_chained_frames_shot_sends_refs_after_the_chain_start(film):
     images = fake.calls[0]["images"]
     assert [p.name for p in images[1:]] == ["S02_end.png", "character-sheet.png"]
     assert "references only" in fake.calls[0]["roles"]
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("edit, starts_on", [
+    (None, "blue"), ({"reverse": True}, "red"), ({"drop": [[1.0, 1.5]]}, "lime"), ({"pingpong_s": 1.0}, "red"),
+    ({"from": {"shot": "S00", "start_s": 0.0, "end_s": 0.5}}, "red")])
+def test_a_chained_shot_starts_from_the_frame_the_cut_ends_on(film, edit, starts_on):
+    shots = [_shot("S00"), _shot("S01"), _shot("S02", mode="F2V", chain=True)]
+    build_film(film, shots=shots, extra_frames=())
+    source = "S00" if edit and "from" in edit else "S01"
+    make_color_clip(keep(film, source), ["red", "lime", "blue"], seconds=1.5)
+    if edit:  # "from" comes after `prompts`, which refuses a chain to an edit-only shot
+        spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+        spec["shots"][1]["edit"] = edit
+        (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    fake = FakeVideo()
+    run_shot(film, "S02", video=fake)
+    with Image.open(fake.calls[0]["images"][0]) as start:
+        rgb = start.convert("RGB").getpixel((start.width // 2, start.height // 2))
+    assert ["red", "lime", "blue"][rgb.index(max(rgb))] == starts_on
 
 
 def test_shot_file_keeps_the_attach_line_of_a_chained_shot(film):
