@@ -62,14 +62,12 @@ def soft_alpha(mask, feather: float):
     import cv2
     import numpy as np
 
-    alpha = np.zeros(mask.shape, np.float32)
     count, labels = cv2.connectedComponents(mask.astype(np.uint8))
     depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)  # px to the nearest pixel outside the mask
-    for i in range(1, count):
-        part = labels == i
-        fade = max(1.0, min(float(feather), float(depth[part].max())))
-        alpha[part] = np.clip(depth[part] / fade, 0, 1)
-    return alpha
+    deepest = np.zeros(count, np.float32)  # of each connected part
+    np.maximum.at(deepest, labels, depth)
+    fade = np.maximum(np.minimum(deepest, feather), 1)
+    return np.clip(depth / fade[labels], 0, 1).astype(np.float32)
 
 
 def _crop(mask) -> tuple:
@@ -112,16 +110,29 @@ def _inside(root: Path, name: str) -> tuple:
     return path, rel
 
 
-def _open_frame(path: Path):
+def _load(path: Path):
     from PIL import Image
 
+    try:
+        with Image.open(path) as img:
+            img.load()
+    except OSError as e:
+        raise ProjectError(f"could not read the picture {path.name} ({e})") from None
+    return img
+
+
+def _open_frame(path: Path):
     if path.suffix.lower() != ".png":
         raise ProjectError(f"{path.name} is not a PNG: a lossy format would change pixels outside the mask")
-    with Image.open(path) as img:
-        if img.mode not in ("RGB", "RGBA"):
-            raise ProjectError(f"{path.name} is a {img.mode} image; fix-frame works on 8-bit RGB or RGBA PNGs")
-        img.load()
-        return img
+    img = _load(path)
+    if img.mode not in ("RGB", "RGBA"):
+        raise ProjectError(f"{path.name} is a {img.mode} image; fix-frame works on 8-bit RGB or RGBA PNGs")
+    return img
+
+
+def _arg(path: str) -> str:
+    """A path as typed on a command line."""
+    return f'"{path}"' if " " in path else path
 
 
 def _candidate_name(path: Path) -> str:
@@ -168,6 +179,9 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
     if seeds < 1:
         raise ProjectError("--seeds must be 1 or more")
     ref_paths = [_inside(root, r) for r in refs or []]
+    if len(ref_paths) > 3:
+        raise ProjectError("at most 3 --ref pictures (the model's image 2 to 4)")
+    ref_images = [_load(ref).convert("RGB") for ref, _ in ref_paths]
     rgb = np.asarray(original.convert("RGB"))
     mask = read_mask(original.size, boxes, mask_png)
     x0, y0, x1, y1 = _crop(mask)
@@ -178,8 +192,6 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
     for i, (_, ref_rel) in enumerate(ref_paths):
         if f"<image{i + 2}>" not in text:
             print(f"warning: the prompt does not mention <image{i + 2}> ({ref_rel}), so the model may ignore it")
-    if len(ref_paths) > 3:
-        raise ProjectError("at most 3 --ref pictures (the model's image 2 to 4)")
     print(f"{rel}: mask {100 * mask.mean():.1f} % of the frame; sends the area {x0},{y0},{x1},{y1} at "
           f"{sent[0]}x{sent[1]}, {seeds} seed(s)")
     client, graph, why = comfy.ready(root, "qwen_edit")
@@ -195,9 +207,8 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
     base = Image.fromarray(rgb[y0:y1, x0:x1])
     graph["5"]["inputs"]["image"] = client.upload(_png(base.resize(sent, Image.LANCZOS)), ".png")
     graph["6"]["inputs"]["prompt"] = text
-    for i, (ref, _) in enumerate(ref_paths):
-        with Image.open(ref) as img:
-            name = client.upload(_png(img.convert("RGB")), ".png")
+    for i, ref in enumerate(ref_images):
+        name = client.upload(_png(ref), ".png")
         graph[str(20 + i)] = {"class_type": "LoadImage", "_meta": {"title": f"Reference picture (image {i + 2})"},
                               "inputs": {"image": name}}
         graph["6"]["inputs"][f"images.image_{i + 2}"] = [str(20 + i), 0]
@@ -245,14 +256,13 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
     tiles.append(("mask", Image.fromarray(red.astype(np.uint8))))
     _sheet(out / f"{name}_sheet.png", tiles)
     print(f"compare: {OUT_DIR}/{name}_sheet.png")
-    print(f"put one in place with: story-shorts fix-frame apply {OUT_DIR}/{made[0].name}  (nothing has changed yet)")
+    first = _arg(f"{OUT_DIR}/{made[0].name}")
+    print(f"put one in place with: story-shorts fix-frame apply {first}  (nothing has changed yet)")
     return made
 
 
 def apply(root: Path, candidate: str) -> str:
     """Put a candidate in its frame's place; the frame it replaces goes to _old/. Returns what happened."""
-    from PIL import Image
-
     root = Path(root)
     path, rel = _inside(root, candidate)
     found = re.fullmatch(r"(.+)_s\d+\.png", path.name)
@@ -268,10 +278,10 @@ def apply(root: Path, candidate: str) -> str:
     target = root / target_rel
     if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != made_from:
         raise ProjectError(f"{target_rel} changed since this candidate was made, so applying it would undo that "
-                           f"change: run fix-frame on it again (or `story-shorts restore {target_rel}` first)")
-    with Image.open(path) as new, Image.open(target) as old:
-        if new.size != old.size:
-            raise ProjectError(f"{rel} is {new.size[0]}x{new.size[1]}, {target_rel} {old.size[0]}x{old.size[1]}")
+                           f"change: run fix-frame on it again (or `story-shorts restore {_arg(target_rel)}` first)")
+    new, old = _load(path), _load(target)
+    if new.size != old.size:
+        raise ProjectError(f"{rel} is {new.size[0]}x{new.size[1]}, {target_rel} {old.size[0]}x{old.size[1]}")
     part = target.with_name(target.name + ".part")
     shutil.copyfile(path, part)
     try:
@@ -281,7 +291,7 @@ def apply(root: Path, candidate: str) -> str:
     text = f"{target_rel} now holds {path.name}"
     if aside:
         text += f"; the frame it replaced is at {aside.relative_to(root).as_posix()}"
-    text += f"\nto put it back: story-shorts restore {target_rel}"
+    text += f"\nto put it back: story-shorts restore {_arg(target_rel)}"
     state = approvals.file_state(root, target_rel)
     if state:
         text += "\n" + approvals.describe(state)

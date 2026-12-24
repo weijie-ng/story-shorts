@@ -211,6 +211,26 @@ def test_a_lossy_picture_is_refused(film, fake, capsys):
     assert "is not a PNG" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("broken", ["04_frames/S01_start.png", "02_references/door.png"])
+def test_a_picture_that_cannot_be_read_is_named(film, fake, broken, capsys):
+    _frame(film)
+    _picture(film / "02_references" / "door.png", size=(64, 64))
+    (film / broken).write_bytes(b"not a picture")
+    assert _run("--ref", "02_references/door.png") == 2
+    assert f"could not read the picture {broken.rsplit('/', 1)[1]}" in capsys.readouterr().err
+    assert not fake.graphs
+
+
+def test_the_apply_command_it_prints_works_for_a_name_with_spaces(film, fake, capsys):
+    _picture(film / "04_frames" / "the door é.png")
+    assert main(["fix-frame", "04_frames/the door é.png", "--box", BOX, "--prompt", "x", "--seeds", "1"]) == 0
+    out = capsys.readouterr().out
+    candidate = f"{OUT_DIR}/the door é_s1.png"
+    assert f'fix-frame apply "{candidate}"' in out
+    assert main(["fix-frame", "apply", candidate]) == 0
+    assert 'story-shorts restore "04_frames/the door é.png"' in capsys.readouterr().out
+
+
 def test_a_file_outside_the_film_is_refused(film, fake, tmp_path):
     from story_shorts.fix_frame import fix_frame
 
