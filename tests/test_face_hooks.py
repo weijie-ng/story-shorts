@@ -318,8 +318,9 @@ def test_a_reference_is_not_approved_unmeasured(film_ann, monkeypatch):
     _sheet(film_ann)
     monkeypatch.undo()
     monkeypatch.setenv(faces.CACHE_ENV, str(film_ann / "no-cache"))
-    with pytest.raises(ProjectError, match="cannot be measured.*check-faces --setup"):
+    with pytest.raises(ProjectError, match="cannot be measured.*check-faces --setup") as refused:
         approvals.approve(film_ann, SHEET)
+    assert "crop" not in str(refused.value) and "--override" not in str(refused.value)  # only the download is missing
     assert "not measured" not in approvals.approve(film_ann, SHEET, override="no models here")
 
 
@@ -409,7 +410,7 @@ def test_a_shot_warns_of_likeness_and_a_look_before_it_is_paid_for(film_ann, cap
     approvals.approve(film_ann, "S01_start")
     out = _dry_shot(film_ann, capsys)
     assert "warn  S01: S01_start.png: ann scores" in out
-    assert "warn  S01: S01_start.png: ann's head faces the lens" in out
+    assert "warn  S01: S01_start.png: a face's head faces the lens" in out and "a drawing or a stranger" in out  # not hers by score
     assert "dry run: nothing sent" in out
 
 
@@ -484,3 +485,9 @@ def test_doctor_marks_what_the_film_needs_and_does_not_have_and_still_passes(fil
     out = capsys.readouterr().out
     assert "! face models" in out and "! cat: a real person with no photos" in out
     assert "✓ face models" not in out
+
+
+def test_a_face_under_their_check_line_does_not_count_as_shown(film_ann, capsys):
+    _frame(film_ann, _face((0, 0, 200)))  # 0.37 against ann, under her check line
+    approvals.approve(film_ann, "S01_start")
+    assert "nothing sent shows ann's face at 60 px or more" in _dry_shot(film_ann, capsys)

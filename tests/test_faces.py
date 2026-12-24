@@ -9,6 +9,7 @@ import urllib.request
 
 import numpy as np
 import pytest
+from PIL import Image, ImageDraw
 
 import facekit
 from facekit import A1, A2, B1, B2, CHECK, FAIL, PASS, person, picture
@@ -284,10 +285,10 @@ def test_the_cached_embeddings_stay_out_of_git_and_go_with_their_photo(cast):
     faces.Judge(root)
     cache = root / faces.CACHE
     assert (cache.parent / ".gitignore").read_text(encoding="utf-8") == "*\n"
-    assert len(json.loads(cache.read_text(encoding="utf-8"))["people"]["ann"]) == 2
+    assert len(json.loads(cache.read_text(encoding="utf-8"))["found"]["ann"]) == 2
     (root / "02_references" / "characters" / "ann" / "source" / "photo2.png").unlink()
     faces.Judge(root)
-    assert len(json.loads(cache.read_text(encoding="utf-8"))["people"]["ann"]) == 1
+    assert len(json.loads(cache.read_text(encoding="utf-8"))["found"]["ann"]) == 1
 
 
 @pytest.mark.parametrize("start,end,fix", [(0.0, 1.0, "trim"), (4.75, 5.75, "trim"), (0.0, 5.75, "retake"),
@@ -302,3 +303,95 @@ def test_a_trim_is_suggested_only_for_a_look_at_the_head_or_tail(start, end, fix
     assert flaw_fixes.suggest_fix(flag, 6.0, "frames") == fix
     assert flaw_fixes.suggest_fix(flag, 6.0, "driver") == ("trim" if fix == "trim" else "blocking")
     assert faces.lens_flags(looks, to_camera={"Ann"}) == []  # read as the clay and driver checks read "to_camera"
+
+
+def test_a_face_under_the_check_line_is_given_no_ones_name(film, monkeypatch):
+    """A drawing or a toy scores a little against someone's photos. Calling it theirs flags a person who may not be
+    in the picture; the person expected there is still reported as failing."""
+    facekit.use(monkeypatch)
+    person(film, "ann", A1, A2)
+    picture(film / "F1.png", ((150, 180), 120, FAIL, 0), ((450, 180), 120, PASS, 0))  # FAIL scores 0.37, check 0.56
+    faces.check_faces(film, "F1.png")
+    data = _report(film, "F1")
+    assert [(f["name"], f["score"] > faces.UNKNOWN) for f in data["result"]["faces"]] == [(None, True), ("ann", True)]
+    other, ann = sorted(data["flags"], key=lambda f: f["severity"] != "low")
+    assert other["severity"] == "low" and "may be a drawing or a stranger" in other["text"]
+    assert ann["severity"] == "medium" and ann["who"] == "ann" and "drawing" not in ann["text"]
+
+    picture(film / "F2.png", ((150, 180), 120, FAIL, 0))
+    faces.check_faces(film, "F2.png", ["ann"])
+    data = _report(film, "F2")
+    assert data["result"]["people"]["ann"]["verdict"] == "fail" and data["result"]["faces"][0]["name"] is None
+    assert [(f["category"], f["severity"]) for f in data["flags"]] == [("likeness", "medium"), ("lens_look", "low")]
+
+
+def test_with_no_one_to_match_a_look_is_ranked_as_before(film, monkeypatch):
+    facekit.use(monkeypatch)
+    picture(film / "F1.png", ((320, 180), 120, PASS, 0))
+    faces.check_faces(film, "F1.png")
+    flag, = _report(film, "F1")["flags"]
+    assert flag["severity"] == "medium" and "drawing" not in flag["text"]
+
+
+def test_a_larger_false_detection_does_not_stand_in_for_the_person(cast):
+    root, _ = cast
+    ann = root / "02_references" / "characters" / "ann" / "source"
+    picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, PASS))  # not her, but the larger
+    judge = faces.Judge(root)
+    assert [p.px for p in judge.galleries["ann"]] == [120, 120, 120]
+    assert judge.lines["ann"].strays == () and judge.lines["ann"].notes == []
+    picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, (0, 60, 200)))  # no face of hers: still said
+    assert faces.Judge(root).lines["ann"].strays
+
+
+def _tilted(path, colour, size=120, at=(320, 180), angle=45):
+    """One face square turned `angle` degrees in the plane of the picture."""
+    img = Image.new("RGB", (size, size), colour)
+    ImageDraw.Draw(img).rectangle([size // 2 - 3, size // 2 - 3, size // 2 + 3, size // 2 + 3], fill=(255, 255, 255))
+    out = Image.new("RGB", (640, 360))
+    turned = img.rotate(angle, expand=True, fillcolor=(0, 0, 0))
+    out.paste(turned, (at[0] - turned.width // 2, at[1] - turned.height // 2))
+    out.save(path)
+    return path
+
+
+@pytest.mark.parametrize("angle", [45, -45])
+def test_a_tilted_face_is_read_again_level_before_it_fails(cast, angle):
+    root, _ = cast
+    _tilted(root / "F1.png", PASS, angle=angle)
+    faces.check_faces(root, "F1.png", ["ann"])
+    data = _report(root, "F1")
+    assert data["result"]["people"]["ann"]["verdict"] == "pass" and data["result"]["faces"][0]["name"] == "ann"
+    assert [f for f in data["flags"] if f["category"] == "likeness"] == []
+    judge = faces.Judge(root, ["ann"])
+    from story_shorts.review import imread
+
+    assert judge.reference(imread(root / "F1.png"), "ann")["verdict"] == "pass"
+
+
+def test_turning_the_crop_does_not_help_a_face_that_is_not_theirs(cast):
+    root, _ = cast
+    _tilted(root / "F1.png", (0, 60, 200))
+    faces.check_faces(root, "F1.png", ["ann"])
+    assert _report(root, "F1")["result"]["people"]["ann"]["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("colour,yaw,verdict", [(PASS, 55, "pass"), (FAIL, 55, "turned away"),
+                                                (PASS, 70, "turned away")])
+def test_a_head_side_on_counts_only_when_it_reaches_the_pass_line(cast, colour, yaw, verdict):
+    root, _ = cast
+    picture(root / "F1.png", ((320, 180), 120, colour, yaw))
+    faces.check_faces(root, "F1.png", ["ann"])
+    assert _report(root, "F1")["result"]["people"]["ann"]["verdict"] == verdict
+    from story_shorts.review import imread
+
+    assert faces.Judge(root).reference(imread(root / "F1.png"), "ann")["verdict"] == verdict
+
+
+def test_a_side_view_does_not_raise_the_score_of_a_sheet(cast):
+    root, _ = cast
+    picture(root / "F1.png", ((150, 180), 120, CHECK), ((450, 180), 120, PASS, 55))
+    from story_shorts.review import imread
+
+    got = faces.Judge(root).reference(imread(root / "F1.png"), "ann")
+    assert got["verdict"] == "check" and got["faces"] == 1

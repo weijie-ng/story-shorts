@@ -1,6 +1,7 @@
 """Stand-ins for the face engine. A "face" is a filled square: its colour is who it is (the embedding is the colour's
 direction), its size is the face's, and a white dot off its centre turns the head (the offset over the width, times
-180, is the yaw in degrees). No real face and no model is used."""
+180, is the yaw in degrees). A square tilted far over reads as GARBLED, as a face aligned by badly placed points does.
+No real face and no model is used."""
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,7 @@ B1, B2 = (0, 200, 80), (0, 200, 120)  # two photos of "ben"
 PASS = (200, 30, 30)  # close to ann
 CHECK = (100, 80, 200)  # between her line and the strangers'
 FAIL = (0, 0, 200)  # unlike her
+GARBLED = (0, 0, 200)  # RGB: what a tilted square is read as
 
 
 def square(draw, centre, size, colour, yaw=30):
@@ -67,6 +69,8 @@ class FakeEngine:
             white = (part.min(axis=2) > 200)
             colour = part[~white & (part.max(axis=2) > 40)].mean(axis=0)
             yaw = (np.nonzero(white)[1].mean() + 0.5 - w / 2) / w * 180 if white.any() else 0.0
+            if stats[i, 4] < 0.75 * w * h:  # a tilted square does not fill its box
+                colour = np.array(GARBLED[::-1], dtype=float)
             out.append(faces.Face((x, y, x + w, y + h), 0.9, _landmarks(yaw, (x + w / 2, y + h / 2), w, img.shape),
                                   colour))
         return out
