@@ -51,7 +51,7 @@ from story_shorts import edit_ops, edit_take, folders, interpolate, look_light, 
 from story_shorts.check_cuts import camera_move
 from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_join, total_frames
 from story_shorts.edit_take import quietest_stretch
-from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
+from story_shorts.known_flaws import format_known_flaws, known_flaws, next_numbered, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
 from story_shorts.media import FPS, SR, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
 from story_shorts.media import capture as _capture, stderr_tail as _tail
@@ -845,13 +845,6 @@ def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
     return out
 
 
-def _next_output(root: Path) -> Path:
-    n = 1
-    while (root / folders.EDIT / f"roughcut_v{n}.mp4").exists():
-        n += 1
-    return root / folders.EDIT / f"roughcut_v{n}.mp4"
-
-
 def register(sub) -> None:
     p = sub.add_parser("cut", help="Build the rough cut from the kept takes, frame-accurately.")
     p.add_argument("--plain", action="store_true",
@@ -859,13 +852,13 @@ def register(sub) -> None:
     p.add_argument("--no-narration", action="store_true",
                    help=f"leave the narration ({folders.STORY}/narration.json, {folders.EDIT}/vo/) out of the cut")
     p.add_argument("--only", help="a range of shots by shots.json order, e.g. S01-S04 (default: all)")
-    p.add_argument("--out", help=f"the cut to write (default: the next free {folders.EDIT}/roughcut_vN.mp4)")
+    p.add_argument("--out", help=f"the cut to write (default: {folders.EDIT}/roughcut_vN.mp4, one above the highest)")
 
 
 def run(args) -> int:
     root = find_root()
     only = shot_range(args.only, [s["id"] for s in _shots(root)])
-    out = root / args.out if args.out else _next_output(root)  # a relative --out is root-relative
+    out = root / args.out if args.out else next_numbered(root / folders.EDIT, "roughcut")  # --out is root-relative
     out = build_cut(root, out, only=only, smooth=not args.plain, narration=not args.no_narration).resolve()
     edl = json.loads(out.with_suffix(".edl.json").read_text(encoding="utf-8"))
     rows, total = edl["shots"], edl["frames"]

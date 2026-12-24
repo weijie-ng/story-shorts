@@ -551,3 +551,12 @@ def test_cut_out_writes_over_no_file_but_an_earlier_cut_or_export(film, monkeypa
     export.parent.mkdir(exist_ok=True)
     export.write_bytes(b"an earlier export")
     assert main(["cut", "--plain", "--out", export.relative_to(film).as_posix()]) == 0
+
+
+def test_cut_is_numbered_above_the_highest(film, monkeypatch):
+    _setup(film, [("S01", "s", None, None)])
+    (film / "07_edit").mkdir(exist_ok=True)
+    (film / "07_edit" / "roughcut_v5.mp4").write_bytes(b"an earlier cut")
+    monkeypatch.chdir(film)
+    assert main(["cut"]) == 0
+    assert (film / "07_edit" / "roughcut_v6.mp4").is_file()

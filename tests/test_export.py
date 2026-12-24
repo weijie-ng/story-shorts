@@ -8,6 +8,7 @@ from helpers import make_clip
 
 from story_shorts.cli import main
 from story_shorts.export import run_export
+from story_shorts.known_flaws import next_numbered
 from story_shorts.media import clip_frames, clip_size
 from story_shorts.project import ProjectError
 
@@ -258,3 +259,13 @@ def test_a_recording_that_changed_since_the_cut_is_timed_by_length(film, capsys)
     (film / "07_edit" / "vo" / "N01.wav").write_bytes(b"junk")  # not a WAV at all: still captioned, and named
     assert caption_cues(film, cut)[0].start == 0.5
     assert "N01.wav could not be read (EOFError)" in capsys.readouterr().out
+
+
+def test_a_new_cut_and_export_are_numbered_above_the_highest(film, monkeypatch, capsys):
+    """Low numbers that are free are not reused: every reader of "the latest" takes the highest."""
+    _cut(film, (360, 640), n=5)
+    make_clip(film / "08_exports" / "test-film_v7.mp4", seconds=1.0, size=(360, 640))
+    assert next_numbered(film / "07_edit", "roughcut").name == "roughcut_v6.mp4"
+    monkeypatch.chdir(film)
+    assert main(["export", "--no-captions"]) == 0
+    assert "saved 08_exports/test-film_v8.mp4 (from 07_edit/roughcut_v5.mp4)" in capsys.readouterr().out

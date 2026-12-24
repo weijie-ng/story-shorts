@@ -15,20 +15,13 @@ from pathlib import Path
 from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
 from story_shorts.cut import _tail, duck_envelope, read_audio
-from story_shorts.known_flaws import cut_flaw_lines, latest_cut
+from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
 from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DB = -18.0
 EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
-
-
-def _next_export(root: Path, slug: str) -> Path:
-    n = 1
-    while (Path(root) / EXPORT_DIR / f"{slug}_v{n}.mp4").exists():
-        n += 1
-    return Path(root) / EXPORT_DIR / f"{slug}_v{n}.mp4"
 
 
 def band_height(width: int) -> int:
@@ -132,8 +125,7 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
     require_ffmpeg()
     root = Path(root)
     cfg = load_config(root)
-    explicit = cut is not None
-    cut = Path(cut) if explicit else latest_cut(root)
+    cut = Path(cut) if cut is not None else latest_cut(root)
     if cut is None:
         raise ProjectError("no rough cut to export: run `story-shorts cut` first")
     if not cut.is_file():
@@ -143,7 +135,7 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
     w, h = clip_size(cut)
     cues = caption_cues(root, cut) if captions else []
     spans = [(p["at_s"], p["dur_s"]) for p in _narration_spans(cut)]
-    out = _next_export(root, cfg.slug)
+    out = next_numbered(root / EXPORT_DIR, cfg.slug)
     out.parent.mkdir(parents=True, exist_ok=True)
     letter = cfg.letterbox == "2.39" and cfg.aspect == "16:9"
     tmp = Path(tempfile.mkdtemp(prefix="export_", dir=out.parent))
@@ -219,22 +211,19 @@ def register(sub) -> None:
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
 
 
-def _print_known_flaws(root, cut) -> None:
-    """After the export: the known flaws in the cut, from its edit list. No edit list, nothing printed."""
-    for line in cut_flaw_lines(root, cut or latest_cut(root)):
-        print(line)
+def _shown(root: Path, path: Path) -> str:
+    """`path` as the film names it, or in full when it is outside the film."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def run(args) -> int:
     root = find_root()
-    out = run_export(root, cut=Path(args.cut) if args.cut else None,
-                     music=Path(args.music) if args.music else None, captions=not args.no_captions)
-    try:
-        shown = out.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        shown = str(out)
-    print(f"saved {shown}")
-    for line in light_step_warnings(root, Path(args.cut) if args.cut else latest_cut(root)):
+    cut = Path(args.cut) if args.cut else latest_cut(root)
+    out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions)
+    print(f"saved {_shown(root, out)} (from {_shown(root, cut)})")
+    for line in light_step_warnings(root, cut) + cut_flaw_lines(root, cut):
         print(line)
-    _print_known_flaws(root, Path(args.cut) if args.cut else None)
     return 0
