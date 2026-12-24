@@ -241,7 +241,7 @@ The film keeps working, with these differences:
 - `cut` and `export` convert colour exactly and tag the file bt709, so its brightness matches the takes (before, it
   came out a little darker). A take with no colour tags is read as bt709.
 - A clay rendered again needs your approval once more, even when nothing in it changed. On a shot with `clay_checks`,
-  a head turned into the lens for a second is now a must-fix.
+  a head that faces the lens for a second now stops that approval, unless the shot's `to_camera` names the character.
 - `init` never rewrites a `.gitignore`, so add these lines to the film's: `.story-shorts/claims/`,
   `.story-shorts/held_takes/` and `.story-shorts/locks/`.
 
