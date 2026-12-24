@@ -126,25 +126,41 @@ def _scale_matrix(matrix: str) -> str:
     return "bt2020" if matrix == "bt2020nc" else matrix  # the name every ffmpeg's `scale` knows
 
 
+def _to_rgb(tags: dict, size=None) -> str:
+    """The `scale` filter that reads a picture with the matrix and range of `tags` exactly, ready for an RGB format."""
+    to = f"{size[0]}:{size[1]}:" if size else ""
+    return f"scale={to}in_color_matrix={_scale_matrix(tags['matrix'])}:in_range={tags['range']}:flags={EXACT}"
+
+
 def decode_args(clip, size=None, pix_fmt: str = "bgr24", *, filters: str = "") -> list:
     """The whole ffmpeg command that writes the clip's video to stdout as raw `pix_fmt` (an RGB format) frames,
     converted exactly from the clip's own matrix and range (colour_tags). `size` (w, h) scales; `filters` run first,
     on the source frames (for example "trim=start_frame=10,setpts=PTS-STARTPTS,fps=24")."""
-    tags = colour_tags(clip)
-    to = f"{size[0]}:{size[1]}:" if size else ""
-    scale = f"scale={to}in_color_matrix={_scale_matrix(tags['matrix'])}:in_range={tags['range']}:flags={EXACT}"
-    vf = ",".join(x for x in (filters, scale, f"format={pix_fmt}") if x)
+    vf = ",".join(x for x in (filters, _to_rgb(colour_tags(clip), size), f"format={pix_fmt}") if x)
     return ["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", EXACT,
             "-f", "rawvideo", "-pix_fmt", pix_fmt, "-"]
 
 
-def encode_filter(tags: dict = BT709) -> str:
-    """The filter chain that turns RGB frames into yuv420p in the matrix and range of `tags` (colour_tags' shape)
-    and tags them so. Plain `-color_*` output options lose tags on a raw pipe; `setparams` keeps all four."""
-    matrix, rng = tags["matrix"], tags["range"]
-    return (f"scale=out_color_matrix={_scale_matrix(matrix)}:out_range={rng}:flags={EXACT},format=yuv420p,"
-            f"setparams=colorspace={matrix}:color_primaries={tags['primaries']}:color_trc={tags['transfer']}:"
-            f"range={rng}")
+def tag_filter(tags: dict = BT709) -> str:
+    """The filter that marks a picture with `tags` without converting it. Plain `-color_*` output options lose tags on
+    a raw pipe; `setparams` keeps all four."""
+    return (f"setparams=colorspace={tags['matrix']}:color_primaries={tags['primaries']}:"
+            f"color_trc={tags['transfer']}:range={tags['range']}")
+
+
+def encode_filter(tags: dict = BT709, pix_fmt: str = "yuv420p") -> str:
+    """The filter chain that turns RGB frames into `pix_fmt` (a YUV format) in the matrix and range of `tags`
+    (colour_tags' shape) and tags them so."""
+    return (f"scale=out_color_matrix={_scale_matrix(tags['matrix'])}:out_range={tags['range']}:flags={EXACT},"
+            f"format={pix_fmt},{tag_filter(tags)}")
+
+
+def conform_filter(src: dict, dst: dict, size) -> str:
+    """The filter chain that scales a yuv clip with the tags `src` to `size` (w, h) as yuv420p with the tags `dst`.
+    With one matrix and range it never leaves YUV; otherwise it goes through RGB, which converts on any ffmpeg."""
+    if (src["matrix"], src["range"]) == (dst["matrix"], dst["range"]):
+        return f"scale={size[0]}:{size[1]}:flags={EXACT},format=yuv420p,{tag_filter(dst)}"
+    return f"{_to_rgb(src, size)},format=gbrp,{encode_filter(dst)}"
 
 
 def encode_args(size, fps, tags: dict = BT709, *, pix_fmt: str = "bgr24") -> list:
@@ -193,11 +209,21 @@ def mean_luma(clip, frames=None, mask=None) -> float:
     return total / count
 
 
+def _still_args(clip) -> list:
+    """The output options that turn a frame of `clip` into an exact RGB still, from the clip's own colour tags. None
+    for a file ffprobe cannot read: ffmpeg then says what is wrong with it."""
+    try:
+        tags = colour_tags(clip)
+    except ProjectError:
+        return []
+    return ["-vf", f"{_to_rgb(tags)},format=rgb24", "-sws_flags", EXACT]
+
+
 def frame_at(clip, out: Path, at: float) -> Path:
-    """The frame at `at` seconds."""
+    """The frame at `at` seconds, its colour converted exactly."""
     require_ffmpeg()
     out = Path(out)
-    _ffmpeg(["-ss", f"{max(at, 0):.3f}", "-i", str(clip), "-frames:v", "1", str(out)])
+    _ffmpeg(["-ss", f"{max(at, 0):.3f}", "-i", str(clip), "-frames:v", "1", *_still_args(clip), str(out)])
     return out
 
 
@@ -207,7 +233,7 @@ def last_frame(clip, out: Path) -> Path:
     require_ffmpeg()
     out = Path(out)
     out.unlink(missing_ok=True)
-    _ffmpeg(["-sseof", "-0.5", "-i", str(clip), "-update", "1", str(out)])
+    _ffmpeg(["-sseof", "-0.5", "-i", str(clip), *_still_args(clip), "-update", "1", str(out)])
     if not out.exists() or out.stat().st_size == 0:
         raise ProjectError(f"could not extract the last frame from {Path(clip).name}")
     return out
