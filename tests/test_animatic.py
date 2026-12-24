@@ -163,3 +163,42 @@ def test_a_shot_with_no_length_is_named(film):
     _film(film, [{"id": "S01", "action": "A leaf falls."}])
     with pytest.raises(ProjectError, match='S01 has no "dur"'):
         animatic.build(film)
+
+
+def test_an_animatic_the_film_has_moved_past_cannot_be_approved(film, monkeypatch, capsys):
+    """The user watched the mp4: a picture or a length changed since would be approved unseen."""
+    _film(film)
+    monkeypatch.chdir(film)
+    assert main(["animatic"]) == 0
+    _png(film / "04_frames" / "S02_start.png", (0, 0, 200))
+    assert main(["approve", "animatic"]) != 0
+    assert "run `story-shorts animatic` again" in capsys.readouterr().err
+    assert main(["animatic"]) == 0
+    spec = json.loads((film / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+    spec["shots"][2]["dur"] = "4s"
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert main(["approve", "animatic"]) != 0 and gates.gate_state(film, "animatic") == "unapproved"
+    assert main(["animatic"]) == 0
+    assert main(["approve", "animatic"]) == 0
+
+
+def test_a_narration_line_is_placed_as_the_cut_places_it(film, monkeypatch):
+    """Where the film can anchor a line to a beat (narration_place), the animatic asks it for the offset."""
+    import sys
+    import types
+
+    fake = types.ModuleType("story_shorts.narration_place")
+    fake.takes_of = lambda root: {}
+    fake.resolve = lambda root, lines, takes: [{**x, "offset_s": 0.75} for x in lines]
+    monkeypatch.setitem(sys.modules, "story_shorts.narration_place", fake)
+    _film(film)
+    (film / "01_story").mkdir(exist_ok=True)
+    lines = [{"id": "N1", "shot": "S01", "text": "Anchored.", "anchor": {"beat": "door"}}]
+    (film / "01_story" / "narration.json").write_text(json.dumps({"lines": lines}), encoding="utf-8")
+    assert animatic.plan(film)["narration"][0]["offset_s"] == 0.75
+
+
+def test_a_card_reads_a_variable_as_its_name(film):
+    _film(film, [_shot("S01", action="{MIRA} opens the {SEA_CHEST}.")])
+    clay.clay_paths(film, "S01").mp4.unlink()
+    assert animatic.plan(film)["shots"][0]["card"] == "Mira opens the Sea Chest."

@@ -11,13 +11,15 @@ not (an unrecorded line lasts words / 2 a second).
 Writes 07_edit/animatic/animatic_vNN.mp4, animatic_vNN.md (each shot's length, picture and declared states, and what
 differs across each join) and animatic.json, and registers the `animatic` gate over animatic.json and the pictures. The
 json holds nothing that changes from run to run, so running again with the same film keeps an approval."""
+import importlib
 import json
+import re
 import subprocess
 import tempfile
 import textwrap
 from pathlib import Path
 
-from story_shorts import clay, continuity, driver_files, folders, gates, look_light, media, shot_fields
+from story_shorts import approvals, clay, continuity, driver_files, folders, gates, look_light, media, shot_fields
 from story_shorts.join_sheets import sans
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -90,11 +92,24 @@ def _entry(root: Path, spec: dict, sid: str) -> dict:
         seconds = _own_length(root, sid, kind) or _planned_s(shot, sid)
     entry["seconds"] = round(max(seconds, 1 / media.FPS), 3)
     if kind == "card":
-        entry["card"] = " ".join(str(shot.get("action", "")).split()[:CARD_WORDS])
+        action = re.sub(r"\{(\w+)\}", lambda m: m[1].replace("_", " ").title(), str(shot.get("action", "")))
+        entry["card"] = " ".join(action.split()[:CARD_WORDS])  # a {NAME} is read as the name: the user reads the card
     for key in ("state_in", "state_out", "state_reason"):
         if key in shot:
             entry[key] = shot[key]
     return entry
+
+
+def _placed(root: Path, lines: list) -> list:
+    """`lines` with "offset_s" worked out as `cut` works it out: a line may be anchored to a beat of its shot, which
+    narration_place reads, where that module exists."""
+    try:
+        place = importlib.import_module("story_shorts.narration_place")
+    except ModuleNotFoundError as e:
+        if e.name != "story_shorts.narration_place":
+            raise
+        return lines
+    return place.resolve(root, lines, place.takes_of(root))
 
 
 def _narration(root: Path) -> list:
@@ -104,7 +119,7 @@ def _narration(root: Path) -> list:
     if not (root / NARRATION_FILE).is_file():
         return []
     return [{"id": x["id"], "shot": x.get("shot", ""), "offset_s": float(x.get("offset_s") or 0), "text": x["text"]}
-            for x in _load_narration(root)["lines"]]
+            for x in _placed(root, _load_narration(root)["lines"])]
 
 
 def plan(root) -> dict:
@@ -119,6 +134,20 @@ def plan(root) -> dict:
 
 def _dump(data: dict) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def check_current(root) -> None:
+    """Refuse (ProjectError) to approve an animatic that no longer shows the film: a picture it was cut from, or the
+    shots, lengths or words, changed after it was made, so the user watched something else."""
+    record = gates.entry(root, "animatic")
+    if record is None or MANIFEST not in record["files"]:
+        return  # nothing made yet: the gate says so itself
+    changed = [p for p, digest in record["files"].items()
+               if (Path(root) / p).is_file() and approvals._sha256(Path(root) / p) != digest]
+    if changed or outdated(root):
+        what = ", ".join(changed) or "the shots, their lengths or the narration"
+        raise ProjectError(f"{what} changed after the animatic was made, so it no longer shows the film: run "
+                           "`story-shorts animatic` again, have the user watch it, then approve it")
 
 
 def outdated(root) -> bool:
