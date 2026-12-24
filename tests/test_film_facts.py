@@ -94,6 +94,18 @@ def test_route_problems_name_each_shot_and_key(project):
     assert ff.route_problems(project, spec) == []
 
 
+@pytest.mark.parametrize("lines, type_line, cause", [
+    ({"film_kind": "mixed"}, "animal", "01_story/brief.md says the film is mixed"),
+    ({"real_people": "a_one"}, "animal", "01_story/brief.md lists real people"),
+    ({}, "real person", "02_references/characters/a_one/character.md says real person")])
+def test_the_refusal_names_the_file_that_holds_the_cause(project, lines, type_line, cause):
+    brief(project, **lines)
+    character(project, "a_one", f"- **Type:** {type_line}")
+    text = ff.route_refusal(project, {"shots": [{"id": "S01"}]})
+    assert text.startswith(f"{cause}, so every shot")
+    assert ("brief.md" in text) == ("brief.md" in cause)
+
+
 def test_prompts_refuses_and_lists_the_shots(project):
     _refs(project)
     brief(project, film_kind="mixed")
@@ -102,6 +114,16 @@ def test_prompts_refuses_and_lists_the_shots(project):
         build_prompts(project)
     assert not (project / "05_prompts" / "S01.md").exists()
 
+
+def test_a_long_film_with_no_routes_is_refused_in_one_short_list(project):
+    brief(project, film_kind="mixed", real_people="a_one")
+    character(project, "a_one", "- **Type:** animal")
+    ids = [f"S{n:02d}" for n in range(1, 15)]
+    spec = {"shots": [{"id": s} if s == "S09" else {"id": s, "route": "frames"} for s in ids]}
+    text = ff.route_refusal(project, spec)
+    assert text.startswith("01_story/brief.md says the film is mixed and lists real people, so every shot")
+    assert text.endswith('(why that route): S01-S08, S10-S14 (13 shots): no "route_reason"; '
+                         'S09: no "route" and no "route_reason"')
 
 def test_a_paid_shot_refuses_and_a_dry_run_warns(film, capsys):
     (film / "02_references" / "hero.png").write_bytes(b"x")

@@ -63,6 +63,25 @@ def over_jobs(entries: list) -> set:
             if e.get("recoverable") is False and (m := INTERACTION.search(str(e.get("detail", ""))))}
 
 
+def settled(entries: list) -> list:
+    """The spend lines with each later correction of a job's cost ("corrects": its interaction id, written by a recovery
+    that learned what the provider charged) added into the job's own line, so that one call reads as one line at what
+    it cost."""
+    fixes: dict = {}
+    for e in entries:
+        if e.get("corrects"):
+            fixes[e["corrects"]] = fixes.get(e["corrects"], 0.0) + e["usd"]
+    out = []
+    for e in entries:
+        if fixes and e.get("command") in ITEM_COMMANDS:
+            found = INTERACTION.search(str(e.get("detail", "")))
+            job = e.get("job_id") or (found.group(1) if found else None)
+            if job in fixes:
+                e = {**e, "usd": e["usd"] + fixes.pop(job)}
+        out.append(e)
+    return out
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -192,7 +211,7 @@ def ledger(root) -> Ledger:
     spent: dict = {}  # item -> usd, for the calls that gave a video
     billed: list = []
     drivers: set = set()  # items a driver take paid for (an edit of one of its takes is not one)
-    log = spend.entries(root)
+    log = settled(spend.entries(root))
     over = over_jobs(log)
     for e in log:
         item, detail = e.get("item"), e.get("detail")

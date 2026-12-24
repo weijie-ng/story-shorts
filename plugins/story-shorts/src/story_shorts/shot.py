@@ -19,7 +19,7 @@ from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
-from story_shorts.shotfile import GROUP_ID, RAW, SHOT_ID, append_take, kept_take, next_take_id, parse_shot, wants_audio
+from story_shorts.shotfile import GROUP_ID, RAW, SHOT_ID, append_take, next_take_id, parse_shot, wants_audio
 
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
 
@@ -34,16 +34,18 @@ def _rel(root: Path, path: Path) -> str:
 def _plan(root: Path, shot, caps):
     """Check every input exists, before any key is read or call made.
 
-    Returns (chain, files): `chain` is (clip, take) for a chained start frame, else None;
+    Returns (chain, files): `chain` is (previous shot, clip, take) for a chained start frame, else None;
     `files` are the input images after it (the whole list when there is no chain)."""
     sid = shot.id
     chain, files = None, []
     if shot.chain_from:
-        clip, take = kept_take(root, shot.chain_from)
+        source, named = shot_fields.take_source(root, shot.chain_from)  # an edit-only shot shows another's take
+        clip, take = shotfile.named_take(root, source, named)
         if clip is None:
-            raise ProjectError(f"{sid} is chained from {shot.chain_from}, but no {shot.chain_from} take is marked "
-                               f"kept (✓) in {folders.PROMPTS}/{shot.chain_from}.md")
-        chain = (clip, take)
+            what = (f"no {source} take is marked kept (✓) in {folders.PROMPTS}/{source}.md" if named is None
+                    else f"{source} {named} is not a take on disk")
+            raise ProjectError(f"{sid} is chained from {shot.chain_from}, but {what}")
+        chain = (shot.chain_from, clip, take)
         files = [shot.chain_end] if shot.chain_end else []
     elif shot.mode == "i2v":
         files = list(shot.frames)
@@ -62,7 +64,8 @@ def _plan(root: Path, shot, caps):
     if shot.mode == "i2v" and not chain and not files:
         raise ProjectError(f"{sid}: no input frames; refusing a call that would ignore the chain")
     if shot.mode == "r2v" and not files:
-        raise ProjectError(f"{sid}: no reference images to send; check the **Attach:** line in {folders.PROMPTS}/{sid}.md")
+        raise ProjectError(f"{sid}: no reference images to send: name them in the shot's \"attach\" list in "
+                           f"{folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
     paths = [Path(root) / f for f in files]
     for p, name in zip(paths, files):
         if not p.is_file():
@@ -142,10 +145,8 @@ def _frame_refs(root: Path, shot, n_frames: int, caps) -> tuple:
 def _chain_start(root: Path, sid: str, prev: str, clip: Path, take) -> Path:
     frames = Path(root) / folders.GENERATIONS / "_frames"
     frames.mkdir(parents=True, exist_ok=True)
-    stem = f"{sid}_start_from_{prev}_{take.take}"
-    if take.trim is not None:
-        return media.cut_frame(clip, take.trim, frames / f"{stem}_at{take.trim:g}s.png")
-    return media.last_frame(clip, frames / f"{stem}.png")
+    at = f"_at{take.trim:g}s" if take.trim is not None else ""
+    return check_clip.chain_picture(root, prev, clip, take, frames / f"{sid}_start_from_{prev}_{take.take}{at}.png")
 
 
 def next_free_take(root: Path, sid: str) -> str:
@@ -329,12 +330,13 @@ def _ref_name(root: Path, path: Path) -> str:
     return _rel(root, path).removeprefix(f"{folders.REFERENCES}/").removesuffix(".png")
 
 
-def _trim_to_clay(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
-    """Cut a restyle back to the clay's real length: the model gets the padded clay, and Omni has returned double length."""
+def trim_back(root: Path, sid: str, tid: str, raw: Path, target: Path, real_s: float) -> None:
+    """Cut a restyle or an edit back to its source's real length (a clay, a short take): the model gets it padded to
+    whole seconds, and Omni has returned double length."""
     try:
         media.trim(raw, target, real_s)
     except ProjectError as e:
-        raise ProjectError(f"{sid} {tid}: the restyle is saved at {_rel(root, raw)}, but trimming it to {real_s:g}s "
+        raise ProjectError(f"{sid} {tid}: the result is saved at {_rel(root, raw)}, but trimming it to {real_s:g}s "
                            f"failed, so no take was logged: {e}") from None
 
 
@@ -469,7 +471,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
             used_note = f"; {used} rerun(s) used" if retry_shape else ""
             print(f"{sid} take {i + 1}: wrong shape{used_note}; stopping ({len(made)} of {count} take(s) made)")
             break
-        _trim_to_clay(root, sid, tid, raw, target, real_s)
+        trim_back(root, sid, tid, raw, target, real_s)
         notes = (f"{cfg.backend} US${cost:.3f}, {video_models.restyle_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
                  f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
@@ -560,10 +562,16 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     cfg = load_config(root)
     if backend:
         cfg = dataclasses.replace(cfg, backend=backend)
-    if shot_fields.is_edit_only(shot_fields.shot_entry(root, sid)):
+    entry = shot_fields.shot_entry(root, sid)
+    if shot_fields.is_edit_only(entry):
         raise ProjectError(f'{sid} is an edit-only shot (its "edit" has "from"): it is made from another shot\'s take, '
                            "so there is nothing to generate")
     shot = parse_shot(root, sid)
+    planned = entry.get("route", "blender")  # what `prompts` would build the file for now
+    if entry and shot.route != planned:  # everything below would answer for the route the shot has left
+        raise ProjectError(f"{sid}: {folders.PROMPTS}/{sid}.md was built for the {shot.route} route, but "
+                           f"{folders.PROMPTS}/shots.json now has the shot on the {planned} route: run "
+                           "`story-shorts prompts` first")
     if (tunnel or source_url) and shot.route != "driver":
         raise ProjectError(f"{sid} is not a driver shot: --tunnel and --source-url host a driver video only")
     take_gate.first_checks(root, [sid], dry_run)
@@ -669,7 +677,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     images = list(files)
     start_note = ""
     if chain:
-        clip, take = chain
+        _, clip, take = chain
         start = _chain_start(root, sid, shot.chain_from, clip, take)
         images.insert(0, start)
         start_note = f", start from {shot.chain_from} {take.take}" + (f" at {take.trim:g}s" if take.trim is not None else "")
@@ -759,7 +767,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     notes = f"recovered from {interaction_id}"
     if real_s:
-        _trim_to_clay(root, sid, tid, out, target, real_s)
+        trim_back(root, sid, tid, out, target, real_s)
         notes += f", clay restyle, trim to {real_s:g}s"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (recovered, no new spend)", flush=True)

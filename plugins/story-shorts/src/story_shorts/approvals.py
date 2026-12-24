@@ -122,9 +122,14 @@ def character_keys(root: Path, dirs, *, standins: bool = False) -> list[str]:
     return keys
 
 
-def _describe(key: str) -> str:
-    path, heading = _split_key(key)
-    return f"{heading} in {path}" if heading else path
+def _describe(*keys: str) -> str:
+    """How a reason names the recorded `keys` of one file."""
+    path = _split_key(keys[0])[0]
+    named = [heading for _path, heading in map(_split_key, keys) if heading]
+    if not named:
+        return path
+    listed = f"{', '.join(named[:-1])} and {named[-1]}" if len(named) > 1 else named[0]
+    return f"{listed} in {path}"
 
 
 def route(approve_id: str) -> str:
@@ -134,7 +139,8 @@ def route(approve_id: str) -> str:
 
 
 def review_reasons(root: Path, record, overrides: dict | None = None, approve_id: str | None = None) -> list[str]:
-    """What changed since `record` (an item's `inputs`), as "Moving in <file> changed since the approval". With
+    """What changed since `record` (an item's `inputs`), as "Moving in <file> changed since the approval", the
+    changed sections of one file in one reason ("Moving and Cannot in <file> ..."). With
     `approve_id` (what `story-shorts approve` takes for the item) each reason ends with the route that clears it
     (`route`). `overrides` maps an input's key to the text that replaces its reason (an input whose fix is not
     "have it reviewed"). A missing or malformed record (an approval from before inputs were recorded) is
@@ -143,8 +149,12 @@ def review_reasons(root: Path, record, overrides: dict | None = None, approve_id
         return []
     overrides = overrides or {}
     tail = f"; {route(approve_id)}" if approve_id else ""
-    return [overrides.get(k) or f"{_describe(k)} changed since the approval{tail}" for k, h in record.items()
-            if isinstance(k, str) and _input_hash(root, k) != h]
+    changed: dict = {}  # a file (or an input with a reason of its own) -> its changed keys, in recorded order
+    for k, h in record.items():
+        if isinstance(k, str) and _input_hash(root, k) != h:
+            changed.setdefault(k if k in overrides else _split_key(k)[0], []).append(k)
+    return [overrides.get(keys[0]) or f"{_describe(*keys)} changed since the approval{tail}"
+            for keys in changed.values()]
 
 
 def frame_inputs(root: Path, job: dict) -> dict:
@@ -162,9 +172,9 @@ def frame_inputs(root: Path, job: dict) -> dict:
     keys = character_keys(root, characters.named_characters(root, prompt))
     try:  # the images it is built from: its refs, or the source of a crop or compose job
         sources = jobs._sources(job)
-    except (KeyError, TypeError):
-        sources = job.get("refs", [])
-    keys += [r.replace("\\", "/") for r in sources if isinstance(r, str)]
+    except ProjectError:  # not listed as paths: `frames` says so
+        sources = []
+    keys += [r.replace("\\", "/") for r in sources]
     return record_inputs(root, keys)
 
 

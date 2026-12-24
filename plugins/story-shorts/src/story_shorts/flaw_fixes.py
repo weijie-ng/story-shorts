@@ -127,10 +127,11 @@ def suggest_fix(flag, video_s: "float | None" = None, route: "str | None" = None
 
 def suggest_for_flags(flags, video_s: "float | None" = None, route: "str | None" = None) -> "str | None":
     """The fix for a whole take: the most demanding among its high flags (among all if none is high), since a dearer
-    fix also covers a cheaper one's flaw. None when no flag in that set suggests one."""
+    fix also covers a cheaper one's flaw. A Flag that already names its fix keeps it (the check that raised it knew
+    more than the flag says). None when no flag in that set suggests one."""
     flags = [f for f in flags if isinstance(f, dict) or hasattr(f, "category")]
     pool = [f for f in flags if _get(f, "severity") == "high"] or flags
-    got = [x for x in (suggest_fix(f, video_s, route) for f in pool) if x]
+    got = [x for x in (getattr(f, "fix", None) or suggest_fix(f, video_s, route) for f in pool) if x]
     return max(got, key=RANK.index) if got else None
 
 

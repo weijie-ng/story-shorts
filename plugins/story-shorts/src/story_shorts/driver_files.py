@@ -9,7 +9,6 @@ yes "approved_hash", "inputs" and, when they confirmed it, "face_free". The stat
 What a paid job is sent is kept in `sent/<digest>/` (keep_sent), and the take's row names the digest, so the take is
 compared with that driver even after the shot is rendered again."""
 import hashlib
-import importlib
 import re
 import shutil
 from dataclasses import dataclass
@@ -143,23 +142,11 @@ def _inputs(root, sid: str, data: dict) -> dict:
     return record_inputs(root, character_keys(root, dirs, standins=True) + list(data.get("sources") or []))
 
 
-def _gate(root, sid: str, override: "str | None"):
-    """motion_check.gate's verdict (an object with refuse, message, warnings and overridden, like
-    clay_check.GateResult), or None where the motion checks are not installed."""
-    try:
-        motion_check = importlib.import_module("story_shorts.motion_check")
-    except ModuleNotFoundError as e:
-        if e.name != "story_shorts.motion_check":  # its own missing dependency must not pass for "no checks"
-            raise
-        return None
-    return motion_check.gate(root, sid, override)
-
-
 def approve_driver(root, sid: str, override: "str | None" = None, face_free: bool = False) -> str:
     """Record the sha256 of the driver mp4 as approved. Must-fix motion flags refuse unless `override` (the user's
     reason) accepts them. `face_free` records that the USER confirmed no real face and no private text is visible in
-    it: a driver take may put the file on a public URL."""
-    from story_shorts import clay_check  # lazily: it pulls in numpy
+    it: a driver take may put the file on a public URL. Without it an earlier confirmation is dropped."""
+    from story_shorts import clay_check, motion_check  # lazily: they pull in numpy, and motion_check imports this module
 
     p = driver_paths(root, sid)
     data = load(root, sid)
@@ -169,30 +156,46 @@ def approve_driver(root, sid: str, override: "str | None" = None, face_free: boo
     if data.get("sha256") and digest != data["sha256"]:
         raise ProjectError(f"{p.mp4.name} changed after the driver render, so driver.json no longer describes it; "
                            f"run story-shorts driver {sid} again")
-    result = _gate(root, sid, override)
-    if result is not None:
-        if result.refuse:
-            raise ProjectError(result.message)
-        for line in result.warnings:
-            print(f"warn  {line}")
+    result = motion_check.gate(root, sid, override)
+    if result.refuse:
+        raise ProjectError(result.message)
+    for line in result.warnings:
+        print(f"warn  {line}")
     inputs = _inputs(root, sid, data)
+    dropped = []
 
     def approve(cur: dict) -> None:
         cur["approved_hash"] = digest
         cur["inputs"] = inputs
-        if override and result is not None and result.overridden:
+        if override and result.overridden:
             cur["check_override"] = clay_check.override_record(result, override)
         else:
             cur.pop("check_override", None)
         if face_free:
             cur["face_free"] = {"by": "user", "sha256": digest}
+        elif (cur.pop("face_free", None) or {}).get("sha256") == digest:
+            dropped.append(True)
 
     clay._update(root, p, approve)
-    return f"approved {sid}:driver: {p.mp4.relative_to(root).as_posix()}" + (" (face-free)" if face_free else "")
+    note = " (face-free)" if face_free else ""
+    if dropped:
+        note = (" (the face-free confirmation is dropped, so no driver take is sent; to give it again: "
+                f"story-shorts approve {sid}:driver --face-free)")
+    return f"approved {sid}:driver: {p.mp4.relative_to(root).as_posix()}{note}"
 
 
 def is_face_free(root, sid: str) -> bool:
     """True while the user's face-free confirmation is for the driver mp4 that is on disk now."""
-    record = (load(root, sid) or {}).get("face_free")
-    digest = _sha256(driver_paths(root, sid).mp4)
+    return _confirmed(load(root, sid) or {}, _sha256(driver_paths(root, sid).mp4))
+
+
+def _confirmed(data: dict, digest: "str | None") -> bool:
+    record = data.get("face_free")
     return bool(digest) and isinstance(record, dict) and record.get("by") == "user" and record.get("sha256") == digest
+
+
+def cleared(data: dict, blob: bytes) -> bool:
+    """True when `data` (driver.json) records exactly the bytes `blob` as approved and face-free. For the command that
+    sends them: the states say what the file was when they read it."""
+    digest = hashlib.sha256(blob).hexdigest()
+    return data.get("approved_hash") == digest and _confirmed(data, digest)

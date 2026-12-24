@@ -76,6 +76,17 @@ def test_a_prop_that_does_not_stand_out_cannot_be_judged():
     assert check_props.take_box(_scene(), _mask((10, 10, 18, 18)))[1] == "too small to measure"
 
 
+@pytest.mark.filterwarnings("error")
+def test_a_prop_too_thin_to_measure_says_so():
+    """A ring, a thin diagonal stick and a prop cut in two fill a fair box and have no middle to read."""
+    yy, xx = np.mgrid[:SIZE[1], :SIZE[0]]
+    ring = np.abs(np.hypot(xx - 180, yy - 320) - 40) < 4
+    stick = _mask() & (np.abs((xx - 140) - (yy - 280)) < 4)
+    halves = _mask((140, 280, 154, 360)) | _mask((206, 280, 220, 360))
+    for mask in (ring, stick, halves):
+        assert check_props.take_box(_scene()[..., ::-1], mask) == (None, "too thin to measure: use --box")
+
+
 def test_a_size_off_by_the_limit_is_flagged():
     assert check_props.off(1.1, 10) and check_props.off(0.9, 10)
     assert not check_props.off(1.09, 10) and not check_props.off(None, 10)
@@ -319,3 +330,26 @@ def test_a_driver_take_is_measured_against_the_driver_it_was_sent(film):
     check_props.check_props(film, ["cup"])
     row, = _report(film)["props"]["cup"]["shots"]
     assert row["width_ratio"] is None and "does not hold the driver" in row["note"]
+
+
+@pytest.mark.ffmpeg
+def test_a_prop_drawn_away_from_its_place_in_the_plan_is_not_compared(film):
+    _prop(film, "lamp")
+    _shots(film, S01="The lamp glows.")
+    _driver_mask(film, "S01", "lamp")
+    _take(film, "S01", _scene())
+    check_props.check_props(film, ["lamp"], check_props.parse_boxes(["S01:lamp=70,70,90,85"]))
+    report = _report(film)
+    (row,) = report["props"]["lamp"]["shots"]
+    assert row["width_ratio"] is None and row["height_ratio"] is None and report["flags"] == []
+    assert row["note"] == "box given by eye; the plan does not fit this take: not compared"
+
+
+def test_blenders_log_is_shown_only_when_it_fails(capfd):
+    import sys
+
+    say = [sys.executable, "-c", "import sys; print('Read blend: a file'); sys.exit(int(sys.argv[1]))"]
+    assert check_props._quiet([*say, "0"]).returncode == 0
+    assert capfd.readouterr() == ("", "")
+    assert check_props._quiet([*say, "1"]).returncode == 1
+    assert "Read blend: a file" in capfd.readouterr().err

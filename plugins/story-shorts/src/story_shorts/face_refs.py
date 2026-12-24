@@ -67,8 +67,8 @@ def provenance(root, rel: str, name: str) -> dict:
         if job is None or path in seen:
             return set(), False
         try:
-            inputs = [str(s).replace("\\", "/") for s in jobs._sources(job)]
-        except (KeyError, TypeError):
+            inputs = [s.replace("\\", "/") for s in jobs._sources(job)]
+        except ProjectError:
             return set(), False
         traced = [trace(s, seen | {path}) for s in inputs]
         photos = set().union(*(t[0] for t in traced)) if traced else set()
@@ -118,11 +118,14 @@ def file_state(root, rel: str) -> "FileState | None":
 
 
 def _measure(root: Path, rel: str, name: str, photos: list) -> tuple:
-    """(result of faces.Judge.reference or None, the line or None, why it could not be measured or "")."""
+    """(result of faces.Judge.reference or None, the line or None, why it could not be measured or ""). Raises
+    faces.ModelsMissing."""
     from story_shorts.review import imread
 
     try:
         judge = faces.Judge(root, [name])
+    except faces.ModelsMissing:
+        raise
     except ProjectError as e:
         return None, None, str(e)
     if why := judge.missing(name):
@@ -137,7 +140,8 @@ def _measure(root: Path, rel: str, name: str, photos: list) -> tuple:
 def approve(root, item_id: str, override: "str | None" = None) -> str:
     """Approve a real person's reference image (its path in the film). With photos of them in source/, anything but a
     pass (under the line, too small to score, no face, or not measurable) needs `override`, the user's reason, and so
-    does a pass while one of those photos does not match the others."""
+    does a pass while one of those photos does not match the others. While the face models are missing, the refusal
+    says only how to get them: the picture may well be right."""
     root = Path(root)
     rel = _rel(root, root / item_id.replace("\\", "/"))
     name = person_of(root, rel)
@@ -154,7 +158,12 @@ def approve(root, item_id: str, override: "str | None" = None) -> str:
         said = f"likeness not measured: no photos in {characters.CHARACTERS}/{name}/{faces.SOURCE_DIR}/"
         problem = ""
     else:
-        result, line, why = _measure(root, rel, name, made["photos"])
+        try:
+            result, line, why = _measure(root, rel, name, made["photos"])
+        except faces.ModelsMissing as e:
+            if not override:
+                raise ProjectError(f"{rel}: likeness cannot be measured: {e}") from None
+            result, line, why = None, None, str(e)
         if result is None:
             said = problem = f"likeness cannot be measured: {why}"
         else:

@@ -124,8 +124,8 @@ def clip_hook(root, sid: str, clip) -> tuple:
 def shot_warnings(root, sids, frames=(), refs=(), chain=None, said=()) -> None:
     """Print what the pictures of a paid shot say before it is paid for: a face under a person's line, a look into the
     lens in a frame, and a person whose face no picture sent shows large enough. `frames` are the start and end frames,
-    `refs` the reference images, `chain` (clip, take) a chained start frame, `said` the people the command has already
-    warned that no picture of theirs is sent."""
+    `refs` the reference images, `chain` (previous shot, clip, take) a chained start frame, `said` the people the
+    command has already warned that no picture of theirs is sent."""
     root = Path(root)
     label = "+".join(sids)
     try:
@@ -139,10 +139,11 @@ def shot_warnings(root, sids, frames=(), refs=(), chain=None, said=()) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pictures = [(Path(p), Path(p).name) for p in frames]
             if chain:
-                from story_shorts.check_clip import _last_frame_of  # lazy: it imports this module
+                from story_shorts.check_clip import chain_picture  # lazy: it imports this module
 
-                clip, take = chain
-                pictures.insert(0, (_last_frame_of(clip, take, Path(tmp)), f"the last frame of {clip.name}"))
+                prev, clip, take = chain
+                pictures.insert(0, (chain_picture(root, prev, clip, take, Path(tmp) / "chain.png"),
+                                    f"the last frame of {clip.name}"))
             _warn_pictures(root, label, judge, expect, pictures, [Path(p) for p in refs], to_camera(root, sids), said)
     except Exception as e:  # a warning that cannot be worked out never stops a shot
         print(f"note: {label}: faces not checked before this shot: {e}")
@@ -155,7 +156,7 @@ def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, delibe
     for path, name in pictures:
         got = judge.picture(imread(path), expect)
         shown |= {n for n, p in got["people"].items()
-                  if p["score"] is not None and p["score"] >= faces.UNKNOWN and p["px"] >= faces.MIN_PX}
+                  if p["score"] is not None and judge.theirs(p["score"], n) and p["px"] >= faces.MIN_PX}
         for f in faces.picture_flags(got, deliberate):
             print(f"warn  {label}: {name}: {f.text}")
     for path in refs:

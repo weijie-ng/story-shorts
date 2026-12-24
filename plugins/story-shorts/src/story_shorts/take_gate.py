@@ -72,8 +72,22 @@ def _field_text(spec: dict, shot: dict, key: str) -> str:
     return re.sub(r"\s+", " ", expand(str(shot[key]), spec["variables"])).strip()
 
 
+def _inputs_behind(root: Path, shot: dict, sid: str) -> list:
+    """Of "dur", "attach" and "frames", those in which 05_prompts/<sid>.md differs from `shot`."""
+    try:
+        built = shotfile.parse_shot(root, sid)
+    except (ProjectError, OSError, ValueError):
+        return []
+    frames = [f"{folders.FRAMES}/{n}.png" for n in shot.get("frames", [])[1 if shot.get("chain") else 0:]]
+    said = {"dur": f"{built.duration}s", "attach": built.attach,
+            "frames": built.frames or [f for f in [built.chain_end] if f]}
+    now = {"dur": shot.get("dur"), "attach": [f"{folders.REFERENCES}/{n}.png" for n in shot.get("attach", [])],
+           "frames": frames}
+    return [key for key in now if now[key] != said[key]]
+
+
 def _behind(root: Path, spec: dict, sid: str) -> list:
-    """The prompt fields in which 05_prompts/<sid>.md differs from what shots.json says now. `spec` is as
+    """The fields in which 05_prompts/<sid>.md differs from what shots.json says now. `spec` is as
     prompts._load returns it."""
     shot = _shot_now(spec, sid)
     sent = _sent_prompt(root, sid).split("\n")
@@ -92,7 +106,7 @@ def _behind(root: Path, spec: dict, sid: str) -> list:
             said.append(f"{label}: {frame_sentence.add_to_camera(text, '9:16')}")
         if not any(x in said for x in lines):
             out.append(key)
-    return out
+    return out + _inputs_behind(root, shot, sid)
 
 
 def _sent_blocks(root: Path, spec: dict, sid: str) -> list:
@@ -150,10 +164,12 @@ def _check_refs(root: Path, label: str, sids: list, sent: list, takes_refs: bool
                     rows[row.kind, row.name] = row
     rows = list(rows.values())
     out = attachments.lines(label, rows) if dry_run else []
-    out += attachments.warnings(root, label, rows) + attachments.people_warnings(root, label, sent_refs(root, sent))
+    refusal = attachments.refusal(label, rows)
+    said = [r for r in rows if not (refusal and r.refuses)]  # the refusal names the others and says what to do
+    out += attachments.warnings(root, label, said) + attachments.people_warnings(root, label, sent_refs(root, sent))
     for line in out:
         print(line)
-    if refusal := attachments.refusal(label, rows):
+    if refusal:
         if allow or not refs:
             print(f"warn  {refusal}: sent anyway ({'--allow-missing-refs' if allow else '--no-refs'})")
         else:

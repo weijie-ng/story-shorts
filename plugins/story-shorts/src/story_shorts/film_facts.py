@@ -13,7 +13,6 @@ from pathlib import Path
 from story_shorts import characters, folders, shot_fields
 
 BRIEF = f"{folders.STORY}/brief.md"
-FILM_KINDS = ("animated", "photoreal", "mixed")
 
 
 def _line(root: Path, label: str) -> str:
@@ -44,21 +43,42 @@ def _key(name: str) -> str:
     return re.sub(r"[\s_-]+", "", name).casefold()
 
 
-def real_people(root: Path) -> set:
-    """The ids of the real people in the film: those the brief's "Real people" line lists, and every character folder
-    whose character.md says `**Type:** real person`. A listed name is read as the folder it names ("Ann Lee" is
+def _listed_people(root: Path) -> set:
+    """The ids the brief's "Real people" line lists. A listed name is read as the folder it names ("Ann Lee" is
     ann-lee); one that names no folder stays as written."""
     value = _line(root, "Real people")
     if re.match(r"(none|no one|nobody|no|n/?a|-)(?=$|[\s,;.:])", value, re.I):  # "none, all invented"
         value = ""
-    dirs = characters.character_dirs(root)
-    ids = {_key(d.name): d.name for d in dirs}
-    found = {ids.get(_key(n), n.strip()) for n in re.split(r"[,;]|\band\b", value) if n.strip()}
-    return found | {d.name for d in dirs if characters.is_real_person(d)}
+    ids = {_key(d.name): d.name for d in characters.character_dirs(root)}
+    return {ids.get(_key(n), n.strip()) for n in re.split(r"[,;]|\band\b", value) if n.strip()}
+
+
+def _declared_people(root: Path) -> list:
+    """The character folders whose character.md says `**Type:** real person`."""
+    return [d for d in characters.character_dirs(root) if characters.is_real_person(d)]
+
+
+def real_people(root: Path) -> set:
+    """The ids of the real people in the film: those the brief's "Real people" line lists, and every character folder
+    whose character.md says `**Type:** real person`."""
+    return _listed_people(root) | {d.name for d in _declared_people(root)}
+
+
+def _route_causes(root: Path) -> list:
+    """Why this film needs a route and a reason on every shot, each naming the file that says so; [] when it needs
+    none."""
+    brief = []
+    if (kind := film_kind(root)) in ("photoreal", "mixed"):
+        brief.append(f"says the film is {kind}")
+    if _listed_people(root):
+        brief.append("lists real people")
+    causes = [f"{BRIEF} {' and '.join(brief)}"] if brief else []
+    causes += [f"{characters.CHARACTERS}/{d.name}/character.md says real person" for d in _declared_people(root)]
+    return causes
 
 
 def needs_route_reason(root: Path) -> bool:
-    return film_kind(root) in ("photoreal", "mixed") or bool(real_people(root))
+    return bool(_route_causes(root))
 
 
 def route_problems(root: Path, spec: dict) -> list[str]:
@@ -83,8 +103,15 @@ def route_refusal(root: Path, spec: "dict | None" = None) -> "str | None":
     defaults to the film's shots.json."""
     from story_shorts import look_light  # lazily: it pulls in the image libraries
 
-    problems = route_problems(root, look_light.read_spec(root) if spec is None else spec)
+    spec = look_light.read_spec(root) if spec is None else spec
+    problems = route_problems(root, spec)
     if not problems:
         return None
-    return (f"{BRIEF} says the film is photoreal or mixed, or has real people, so every shot in {folders.PROMPTS}/"
-            'shots.json needs a "route" and a "route_reason" (why that route): ' + "; ".join(problems))
+    lacking: dict = {}  # what is missing -> the shots missing it, so a long film is not one line per shot
+    for line in problems:
+        sid, _, what = line.partition(": ")
+        lacking.setdefault(what, []).append(sid)
+    order = [str(s.get("id")) for s in spec.get("shots", []) if isinstance(s, dict)]
+    return (f"{' and '.join(_route_causes(root))}, so every shot in {folders.PROMPTS}/shots.json needs a \"route\" "
+            'and a "route_reason" (why that route): '
+            + "; ".join(f"{shot_fields.shot_ranges(ids, order)}: {what}" for what, ids in lacking.items()))

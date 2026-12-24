@@ -65,7 +65,7 @@ LOW_STEP_NEAR_M = 0.05  # "beside": its world box is this close (or closer) to t
 _REF_FRAME_AREA = 640 * 360  # the frame the provisional shares below were first counted at
 LOW_STEP_MIN_SHARE = 12 / _REF_FRAME_AREA  # it shows on a drawing when this share of the frame is its pixels, shown or covered (12 px at 640 x 360)
 OBJ_STATIC_M = 0.02  # a set object is steady when no corner moves more than this (the Blender side's STATIC_EPS_M)
-ENTRY_LIFT_M = 0.03  # a contact part first seen more than this above its support (the issue's "a few cm") is flagged
+ENTRY_LIFT_M = 0.03  # a contact part coming into the frame more than this above its support ("a few cm") is flagged
 ENTRY_LIFT_MUST_M = 0.08  # ... must-fix from this height, but only for a whole part (ENTRY_FULL_SEEN)
 ENTRY_FULL_SEEN = 0.9  # share of the part's own box inside the frame at entry that counts as a whole part
 FOOT_MIN_SHARE = 12 / _REF_FRAME_AREA  # a contact part is in frame when this share of the frame is its pixels in the id pass (3 x 4 px at 640 x 360)
@@ -1179,12 +1179,18 @@ def _entry_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
     entries: list = []  # (i, part, lift, seen)
     for seg in _segments(drawings):
         for part, rows in sorted(parts.items()):
-            shown = False
+            shown, least = False, 1.0  # the least of its box that was in the frame since it last showed
             for i in seg:
                 now = _foot_in_frame(rows[i])
-                lift = _lift(rows[i], floor) if now else None
-                if now and not shown and lift is not None:
-                    entries.append((i, part, lift, rows[i][1]))
+                if now:
+                    # it enters only when more of it is inside than before: not when it is there from the first
+                    # drawing, comes out from behind something or grows past the pixel threshold
+                    lift = _lift(rows[i], floor)
+                    if not shown and lift is not None and rows[i][1] > least + _EPS:
+                        entries.append((i, part, lift, rows[i][1]))
+                    least = 1.0
+                elif rows[i] is not None:
+                    least = min(least, rows[i][1])
                 shown = now
     events = [e for e in entries if e[2] > ENTRY_LIFT_M + _EPS]
     if not events:
@@ -1311,12 +1317,12 @@ def _skate_flag(m: dict, name: str, parts: dict, floor, ctx: dict):
 
 
 def check_feet(m: dict, intents: dict, ctx: dict):
-    """Contact parts recorded on a character (layout Stage 8): a part first seen more than ENTRY_LIFT_M above the
-    surface under it, which reads as a jump or a drop (must-fix only for a whole part, at or above ENTRY_LIFT_MUST_M),
-    and more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S (MAX_STEPS_PER_S for each pair of parts),
-    which reads as a scurry. A part is lifted by its sole height less the support height measured under it, or, where
-    the file has none, less the character's robust low sole (`foot_floor`). A character with no contact data is not
-    judged and gives no note."""
+    """Contact parts recorded on a character (layout Stage 8): a part that comes into the frame from outside it more
+    than ENTRY_LIFT_M above the surface under it, which reads as a jump or a drop (must-fix only for a whole part, at
+    or above ENTRY_LIFT_MUST_M), and more than MAX_STEPS_PER_S landings in a window of STEP_WINDOW_S
+    (MAX_STEPS_PER_S for each pair of parts), which reads as a scurry. A part is lifted by its sole height less the
+    support height measured under it, or, where the file has none, less the character's robust low sole
+    (`foot_floor`). A character with no contact data is not judged and gives no note."""
     names: list = []
     for d in m.get("drawings", []):
         for n, c in _lower(d.get("chars")).items():

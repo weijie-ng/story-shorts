@@ -99,13 +99,13 @@ class Comfy:
     def stats(self) -> dict:
         return self._json("/system_stats", timeout=PROBE_S)
 
-    def missing(self, wanted: dict) -> list:
+    def missing(self, wanted: dict, timeout: float = CALL_S) -> list:
         """What the graph `wanted` needs that this ComfyUI lacks, as "node X" and "model folder/file". A model the
         server lists under a subfolder is written into the graph as the server spells it."""
         found = []
         for node in wanted.values():
             cls = node["class_type"]
-            info = self._json(f"/object_info/{urllib.parse.quote(cls)}").get(cls)
+            info = self._json(f"/object_info/{urllib.parse.quote(cls)}", timeout=timeout).get(cls)
             if not info:
                 found.append(f"node {cls}")
                 continue
@@ -218,7 +218,7 @@ def doctor_lines(root=None) -> list:
             return [f"{head}: unavailable, {why}; {rest}"]
         lines = [f"{head}: ComfyUI at {url}, {_gpu(client.stats())}"]
         for name, label in FEATURES.items():
-            missing = client.missing(graph(name))
+            missing = client.missing(graph(name), PROBE_S)  # doctor is not to be held up
             state = f"unavailable, ComfyUI lacks {', '.join(missing)}" if missing else "ready"
             lines.append(f"  {label}: {state}")
     except ProjectError as e:

@@ -34,8 +34,12 @@ from story_shorts.project import ProjectError, find_root, load_config
 SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_driver.py"
 LIBRARY = f"{folders.BLENDER}/library"
 STARTING_LIBRARY = "library.blend"  # what --init-library writes
+# how the set is textured and the props added: by a script, so the starting library plus the script rebuild it
+DRESS = (f"a script, {LIBRARY}/dress_library.py, run as `story-shorts blender run {LIBRARY}/dress_library.py "
+         f"{LIBRARY}/{STARTING_LIBRARY}` (layout skill), not by hand")
 OVERRIDES = "driver_overrides.json"
 RES, SAMPLES = "720p", 32
+MEASURE_FACTS = 2  # raise it when motion_facts records more, so older facts are measured again
 PREVIEW_RES, PREVIEW_SAMPLES = "360p", 8
 LOW_ALPHA = 24  # fainter than this in props_rgba is sheer cloth or glass leaking through the holdout
 SHEET_TILES = 48
@@ -165,14 +169,17 @@ def _clean_alpha(path: Path) -> None:
 
 def _write_masks(ids_dir: Path, masks: Path, ids: dict, frames: int) -> tuple:
     """masks/<name>/f_0001.png (white = that group's visible pixels) from the id frames; (names written, names left
-    out because they show on no frame)."""
+    out because they show on no frame). They are written beside the old ones and swapped in at the end."""
     import numpy as np
     from PIL import Image
 
-    shutil.rmtree(masks, ignore_errors=True)
+    new, old = (masks.with_name(f"{masks.name}_{x}") for x in ("new", "old"))
+    for left in (new, old):
+        shutil.rmtree(left, ignore_errors=True)
     seen: set = set()
+    new.mkdir(parents=True)
     for name in ids:
-        (masks / name).mkdir(parents=True, exist_ok=True)
+        (new / name).mkdir()
     for n in range(1, frames + 1):
         with Image.open(_frame(ids_dir, n)) as im:
             found = clay_ids.id_map(np.asarray(im.convert("RGB")))
@@ -180,9 +187,17 @@ def _write_masks(ids_dir: Path, masks: Path, ids: dict, frames: int) -> tuple:
             mask = found == number
             if mask.any():
                 seen.add(name)
-            Image.fromarray(mask.astype(np.uint8) * 255).save(_frame(masks / name, n))
+            Image.fromarray(mask.astype(np.uint8) * 255).save(_frame(new / name, n))
     for name in set(ids) - seen:
-        shutil.rmtree(masks / name)
+        shutil.rmtree(new / name)
+    try:
+        if masks.exists():
+            os.replace(masks, old)
+        os.replace(new, masks)
+    except OSError as e:  # Windows: a mask is open in a viewer
+        raise ProjectError(f"could not replace {masks.name}/ ({e}); close anything that has a mask open and run the "
+                           "driver command again") from None
+    shutil.rmtree(old, ignore_errors=True)
     return sorted(seen), sorted(set(ids) - seen)
 
 
@@ -284,7 +299,7 @@ def _spec(root, sid: str, cfg, overrides: dict, *, res: str, samples: int, cpu: 
     if not library_files(root):
         raise ProjectError(f"no driver library in {LIBRARY}/: run `story-shorts driver --init-library` for a starting "
                            f"one from {folders.BLENDER_LOCATIONS}/*.blend (plain materials, day and night lights), "
-                           "then texture it in Blender")
+                           f"then texture it with {DRESS}")
     values, mine = root / clay_values.VALUES, overrides_path(root, sid)
     state = shot_fields.shot_entry(root, sid).get("state_in")
     light = state.get("light") if isinstance(state, dict) else None
@@ -302,8 +317,8 @@ def _measure_stamp(root, sid: str) -> dict:
     root = Path(root)
     files = [clay.clay_paths(root, sid).blend, overrides_path(root, sid), root / clay_values.VALUES,
              *library_files(root)]
-    return {"sources": {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()},
-            "cast": _character_kinds(root, sid)}
+    sources = {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()}
+    return {"facts": MEASURE_FACTS, "sources": sources, "cast": _character_kinds(root, sid)}
 
 
 def measure_is_current(root, sid: str) -> bool:
@@ -322,13 +337,13 @@ def _stamp(path: Path, stamp: dict) -> None:
     path.write_text(json.dumps({**data, **stamp}), encoding="utf-8")
 
 
-def run_measure(root, sid: str, *, cpu: bool = False) -> Path:
+def run_measure(root, sid: str) -> Path:
     """Write the shot's motion facts (driver/measure.json) from the blocking as it is now, rendering nothing."""
     root = Path(root)
     cfg = load_config(root)
     p = driver_files.driver_paths(root, sid)
     overrides = load_overrides(overrides_path(root, sid))
-    spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=cpu)
+    spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=False)  # no picture is rendered
     p.dir.mkdir(parents=True, exist_ok=True)
     stamp = _measure_stamp(root, sid)  # before the run: a change made during it is measured again
     with tempfile.TemporaryDirectory() as tmp:
@@ -349,6 +364,8 @@ def run_driver(root, sid: str, *, preview: bool = False, frames: "list | None" =
     res = PREVIEW_RES if preview else RES
     samples = PREVIEW_SAMPLES if preview else overrides.get("samples", SAMPLES)
     spec = _spec(root, sid, cfg, overrides, res=res, samples=samples, cpu=cpu)
+    # before any frame is looked at: the ones a running render has not finished would be deleted as unreadable
+    clay.refuse_running(progress.read(p.progress), f"the driver render of {sid}")
     require_ffmpeg()  # before a render that can take minutes
     size = frame_size(cfg.aspect, res)
     beauty = p.dir / "preview" if preview else p.beauty
@@ -470,7 +487,7 @@ def run(args) -> int:
             raise ProjectError("--init-library takes no shot and no other flag")
         rooms = init_library(root)
         print(f"Library: {LIBRARY}/{STARTING_LIBRARY} with the set of {', '.join(rooms)}, plain materials, an empty "
-              "PROPS, and day and night lights. Open it in Blender to texture the set and add the props.")
+              f"PROPS, and day and night lights. Texture the set and add the props with {DRESS}.")
         return 0
     if not args.shot:
         raise ProjectError("name a shot (story-shorts driver S04), or pass --init-library")

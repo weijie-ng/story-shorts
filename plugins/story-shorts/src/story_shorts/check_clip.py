@@ -118,10 +118,14 @@ class Previous(NamedTuple):
     take: str = ""
 
 
+def _take_end(clip: Path, take, out: Path) -> Path:
+    """Write to `out` the last picture of the take, at its trim."""
+    return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
+
+
 def _last_frame_of(clip: Path, take, qc: Path) -> Path:
     qc.mkdir(parents=True, exist_ok=True)
-    out = qc / f"{clip.stem}_last.png"
-    return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
+    return _take_end(clip, take, qc / f"{clip.stem}_last.png")
 
 
 def _one_line(text, limit: int = 100) -> str:
@@ -150,17 +154,31 @@ def _retimed_edit(root: Path, sid: str, notes: "list | None") -> "dict | None":
     return edit if edit_ops.retimes(edit) else None
 
 
-def _last_shown(clip: Path, take, edit: dict, sid: str, qc: Path) -> Path:
-    """The last picture the cut shows of shot `sid`, made from `clip` by its `edit`."""
+def _last_shown(clip: Path, take, edit: dict, sid: str, out: Path) -> Path:
+    """Write to `out` the last picture the cut shows of shot `sid`, made from `clip` by its `edit`."""
     source = edit.get("from")
     first, end = (edit_ops.frame_range(source["start_s"], source["end_s"]) if source
                   else edit_ops.take_range(media.clip_frames(clip), take.trim, take.head))
     positions = edit_ops.plan(first, end, edit).positions()
     if not positions:
         raise ProjectError(f'{sid}: its "edit" leaves no frames')
-    qc.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
     at = max(int(positions[-1] + 0.5) - 0.5, 0) / media.FPS  # half a frame early: ffmpeg takes the next one from there
-    return media.frame_at(clip, qc / f"{sid}_{clip.stem}_last.png", at)
+    media.frame_at(clip, out, at)
+    if not out.is_file():  # ffmpeg writes nothing, and says nothing, for a time past the end
+        raise ProjectError(f'{sid}: its "edit" ends on a frame that {clip.name} does not have')
+    return out
+
+
+def chain_picture(root: Path, prev_id: str, clip: Path, take, out: Path) -> Path:
+    """Write to `out` the picture a shot chained to `prev_id` starts from: the last one the cut shows of `clip`, the
+    take `take` it is made from. A paid call starts from it, so a malformed "edit" is refused, not passed over."""
+    edit = shot_fields.shot_entry(root, prev_id).get("edit")
+    if isinstance(edit, dict) and edit_ops.retimes(edit):
+        edit_ops.check_edit(edit, f"{folders.PROMPTS}/shots.json: {prev_id}")
+        return _last_shown(clip, take, edit, prev_id, out)
+    return _take_end(clip, take, out)
 
 
 def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = None) -> "Previous | None":
@@ -184,7 +202,8 @@ def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = 
     for clip, take, kind in candidates:
         try:
             older = kind == PREV_NEWEST and (newer_unreadable or failed_kept > _take_number(take.take))
-            image = _last_shown(clip, take, edit, prev_id, qc) if edit else _last_frame_of(clip, take, qc)
+            image = (_last_shown(clip, take, edit, prev_id, qc / f"{prev_id}_{clip.stem}_last.png") if edit
+                     else _last_frame_of(clip, take, qc))
             return Previous(image, clip.name, PREV_OLDER if older else kind, take.take)
         except ProjectError as e:
             newer_unreadable = newer_unreadable or kind == PREV_NEWEST
@@ -205,15 +224,17 @@ def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = 
 def planned_length(root, shot, row) -> tuple:
     """(seconds, trimmed): how long a take should be, and whether it was cut to exactly that length.
 
-    A Blender take is trimmed to its clay's real length, which its notes record ("trim to 4.5s"; the clay's
-    clay.json when they don't), so it should be exactly that long. A driver take keeps its driver render's length.
-    Any other take is planned at the shot's length."""
+    A restyle of a Blender shot's clay is trimmed to the clay's real length, which its notes record ("trim to 4.5s";
+    the clay's clay.json when they only say "clay restyle"), so it should be exactly that long. Any other take of a
+    Blender shot (one added by hand, say) is planned at the clay's length and was not cut to it. A driver take keeps
+    its driver render's length. Any other take is planned at the shot's length."""
     if shot.route == "blender":
         m = TRIMMED_TO.search(row.notes) if row else None
         if m:
             return float(m.group(1)), True
         try:
-            return float(json.loads(clay.clay_paths(root, shot.id).json.read_text(encoding="utf-8"))["real_s"]), True
+            real = float(json.loads(clay.clay_paths(root, shot.id).json.read_text(encoding="utf-8"))["real_s"])
+            return real, bool(row) and "clay restyle" in row.notes
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if shot.route == "driver" and (seconds := driver_files.seconds(root, shot.id)):
@@ -498,7 +519,7 @@ MEASURES = {
 # `audio` is raised only for a shot that wants sound (`audio_wanted`), and `fps` against the film's frame rate.
 FILE_FLAGS = {"length": "the clip's duration against the plan", "shape": "the frame's aspect",
               "fps": "the frame rate the file reports", "audio": "the sound track's presence and level",
-              "motion": "the median frame difference of the whole clip", "frozen": "a run of unchanged frames at the head or tail"}
+              "motion": "the frame difference of the clip's busiest half second", "frozen": "a run of unchanged frames at the head or tail"}
 
 
 def find_jumps(d, fps: float, *, floor: float = JUMP_FLOOR, ratio: float = JUMP_RATIO,
@@ -1066,6 +1087,16 @@ def held_seconds(d, fps: float) -> tuple:
     return round(moving[0] / fps, 2), round((len(d) - 1 - moving[-1]) / fps, 2)
 
 
+def busiest_motion(d, fps: float) -> float:
+    """The mean change per frame of the busiest half second of `d`, each half second's largest step left out, so that
+    one keyframe or one sudden change of a still picture does not pass for movement. A clear action among long holds
+    keeps the median of the clip under STILL, and this over it."""
+    import numpy as np
+
+    d = np.sort(np.lib.stride_tricks.sliding_window_view(d, min(max(2, round(fps / 2)), len(d))), axis=1)
+    return float(d[:, :max(1, d.shape[1] - 1)].mean(axis=1).max())
+
+
 def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tail: bool = False,
                  video_s: "float | None" = None) -> list:
     """Flags for a frozen first or last half second of `d`. A hold the plan expects (`hold_head`, `hold_tail`: the
@@ -1090,6 +1121,27 @@ def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tai
     elif len(d) > 2 * q and d[-q:].mean() < STILL:
         flags.append(Flag("frozen", "medium", "frozen last half second", round(end - 0.5, 2)))
     return flags
+
+
+def shown_frozen_flags(d, fps: float, dur: float, head: "float | None", trim: "float | None", *, video_s: float,
+                       hold_head: bool = False, hold_tail: bool = False) -> tuple:
+    """(flags, held): `frozen_flags` and `held_seconds` of the part of the take the cut shows, from its row's "head"
+    to its "trim": a hold that they leave out is not in the film. Times stay the take's own."""
+    from story_shorts import flaw_fixes
+
+    total = len(d) + 1
+    first, end = edit_ops.take_range(total, trim, head) if len(d) else (0, total)
+    if end - first < 2:  # cut points that leave nothing are the cut's to refuse; the whole take is judged here
+        first, end = 0, total
+    cut = (first, end) != (0, total)
+    shown_s = (end - first) / fps if cut else video_s
+    shown = d[first:end - 1]
+    flags = frozen_flags(shown, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=shown_s)
+    if cut:
+        for f in flags:
+            f.fix = flaw_fixes.suggest_fix(f, shown_s)  # an end of what is shown is an end of the take to the cut
+            f.at = round(f.at + first / fps, 2)
+    return flags, held_seconds(shown, fps) if len(shown) else (0.0, 0.0)
 
 
 def planned_holds(shot) -> tuple:
@@ -1273,13 +1325,14 @@ def _snap_text(r: dict) -> str:
 
 
 def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=False, hold_head=False,
-                 hold_tail=False, audio_wanted=True) -> tuple:
+                 hold_tail=False, audio_wanted=True, head=None, trim=None) -> tuple:
     """Free measurements: (flags, metrics).
 
     `trimmed`: the clip was cut to exactly `planned_s` (a Blender take, cut to its clay's real length), so a video
     more than 0.1 s short of it came back short from the model: a high flag.
     `hold_head`, `hold_tail`: the plan expects the take to hold still at its start or end (see `planned_holds`
     and `clay_holds`), so that is not flagged as frozen.
+    `head`, `trim`: the cut points of the take's row; a frozen head or tail is measured between them.
     `audio_wanted`: False for a shot the plan mutes ("audio": {"mute": true}): a missing or silent track is then
     not a flaw."""
     import cv2
@@ -1310,6 +1363,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
                                         aligned=aligned_steps)
     q = max(1, round(fps / 2))  # half a second
     median = float(np.median(d)) if len(d) else 0.0
+    busiest = busiest_motion(d, fps) if len(d) else 0.0
     jumps = find_jumps(d, fps)
     dissolves = find_dissolves(small, fps)
     pop_regions = find_pop_regions(block_steps, fps) if block_steps else []
@@ -1330,7 +1384,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     if MEASURES["snap_aligned"]["flags"]:
         snap_regions = sorted((snap_regions + aligned_regions)[:MAX_SNAP_FLAGS], key=lambda r: r["step"])
     tone_jumps = find_tone_jumps(tone_frames, fps, jumps, pops)
-    held = held_seconds(d, fps) if len(d) else (0.0, 0.0)
+    frozen, held = shown_frozen_flags(d, fps, dur, head, trim, video_s=video_s, hold_head=hold_head,
+                                      hold_tail=hold_tail)
 
     match = None
     if prev_last is not None and first is not None:
@@ -1361,8 +1416,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("audio", "medium", "no audio track"))
     elif audio_wanted and float(mean.group(1)) < -55:
         flags.append(Flag("audio", "medium", f"audio nearly silent ({mean.group(1)} dB)"))
-    flags += frozen_flags(d, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=video_s)
-    if len(d) and median < STILL:
+    flags += frozen
+    if len(d) and median < STILL and busiest < STILL:
         flags.append(Flag("motion", "medium", "almost no motion in the whole clip"))
     flags += jump_flags(jumps)
     for t in dissolves[:MAX_DISSOLVE_FLAGS]:
@@ -1385,7 +1440,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         "duration_s": round(dur, 2), "video_s": round(video_s, 2), "size": f"{v['width']}x{v['height']}",
         "mean_volume_db": float(mean.group(1)) if mean else None,
         "motion_head": round(float(d[:q].mean()), 2) if len(d) else None,
-        "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
+        "motion_busiest": round(busiest, 2), "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
         "held_head_s": held[0], "held_tail_s": held[1],
         "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "pop_regions": [{**r, "box": list(r["box"])} for r in pop_regions],
         "aligned_pops_s": [r["t"] for r in aligned_pops],
@@ -1902,6 +1957,7 @@ def write_ends_image(clip, out: Path) -> Path:
     blend = cv2.addWeighted(frames[0], 0.5, frames[2], 0.5, 0)
     tiles = [label(f, f"{t:.2f}s") for f, t in zip(frames, times)]
     tiles.append(label(blend, f"blend {times[0]:.2f}s + {times[2]:.2f}s"))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     imwrite(out, np.hstack(tiles))
     return Path(out)
 
@@ -2080,7 +2136,8 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     if source and source.is_file():  # the clay (or driver) is measured like the take: where it is still, a hold is planned
         hold_head, hold_tail = clay_holds(source, planned_s)
     flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
-                                  hold_tail=hold_tail, audio_wanted=wants_audio(root, sid))
+                                  hold_tail=hold_tail, audio_wanted=wants_audio(root, sid),
+                                  head=row.head if row else None, trim=row.trim if row else None)
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
     face_flags, face_notes, faces_found = face_hooks.clip_hook(root, sid, clip)  # [] for a film with no one to check

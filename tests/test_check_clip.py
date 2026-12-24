@@ -3928,3 +3928,76 @@ def test_check_clip_reads_the_shots_mute_flag(film_with_shots):
     f.write_text(json.dumps(spec), encoding="utf-8")
     check_clip(film_with_shots, "S01", local_only=True)
     assert "audio" not in cats()
+
+
+@pytest.mark.ffmpeg
+def test_motion_is_judged_by_the_busiest_stretch(tmp_path):
+    """An action among long holds is motion; a still picture, with or without one blink, is not."""
+    import numpy as np
+
+    from story_shorts import media
+    from story_shorts.check_clip import local_checks
+
+    def clip(name, x_of):
+        def frames():
+            for k in range(72):
+                f = np.full((320, 180, 3), 90, np.uint8)
+                if (x := x_of(k)) is not None:
+                    f[120:180, x:x + 40] = 220
+                yield f
+
+        out = tmp_path / name
+        media.write_frames(frames(), out, (180, 320), "24", media.BT709)
+        return local_checks(out, 3.0, audio_wanted=False)
+
+    flags, metrics = clip("acts.mp4", lambda k: 8 * min(max(k - 25, 0), 16))  # 16 of 71 steps move
+    assert metrics["motion_mid"] < 0.6 < metrics["motion_busiest"]
+    assert "motion" not in [f.category for f in flags]
+    for name, x_of in (("still.mp4", lambda k: 20), ("blink.mp4", lambda k: 20 if k < 71 else None)):
+        flags, _ = clip(name, x_of)
+        assert "almost no motion in the whole clip" in [f.text for f in flags], name
+
+
+@pytest.mark.parametrize("notes, trimmed", [("added: a shot film of my own, US$0", False), ("api, clay restyle", True),
+                                            ("api, 6s, clay restyle, trim to 5.5s", True)])
+def test_only_a_clay_restyle_was_cut_to_the_clays_length(film, notes, trimmed):
+    from story_shorts.check_clip import planned_length
+    from story_shorts.shotfile import parse_shot, takes
+    from test_shot import _blender_film, _fake_clay
+
+    _blender_film(film, attach=[])
+    _fake_clay(film, real_s=5.5, padded_s=6, clip=False)
+    keep(film, "S04", "T01", notes=notes)
+    (row,) = takes(film, "S04")
+    assert planned_length(film, parse_shot(film, "S04"), row) == (5.5, trimmed)
+
+
+def test_the_ends_image_makes_its_folder(tmp_path):
+    from story_shorts.check_clip import write_ends_image
+
+    clip = make_clip(tmp_path / "c.mp4", seconds=1.0)
+    assert write_ends_image(clip, tmp_path / "qc" / "clips" / "c_ends.png").is_file()
+
+
+def test_a_hold_the_rows_cut_points_leave_out_is_not_flagged(film_with_shots):
+    _take(film_with_shots, seconds=4.0, freeze_tail=2.0)
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "frozen last half second" in [f["text"] for f in _flags(film_with_shots)]
+    f = film_with_shots / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("| api |", "| api, trim 4s |"), encoding="utf-8")
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert [x for x in _flags(film_with_shots) if x["category"] == "frozen"] == []
+
+
+def test_holds_are_measured_between_head_and_trim():
+    """Times stay the take's own, and a hold that is still shown is still a trim."""
+    import numpy as np
+
+    from story_shorts.check_clip import shown_frozen_flags
+
+    d = np.array([0.0] * 46 + [5.0] * 100 + [0.0] * 25)  # still for the first 1.9 s and the last 1 s of 7.2 s
+    flags, held = shown_frozen_flags(d, 24, 7.17, 1.58, None, video_s=7.17)
+    assert [f.text for f in flags] == ["frozen last half second"] and held[0] == pytest.approx(8 / 24, abs=0.01)
+    flags, held = shown_frozen_flags(d, 24, 7.17, 0.5, 6.0, video_s=7.17)
+    assert [(f.text, f.at, f.fix) for f in flags] == [("frozen first half second", 0.5, "trim")]
+    assert held == (pytest.approx(34 / 24, abs=0.01), 0.0)

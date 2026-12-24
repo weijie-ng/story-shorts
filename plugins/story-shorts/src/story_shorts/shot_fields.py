@@ -105,6 +105,30 @@ def take_source(root, sid: str) -> tuple:
     return sid, None
 
 
+def refuse_edit_only(root, sid: str) -> None:
+    """Refuse a command that works on a shot's own take, prompt or clay for a shot made from another shot's take, and
+    name that shot."""
+    source, take = take_source(root, sid)
+    if source != sid:
+        shown = f"{source}'s {take or 'kept'} take"
+        raise ProjectError(f'{sid} is made from {shown} (its "edit" has "from"), so it has no take, prompt file or '
+                           f"clay of its own: run this on {source}")
+
+
+def shot_ranges(ids: list, order: list) -> str:
+    """The shots `ids`, listed short: in the film's `order`, three or more neighbours read "S01-S10", and the count
+    follows when any are folded."""
+    at = {sid: n for n, sid in enumerate(order)}
+    runs = []
+    for sid in sorted(ids, key=at.__getitem__):
+        if runs and at[sid] == at[runs[-1][-1]] + 1:
+            runs[-1].append(sid)
+        else:
+            runs.append([sid])
+    text = ", ".join(f"{r[0]}-{r[-1]}" if len(r) > 2 else ", ".join(r) for r in runs)
+    return f"{text} ({len(ids)} shots)" if any(len(r) > 2 for r in runs) else text
+
+
 def to_camera_ids(raw_shot: dict) -> "bool | set":
     """Who is meant to look into the lens: True (anyone), a set of character ids, or False when the key is unset.
     A list item that is no id (`prompts` refuses it) is left out, so a command that skips that check still runs."""

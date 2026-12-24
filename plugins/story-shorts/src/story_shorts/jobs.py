@@ -100,14 +100,29 @@ def resolve_spec(root: Path, spec: dict, read_style: bool = True) -> dict:
     return spec
 
 
+_INPUT_SHAPES = {"lineup": '{"items": [{"image": "<path>", "height_cm": 30}]}', "floorplan": '"<path>"',
+                 "crop": '{"image": "<path>", "box": [left, top, right, bottom]}', "compose": '["<path>", ...]',
+                 "refs": '["<path>", ...]'}
+
+
 def _sources(job: dict) -> list[str]:
-    if "lineup" in job:
-        return [i["image"] for i in job["lineup"]["items"]]
-    if "floorplan" in job:
-        return [job["floorplan"]]
-    if "crop" in job:
-        return [job["crop"]["image"]]
-    return job.get("compose", job.get("refs", []))
+    """The images a job is made from, as it names them; a ProjectError naming the job when they are not paths."""
+    key = next((k for k in ("lineup", "floorplan", "crop", "compose") if k in job), "refs")
+    try:
+        if key == "lineup":
+            found = [i["image"] for i in job[key]["items"]]
+        elif key == "floorplan":
+            found = [job[key]]
+        elif key == "crop":
+            found = [job[key]["image"]]
+        else:
+            found = job.get(key, [])
+    except (KeyError, TypeError):
+        found = None
+    if not (isinstance(found, list) and all(isinstance(p, str) for p in found)):
+        raise ProjectError(f'job {job.get("id") or job.get("out")}: "{key}" must be like {_INPUT_SHAPES[key]}, with '
+                           "each path as text")
+    return found
 
 
 def is_edit_job(job: dict, prompt: str) -> bool:
@@ -349,6 +364,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
     backends: dict[str, ImageBackend] = {}  # by the backend id of the record
     results: list[JobResult] = []
     estimate: list[tuple[str, float]] = []
+
+    for job in jobs:  # a job whose inputs are not paths stops the run here, before it is read any further
+        _sources(job)
 
     def finish(job, status, note="", usd=0.0, line=None):
         results.append(JobResult(job["id"], job["out"], status, note, usd))

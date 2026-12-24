@@ -324,6 +324,23 @@ def test_a_prompt_file_that_is_behind_shots_json_is_named_before_it_is_sent(film
     assert "warn  S01: 05_prompts/S01.md is behind 05_prompts/shots.json (action)" in out
 
 
+@pytest.mark.parametrize("change, named", [({"dur": "8s"}, "dur"), ({"attach": [COMPASS, HERO]}, "attach")])
+def test_a_prompt_file_older_than_its_shots_entry_says_to_run_prompts(film, capsys, change, named):
+    _film(film, [_act(attach=[COMPASS])])
+    capsys.readouterr()
+    shot = _act(attach=[COMPASS])
+    _shots(film, [{**shot, **change}])
+    take_gate.before_take(film, "S01", ["S01"], [], refs=False, dry_run=True)
+    assert f"S01: 05_prompts/S01.md is behind 05_prompts/shots.json ({named})" in capsys.readouterr().out
+
+
+def test_the_refused_names_are_said_once_in_the_refusal(film, capsys):
+    _film(film, [_act(attach=[COMPASS])])
+    capsys.readouterr()
+    _run(film, FakeVideo(), dry_run=True)
+    out = capsys.readouterr().out
+    assert "a real run would be refused: S01 names compass" in out and "warn  S01: prop compass is named" not in out
+
 def test_a_broken_shots_json_still_checks_the_words_that_are_sent(film):
     _film(film, [_act(attach=[COMPASS])])
     (film / "05_prompts" / "shots.json").write_text("{", encoding="utf-8")
@@ -340,3 +357,25 @@ def test_a_prop_still_in_the_prompt_file_is_asked_for(film, capsys):
     with pytest.raises(ProjectError, match="S01 names compass"):
         _run(film, fake)
     assert fake.calls == [] and spend_lines(film) == []
+
+
+@pytest.mark.parametrize("key, value", [("refs", None), ("refs", "04_frames/a.png"), ("compose", [{"image": "a.png"}]),
+                                        ("crop", None), ("lineup", {})])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_frame_job_whose_images_are_not_paths_is_named(film, key, value, dry_run):
+    path = film / "04_frames" / "frames.json"
+    path.parent.mkdir(exist_ok=True)
+    job = {"id": "S01_start", "out": "04_frames/S01_start.png", "prompt": "A glade.", key: value}
+    path.write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+    with pytest.raises(ProjectError, match=f'job S01_start: "{key}" must be like'):
+        run_jobs(film, path, dry_run=dry_run, command="frames", backend=FakeImages())
+
+
+def test_a_shot_that_starts_from_a_malformed_frame_job_is_told_which_job(film):
+    _film(film, [_act(attach=[COMPASS], mode="F2V", frames=["S01_start"])], frames=[("S01_start", [])])
+    path = film / "04_frames" / "frames.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["jobs"][0]["compose"] = [{"image": "a.png"}]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ProjectError, match='job S01_start: "compose" must be like'):
+        _run(film, FakeVideo(), dry_run=True)

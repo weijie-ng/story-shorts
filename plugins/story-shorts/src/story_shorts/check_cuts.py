@@ -24,6 +24,8 @@ Picture, per cut (the last frame shown of shot A against the first frame of shot
           after other scenes is compared the same way with the last shot of that scene, the last second of it against
           the first second of this one (report.json "returns"). The limits are provisional. report.json gives them
           under "look_limits". To calibrate them on real cuts, follow tests/live/README.md.
+At a dissolve the stills of each side, on every sheet, and the frames of a return to a scene are taken outside the
+overlap (inside it they show both shots), and the cut's row says "dissolve".
 Sound, per cut (the half second either side):
   level   loudness before and after (dBFS RMS) and the jump between them
   tone    spectral centroid before and after (Hz): a jump means the sound changes character
@@ -321,6 +323,16 @@ def _fit_tile(img, size: tuple):
     out = np.zeros((h, w, 3), np.uint8)
     y, x = (h - small.shape[0]) // 2, (w - small.shape[1]) // 2
     out[y:y + small.shape[0], x:x + small.shape[1]] = small
+    return out
+
+
+def alone_rows(rows: list) -> list:
+    """The edit list's shots, each with "start_frame" and "frames" narrowed to the part of the cut that shows it alone:
+    after the dissolve into it and before the dissolve into the next."""
+    out = []
+    for r, after in zip(rows, [*rows[1:], {}]):
+        into, out_of = r.get("dissolve_frames", 0), after.get("dissolve_frames", 0)
+        out.append({**r, "start_frame": r["start_frame"] + into, "frames": r["frames"] - into - out_of})
     return out
 
 
@@ -685,19 +697,22 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
     light_steps = look_light.cut_steps(root, spec, rows, stats)
     medium, high = cfg.checks["light_step_medium"], cfg.checks["light_step_high"]
     look_flags = []
+    alone = alone_rows(rows)
     for k, (a, b) in enumerate(zip(rows, rows[1:])):
         n = b["start_frame"]  # first frame of b
+        over = b.get("dissolve_frames", 0)
         around = [diffs[k] for k in range(max(n - 13, 0), min(n + 12, len(diffs))) if abs(k - (n - 1)) > 1]
         base = max(float(np.mean(around)) if around else 1.0, 0.4)
         cut_diff = float(diffs[n - 1])
         fa = frame(edit, n - 1, folder / f"{a['id']}_last.png")
-        fb = frame(edit, n, folder / f"{b['id']}_first.png")
+        fb = frame(edit, n + over, folder / f"{b['id']}_first.png")
         step = light_steps[k]
         same = step["same_scene"]
         entry = {"cut": step["cut"], "time": round(n / FPS, 2), "frame": n, "same_scene": same,
                  "jump": round(cut_diff / base, 1), "cut_diff": round(cut_diff, 1), "normal_diff": round(base, 2),
                  **{key: step[key] for key in ("dL", "dp95", "da", "db")},
-                 "move": camera_move(fa, fb) if same else None}
+                 "move": camera_move(fa, fb) if same and not over else None,
+                 **({"dissolve_frames": over} if over else {})}
         c = n * SR // FPS
         h = SR // 2
         before, after = audio[max(c - h, 0):c], audio[c:c + h]
@@ -722,7 +737,7 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
         pairs.append((entry, fa, fb))
         mv = entry["move"]
         mv_s = (f"scale {mv['scale_pct']:+.1f}% rot {mv['rot_deg']:+.1f} shift {mv['dx_px']:+.0f},{mv['dy_px']:+.0f}px"
-                if mv else ("(hard cut)" if not same else "move: no match"))
+                if mv else (f"(dissolve {over / FPS:.2f}s)" if over else "(hard cut)" if not same else "move: no match"))
         line = (f"{entry['cut']:<10} {entry['time']:6.2f}s {'same' if same else 'HARD'}  jump x{entry['jump']:<5} "
                 f"dL {entry['dL']:+5.1f} p95 {entry['dp95']:+5.1f} da {entry['da']:+4.1f} db {entry['db']:+5.1f}  "
                 f"{mv_s:<42} "
@@ -733,9 +748,9 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
 
     # a cut back to a scene is measured against the last shot of that scene, whether or not it is the neighbour
     report["returns"] = []
-    for j, b in enumerate(rows):
-        earlier = next((a for a in reversed(rows[:j]) if a["scene"] == b["scene"]), None)
-        if earlier is None or earlier is rows[j - 1]:  # a neighbour is the cut loop's job
+    for j, b in enumerate(alone):
+        earlier = next((a for a in reversed(alone[:j]) if a["scene"] == b["scene"]), None)
+        if earlier is None or earlier is alone[j - 1]:  # a neighbour is the cut loop's job
             continue
         end = earlier["start_frame"] + earlier["frames"]
         shift = look_light.step(stats[max(end - look_light.WINDOW_FRAMES, earlier["start_frame"]):end],
@@ -757,7 +772,9 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
     tiles = []
     for entry, fa, fb in pairs:
         ida, idb = entry["cut"].split(">")
-        row = np.hstack([label(fa, f"{ida} last"), label(fb, f"{idb} first"), label(cv2.addWeighted(fa, 0.5, fb, 0.5, 0), "blend")])
+        note = " (outside the dissolve)" if entry.get("dissolve_frames") else ""
+        row = np.hstack([label(fa, f"{ida} last{note}"), label(fb, f"{idb} first{note}"),
+                         label(cv2.addWeighted(fa, 0.5, fb, 0.5, 0), "blend")])
         imwrite(folder / f"cut_{ida}_{idb}.png", row)
         tiles.append(cv2.resize(row, (row.shape[1] // 2, row.shape[0] // 2), interpolation=cv2.INTER_AREA))
     for k in range(0, len(tiles), 6):
@@ -795,8 +812,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                 line += f", still {o['still']}"
             notes.append(line)
             print("  " + line)
-        report["scene_sheets"], sheet_notes = scene_sheets(root, rows, folder, still)
-    report["join_sheets"], join_notes = join_sheets.write(root, spec, edit, rows, folder)
+        report["scene_sheets"], sheet_notes = scene_sheets(root, alone, folder, still)
+    report["join_sheets"], join_notes = join_sheets.write(root, spec, edit, alone, folder)
     for line in sheet_notes + join_notes:
         notes.append(line)
         print("  " + line)

@@ -94,9 +94,9 @@ def pick_libraries(folder: str, rooms: list, wanted: "str | None") -> tuple:
     return picks, str(files[0])
 
 
-def light_state(library: str, override: "str | None", hint: "str | None") -> str:
-    """The light state: the override's, else the shot's state_in.light when the library has it, else the only one,
-    else "day"."""
+def light_state(library: str, override: "str | None", hint: "str | None", warnings: list) -> str:
+    """The light state: the override's, else the shot's state_in.light when the library has it, else "day", else the
+    only one. A choice between several that nobody made is added to `warnings`."""
     colls, worlds, _ = _contents(library)
     states = sorted(c[len(LIGHTS):] for c in colls if c.startswith(LIGHTS) and WORLD + c[len(LIGHTS):] in worlds)
     have = ", ".join(states) or "none"
@@ -110,10 +110,13 @@ def light_state(library: str, override: "str | None", hint: "str | None") -> str
     match = next((s for s in states if hint and s.lower() == hint.strip().lower()), None)
     if match:
         return match
-    if "day" in states:
-        return "day"
     if len(states) == 1:
         return states[0]
+    if "day" in states:
+        why = f"state_in.light {hint!r} is not a state of {Path(library).name}" if hint else "no light is set"
+        warnings.append(f'{why}, so the shot is rendered as day (the library has: {have}); set "state_in": '
+                        '{"light": "<state>"} on the shot in shots.json, or "light_state" in driver_overrides.json')
+        return "day"
     raise DriverError(f"which light state? set \"light_state\" in driver_overrides.json; {Path(library).name} has: "
                       f"{have}")
 
@@ -601,6 +604,7 @@ def setup_cycles(scene, samples: int, cpu: bool) -> str:
                 device = kind
                 break
     cy.device = "CPU" if device == "CPU" else "GPU"
+    cy.denoising_use_gpu = device != "CPU"  # off by default: the CPU then takes most of each frame's time
     return device
 
 
@@ -687,9 +691,12 @@ def views(scene, out: dict, colours: dict, groups: dict, paths: dict) -> dict:
     scene.display.render_aa = "8"
     sh = scene.display.shading
     sh.light, sh.color_type, sh.background_type = "STUDIO", "OBJECT", "VIEWPORT"
+    sh.show_object_outline = True  # furniture and floor share a grey: without edges a path crosses nothing to see
     scene.view_settings.view_transform, scene.view_settings.exposure = "Standard", 0.0
+    light = set(floors(drawn))
     for o in drawn:
-        o.color = (0.35, 0.35, 0.35, 1.0)
+        grey = 0.65 if o.name in light else 0.3  # furniture stands out from what it stands on
+        o.color = (grey, grey, grey, 1.0)
     for name, objects in groups.items():
         for o in objects:
             o.color = (*colours[name], 1.0)

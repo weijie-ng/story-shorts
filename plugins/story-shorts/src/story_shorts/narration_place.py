@@ -230,7 +230,8 @@ def slots(root: Path, lines: list, takes: dict, rewrite=()) -> "tuple[list[Slot]
                     k = order.index(sid) + 1 if sid in order else len(order)
                     if k < len(order):
                         length -= dissolves.get(order[k], 0)  # the next shot starts that much before this one ends
-                    end, until = length - TAIL_S, f"the end of {sid} ({round(length, 2):g} s)"
+                    end = length - TAIL_S
+                    until = f"{TAIL_S:g} s before the end of {sid} ({round(length, 2):g} s), which is kept free"
                     early = min(by_shot.get(order[k], []), key=lambda r: r[0], default=None) if k < len(order) else None
                     if early and length + early[0] < end:  # the next shot's line starts in this one (a J-cut)
                         end, next_id = length + early[0], early[1]

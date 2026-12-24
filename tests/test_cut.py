@@ -520,3 +520,81 @@ def test_a_cut_is_never_written_over_a_take(film, monkeypatch, capsys, out):
     assert main(["cut", "--out", out]) == 2
     assert "a take is paid for and never overwritten" in capsys.readouterr().err
     assert take.read_bytes() == b"a paid take" and [p.name for p in take.parent.iterdir()] == [take.name]
+
+
+@pytest.mark.parametrize("edit", [{"hold_s": 0.5}, {"drop": [[0.5, 1.0]]},
+                                  {"from": {"shot": "S01", "start_s": 0.2, "end_s": 1.0}}])
+def test_a_retimed_take_that_is_not_24_fps_is_refused_for_its_frame_rate(film, edit):
+    from story_shorts.cut import build_cut
+
+    _setup(film, [("S01", "A", None, None)], fps=30)
+    shots = [{"id": "S01", "edit": edit}]
+    if "from" in edit:
+        shots = [{"id": "S01"}, {"id": "S02", "edit": edit}]
+    (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": shots}), encoding="utf-8")
+    with pytest.raises(ProjectError, match=r"S01_T01_360p.mp4 is 30 fps.*take add S01 S01_24fps.mp4"):
+        build_cut(film, film / "07_edit" / "c.mp4")
+
+
+def test_cut_out_writes_over_no_file_but_an_earlier_cut_or_export(film, monkeypatch, capsys):
+    _setup(film, [("S01", "A", 0.5, None)], seconds=1.0)
+    monkeypatch.chdir(film)
+    for name in ("07_edit/vo/L01.wav", "04_frames/S01_start.png", "07_edit/other.mp4"):
+        (film / name).parent.mkdir(parents=True, exist_ok=True)
+        (film / name).write_bytes(b"keep me")
+        assert main(["cut", "--plain", "--out", name]) == 2
+        assert "is not an earlier cut or export" in capsys.readouterr().err
+        assert (film / name).read_bytes() == b"keep me"
+    assert main(["cut", "--plain", "--out", "07_edit/part.mp4"]) == 0
+    assert main(["cut", "--plain", "--out", "07_edit/part.mp4"]) == 0
+    export = film / "08_exports" / "test-film_v1.mp4"
+    export.parent.mkdir(exist_ok=True)
+    export.write_bytes(b"an earlier export")
+    assert main(["cut", "--plain", "--out", export.relative_to(film).as_posix()]) == 0
+
+
+def test_cut_is_numbered_above_the_highest(film, monkeypatch):
+    _setup(film, [("S01", "s", None, None)])
+    (film / "07_edit").mkdir(exist_ok=True)
+    (film / "07_edit" / "roughcut_v5.mp4").write_bytes(b"an earlier cut")
+    monkeypatch.chdir(film)
+    assert main(["cut"]) == 0
+    assert (film / "07_edit" / "roughcut_v6.mp4").is_file()
+
+
+def test_a_pipe_read_is_never_offered_the_whole_take(monkeypatch):
+    """On Windows a read offered the rest of a long take's buffer is many times slower than a capped one."""
+    import io
+
+    import numpy as np
+
+    from story_shorts import cut
+
+    frames, offered = bytes(range(256)) * (3 * cut.READ_BYTES // 256), []
+
+    class Pipe(io.BytesIO):
+        def readinto(self, buf):
+            offered.append(len(buf))
+            return super().readinto(buf)
+
+    class Ffmpeg:
+        def __init__(self, *args, **kwargs):
+            self.stdout = Pipe(frames)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(cut.subprocess, "Popen", Ffmpeg)
+    out = np.zeros(len(frames), np.uint8)
+    assert cut._read_into(["ffmpeg"], out) == len(frames) and out.tobytes() == frames
+    assert max(offered) <= cut.READ_BYTES
+
+
+def test_cut_says_when_two_lines_speak_at_once(film, capsys):
+    from story_shorts.cut import build_cut
+
+    _setup(film, [("S01", "A", None, None), ("S02", "B", None, None)])
+    _narrate(film, [("N01", "S01", 0.0), ("N02", "S01", 0.5), ("N03", "S02", 0.0)])  # N03 starts after both
+    build_cut(film, film / "07_edit" / "t.mp4")
+    said = capsys.readouterr().out
+    assert "warn  narration N01 and N02 speak at once for 0.50s" in said and said.count("speak at once") == 1

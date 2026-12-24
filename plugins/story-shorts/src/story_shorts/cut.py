@@ -41,6 +41,7 @@ The edit list is written next to the cut as <name>.edl.json; check-cuts reads it
 """
 import json
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -50,7 +51,7 @@ from story_shorts import edit_ops, edit_take, folders, interpolate, look_light, 
 from story_shorts.check_cuts import camera_move
 from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_join, total_frames
 from story_shorts.edit_take import quietest_stretch
-from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
+from story_shorts.known_flaws import format_known_flaws, known_flaws, next_numbered, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
 from story_shorts.media import FPS, SR, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
 from story_shorts.media import capture as _capture, stderr_tail as _tail
@@ -64,6 +65,7 @@ XF_S = 0.010   # crossfade at every sound joint
 DUCK_DB = -8.0        # the shot sound drops this much under each narration line ...
 DUCK_RAMP_S = 0.15    # ... with ramps this long
 NARRATION_DB = -4.0   # narration level on the mix
+READ_BYTES = 1 << 22  # the most one read of a pipe is offered: on Windows a read offered a whole take is many times slower
 
 
 def _shots(root: Path) -> list:
@@ -289,7 +291,7 @@ def _read_into(cmd, out) -> int:
         got = 0
         with p.stdout:
             while got < len(buf):
-                k = p.stdout.readinto(buf[got:])
+                k = p.stdout.readinto(buf[got:got + READ_BYTES])
                 if not k:
                     break
                 got += k
@@ -544,6 +546,13 @@ def narration_lines(root, rows) -> list:
             continue
         placed.append({"id": x["id"], "at_s": round(at, 3), "dur_s": round(len(mono) / SR, 3), "wav": wav,
                        "speech": (at + lead, at + lead + speech)})
+    by_voice = sorted(placed, key=lambda p: p["speech"][0])
+    for i, a in enumerate(by_voice):
+        for b in by_voice[i + 1:]:
+            both = min(a["speech"][1], b["speech"][1]) - b["speech"][0]
+            if both >= 0.05:
+                print(f"warn  narration {a['id']} and {b['id']} speak at once for {both:.2f}s: move one (its "
+                      "offset_s) or make room for it, then cut again")
     return placed
 
 
@@ -802,14 +811,32 @@ def build_plain(root, rows, out, size, lines=()):
     return {}
 
 
+def _refuse_overwrite(root: Path, out: Path, slug: str) -> None:
+    """Refuse to write over a file of the film: only an earlier cut (its edit list names it) or export is replaced."""
+    if not out.exists():
+        return
+    if out.resolve().parent == (root / folders.EXPORTS).resolve() and re.fullmatch(rf"{re.escape(slug)}_v\d+\.mp4",
+                                                                                 out.name):
+        return
+    try:
+        if json.loads(out.with_suffix(".edl.json").read_text(encoding="utf-8"))["cut"] == out.name:
+            return
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise ProjectError(f"{out.name} is already there and is not an earlier cut or export, so the cut is not written "
+                       "over it: give --out a new name, or move the file away first")
+
+
 def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
     """Write the cut `out` and its edit list `<out stem>.edl.json`; returns `out`."""
     root, out = Path(root), Path(out)
     if out.resolve().is_relative_to((root / folders.GENERATIONS).resolve()):
         raise ProjectError(f"{out.name} would be written under {folders.GENERATIONS}/, where the takes are: a take is "
                            f"paid for and never overwritten; write the cut under {folders.EDIT}/")
+    cfg = load_config(root)
+    _refuse_overwrite(root, out, cfg.slug)
     require_ffmpeg()
-    aspect = load_config(root).aspect
+    aspect = cfg.aspect
     rows = edit_list(root, only)
     size = cut_size(rows, aspect)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -826,13 +853,6 @@ def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
     return out
 
 
-def _next_output(root: Path) -> Path:
-    n = 1
-    while (root / folders.EDIT / f"roughcut_v{n}.mp4").exists():
-        n += 1
-    return root / folders.EDIT / f"roughcut_v{n}.mp4"
-
-
 def register(sub) -> None:
     p = sub.add_parser("cut", help="Build the rough cut from the kept takes, frame-accurately.")
     p.add_argument("--plain", action="store_true",
@@ -840,13 +860,13 @@ def register(sub) -> None:
     p.add_argument("--no-narration", action="store_true",
                    help=f"leave the narration ({folders.STORY}/narration.json, {folders.EDIT}/vo/) out of the cut")
     p.add_argument("--only", help="a range of shots by shots.json order, e.g. S01-S04 (default: all)")
-    p.add_argument("--out", help=f"the cut to write (default: the next free {folders.EDIT}/roughcut_vN.mp4)")
+    p.add_argument("--out", help=f"the cut to write (default: {folders.EDIT}/roughcut_vN.mp4, one above the highest)")
 
 
 def run(args) -> int:
     root = find_root()
     only = shot_range(args.only, [s["id"] for s in _shots(root)])
-    out = root / args.out if args.out else _next_output(root)  # a relative --out is root-relative
+    out = root / args.out if args.out else next_numbered(root / folders.EDIT, "roughcut")  # --out is root-relative
     out = build_cut(root, out, only=only, smooth=not args.plain, narration=not args.no_narration).resolve()
     edl = json.loads(out.with_suffix(".edl.json").read_text(encoding="utf-8"))
     rows, total = edl["shots"], edl["frames"]

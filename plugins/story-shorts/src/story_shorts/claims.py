@@ -61,6 +61,16 @@ def working(root, label: str):
         yield
 
 
+def busy(root, label: str) -> bool:
+    """Whether a command is on `label`'s record now (it holds `working`). The record's process number cannot say: the
+    system gives the number of a dead run to another process."""
+    try:
+        with working(root, label):
+            return False
+    except ProjectError:
+        return True
+
+
 def refusal(label: str, record: dict) -> str:
     """Why no new job is sent for `label` while `record`, of a job that was sent, stands, and what to do."""
     sid, res = label.rsplit("_", 1)

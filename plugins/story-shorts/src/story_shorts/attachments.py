@@ -19,13 +19,14 @@ from typing import NamedTuple
 from story_shorts import folders, look_light, video_inputs, video_models
 from story_shorts.characters import _words, named_characters
 from story_shorts.project import ProjectError, load_config
+from story_shorts.prompt_check_types import Line
 from story_shorts.props import (HERO, described_in, is_named, name_pattern, named_props, prop_locked, prop_names,
                                 shot_action)
 from story_shorts.variables import expand, read_md_section
 
 _KINDS = {"character": folders.CHARACTERS, "prop": folders.PROPS, "location": folders.LOCATIONS}
 _NOT_PICTURES = ("floor-plan",)  # a location's plan has no people to copy
-_POSSESSIVE = re.compile(r"\b[\w-]+['\u2019]s\b")  # "at her chest height": a size, not a person in the picture
+_POSSESSIVE = re.compile(r"\b[\w-]+['\u2019]s\b")  # "a child's height": a size, not a person in the picture
 _NO_PEOPLE = re.compile(r"\b(?:no|without|empty of|free of|zero)\s+(?:\w+\s+)?(?:people|persons?|characters?|figures?|"
                         r"one|humans?|crowds?|m[ae]n|wom[ae]n|child(?:ren)?)\b|\bnobody\b", re.I)
 _PEOPLE = re.compile(r"\b(?:people|persons?|man|men|woman|women|child|children|boys?|girls?|figures?|crowds?|someone|"
@@ -205,7 +206,7 @@ def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene
 
     root = Path(root)
     out = str(job.get("out", "")).replace("\\", "/")
-    sources = [str(s).replace("\\", "/") for s in _sources(job)]
+    sources = [s.replace("\\", "/") for s in _sources(job)]
     sent = [_ref(s) for s in sources]
 
     def wanted(found: list) -> list:  # not the job that makes this thing's own reference, nor what it takes out
@@ -260,7 +261,8 @@ def warnings(root, label: str, rows: list) -> list:
             fix = f"it has no {HERO} yet: make it with `story-shorts refs` and attach it"
         else:
             fix = 'attach one (the "attach" list of the shot, or the job\'s "refs")'
-        out.append(f"warn  {label}: {r.kind} {r.name} is named but none of its images is sent; {fix}")
+        said = f"named but none of its images is sent; {fix}"
+        out.append(Line("warn", label, f"{r.kind} {r.name} is {said}", shared=said, own=f"{r.kind} {r.name}"))
     return out
 
 
@@ -275,8 +277,9 @@ def refusal(label: str, rows: list, job: bool = False) -> "str | None":
     fix = (f"Add {wanted} to the job's \"refs\"" if job else
            f"Attach {wanted} (\"attach\" in {folders.PROMPTS}/shots.json, then `story-shorts prompts`; when it is "
            "listed already, the model's image cap left it out, so attach fewer images)")
-    return (f"{label} names {', '.join(names)}, which has a locked description and a hero image, but no image of it "
-            f"is sent, so the model would draw it from words. {fix}, or pass --allow-missing-refs")
+    each, it = ("which has", "it") if len(names) == 1 else ("each of which has", "them")
+    return (f"{label} names {', '.join(names)}, {each} a locked description and a hero image, but no image of {it} "
+            f"is sent, so the model would draw {it} from words. {fix}, or pass --allow-missing-refs")
 
 
 def _frame_job_rows(root: Path, job: dict, prompt: str, jobs: list) -> list:

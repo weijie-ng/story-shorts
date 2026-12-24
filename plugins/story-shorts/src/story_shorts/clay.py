@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from story_shorts import blender, clay_values, folders, progress, records
+from story_shorts import blender, clay_values, folders, progress, records, shot_fields
 from story_shorts.approvals import (_input_hash, _read_json, _sha256, character_keys, record_inputs, render_state,
                                     review_reasons)
 from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
@@ -235,6 +235,7 @@ def approve_clay(root, sid: str, override: str | None = None) -> str:
     `check_override`. A shot without `clay_checks` is never refused by the checks: its flags are printed."""
     from story_shorts import clay_check
 
+    shot_fields.refuse_edit_only(root, sid)
     p = clay_paths(root, sid)
     data = _load(root, p)
     digest = _sha256(p.mp4)
@@ -301,11 +302,15 @@ def _unfinished(sid: str, p: ClayPaths) -> bool:
         return False
     if record.get("state") == "done":
         return not p.json.is_file() or p.json.stat().st_mtime < record.get("updated", 0)
-    if record.get("state") == "running" and not progress.is_interrupted(record):
-        raise ProjectError(f"the clay render of {sid} is still running (process {record.get('pid')}, "
-                           f"{record.get('frames_done')} of {record.get('frames_total')} frames done); wait for it, or "
-                           "stop that process first")
+    refuse_running(record, f"the clay render of {sid}")
     return True
+
+
+def refuse_running(record: "dict | None", render: str) -> None:
+    """Refuse to start `render` while its progress.json `record` says a process is still at it."""
+    if record and record.get("state") == "running" and not progress.is_interrupted(record):
+        raise ProjectError(f"{render} is still running (process {record.get('pid')}, {record.get('frames_done')} of "
+                           f"{record.get('frames_total')} frames done); wait for it, or stop that process first")
 
 
 def _clear_frames(frames: Path, keep_drawings: bool = False) -> None:
@@ -482,6 +487,7 @@ def run(args) -> int:
     from story_shorts import clay_check
 
     root = find_root()
+    shot_fields.refuse_edit_only(root, args.shot)
     if args.stills:
         return _run_stills(root, args)
     mp4 = run_clay(root, args.shot, ones=args.ones)

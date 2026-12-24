@@ -10,7 +10,8 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from story_shorts import conformance, edit_compare, folders, media, outcomes, paid_results, records, shotfile, spend
+from story_shorts import (conformance, edit_compare, folders, media, outcomes, paid_results, records, shot_fields,
+                          shotfile, spend)
 from story_shorts.check_clip import planned_length
 from story_shorts.known_flaws import take_report
 from story_shorts.project import ProjectError, find_root, load_config
@@ -100,6 +101,7 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
     source file is never changed. Returns the take id."""
     root = Path(root)
     _ids(sid)
+    shot_fields.refuse_edit_only(root, sid)
     cfg = load_config(root)
     shot = shotfile.parse_shot(root, sid)
     src = Path(clip) if Path(clip).is_file() else root / clip
@@ -123,8 +125,6 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
                            "and nothing was logged")
     res = res or f"{min(media.clip_size(src))}p"
     digest = hashlib.sha256(src.read_bytes()).hexdigest()
-    if cost > 0:
-        _refuse_logged(root, sid, src, digest)
     gen = root / folders.GENERATIONS
     gen.mkdir(parents=True, exist_ok=True)
     draft = gen / f"_adding_{uuid.uuid4().hex[:8]}.mp4"  # no take's name, so no other run reads half of it
@@ -133,10 +133,13 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
         with new_take(root, sid) as tid:
             item = f"{sid}_{tid}_{res}"
             target = gen / f"{item}.mp4"
-            os.replace(draft, target)
-            if cost > 0:  # money first: the spend line is written before the take row
-                spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"),
-                             extra={"src_sha256": digest})
+            with spend.locked(root):  # two identical commands at once must not both find the cost unlogged
+                if cost > 0:
+                    _refuse_logged(root, sid, src, digest)
+                os.replace(draft, target)
+                if cost > 0:  # money first: the spend line is written before the take row
+                    spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"),
+                                 extra={"src_sha256": digest})
             shotfile.append_take(root, sid, tid, res,
                                  _plain_note(f"{paid_results.ADDED}{src.name}, US${cost:.3f}{sound}: {note}"))
     finally:
@@ -159,6 +162,7 @@ def keep_take(root, sid: str, tid: str) -> None:
     answered."""
     root = Path(root)
     _ids(sid, tid)
+    shot_fields.refuse_edit_only(root, sid)
     with records.locked(shotfile.shot_path(root, sid)):  # one run at a time reads the ticks and records what changed
         _keep(root, sid, tid)
 

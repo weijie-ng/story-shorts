@@ -66,7 +66,7 @@ class Shot:
         rooms = ds.rooms_of(scene)
         picks, primary = ds.pick_libraries(spec["library"], list(rooms), overrides.get("library"))
         self.libraries = sorted({primary, *picks.values()})
-        self.light_state = ds.light_state(primary, overrides.get("light_state"), spec.get("state_hint"))
+        self.light_state = ds.light_state(primary, overrides.get("light_state"), spec.get("state_hint"), self.warnings)
         set_objects = ds.swap_sets(scene, rooms, picks, self.warnings)
         moves = ds.Moves(scene, overrides.get("move", {}))  # before the props: a move shifts the stand-in
         cast = ds.characters(scene, list(spec["characters"]))

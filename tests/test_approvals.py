@@ -239,6 +239,20 @@ def test_only_a_markdown_file_and_a_known_section_make_a_section_key(film):
     assert approvals._input_hash(film, "character.md#Chapter 2") == approvals.ABSENT  # a file that is not there
 
 
+def test_the_changed_sections_of_one_file_are_one_reason(film):
+    from story_shorts import approvals
+
+    md = film / "character.md"
+    md.write_text("# Mira\n\n## Moving\n\nwalks\n\n## Cannot\n\nfly\n\n## User notes\n\nred\n", encoding="utf-8")
+    (film / "ref.png").write_bytes(b"first")
+    record = approvals.record_inputs(film, ["character.md#Moving", "character.md#Cannot", "ref.png",
+                                            "character.md#User notes"])
+    md.write_text("# Mira\n\n## Moving\n\nruns\n\n## Cannot\n\nswim\n\n## User notes\n\nblue\n", encoding="utf-8")
+    (film / "ref.png").write_bytes(b"second")
+    assert approvals.review_reasons(film, record) == [
+        "Moving, Cannot and User notes in character.md changed since the approval",
+        "ref.png changed since the approval"]
+
 def test_editing_never_changes_flags_the_frame_but_an_older_record_is_left_alone(film):
     from cast import edit_rule
     from story_shorts.approvals import frame_review
