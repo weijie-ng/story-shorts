@@ -131,6 +131,8 @@ def test_a_lock_that_cannot_be_had_says_so(tmp_path, monkeypatch):
 
 # (file, function): the write is not a record, or is held by a lock the writer takes on its own.
 OTHER_OUTPUTS = {
+    ("animatic.py", "_write_video"): "the sound mix of one run, in its temporary folder",
+    ("animatic.py", "build"): "the table of the animatic this run made, and its manifest, rewritten whole",
     ("backends/gflow.py", "generate"): "a downloaded clip or log, never read-modified",
     ("backends/gflow.py", "stage"): "a staged input copy",
     ("backends/omni_api.py", "_write_video"): "a downloaded clip",
