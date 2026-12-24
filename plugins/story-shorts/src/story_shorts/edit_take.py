@@ -6,7 +6,7 @@ out with 10 ms crossfades, reversed footage is silent, a speed change keeps the 
 end get the quietest stretch of the shot's own sound. The take itself is only read."""
 from pathlib import Path
 
-from story_shorts import edit_ops, interpolate, media
+from story_shorts import edit_ops, folders, interpolate, media
 from story_shorts.check_cuts import rms_db
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError
@@ -62,7 +62,15 @@ def _planes(clip, first: int, n: int, tags: dict, size):
     raw = media.capture(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf,
                          "-sws_flags", media.EXACT, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
     if len(raw) < n * each:
-        raise ProjectError(f"{Path(clip).name} has fewer frames than the {first + n} the cut needs")
+        name, rate = Path(clip).name, media.clip_fps(clip)
+        if abs(rate - FPS) < 0.01:
+            raise ProjectError(f"{name} has fewer frames than the {first + n} the cut needs")
+        sid = name.split("_")[0]
+        raise ProjectError(f'{name} is {rate:g} fps: a shot\'s "edit" that picks or reorders frames ("from", "drop", '
+                           f'"hold_s" and the like) counts them at {FPS} fps. Convert the take and add it as a new one: '
+                           f'ffmpeg -i {folders.GENERATIONS}/{name} -vf fps={FPS} {sid}_{FPS}fps.mp4, then story-shorts '
+                           f'take add {sid} {sid}_{FPS}fps.mp4 --note "{FPS} fps" --cost 0 --keep (a "take" that names '
+                           "the old one must name the new one)")
     return np.frombuffer(raw, np.uint8, n * each).reshape(n, each)
 
 
