@@ -68,7 +68,7 @@ def test_example_ships_no_shot_list():
 
 def test_omni_guide_720p():
     text = (SKILLS / "camera" / "references" / "google-flow-omni.md").read_text(encoding="utf-8")
-    assert "1080p" not in text
+    assert "the two `story-shorts` sends" in text and "1080p and 4K, both upscaled" in text  # Google's, not ours
     assert "720p" in text
     assert "360p tests" in text
 
@@ -435,7 +435,7 @@ def test_director_names_the_happywan_price_and_probe():
 def test_readme_cost_section_covers_happywan():
     text = _readme()
     cost = text.split("## What it costs", 1)[1].split("\n## ", 1)[0]
-    for word in ("On Omni, video tops out at 720p", "alibaba/happywan", "480p", "OPENROUTER_API_KEY",
+    for word in ("makes Omni video at 360p or 720p", "alibaba/happywan", "480p", "OPENROUTER_API_KEY",
                  "Zero Data Retention", "not in the spend log"):
         assert word in cost, word
     assert "a 2 s clip at 480p, about US$0.10" in text

@@ -156,7 +156,7 @@ style or voice). A test image or review render goes under `qc/`, never beside th
 Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
 `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
-`story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
+`story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. `story-shorts` makes Omni video at 360p or 720p, so test shots at 360p
 and make the keeper at 720p. A `driver` shot is edited by the `[models] driver` model (HappyWan or HappyWan Prime) whatever
 `video` is, and is billed for each second of its driver video at the model's edit price below. After two rejected paid
 results on a shot, the next paid call on it is refused until the cause is written down (`story-shorts take cause`).

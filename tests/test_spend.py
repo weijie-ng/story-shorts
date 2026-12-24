@@ -60,7 +60,7 @@ def test_estimate_edit_uses_the_edit_price(project):
     cfg = load_config(project)
     assert estimate_edit(cfg, 5, "360p") == pytest.approx(5 * 0.036)
     assert estimate_edit(cfg, 5, "720p") == pytest.approx(5 * 0.11)
-    with pytest.raises(ProjectError, match="Omni's top resolution is 720p"):
+    with pytest.raises(ProjectError, match="runs Omni at 360p or 720p"):
         estimate_edit(cfg, 5, "1080p")
 
 
@@ -103,7 +103,7 @@ def test_template_toml_names_the_default_image_model():
 
 
 def test_estimate_rejects_1080p(project):
-    with pytest.raises(ProjectError, match="Omni's top resolution is 720p"):
+    with pytest.raises(ProjectError, match="runs Omni at 360p or 720p"):
         estimate_video(load_config(project), 6, "1080p")
 
 
@@ -124,13 +124,13 @@ def test_happywan_rejects_360p_and_omni_rejects_480p(project):
     with pytest.raises(ProjectError, match="Unsupported resolution '360p'. HappyWan runs at 480p or 720p here"):
         estimate_video(_happywan(project), 5, "360p")
     (project / "story-shorts.toml").write_text('title = "T"\n', encoding="utf-8")
-    with pytest.raises(ProjectError, match="Unsupported resolution '480p'. Omni's top resolution is 720p"):
+    with pytest.raises(ProjectError, match="Unsupported resolution '480p'. story-shorts runs Omni at 360p or 720p"):
         estimate_video(load_config(project), 5, "480p")
 
 
 def test_estimate_edit_on_a_happywan_film_uses_omni_edit_prices(project):
     assert estimate_edit(_happywan(project), 5, "360p") == pytest.approx(0.18)
-    with pytest.raises(ProjectError, match="Omni's top resolution"):
+    with pytest.raises(ProjectError, match="runs Omni at 360p or 720p"):
         estimate_edit(_happywan(project), 5, "480p")
 
 

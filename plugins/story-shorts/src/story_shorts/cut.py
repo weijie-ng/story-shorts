@@ -30,7 +30,7 @@ before the end of the one before it.
 Colour is exact: every take is read with its own matrix and range (providers differ) and the cut is written bt709,
 each shot encoded on its own, so changing one shot's edit leaves the other shots' pixels as they were.
 
-The cut keeps the kept takes' frame size: the largest of them, never above Omni's top resolution
+The cut keeps the kept takes' frame size: the largest of them, never above the keeper resolution
 (720p: 720x1280 for 9:16, 1280x720 for 16:9, by the film's aspect). Takes of different sizes are all scaled to that size, with a warning.
 
 With narration (01_story/narration.json and 07_edit/vo/takes.json, recorded by `narrate`), each line's WAV is laid
@@ -269,7 +269,7 @@ def cut_size(rows, aspect="9:16") -> tuple:
     for r in rows:
         by_size.setdefault(tuple(r["size"]), []).append(r["id"])
     w, h = max(by_size, key=lambda s: s[0] * s[1])
-    max_w, max_h = frame_size(aspect, "720p")  # never bigger than Omni's top resolution
+    max_w, max_h = frame_size(aspect, "720p")  # never bigger than the keeper resolution
     k = min(1.0, max_w / w, max_h / h)
     w, h = max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)  # even sizes, for yuv420p
     if len(by_size) > 1:
