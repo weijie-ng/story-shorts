@@ -63,6 +63,17 @@ def test_export_no_letterbox_in_9_16(film):
     assert clip_frames(out) == clip_frames(film / "07_edit" / "roughcut_v1.mp4")
 
 
+@pytest.mark.parametrize("music", [False, True])
+def test_export_keeps_every_frame_of_the_cut_under_captions(film, music):
+    cut = _cut(film, (180, 320), narration=True)
+    bed = None
+    if music:
+        bed = film / "bed.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=1",
+                        str(bed)], check=True)
+    assert clip_frames(run_export(film, music=bed)) == clip_frames(cut) == 72
+
+
 def test_export_versions_increment(film):
     _cut(film, (360, 640))
     assert run_export(film, captions=False).name == "test-film_v1.mp4"
@@ -144,3 +155,106 @@ def test_export_prints_known_flaws(film, monkeypatch, capsys):
     cut.with_suffix(".edl.json").unlink()
     assert main(["export", "--no-captions"]) == 0
     assert "Known flaws" not in capsys.readouterr().out
+
+
+def test_captions_are_burned_without_changing_the_films_colour(film):
+    from story_shorts import media
+
+    out = _cut(film, (360, 640), narration=True)
+    part = out.with_name("src.mp4")
+    out.rename(part)  # a smooth mid-grey-to-colour film tagged as a cut is
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(part), "-vf",
+                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1:range=tv", "-c:v",
+                    "libx264", "-crf", "12", "-c:a", "copy", str(out)], check=True)
+    done = run_export(film)
+    top = np.zeros((640, 360), np.uint8)
+    top[:320] = 1  # captions sit in the lower part
+    assert media.mean_luma(done, mask=top) == pytest.approx(media.mean_luma(out, mask=top), abs=0.3)
+    assert media.colour_tags(done) == media.colour_tags(out)
+    assert media.mean_luma(done, frames=[24]) != pytest.approx(media.mean_luma(out, frames=[24]), abs=0.3)
+
+
+LINE = "Once upon a time, a small grey rabbit hid."  # two phrases, with a pause between them in the recording
+
+
+def _spoken_film(root):
+    """A 3 s cut with one line placed at 0.5 s whose recording says its phrases at 0.5-1.0 s and 1.6-2.0 s."""
+    _cut(root, (360, 640))
+    (root / "01_story" / "narration.json").write_text(
+        json.dumps({"voice": "", "lines": [{"id": "N01", "shot": "S01", "text": LINE}]}), encoding="utf-8")
+    vo = root / "07_edit" / "vo"
+    vo.mkdir(parents=True, exist_ok=True)
+    said = "between(t,0.5,1.0)+between(t,1.6,2.0)"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    f"aevalsrc='0.5*sin(2*PI*300*t)*({said})':s=48000:d=2", "-c:a", "pcm_s16le",
+                    str(vo / "N01.wav")], check=True)
+    cut = root / "07_edit" / "roughcut_v1.mp4"
+    cut.with_suffix(".edl.json").write_text(
+        json.dumps({"narration": [{"id": "N01", "at_s": 0.5, "dur_s": 2.0}], "shots": []}), encoding="utf-8")
+    return cut
+
+
+def _overrides(root, data):
+    (root / "01_story" / "captions.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def _changed_box(a, b):
+    """(left, top, right, bottom) of the pixels that differ between two frames."""
+    ys, xs = np.nonzero((np.abs(a.astype(int) - b.astype(int)) > 60).any(axis=2))
+    return (xs.min(), ys.min(), xs.max(), ys.max()) if len(xs) else None
+
+
+def test_captions_start_when_their_words_are_spoken(film):
+    from story_shorts.export import caption_cues
+
+    cut = _spoken_film(film)
+    cues = caption_cues(film, cut)
+    assert [c.text for c in cues] == ["Once upon a time,", "a small grey rabbit hid."]
+    assert cues[0].start == pytest.approx(1.0, abs=0.03) and cues[1].start == pytest.approx(2.1, abs=0.03)
+    assert cues[0].end == cues[1].start and cues[1].end == 2.5
+    out = run_export(film)
+    assert _changed_box(_frame(out, 0.75), _frame(cut, 0.75)) is None  # not before it is spoken
+    assert _changed_box(_frame(out, 1.5), _frame(cut, 1.5)) is not None
+
+
+def test_captions_json_moves_and_hides_captions_in_the_export(film, capsys):
+    cut = _spoken_film(film)
+    plain = run_export(film)
+    _overrides(film, {"N01": {"phrases": [{"i": 0, "dx": 0.0, "dy": -0.5}, {"i": 1, "hide": True}]}})
+    moved = run_export(film)
+    before, after = (_changed_box(_frame(x, 1.5), _frame(cut, 1.5)) for x in (plain, moved))
+    assert after[1] == pytest.approx(before[1] - 320, abs=4) and after[0] == pytest.approx(before[0], abs=4)
+    assert _changed_box(_frame(moved, 2.3), _frame(cut, 2.3)) is None
+    assert "off the picture" not in capsys.readouterr().out
+    _overrides(film, {"N01": {"phrases": [{"i": 0, "dy": 0.5}]}, "N09": {"hide": True}})
+    run_export(film)
+    said = capsys.readouterr().out
+    assert "'Once upon a time,' is moved off the picture" in said and "N09 is not a line" in said
+
+
+def test_stale_caption_overrides_are_warned_about(film, capsys):
+    from story_shorts.export import caption_cues
+    from story_shorts.narrate import line_hash
+
+    cut = _spoken_film(film)
+    now = line_hash({"text": LINE})
+    _overrides(film, {"N01": {"text_sha1": now, "phrases": [{"i": 0, "start_s": 0.25}]}})
+    assert caption_cues(film, cut)[0].start == 0.75
+    assert "stale" not in capsys.readouterr().out
+    _overrides(film, {"N01": {"text_sha1": "0" * 40, "phrases": [{"i": 0, "start_s": 0.25}]}})
+    assert caption_cues(film, cut)[0].start == 0.75  # still applied
+    assert f"N01 was written for other words (its text_sha1 is stale; the line's is now {now})" in \
+        capsys.readouterr().out
+
+
+def test_a_recording_that_changed_since_the_cut_is_timed_by_length(film, capsys):
+    from story_shorts.export import caption_cues
+
+    cut = _spoken_film(film)
+    cut.with_suffix(".edl.json").write_text(
+        json.dumps({"narration": [{"id": "N01", "at_s": 0.5, "dur_s": 2.4}], "shots": []}), encoding="utf-8")
+    assert caption_cues(film, cut)[0].start == 0.5
+    assert "changed since the cut was built" in capsys.readouterr().out
+    (film / "07_edit" / "vo" / "N01.wav").write_bytes(b"junk")  # not a WAV at all: still captioned, and named
+    assert caption_cues(film, cut)[0].start == 0.5
+    assert "N01.wav could not be read (EOFError)" in capsys.readouterr().out

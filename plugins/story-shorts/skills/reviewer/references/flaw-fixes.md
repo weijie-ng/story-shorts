@@ -14,7 +14,7 @@ The table below is the code's table (`flaw_fixes.FIX_FOR_KIND`); a test keeps th
 | `identity` | edit |
 | `anatomy` | edit |
 | `look` | edit |
-| `light` | edit |
+| `light` | edit (`hand fix` between two shots of a cut: the free tone match, `"tone"` in shots.json) |
 | `scale` | edit |
 | `prop_design` | edit |
 | `object_permanence` | retake |

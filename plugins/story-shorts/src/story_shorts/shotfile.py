@@ -151,6 +151,18 @@ def kept_take(root: Path, sid: str):
     return None, None
 
 
+def named_take(root: Path, sid: str, take: "str | None" = None):
+    """(clip path, Take) of take `take` of shot `sid` whose clip exists, or of its kept take when none is named (what
+    an edit's "from" and "sfx" mean); (None, None) otherwise."""
+    if take is None:
+        return kept_take(root, sid)
+    for t in takes(root, sid):
+        clip = Path(root) / folders.GENERATIONS / f"{sid}_{t.take}_{t.res}.mp4"
+        if t.take == take and clip.is_file():
+            return clip, t
+    return None, None
+
+
 def takes_on_disk(root: Path, sid: str):
     """Each take of shot `sid` whose clip exists, kept or not, newest (highest number) first, as (clip path, Take).
 

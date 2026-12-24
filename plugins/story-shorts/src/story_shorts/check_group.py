@@ -41,7 +41,7 @@ SCHEMA = {
     },
     "required": ["verdict", "score", "summary", "issues"],
 }
-# No limits of its own for the light and colour jump at a cut: look_light.PROVISIONAL_LIGHT_DL and
+# No limits of its own for the light and colour jump at a cut: [checks] light_step_medium and light_step_high and
 # look_light.PROVISIONAL_LOOK_CHROMA decide, and the group check follows them when they are calibrated.
 MAX_REFERENCES = 8  # the group's attach images in one review
 EDGE_S = 0.5  # the stills of a shot are this far in from its first and last frame

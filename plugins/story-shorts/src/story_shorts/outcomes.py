@@ -385,7 +385,8 @@ def open_flag_lines(root, rows=None) -> list:
             pairs = [(f.stem, t.take) for f in sorted((root / folders.PROMPTS).glob("S*.md"))
                      if re.fullmatch(SHOT_ID, f.stem) for t in shotfile.takes(root, f.stem) if t.kept]
         else:
-            pairs = [m.group(1, 2) for r in rows if (m := CLIP_NAME.match(Path(r["clip"]).stem))]
+            # once each: a shot made from another shot's take names the same clip
+            pairs = list(dict.fromkeys(m.group(1, 2) for r in rows if (m := CLIP_NAME.match(Path(r["clip"]).stem))))
         lines = [f"  {sid} {take} {flag_line(n, f)}" for sid, take in pairs for n, f in unanswered(root, sid, take)]
     except Exception:  # advice only
         return []

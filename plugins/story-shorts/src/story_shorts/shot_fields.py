@@ -89,10 +89,20 @@ def check_shot(shot: dict, where: str) -> None:
 
 
 def is_edit_only(raw_shot: dict) -> bool:
-    """True for a shot made from another shot's take (its `edit` has "from"): it has no action, prompt, clay or take of
-    its own to generate."""
+    """True for a shot made from another shot's take (its `edit` has a "from"; null is unset): it has no action, prompt,
+    clay or take of its own to generate."""
     edit = raw_shot.get("edit")
-    return isinstance(edit, dict) and "from" in edit
+    return isinstance(edit, dict) and edit.get("from") is not None
+
+
+def take_source(root, sid: str) -> tuple:
+    """(shot, take) whose take shot `sid` is seen in: for an edit-only shot, the ones its "from" names (take None: the
+    kept one); else (sid, None). An edit-only shot has no take of its own."""
+    entry = shot_entry(root, sid)
+    source = entry["edit"]["from"] if is_edit_only(entry) else None
+    if isinstance(source, dict) and _text(source.get("shot")):
+        return source["shot"], source.get("take")
+    return sid, None
 
 
 def to_camera_ids(raw_shot: dict) -> "bool | set":

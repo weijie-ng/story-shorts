@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from story_shorts.known_flaws import format_known_flaws, known_flaws
 
 
@@ -511,3 +513,17 @@ def test_a_must_fix_takes_only_the_suggestion_of_the_flags_that_touch_it(tmp_pat
     assert known_flaws(tmp_path, _rows())[0]["fix"] == "retake"
     _logged(tmp_path, _entry(text="the arm bends"))  # no time named: no flag can be said to touch it
     assert known_flaws(tmp_path, _rows())[0]["fix"] is None
+
+
+@pytest.mark.parametrize("flag", [
+    {"severity": "high", "category": "light", "between": "S01/S02", "text": "brightness changes +9.0 L* at the cut"},
+    {"severity": "high", "category": "light", "text": "(between S01/S02) the second shot is darker"},
+])
+def test_a_light_step_between_two_shots_offers_the_tone_match_first(tmp_path, flag):
+    for s in ("S01", "S02", "S03"):
+        _piece_take(tmp_path, s)
+    _group_report(tmp_path, adjusted_verdict="reject", review={"score": 3}, flags=[flag])
+    got = known_flaws(tmp_path, _group_rows())
+    assert [(x["id"], x["fix"]) for x in got] == [("S01", "hand fix"), ("S02", "hand fix")]
+    assert '(fix: hand fix, suggested, free, no paid call: match the light with "tone" in 05_prompts/shots.json' \
+        in format_known_flaws(got)[1]

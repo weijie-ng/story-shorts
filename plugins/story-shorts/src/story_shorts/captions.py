@@ -2,6 +2,8 @@
 
 phrases(text, max_words=5)                a line of narration as phrases of at most max_words words
 timed(phrases, start_s, dur_s)            (start_s, end_s, phrase), spread over the line by character count
+overrides(root)                           01_story/captions.json: per line, hide it or move and retime its phrases
+cues(phrases, at_s, dur_s, spoken, over)  the Cues of one line: each phrase from when it is spoken, with overrides
 safe_band(aspect, letterbox)              (top, bottom) as fractions of the frame height: where captions may sit
 render_caption(text, w, h, aspect, lb)    an RGBA image the size of the frame: cream serif, soft shadow
 
@@ -9,9 +11,18 @@ Font: the first usable serif from STORY_SHORTS_CAPTION_FONT (a path), then the s
 with Windows, macOS and common Linux distributions, then the scalable font bundled inside Pillow itself (a sans),
 which exists on every platform, so captions never fail for want of a font.
 """
+import json
 import os
 import re
 from pathlib import Path
+from typing import NamedTuple
+
+from story_shorts import folders
+from story_shorts.project import ProjectError
+
+OVERRIDES = f"{folders.STORY}/captions.json"
+LINE_KEYS = ("hide", "text_sha1", "phrases")
+PHRASE_KEYS = ("i", "dx", "dy", "start_s", "end_s", "hide")
 
 SENTENCE_END = re.compile(r"[.!?…:;,]+[\"')]*$")
 CREAM = (255, 244, 214)
@@ -72,6 +83,81 @@ def timed(phrase_list, start_s: float, dur_s: float) -> list[tuple[float, float,
         end = start_s + dur_s if i == len(phrase_list) - 1 else start_s + dur_s * acc / total
         out.append((t, end, p))
         t = end
+    return out
+
+
+class Cue(NamedTuple):
+    """One caption on screen: from start to end (seconds of the film), moved by dx, dy (fractions of the frame)."""
+    start: float
+    end: float
+    text: str
+    dx: float = 0.0
+    dy: float = 0.0
+
+
+def _within(value, low: float, high: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def _phrase_ok(p) -> bool:
+    return (isinstance(p, dict) and set(p) <= set(PHRASE_KEYS)
+            and isinstance(p.get("i"), int) and not isinstance(p.get("i"), bool) and p["i"] >= 0
+            and all(_within(p[k], -1, 1) for k in ("dx", "dy") if k in p)
+            and all(_within(p[k], 0, 3600) for k in ("start_s", "end_s") if k in p)
+            and isinstance(p.get("hide", False), bool))
+
+
+def overrides(root) -> dict:
+    """01_story/captions.json as {line id: {"hide"?, "text_sha1"?, "phrases"?: [{"i", "dx"?, "dy"?, "start_s"?,
+    "end_s"?, "hide"?}]}}; {} when there is no file. "i" counts the line's phrases from 0, "dx"/"dy" are fractions of
+    the frame (right and down), "start_s"/"end_s" seconds from the start of the line's recording."""
+    path = Path(root) / OVERRIDES
+    if not path.is_file():
+        return {}
+    shape = (f'{OVERRIDES}: expected {{"N01": {{"hide": false, "text_sha1": "...", "phrases": [{{"i": 0, "dx": 0.1, '
+             '"dy": -0.2, "start_s": 0.4, "end_s": 1.5, "hide": false}]}}')
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError as e:
+        raise ProjectError(f"{OVERRIDES} is not valid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise ProjectError(shape)
+    for line, spec in data.items():
+        rows = spec.get("phrases", []) if isinstance(spec, dict) else None
+        if not (isinstance(rows, list) and set(spec) <= set(LINE_KEYS) and isinstance(spec.get("hide", False), bool)
+                and all(_phrase_ok(p) for p in rows) and len({p["i"] for p in rows}) == len(rows)):
+            raise ProjectError(f"{shape}. Line {line} does not fit it (\"dx\"/\"dy\" are -1 to 1, \"i\" is "
+                               "given once)")
+    return data
+
+
+def cues(phrase_list, at_s: float, dur_s: float, spoken=None, override: "dict | None" = None, label: str = "") -> list:
+    """The Cues of a line placed at `at_s` for `dur_s` seconds. `spoken` is the (start_s, end_s) of each phrase in the
+    recording (voice_onsets.phrase_times); without it the phrases share the line by character count. Each shows from
+    its onset to the next one's, the last to the line's end. `override` is the line's entry of captions.json; `label`
+    names the line in warnings."""
+    override = override or {}
+    if override.get("hide") or not phrase_list:
+        return []
+    chosen = {p["i"]: p for p in override.get("phrases", [])}
+    for i in sorted(set(chosen) - set(range(len(phrase_list)))):
+        listed = ", ".join(f"{k} {p!r}" for k, p in enumerate(phrase_list))
+        print(f"warn  {OVERRIDES}: {label} has no phrase {i}; its phrases are {listed}")
+    onsets = [a for a, _ in spoken] if spoken else [a for a, _, _ in timed(phrase_list, 0.0, dur_s)]
+    starts = [at_s + chosen.get(i, {}).get("start_s", a) for i, a in enumerate(onsets)]
+    out = []
+    for i, text in enumerate(phrase_list):
+        o = chosen.get(i, {})
+        if o.get("hide"):
+            continue
+        following = starts[i + 1] if i + 1 < len(starts) else at_s + dur_s
+        end = at_s + o["end_s"] if "end_s" in o else following
+        if i + 1 < len(starts):
+            end = min(end, starts[i + 1])  # never two phrases of one line at once
+        if end <= starts[i]:
+            print(f"warn  {OVERRIDES}: {label} phrase {i} {text!r} ends before it starts, so it is not shown")
+            continue
+        out.append(Cue(starts[i], end, text, o.get("dx", 0.0), o.get("dy", 0.0)))
     return out
 
 

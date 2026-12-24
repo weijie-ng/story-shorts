@@ -109,10 +109,14 @@ def approve_gate(root, name: str) -> str:
 
 
 def pilot_files(root, sids) -> list:
-    """The clip of each shot in `sids` that the pilot covers: its kept take, else its newest."""
+    """The clip of each shot in `sids` that the pilot covers: its kept take, else its newest; for an edit-only shot
+    that of the shot it is made from, or the take its "from" names."""
     out = []
     for sid in sids:
-        clip = shotfile.kept_take(root, sid)[0] or shotfile.newest_take(root, sid)[0]
+        source, take = shot_fields.take_source(root, sid)  # an edit-only shot is seen in another shot's take
+        clip = shotfile.named_take(root, source, take)[0]
+        if clip is None and take is None:
+            clip = shotfile.newest_take(root, source)[0]
         if clip is None:
             raise ProjectError(f"{sid} has no take, so it cannot be part of the pilot")
         out.append(clip)

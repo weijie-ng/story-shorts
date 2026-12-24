@@ -3,8 +3,10 @@ any paid take. Free: no model is called.
 
 Each shot of 05_prompts/shots.json shows the best free picture it has, in film order: its driver render (a driver
 shot), its clay, its start frame, its camera-only stills (the first, then the last), else a card with its id and
-action. A clay or driver runs its own length, any other shot its "dur"; an edit-only shot shows its range of the source
-shot's picture, reversed and re-timed as its "edit" says. Each picture is labelled with the shot and what it is.
+action. A clay or driver runs its own length, any other shot its "dur". Where a shot's "edit" picks, reorders or adds
+frames ("from", "drop", "reverse", "speed", "hold_s", "pingpong_s") the picture runs on the cut's own timeline
+(edit_ops), an edit-only shot on its source shot's picture, and "dissolve_s" blends it into the shot before, as the
+cut does. Each picture is labelled with the shot and what it is.
 Recorded narration is laid at each line's place; --narration also writes every line's words on the picture, recorded or
 not (an unrecorded line lasts words / 2 a second).
 
@@ -13,12 +15,12 @@ differs across each join) and animatic.json, and registers the `animatic` gate o
 json holds nothing that changes from run to run, so running again with the same film keeps an approval."""
 import json
 import re
-import subprocess
 import tempfile
 import textwrap
 from pathlib import Path
 
-from story_shorts import approvals, clay, continuity, driver_files, folders, gates, look_light, media, shot_fields
+from story_shorts import (approvals, clay, continuity, driver_files, edit_ops, folders, gates, look_light, media,
+                          shot_fields)
 from story_shorts.join_sheets import sans
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -66,29 +68,25 @@ def _planned_s(shot: dict, sid: str) -> float:
     return float(dur[:-1])
 
 
-def _entry(root: Path, spec: dict, sid: str) -> dict:
-    """Shot `sid` as the animatic shows it."""
+def _entry(root: Path, spec: dict, raw: dict) -> dict:
+    """The shot of the shots.json row `raw` as the animatic shows it."""
+    sid = raw["id"]
     shot = look_light.merged(spec, sid)
-    source, take = sid, {}
-    if shot_fields.is_edit_only(shot):
-        take = shot["edit"]
-        source = take["from"].get("shot", "") if isinstance(take["from"], dict) else ""
-    kind, files = next(iter(_free_pictures(root, look_light.merged(spec, source), source) if source else []),
-                       ("card", []))
+    edit = raw.get("edit") or {}
+    source = edit["from"]["shot"] if shot_fields.is_edit_only(raw) else sid
+    kind, files = next(iter(_free_pictures(root, look_light.merged(spec, source), source)), ("card", []))
     entry = {"id": sid, "kind": kind, "files": files}
-    if take:
-        cut = take["from"] if isinstance(take["from"], dict) else {}
-        try:
-            start, end = float(cut.get("start_s", 0)), cut.get("end_s")
-            seconds = float(end) - start if end is not None else _planned_s(shot, sid)
-            speed, hold = float(take.get("speed", 1)), float(take.get("hold_s", 0))
-            seconds = seconds / speed + hold
-        except (TypeError, ValueError, ZeroDivisionError):
-            need = 'numbers for "start_s", "end_s", "speed" and "hold_s"'
-            raise ProjectError(f'{sid}: its "edit" needs {need}') from None
-        entry.update(start_s=start, speed=speed, hold_s=hold, reverse=bool(take.get("reverse")))
+    if edit_ops.retimes(edit):  # the frames the cut would show of its take, read from the picture that stands for it
+        length = 0 if edit.get("from") else _own_length(root, sid, kind) or _planned_s(shot, sid)
+        row = edit_ops.planned_row(edit, length)
+        if not row["frames"]:
+            raise ProjectError(f'{sid}: "drop" leaves no frames')
+        entry["range"] = row["range"]
+        seconds = row["frames"] / media.FPS
     else:
         seconds = _own_length(root, sid, kind) or _planned_s(shot, sid)
+    if timeline := {k: edit[k] for k in (*edit_ops.RETIMING, "dissolve_s") if edit.get(k) not in (None, False)}:
+        entry["edit"] = timeline
     entry["seconds"] = round(max(seconds, 1 / media.FPS), 3)
     if kind == "card":
         action = re.sub(r"\{(\w+)\}", lambda m: m[1].replace("_", " ").title(), str(shot.get("action", "")))
@@ -99,18 +97,19 @@ def _entry(root: Path, spec: dict, sid: str) -> dict:
     return entry
 
 
-def _narration(root: Path) -> list:
+def _narration(root: Path, shots: list) -> list:
     """The lines of 01_story/narration.json, each with its offset in its shot as `cut` works it out (narration_place:
-    a line may be anchored to a beat of its shot, measured in its recording); [] when the film has none."""
+    a line may be anchored to a beat of its shot, measured in its recording); [] when the film has none. `shots` are
+    the animatic's entries, so that a beat of a re-timed shot is heard where its picture is."""
     from story_shorts import narration_place
     from story_shorts.narrate import NARRATION_FILE, VO_DIR, _load_narration  # lazily: the TTS imports
 
     if not (root / NARRATION_FILE).is_file():
         return []
-    out = []
+    out, retimed = [], {e["id"]: e for e in shots if "range" in e}
     for x in _load_narration(root)["lines"]:
         wav = root / VO_DIR / f"{x['id']}.wav"
-        offset = narration_place.offset_s(root, x, wav=wav if wav.is_file() else None)
+        offset = narration_place.offset_s(root, x, wav=wav if wav.is_file() else None, row=retimed.get(x.get("shot")))
         out.append({"id": x["id"], "shot": x.get("shot", ""), "offset_s": offset, "text": x["text"]})
     return out
 
@@ -122,7 +121,8 @@ def plan(root) -> dict:
     root = Path(root)
     rows = cut._shots(root)  # refuses a missing or malformed shots.json
     spec = look_light.read_spec(root)
-    return {"shots": [_entry(root, spec, r["id"]) for r in rows], "narration": _narration(root)}
+    shots = [_entry(root, spec, r) for r in rows]
+    return {"shots": shots, "narration": _narration(root, shots)}
 
 
 def _dump(data: dict) -> str:
@@ -197,13 +197,9 @@ def _segment(root: Path, entry: dict, size: tuple) -> list:
             raise ProjectError(f"{entry['id']}: could not read {', '.join(entry['files'])}")
         fitted = [_fit_tile(p, size) for p in pictures]
         source = [fitted[i * len(fitted) // n] for i in range(n)]  # the first still, then the last
-    if "speed" in entry and entry["kind"] in ("driver", "clay"):  # an edit-only shot: its range of the source
-        first = min(round(entry["start_s"] * media.FPS), len(source) - 1)
-        moving = max(1, n - round(entry["hold_s"] * media.FPS))
-        source = source[first:first + max(1, round(moving * entry["speed"]))]
-        if entry["reverse"]:
-            source = source[::-1]
-        source = [source[min(int(i * entry["speed"]), len(source) - 1)] for i in range(moving)]
+    if "range" in entry and entry["kind"] in ("driver", "clay") and source:
+        positions = edit_ops.plan(*entry["range"], entry["edit"]).positions()  # a slow-down takes the nearest frame
+        source = [source[min(int(x + 0.5), len(source) - 1)] for x in positions]
     if not source:
         raise ProjectError(f"{entry['id']}: {', '.join(entry['files'])} has no frames")
     text = f"{entry['id']}  {entry['kind']}"
@@ -219,14 +215,26 @@ def _overlay(frame, caption):
     return (frame * (1 - alpha) + top[:, :, 2::-1] * alpha).astype(np.uint8)
 
 
-def _lines(root: Path, film: dict) -> list:
+def _rows(film: dict) -> list:
+    """The animatic's shots placed as the cut's edit list places them: a dissolve starts a shot over the end of the one
+    before it."""
+    from story_shorts import cut  # lazily: the cut's imports
+
+    rows, start = [], 0
+    for entry in film["shots"]:
+        row = {"id": entry["id"], "frames": max(1, round(entry["seconds"] * media.FPS)), "start_frame": start}
+        if dissolve := (entry.get("edit") or {}).get("dissolve_s"):
+            cut._dissolve(row, rows, dissolve)
+        rows.append(row)
+        start = row["start_frame"] + row["frames"]
+    return rows
+
+
+def _lines(root: Path, film: dict, rows: list) -> list:
     """Each narration line's place in the sequence: id, at_s, dur_s, text and its recording (None for none)."""
     from story_shorts.narrate import VO_DIR, WPS, wav_seconds
 
-    starts, at = {}, 0
-    for entry in film["shots"]:
-        starts[entry["id"]] = at / media.FPS
-        at += max(1, round(entry["seconds"] * media.FPS))
+    starts = {r["id"]: r["start_frame"] / media.FPS for r in rows}
     out = []
     for line in film["narration"]:
         if line["shot"] not in starts:
@@ -243,38 +251,38 @@ def _lines(root: Path, film: dict) -> list:
     return out
 
 
-def _write_video(root: Path, film: dict, out: Path, narration_text: bool) -> int:
-    """Write the sequence to `out`; returns its frame count."""
+def _write_video(root: Path, film: dict, rows: list, out: Path, narration_text: bool) -> int:
+    """Write the sequence, placed as `rows` say, to `out`; returns its frame count."""
     import numpy as np
 
     from story_shorts.captions import render_caption
-    from story_shorts.cut import lay_narration
+    from story_shorts.cut import _blend, lay_narration
 
     aspect = load_config(root).aspect
     size = media.frame_size(aspect, "360p")
-    lines = _lines(root, film)
+    lines = _lines(root, film, rows)
     words = [(round(x["at_s"] * media.FPS), round((x["at_s"] + x["dur_s"]) * media.FPS),
               render_caption(x["text"], size[0], size[1], aspect)) for x in lines] if narration_text else []
-    total = 0
+    total = edit_ops.total_frames(rows)
+
+    def pictures():
+        at, held = 0, None  # the frames written, and those a dissolve takes from the shot before
+        for i, entry in enumerate(film["shots"]):  # one shot in memory at a time
+            frames = _segment(root, entry, size)
+            if rows[i].get("dissolve_frames"):
+                _blend(held, frames)
+            out_of = rows[i + 1].get("dissolve_frames", 0) if i + 1 < len(rows) else 0
+            held = frames[len(frames) - out_of:]
+            for frame in frames[:len(frames) - out_of]:
+                for first, last, caption in words:
+                    if first <= at < last:
+                        frame = _overlay(frame, caption)
+                yield np.ascontiguousarray(frame)
+                at += 1
+
     with tempfile.TemporaryDirectory() as tmp:
         silent, sound = Path(tmp) / "video.mp4", Path(tmp) / "sound.f32"
-        with tempfile.TemporaryFile() as log:
-            encoder = subprocess.Popen(media.encode_args(size, media.FPS) + [str(silent)], stdin=subprocess.PIPE,
-                                       stderr=log)
-            try:
-                for entry in film["shots"]:  # one shot in memory at a time
-                    for frame in _segment(root, entry, size):
-                        for first, last, caption in words:
-                            if first <= total < last:
-                                frame = _overlay(frame, caption)
-                        encoder.stdin.write(frame.tobytes())
-                        total += 1
-            finally:
-                encoder.stdin.close()
-                encoder.wait()
-            if encoder.returncode != 0:
-                log.seek(0)
-                raise ProjectError(f"ffmpeg failed: {log.read().decode('utf-8', 'replace').strip()[-400:]}")
+        media.feed([*media.encode_args(size, media.FPS), str(silent)], pictures(), "writing the animatic")
         mix = np.zeros((total * media.SR // media.FPS, 2), np.float32)
         placed = [{**x, "speech": (x["at_s"], x["at_s"] + x["dur_s"])} for x in lines if x["wav"]]
         sound.write_bytes(np.clip(lay_narration(mix, placed), -1, 1).astype(np.float32).tobytes())
@@ -289,14 +297,12 @@ def _cell(state: dict) -> str:
     return "; ".join(continuity.describe(state)).replace("|", "/") if state else ""
 
 
-def _table(root: Path, film: dict, name: str) -> str:
+def _table(root: Path, film: dict, placed: list, name: str) -> str:
     rows = [f"# Animatic {name}", "", "| Shot | At | Length | Picture | At the start | At the end |",
             "|---|---|---|---|---|---|"]
-    at = 0.0
-    for e in film["shots"]:
+    for e, at in zip(film["shots"], (r["start_frame"] / media.FPS for r in placed)):
         rows.append(f"| {e['id']} | {at:.2f}s | {e['seconds']:.2f}s | {e['kind']} | "
                     f"{_cell(continuity.state_of(e, 'state_in'))} | {_cell(continuity.state_of(e, 'state_out'))} |")
-        at += e["seconds"]
     rows += ["", "## Joins", ""]
     for j in continuity.joins(look_light.read_spec(root)):
         said = [f"{d.text} (NOT EXPLAINED)" for d in j.unexplained] + [f"{d.text} (planned)" for d in j.explained]
@@ -323,8 +329,9 @@ def build(root, *, narration_text: bool = False) -> Path:
     while any((folder / f"animatic_v{n:02d}{end}").exists() for end in (".mp4", ".md")):
         n += 1
     out = folder / f"animatic_v{n:02d}.mp4"
-    frames = _write_video(root, film, out, narration_text)
-    out.with_suffix(".md").write_text(_table(root, film, out.stem), encoding="utf-8", newline="\n")
+    placed = _rows(film)  # refuses a dissolve the cut would refuse, before anything is written
+    frames = _write_video(root, film, placed, out, narration_text)
+    out.with_suffix(".md").write_text(_table(root, film, placed, out.stem), encoding="utf-8", newline="\n")
     (root / MANIFEST).write_text(_dump(film), encoding="utf-8", newline="\n")
     gates.register(root, "animatic", [MANIFEST, *dict.fromkeys(f for e in film["shots"] for f in e["files"])])
     cards = [e["id"] for e in film["shots"] if e["kind"] == "card"]

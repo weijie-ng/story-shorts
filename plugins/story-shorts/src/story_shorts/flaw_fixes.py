@@ -7,12 +7,13 @@ check's). A check that adds a kind declares it in one of the two: tests/test_fla
 A suggestion is advisory: it is a starting point for the user, never a decision, and the fix typed with
 `story-shorts flaw --fix` always wins. It depends on the shot's route: what moves, where it stands and where it looks
 on a blender or driver shot comes from its blocking, so there such a flaw suggests `blocking` (change it in Blender,
-free) before another take. Each fix type also declares how its price is derived (FREE_FIXES, PAID_FIXES):
+free) before another take. A step of light between two shots of a cut suggests `hand fix` (the cut matches it, free)
+before a paid edit. Each fix type also declares how its price is derived (FREE_FIXES, PAID_FIXES):
 cost_of_fix prices it with the estimate functions the paid commands quote with, so the block and --dry-run agree.
 This module only reads: nothing is sent and nothing is spent."""
 from dataclasses import dataclass
 
-from story_shorts import shotfile
+from story_shorts import folders, shotfile
 from story_shorts.known_flaws import FIX_TYPES, take_seconds, video_s
 from story_shorts.project import ProjectError, load_config
 
@@ -37,11 +38,13 @@ class FixRule:
     high: "str | None" = None  # the fix instead of `fix` when the flag is high
     trim_at: bool = False  # a flag with an `at` is a trim: the flaw is a stretch at that time that can be cut off
     blocking: bool = False  # on a blender or driver shot the fix is `blocking`: a retake alone would repeat the flaw
+    between: "str | None" = None  # the fix instead of `fix` when the flaw lies between two shots of a cut
 
 
 FIX_FOR_KIND: dict = {
     # what the model sees: an edit keeps the motion and changes the look, a change of what happens needs a retake
-    "identity": FixRule("edit"), "anatomy": FixRule("edit"), "look": FixRule("edit"), "light": FixRule("edit"),
+    "identity": FixRule("edit"), "anatomy": FixRule("edit"), "look": FixRule("edit"),
+    "light": FixRule("edit", between="hand fix"),  # the free tone match of the cut ("tone" in shots.json)
     "scale": FixRule("edit"), "prop_design": FixRule("edit"),
     "object_permanence": FixRule("retake"), "logic_physics": FixRule("retake"), "set_continuity": FixRule("retake"),
     "prompt": FixRule("retake"), "rules": FixRule("retake"), "position": FixRule("retake"),
@@ -67,6 +70,12 @@ NOT_A_TAKE_FLAW: frozenset = frozenset({
 
 def _get(flag, name):
     return flag.get(name) if isinstance(flag, dict) else getattr(flag, name, None)
+
+
+def between_shots(flag) -> bool:
+    """Whether a flag lies between two shots of a cut and not inside one take: a measured step says which two
+    ("between"), and the group review starts its text with them."""
+    return bool(_get(flag, "between")) or str(_get(flag, "text") or "").startswith("(between ")
 
 
 def route_of(root, shot_id: str) -> "str | None":
@@ -98,6 +107,8 @@ def suggest_fix(flag, video_s: "float | None" = None, route: "str | None" = None
     if rule is None:
         return None
     fix = rule.high if severity == "high" and rule.high else rule.fix
+    if rule.between and between_shots(flag):
+        fix = rule.between
     if rule.blocking and route in BLOCKED_ROUTES:
         fix = "blocking"
     at, until = (v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
@@ -126,6 +137,8 @@ def table_lines() -> list:
         text = rule.fix or "none: the reviewer chooses"
         if rule.high:
             text += f" (`{rule.high}` when high)"
+        if rule.between:
+            text += f' (`{rule.between}` between two shots of a cut: the free tone match, `"tone"` in shots.json)'
         if rule.blocking:
             text += " (`blocking` on a blender or driver shot)"
         if rule.edge_trim:
@@ -139,6 +152,7 @@ def table_lines() -> list:
 # How each fix type is priced: no paid call, or the estimate a paid command quotes (a function below). A new fix type
 # joins one of the two; tests/test_flaw_fixes.py fails when a type is in neither.
 FREE_TEXT = "free, no paid call"
+TONE_TEXT = f'{FREE_TEXT}: match the light with "tone" in {folders.PROMPTS}/shots.json'
 FREE_FIXES = {"trim": FREE_TEXT, "hand fix": FREE_TEXT, "accept": FREE_TEXT,
               "blocking": "free in Blender; the take made from it is a paid retake"}
 

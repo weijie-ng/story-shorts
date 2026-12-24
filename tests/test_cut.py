@@ -506,3 +506,17 @@ def test_the_cut_refuses_an_unknown_edit_key_and_names_the_known_ones(film):
     f.write_text(json.dumps({"shots": [{"id": "S01", "edit": {k: None for k in EDIT_KEYS if k != "reframe"}}]}),
                  encoding="utf-8")
     assert _shots(film)[0]["id"] == "S01"
+
+
+@pytest.mark.parametrize("out", ["06_generations/S01_T01_360p.mp4", "06_generations/_raw/new.mp4",
+                                 "07_edit/../06_Generations/new.mp4"])
+def test_a_cut_is_never_written_over_a_take(film, monkeypatch, capsys, out):
+    take = film / "06_generations" / "S01_T01_360p.mp4"
+    take.parent.mkdir(exist_ok=True)
+    take.write_bytes(b"a paid take")
+    (film / "05_prompts").mkdir(exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": [{"id": "S01"}]}), encoding="utf-8")
+    monkeypatch.chdir(film)
+    assert main(["cut", "--out", out]) == 2
+    assert "a take is paid for and never overwritten" in capsys.readouterr().err
+    assert take.read_bytes() == b"a paid take" and [p.name for p in take.parent.iterdir()] == [take.name]

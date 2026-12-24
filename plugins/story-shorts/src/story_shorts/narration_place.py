@@ -8,16 +8,21 @@ action beat of that shot (shots.json "beats"):
 and then it starts so that "word" is said on the beat (without "word", its first word is), so a rewritten line
 refits by itself. `offset_s` is the one reader of both forms: every command that places a line goes through it.
 
+A beat is a second of the take. Where the shot's "edit" picks, reorders or adds frames ("from", "drop", "reverse",
+"speed", "hold_s", "pingpong_s"), the beat is heard where the cut shows it (edit_ops.shot_s).
+
 A line's slot runs from its start to the next line's start, else to the shot's end less TAIL_S. The shot's length is
-its planned "dur"; before a shot is planned, a line that is not recorded yet counts on the min_s of the last
-timing.json. With neither, the slot is not known and nothing is said about it. Nothing is heard before the film
-starts, so a line of the first shot that would start there is said so."""
+its planned "dur" as its "edit" changes it, less what the next shot dissolves over; before a shot is planned, a line
+that is not recorded yet counts on the min_s of the last timing.json. With neither, the slot is not known and nothing
+is said about it. Nothing is heard before the film starts, so a line of the first shot that would start there is said
+so."""
 import json
 import math
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import folders, grouping, shot_fields, voice_onsets
+from story_shorts import edit_ops, folders, grouping, shot_fields, voice_onsets
+from story_shorts.media import FPS
 from story_shorts.narrate import VO_DIR, WPS, _read_takes, line_hash
 from story_shorts.project import ProjectError
 
@@ -79,10 +84,34 @@ def anchor_of(line: dict) -> "dict | None":
     return anchor
 
 
-def offset_s(root: Path, line: dict, *, wav: "Path | None" = None, head_s: float = 0.0) -> float:
+def planned(spec: dict, sid: str) -> "dict | None":
+    """Shot `sid` as an edit-list row would give it, from what shots.json plans (its "dur" and "edit"): the frames it
+    shows and its "edit". None when no length is planned. ProjectError on an "edit" that `cut` would refuse."""
+    from story_shorts import look_light  # lazily: it pulls in the image libraries
+
+    raw = next((s for s in spec.get("shots", []) if isinstance(s, dict) and s.get("id") == sid), None)
+    if raw is None:
+        return None
+    edit = raw.get("edit") if isinstance(raw.get("edit"), dict) else {}
+    edit_ops.check_edit(edit, f"{folders.PROMPTS}/shots.json: {sid}")
+    seconds = grouping._secs(look_light.merged(spec, sid))
+    if edit_ops.retimes(edit):
+        return edit_ops.planned_row(edit, seconds)
+    return {"frames": seconds * FPS, "edit": edit} if seconds else None
+
+
+def _beat_in_shot(row: "dict | None", take_s: float) -> "float | None":
+    """The second of the shot at which the take's second `take_s` is seen; None when the shot's "edit" leaves it out.
+    Without an edit that changes the frames, a beat before the shot's head or past its end is simply that far out."""
+    if row and edit_ops.retimes(row.get("edit") or {}):
+        return edit_ops.shot_s(row, take_s)
+    return take_s - (row or {}).get("first_frame", 0) / FPS
+
+
+def offset_s(root: Path, line: dict, *, wav: "Path | None" = None, row: "dict | None" = None) -> float:
     """The second of its shot at which `line` starts (negative: before the shot). For an anchored line the word's time
-    is measured in `wav`, the line's recording, or estimated at WPS without one; `head_s` is where in the take the
-    shot begins (its "head"), which moves every beat that much earlier."""
+    is measured in `wav`, the line's recording, or estimated at WPS without one. `row` is the shot's edit-list row,
+    which says where the cut shows the beat; without it the shot is taken as shots.json plans it."""
     anchor = anchor_of(line)
     if anchor is None:
         try:
@@ -103,7 +132,16 @@ def offset_s(root: Path, line: dict, *, wav: "Path | None" = None, head_s: float
         lead = voice_onsets.word_onset(wav, text, word) if wav else at / WPS
     except ProjectError as e:
         raise ProjectError(f"narration {line['id']}: {e}") from None
-    return round(named[beat] - head_s - lead, 3)
+    if row is None:
+        from story_shorts import look_light
+
+        row = planned(look_light.read_spec(root), shot)
+    at = _beat_in_shot(row, named[beat])
+    if at is None:
+        raise ProjectError(f'narration {line["id"]}: its anchor names beat "{beat}" ({named[beat]:g} s of the take), '
+                           f'which the "edit" of {shot} leaves out of the cut: anchor it to a beat the shot shows, or '
+                           'give the line an "offset_s"')
+    return round(at - lead, 3)
 
 
 def takes_of(root: Path) -> dict:
@@ -154,7 +192,15 @@ def slots(root: Path, lines: list, takes: dict, rewrite=()) -> "tuple[list[Slot]
 
     spec = look_light.read_spec(root)
     order = look_light.order(spec)
-    planned = {sid: grouping._secs(look_light.merged(spec, sid)) for sid in order}
+    lengths, dissolves = {}, {}  # seconds each shot is planned to run, and how long it dissolves in
+    for sid in order:
+        try:
+            row = planned(spec, sid)
+        except ProjectError:  # an "edit" that `cut` refuses; the plan's own length still says something
+            row = {"frames": grouping._secs(look_light.merged(spec, sid)) * FPS, "edit": {}}
+        if row:
+            lengths[sid] = row["frames"] / FPS
+            dissolves[sid] = int((row["edit"].get("dissolve_s") or 0) * FPS + 0.5) / FPS
     timed_min = _timed_minimums(root)
     by_shot, errors = {}, {}
     for x in lines:
@@ -177,12 +223,14 @@ def slots(root: Path, lines: list, takes: dict, rewrite=()) -> "tuple[list[Slot]
                 end, next_id = rows[n + 1][0], rows[n + 1][1]
                 until = f"the next line {next_id}"
             else:
-                length = planned.get(sid, 0)
+                length = lengths.get(sid, 0)
                 if not length and (not recorded or i in rewrite):
                     length = timed_min.get(sid, 0)
                 if length:
-                    end, until = length - TAIL_S, f"the end of {sid} ({length:g} s)"
                     k = order.index(sid) + 1 if sid in order else len(order)
+                    if k < len(order):
+                        length -= dissolves.get(order[k], 0)  # the next shot starts that much before this one ends
+                    end, until = length - TAIL_S, f"the end of {sid} ({round(length, 2):g} s)"
                     early = min(by_shot.get(order[k], []), key=lambda r: r[0], default=None) if k < len(order) else None
                     if early and length + early[0] < end:  # the next shot's line starts in this one (a J-cut)
                         end, next_id = length + early[0], early[1]

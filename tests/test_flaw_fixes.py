@@ -1,4 +1,5 @@
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -331,3 +332,19 @@ def test_a_kept_issue_a_report_lowered_stays_lowered():
            "flags": [{"category": "identity", "severity": "low", "text": "withdrawn: x", "at": 2.0}]}
     assert [f.severity for f in kept_issue_flags(old)] == ["low"]
     assert kept_issue_flags({}) == [] and kept_issue_flags({"review": {"issues": "odd"}}) == []
+
+
+def test_a_light_step_measured_at_a_cut_suggests_the_free_tone_match(tmp_path):
+    from story_shorts.look_light import look_light_flags
+    from story_shorts.review import write_report
+
+    shift = {"dL": 9.0, "da": 0.0, "db": 0.0}
+    [across] = look_light_flags(shift, planned=None, where="at the cut S01>S02", between="S01/S02")
+    inside = Flag("light", "high", "the lamp dims half way through", 2.0)
+    assert (across.severity, suggest_fix(across), suggest_fix(inside)) == ("high", "hand fix", "edit")
+    assert suggest_for_flags([across, inside]) == "edit"  # the take's other flaw still needs the paid edit
+    path = write_report(tmp_path, "groups", "G01_R01", [across, inside], {"notes": []}).with_suffix(".json")
+    stored = json.loads(path.read_text(encoding="utf-8"))["flags"]
+    assert [(f.get("between"), f["fix"]) for f in stored] == [("S01/S02", "hand fix"), (None, "edit")]
+    assert "between" not in stored[1]
+    assert suggest_fix(stored[0]) == "hand fix"

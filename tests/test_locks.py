@@ -146,6 +146,7 @@ OTHER_OUTPUTS = {
     ("cut.py", "build_smooth"): "cut output: audio, video and the edl, rewritten whole",
     ("cut.py", "build_plain"): "cut output, rewritten whole",
     ("cut.py", "build_cut"): "cut output, rewritten whole",
+    ("edit_take.py", "_encode"): "an edited take's sound, in the cut's temporary folder",
     ("export.py", "mix_music"): "export output",
     ("export.py", "run_export"): "export output",
     ("init.py", "_write"): "a new film's files",

@@ -2,14 +2,16 @@
 shot of a group call (qc/groups/<GROUP>_<RUN>.json) and the
 flaws logged with `story-shorts flaw` (qc/flaws.json).
 
-The take is the one the cut's edit list names (shots[].clip), so it is the take really in the file. This only
-reads and prints: it never blocks a cut or an export.
+The take is the one the cut's edit list names (shots[].clip), so it is the take really in the file (for a shot made
+from another shot's take, that take). A flaw's time is measured on the take; where the shot's edit picks or reorders
+frames, its line also says where that moment is in the cut, or that the shot leaves it out. This only reads and
+prints: it never blocks a cut or an export.
 """
 import json
 import re
 from pathlib import Path
 
-from story_shorts import folders, shotfile
+from story_shorts import edit_ops, folders, shotfile
 from story_shorts.project import ProjectError
 
 CLIP_NAME = re.compile(r"^(S\w+?)_(T\d+)")
@@ -203,12 +205,19 @@ def suggested_for_entry(root, entry) -> "str | None":
                       flaw_fixes.route_of(root, entry.get("shot")))
 
 
+def _tone_fixes(fix, flags) -> bool:
+    """Whether a suggested `hand fix` is the tone match: one of the flags behind it is a step of light across a cut."""
+    from story_shorts import flaw_fixes
+
+    return fix == "hand fix" and any(f.get("category") == "light" and flaw_fixes.between_shots(f) for f in flags)
+
+
 def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     """The reject of the group run a take is a piece of (qc/groups/<group>_<run>.json), as
     {group, run, review, flaws, report}: `flaws` lists (text, shots, flag) for each high flag, where `shots` is the set of
     shots a flag across a cut names, or None when it touches every piece (no "between", or a "between" that names no shot).
-    The result also has `flaw` (the text of the first flag that touches this shot) and `fix` (the suggested fix of the
-    flags that touch it).
+    The result also has `flaw` (the text of the first flag that touches this shot), `fix` (the suggested fix of the
+    flags that touch it) and `tone` (that fix is the cut's tone match).
     None when the take is no group piece, or its run's report is missing or not a reject."""
     piece = next((t.group for t in shotfile.takes(root, shot) if t.take == take and t.group), None)
     if piece is None:
@@ -226,8 +235,8 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
             flaws = []
             for f in flags:
                 if f.get("severity") == "high" and f.get("text"):
-                    m = _BETWEEN.match(str(f["text"]))
-                    named = set(re.findall(shotfile.SHOT_ID, m.group(1))) if m else set()
+                    m = _BETWEEN.match(str(f["text"]))  # the group review's; a measured step says it in "between"
+                    named = set(re.findall(shotfile.SHOT_ID, str(f.get("between") or (m.group(1) if m else ""))))
                     flaws.append((str(f["text"]), named or None, f))
             if not flaws:
                 flaws = [(review.get("summary") or "no reason given", None, None)]
@@ -244,7 +253,7 @@ def _group_reject(root, shot, take, cache: dict) -> "dict | None":
     route = flaw_fixes.route_of(root, shot)
     fix = (flaw_fixes.suggest_for_flags(flags, video_s(one["report"]), route) if flags
            else _suggested(one["report"], route=route))
-    return {**one, "flaw": touching[0][0], "fix": fix}
+    return {**one, "flaw": touching[0][0], "fix": fix, "tone": _tone_fixes(fix, flags)}
 
 
 def _length(root, shot: str, take: str, report) -> "float | None":
@@ -256,13 +265,27 @@ def _length(root, shot: str, take: str, report) -> "float | None":
         return take_seconds(report)
 
 
-def _costs(root, fix, shot, take, report) -> dict:
+def _costs(root, fix, shot, take, report, tone: bool = False) -> dict:
     """An item's `cost` (the phrase of its fix, flaw_fixes.cost_of_fix; empty for no fix) and `options` (the other paid
     fixes, each with its own estimate, so the user sees every route's price on the line)."""
     from story_shorts import flaw_fixes
 
-    return {"cost": flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else "",
+    cost = flaw_fixes.TONE_TEXT if tone else flaw_fixes.cost_of_fix(root, None, fix, shot, take, report) if fix else ""
+    return {"cost": cost,
             "options": flaw_fixes.option_costs(root, None, fix, shot, take, report)}
+
+
+def _in_cut(row: dict, times: list) -> str:
+    """For an edit-list row that picks or reorders its take's frames: where the take's flagged seconds land in the
+    cut; "" for a row without such an edit, or no time."""
+    if "range" not in row or not times:
+        return ""
+    found = []
+    for t in times:
+        at = edit_ops.shot_s(row, t)
+        found.append(f"the take's {t:g}s is not in this cut" if at is None
+                     else f"the take's {t:g}s is at {_seconds(row.get('start')) + at:.2f}s of the cut")
+    return f" [{'; '.join(found)}]"
 
 
 def known_flaws(root, rows) -> list:
@@ -280,6 +303,9 @@ def known_flaws(root, rows) -> list:
         if not m:
             continue
         item = f"{m.group(1)}_{m.group(2)}"
+        named = r.get("id", m.group(1))
+        if named != m.group(1):  # a shot made from another shot's take: say whose take it is
+            named = f"{named} (from {m.group(1)})"
         report = take_report(root, m.group(1), m.group(2))
         seconds = _length(root, m.group(1), m.group(2), report)
         route = flaw_fixes.route_of(root, m.group(1))
@@ -288,27 +314,32 @@ def known_flaws(root, rows) -> list:
         for e in logged:
             if e.get("shot") == m.group(1) and e.get("take") == m.group(2):
                 default = _entry_fix(e, report, seconds, route)
-                found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
+                found.append({"id": named, "take": m.group(2), "start": _seconds(r.get("start")),
                               "kind": str(e.get("kind") or "must-fix"), "n": e.get("n"),
                               "flaw": _text(e.get("text") or "no text"), "fix": normalize_fix(e.get("fix")) or default,
                               "fix_source": "typed" if normalize_fix(e.get("fix")) else "suggested",
                               "answer": e.get("answer") or None,
+                              "in_cut": _in_cut(r, [float(x) for x in _TIME_IN_TEXT.findall(str(e.get("text") or ""))]),
                               **_costs(root, normalize_fix(e.get("fix")) or default, m.group(1), m.group(2), report)})
         g = _group_reject(root, m.group(1), m.group(2), cache)
         if g:
-            found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
+            found.append({"id": named, "take": m.group(2), "start": _seconds(r.get("start")),
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),
                           "group": f"{g['group']} {g['run']}", "flaw": _text(g["flaw"]),
                           "fix": chosen or g["fix"], "fix_source": "typed" if chosen else "suggested",
-                          **_costs(root, chosen or g["fix"], m.group(1), m.group(2), report)})
+                          **_costs(root, chosen or g["fix"], m.group(1), m.group(2), report,
+                                   not chosen and g["tone"])})
         got = _reject_of(report)
         if not got:
             continue
         review, flags = got
-        high = next((f.get("text") for f in flags if f.get("severity") == "high" and f.get("text")), None)
-        found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
+        worst = next((f for f in flags if f.get("severity") == "high" and f.get("text")), {})
+        high = worst.get("text")
+        when = [worst["at"]] if isinstance(worst.get("at"), (int, float)) else []
+        found.append({"id": named, "take": m.group(2), "start": _seconds(r.get("start")),
                       "kind": "reject", "answer": None, "score": review.get("score", "?"), "flaw": _text(high or review.get("summary") or "no reason given"),
                       "fix": chosen or suggested, "fix_source": "typed" if chosen else "suggested",
+                      "in_cut": _in_cut(r, when),
                       **_costs(root, chosen or suggested, m.group(1), m.group(2), report)})
     return found
 
@@ -347,12 +378,13 @@ def format_known_flaws(items) -> list:
     for x in items:
         head = f"  {x['id']} {x['take']}"
         at = f"at {float(x['start']):.2f}s"
+        in_cut = x.get("in_cut", "")
         if x.get("kind", "reject") == "reject" and "n" not in x:  # a check-clip reject (a logged entry has its n)
             of = f" (the group call {x['group']})" if x.get("group") else ""
-            lines.append(f"{head} reject{of} {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}{_fix_note(x)}")
+            lines.append(f"{head} reject{of} {x.get('score', '?')}/10 {at}: {_text(x['flaw'])}{in_cut}{_fix_note(x)}")
         else:
             state = f"[answered: {_text(x['answer'], 120)}]" if x.get("answer") else "[open]"
-            lines.append(f"{head} {display_kind(x['kind'])} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)}{_fix_note(x)} {state}")
+            lines.append(f"{head} {display_kind(x['kind'])} #{x.get('n', '?')} {at}: {_text(x['flaw'], 120)}{in_cut}{_fix_note(x)} {state}")
     return lines
 
 

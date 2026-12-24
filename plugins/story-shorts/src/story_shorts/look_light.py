@@ -9,16 +9,19 @@ This module holds what `prompts`, `check-clip`, `check-cuts` and the group check
 - the location folder of a shot and the light states of its `location.md`;
 - `Rules`, the advisory checks that do not depend on the video model (declared in CHECKS, run by `prompt_checks.COMMON`), and `ImageRules`, the same rule for every image job built
   for a shot (a start frame, an end frame, an edit of either), run by `prompt_checks.image_warnings`;
-- the comparison of look and light between two frames, takes or pieces, with limits that are provisional until
-  they are calibrated on real cuts (see tests/live/README.md)."""
+- the comparison of look and light between two frames, takes, pieces or the two sides of a cut. A light step is the
+  change of the mean L* between the last second before and the first second after; its limits are [checks]
+  light_step_medium and light_step_high of story-shorts.toml. The limits are provisional until they are calibrated on
+  real cuts (see tests/live/README.md)."""
 import json
 import re
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from story_shorts import folders
-from story_shorts.project import ProjectError
+from story_shorts import folders, media, shot_fields
+from story_shorts.project import DEFAULT_CHECKS, ProjectError, load_config
 from story_shorts.prompt_check_types import Check, Finding
 from story_shorts.review import Flag
 from story_shorts.shotfile import SHOT_ID
@@ -31,9 +34,12 @@ COLOUR_KEYS_IMAGE = "color-keys.png"
 STATES_HEADING = "Lighting states used"
 MOVES = ("start", "hold", "change")
 REASONS = ("place", "time", "weather", "turn", "reality", "inner")
-# Provisional: set from reasoning, not from real cuts. Replace them with the calibration (tests/live/README.md).
-PROVISIONAL_LIGHT_DL = 12.0  # L* (0 to 100): a brightness jump this big at a cut inside one scene is flagged
+# The light step's limits are [checks] light_step_medium and light_step_high (4 and 8 L*, from one film's cuts: a jump
+# of 8.6 L* was seen at once, and unreported same-scene cuts went up to 5.8, so medium is advice to look).
+# Provisional: set from reasoning, not from real cuts. Replace it with the calibration (tests/live/README.md).
 PROVISIONAL_LOOK_CHROMA = 10.0  # sqrt(da^2 + db^2): a colour jump this big at such a cut is flagged
+WINDOW_FRAMES = media.FPS  # the second each side of a cut that a step is measured over
+STAT_SIDE = 320  # frames are measured with their longer side shrunk to this
 KEY_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 _STATE_REF = re.compile(rf"@{re.escape(folders.LOCATIONS)}/([^/#]+)/location\.md#(.+)")
 _VARIABLE = re.compile(r"\{(\w+)\}")
@@ -254,7 +260,11 @@ def light_states(root, spec: dict, sid: str) -> list:
     come from refs.json (spec["variables_from"], else 02_references/refs.json) and spec["variables"], unresolved.
     Only a state repeated straight after itself (compared without case) is collapsed, so a shot that goes back
     to an earlier state lists it again: Dusk, Lamp on, Dusk. The first is the state the shot starts in and the
-    last is the one it ends in."""
+    last is the one it ends in. An edit-only shot with no `lighting` of its own is seen in its source's take, so it
+    has the source's states."""
+    raw = next((s for s in _shots(spec) if s.get("id") == sid), {})
+    if shot_fields.is_edit_only(raw) and "lighting" not in raw and isinstance(raw["edit"]["from"], dict):
+        sid = raw["edit"]["from"].get("shot")
     out = []
     for _name, _folder, heading in _lighting_refs(root, spec, sid):
         if not out or out[-1].lower() != heading.lower():
@@ -358,6 +368,13 @@ def prompt_line(prompt: str, label: str) -> str:
     return ""
 
 
+def _states_as_cut(root, spec: dict, sid: str) -> list:
+    """light_states in the order the cut shows them: the other way round for a shot played in reverse."""
+    edit = next((s.get("edit") for s in _shots(spec) if s.get("id") == sid), None)
+    states = light_states(root, spec, sid)
+    return states[::-1] if isinstance(edit, dict) and edit.get("reverse") else states
+
+
 def change_planned(root, spec: dict, a_id: str, b_id: str) -> "str | None":
     """Why a look or light change between shot a and the shot b after it is planned, as a short phrase, or None.
     1. colour_change(...) gives a Row: "colour script: <reason> change at <from_shot>".
@@ -368,54 +385,140 @@ def change_planned(root, spec: dict, a_id: str, b_id: str) -> "str | None":
     if row is not None:
         return f"colour script: {row.reason} change at {row.from_shot}" if row.reason \
             else f"colour script: change at {row.from_shot}"
-    a, b = light_states(root, spec, a_id), light_states(root, spec, b_id)
+    a, b = _states_as_cut(root, spec, a_id), _states_as_cut(root, spec, b_id)
     if a and b and a[-1].lower() != b[0].lower():
         return f"light: {a[-1]} to {b[0]}"
     return None
 
 
-# --- comparing look and light between two frames, takes or pieces ---
+# --- comparing look and light between two frames, takes, pieces or the two sides of a cut ---
 
-def lab_mean(img):
-    """Mean CIELAB of a BGR image: L* 0 to 100, a* and b* centred on 0 (the scale check-cuts uses)."""
+def shrink(frame):
+    """`frame` with its longer side at most STAT_SIDE, the size every statistic is measured at."""
+    import cv2
+
+    k = STAT_SIDE / max(frame.shape[:2])
+    return cv2.resize(frame, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else frame
+
+
+def frame_stats(frames):
+    """One row for each of `frames` (BGR uint8, any iterable): [mean L*, 95th percentile of L*, mean a*, mean b*], with
+    L* from 0 to 100 and a*, b* centred on 0, as an (n, 4) array."""
     import cv2
     import numpy as np
 
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
-    return lab[..., 0].mean() * 100 / 255, lab[..., 1].mean() - 128, lab[..., 2].mean() - 128
+    rows = []
+    for frame in frames:
+        lab = cv2.cvtColor(shrink(frame).astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+        light = lab[..., 0]
+        rows.append((light.mean(), np.percentile(light, 95), lab[..., 1].mean(), lab[..., 2].mean()))
+    return np.array(rows, np.float64).reshape(-1, 4)
 
 
-def tone_shift(frame_a, frame_b) -> dict:
-    """Mean CIELAB change from frame a to frame b (BGR uint8 arrays, as review.imread returns):
-    {"dL": float, "da": float, "db": float, "chroma": float}, each rounded to 1 decimal. dL, da, db are b minus a,
-    on the scale check_cuts.lab_mean uses (L* 0 to 100, a* and b* centred on 0). chroma = sqrt(da^2 + db^2)."""
-    la, aa, ba = lab_mean(frame_a)
-    lb, ab, bb = lab_mean(frame_b)
-    dl, da, db = float(lb - la), float(ab - aa), float(bb - ba)
-    return {"dL": round(dl, 1), "da": round(da, 1), "db": round(db, 1),
-            "chroma": round((da * da + db * db) ** 0.5, 1)}
+def step(before, after) -> dict:
+    """The change from the frames of `before` to those of `after` (two frame_stats arrays): {"dL", "da", "db",
+    "chroma", "dp95"}, each the difference of the two means (after minus before), rounded to 1 decimal; chroma is
+    sqrt(da^2 + db^2). dp95, the step of the highlights, is reported and never flagged alone: it moves as much with
+    what fills the frame."""
+    light, p95, da, db = (float(x) for x in after.mean(axis=0) - before.mean(axis=0))
+    return {"dL": round(light, 1), "da": round(da, 1), "db": round(db, 1),
+            "chroma": round((da * da + db * db) ** 0.5, 1), "dp95": round(p95, 1)}
 
 
-def look_light_flags(shift: dict, *, planned: "str | None", where: str, at: "float | None" = None) -> list:
-    """list[Flag]. Empty when `planned` is not None. A `light` Flag ("medium") when abs(dL) >= PROVISIONAL_LIGHT_DL;
-    a `look` Flag ("medium") when chroma >= PROVISIONAL_LOOK_CHROMA. `shift` needs "dL", "da", "db" ("chroma" is
-    worked out when missing). `where` is a phrase such as "at the cut S04>S05" or "between piece 1 and piece 2"."""
+def tone_shift(a, b) -> dict:
+    """step() from a to b, each one BGR uint8 frame (as review.imread returns) or a stack of them (n, h, w, 3)."""
+    return step(frame_stats(a if a.ndim == 4 else [a]), frame_stats(b if b.ndim == 4 else [b]))
+
+
+def read_small(clip, first: int = 0, count: "int | None" = None):
+    """Frames first..first+count-1 of `clip` (all from `first` when count is None), converted exactly from the clip's
+    own colour tags and shrunk for measuring; a generator of BGR frames."""
+    import numpy as np
+
+    w, h = media.clip_size(clip)
+    k = min(1.0, STAT_SIDE / max(w, h))
+    w, h = max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)
+    trim = f"trim=start_frame={first}" + (f":end_frame={first + count}" if count is not None else "")
+    args = media.decode_args(clip, (w, h), filters=f"{trim},setpts=PTS-STARTPTS")
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err) as p:
+            while len(raw := p.stdout.read(w * h * 3)) == w * h * 3:
+                yield np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+        if p.returncode != 0:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-400:]}")
+
+
+def cut_steps(root, spec: dict, rows: list, stats) -> list:
+    """The step at every cut of an edit: `rows` are the edit list's shots and `stats` the frame_stats of the cut's own
+    frames. Each cut is a dict: cut ("S01>S02"), a, b (the two rows), frame (the first of b), same_scene, planned
+    (change_planned, only inside one scene) and step()'s numbers over the WINDOW_FRAMES either side."""
+    out = []
+    for a, b in zip(rows, rows[1:]):
+        n = b["start_frame"]
+        before = stats[max(n - WINDOW_FRAMES, a["start_frame"]):n]
+        after = stats[n:n + min(WINDOW_FRAMES, b["frames"])]
+        if not len(before) or not len(after):
+            raise ProjectError("the edit list does not match its cut; rebuild it with story-shorts cut")
+        same = a.get("scene") == b.get("scene")
+        out.append({"cut": f"{a['id']}>{b['id']}", "a": a, "b": b, "frame": n, "same_scene": same,
+                    "planned": change_planned(root, spec, a["id"], b["id"]) if same else None, **step(before, after)})
+    return out
+
+
+def tone_line(shot: str, mode: str = "match_prev") -> str:
+    """The change to shots.json that matches `shot`'s light to a neighbour in the next cut, free."""
+    return f'add "tone": "{mode}" to {shot}\'s "edit" in {folders.PROMPTS}/shots.json'
+
+
+def tone_fix(steps: list, k: int, medium: float) -> str:
+    """The free fix of the light step at cut k of cut_steps: which shot to match, and how. A shot that steps at both
+    of its cuts is matched to both neighbours; else the later shot of the cut takes the earlier one's light."""
+    def odd(i):
+        return 0 <= i < len(steps) and steps[i]["same_scene"] and steps[i]["planned"] is None \
+            and abs(steps[i]["dL"]) >= medium
+
+    a, b = steps[k]["a"], steps[k]["b"]
+    of_a, of_b = ((row.get("edit") or {}).get("tone") for row in (a, b))
+    if of_b and of_b != "match_next":
+        return f'the "tone" of {b["id"]} does not close this step: look at the two shots'
+    if of_b or odd(k + 1):
+        line = tone_line(b["id"], "match_both")
+    elif of_a == "match_prev" or (not of_a and odd(k - 1)):
+        line = tone_line(a["id"], "match_both")  # it keeps the match it has, or needs, at its start
+    elif of_a in ("match_next", "match_both"):
+        return f'the "tone" of {a["id"]} does not close this step: look at the two shots'
+    else:
+        line = tone_line(b["id"]) + ("" if of_a else f' (or "match_next" to the "edit" of {a["id"]})')
+    return f"match it free: {line}, then cut again"
+
+
+def look_light_flags(shift: dict, *, planned: "str | None", where: str, at: "float | None" = None,
+                     checks: "dict | None" = None, hint: str = "", between: "str | None" = None) -> list:
+    """list[Flag]. Empty when `planned` is not None. A `light` Flag when abs(dL) is at or above the light_step_medium
+    of `checks` ([checks]; the defaults when None), high from light_step_high; a `look` Flag ("medium") when chroma >=
+    PROVISIONAL_LOOK_CHROMA. `shift` needs "dL", "da", "db" ("chroma" is worked out when missing). `where` is a phrase
+    such as "at the cut S04>S05" or "between piece 1 and piece 2"; `hint` names the free fix of a light step and
+    `between` ("S04/S05") the two shots, so that the light flag suggests that fix before a paid one."""
     if planned is not None:
         return []
+    checks = checks or DEFAULT_CHECKS
+    medium, high = checks["light_step_medium"], checks["light_step_high"]
     dl, da, db = shift["dL"], shift["da"], shift["db"]
     chroma = shift["chroma"] if "chroma" in shift else (da * da + db * db) ** 0.5
     flags = []
-    if abs(dl) >= PROVISIONAL_LIGHT_DL:
-        flags.append(Flag("light", "medium",
+    if abs(dl) >= medium:
+        fix = f"{hint}; or plan" if hint else "plan"
+        flags.append(Flag("light", "high" if abs(dl) >= high else "medium",
                           f"brightness changes {dl:+.1f} L* {where}, inside one scene, and no light change or "
-                          f"colour-script change is planned there (provisional limit {PROVISIONAL_LIGHT_DL:g} L*): "
-                          "compare the two frames; plan the change in the colour script or the light states, "
-                          "or retake", at))
+                          f"colour-script change is planned there (limit {medium:g} L*, high from {high:g}): compare "
+                          f"the two sides; {fix} the change in the colour script or the light states", at,
+                          between=between))
     if chroma >= PROVISIONAL_LOOK_CHROMA:
         flags.append(Flag("look", "medium",
                           f"colour changes by {chroma:.1f} (a* {da:+.1f}, b* {db:+.1f}) {where}, inside one scene, "
                           "and no light change or colour-script change is planned there "
-                          f"(provisional limit {PROVISIONAL_LOOK_CHROMA:g}): compare the two frames; plan the "
+                          f"(provisional limit {PROVISIONAL_LOOK_CHROMA:g}): compare the two sides; plan the "
                           "change in the colour script or the light states, or retake", at))
     return flags
 
@@ -427,28 +530,30 @@ class Comparison:
     flags: list  # look_light_flags result
 
 
-def compare(root, spec: dict, a_id: str, b_id: str, frame_a, frame_b, *, at: "float | None" = None,
+def compare(root, spec: dict, a_id: str, b_id: str, frames_a, frames_b, *, at: "float | None" = None,
             where: str = "") -> Comparison:
-    """tone_shift + change_planned + look_light_flags for two frames. `where` defaults to f"between {a_id} and {b_id}"."""
-    shift = tone_shift(frame_a, frame_b)
+    """tone_shift + change_planned + look_light_flags for the end of shot a and the start of shot b (a frame or a
+    stack of frames each). `where` defaults to f"between {a_id} and {b_id}"."""
+    shift = tone_shift(frames_a, frames_b)
     planned = change_planned(root, spec, a_id, b_id)
-    flags = look_light_flags(shift, planned=planned, where=where or f"between {a_id} and {b_id}", at=at)
+    flags = look_light_flags(shift, planned=planned, where=where or f"between {a_id} and {b_id}", at=at,
+                             checks=load_config(root).checks, hint=f"match it free in the cut: {tone_line(b_id)}",
+                             between=f"{a_id}/{b_id}")
     return Comparison(shift, planned, flags)
 
 
 def compare_takes(root, spec: dict, a_id: str, a_clip, b_id: str, b_clip, *, at: "float | None" = None,
                   where: str = "") -> Comparison:
-    """compare() on the last frame of `a_clip` (media.last_frame) and the first frame of `b_clip`
-    (media.frame_at(clip, out, 0.0)), written to a temp folder. Raises ProjectError when ffmpeg or a frame fails."""
-    from story_shorts import media, review
+    """compare() on the last second of `a_clip` and the first second of `b_clip`. Raises ProjectError when ffmpeg or a
+    frame fails."""
+    import numpy as np
 
-    with tempfile.TemporaryDirectory() as tmp:
-        pa = media.last_frame(a_clip, Path(tmp) / "a.png")
-        pb = media.frame_at(b_clip, Path(tmp) / "b.png", 0.0)
-        fa, fb = review.imread(pa), review.imread(pb)
-    if fa is None or fb is None:
-        raise ProjectError(f"could not read a frame of {Path(a_clip if fa is None else b_clip).name}")
-    return compare(root, spec, a_id, b_id, fa, fb, at=at, where=where)
+    first = max(media.clip_frames(a_clip) - WINDOW_FRAMES, 0)
+    a = list(read_small(a_clip, first))
+    b = list(read_small(b_clip, 0, WINDOW_FRAMES))
+    if not a or not b:
+        raise ProjectError(f"could not read a frame of {Path(a_clip if not a else b_clip).name}")
+    return compare(root, spec, a_id, b_id, np.stack(a), np.stack(b), at=at, where=where)
 
 
 # --- the advisory checks that run for every video model (prompt_checks.COMMON) ---
