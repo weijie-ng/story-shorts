@@ -39,6 +39,30 @@ def test_a_render_on_the_gpu_denoises_there_too(tmp_path):
     assert on_gpu == (device != "CPU") and on_cpu == ["CPU", False]
 
 
+@pytest.mark.blender
+def test_a_light_nobody_chose_is_warned_with_the_key_to_set(tmp_path):
+    out = tmp_path / "lights.json"
+    script = COMMON + """
+from story_shorts.blender_lib import driver_scene as ds
+clear()
+for state in ("day", "night"):
+    collection("LIGHTS_" + state)
+    bpy.data.worlds.new("world_" + state).use_fake_user = True
+bpy.ops.wm.save_as_mainfile(filepath=OUT + ".blend", copy=True)  # a library cannot be the open file
+got = []
+for override, hint in ((None, None), (None, "dusk"), (None, "night"), ("day", None)):
+    warnings = []
+    got.append([ds.light_state(OUT + ".blend", override, hint, warnings), warnings])
+open(OUT, "w").write(json.dumps(got))
+"""
+    run_in_blender(tmp_path, script, out)
+    unset, unknown, hinted, named = json.loads(out.read_text(encoding="utf-8"))
+    assert unset[0] == unknown[0] == named[0] == "day" and hinted == ["night", []] and named[1] == []
+    for (_state, (warning,)), why in ((unset, "no light is set"), (unknown, "'dusk' is not a state of")):
+        assert why in warning and "rendered as day" in warning and "day, night" in warning
+        assert '"state_in": {"light": "<state>"}' in warning and "driver_overrides.json" in warning
+
+
 # ---------------------------------------------------------------- without Blender
 
 def blocked(film, sid="S01"):

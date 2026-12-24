@@ -94,9 +94,9 @@ def pick_libraries(folder: str, rooms: list, wanted: "str | None") -> tuple:
     return picks, str(files[0])
 
 
-def light_state(library: str, override: "str | None", hint: "str | None") -> str:
-    """The light state: the override's, else the shot's state_in.light when the library has it, else the only one,
-    else "day"."""
+def light_state(library: str, override: "str | None", hint: "str | None", warnings: list) -> str:
+    """The light state: the override's, else the shot's state_in.light when the library has it, else "day", else the
+    only one. A choice between several that nobody made is added to `warnings`."""
     colls, worlds, _ = _contents(library)
     states = sorted(c[len(LIGHTS):] for c in colls if c.startswith(LIGHTS) and WORLD + c[len(LIGHTS):] in worlds)
     have = ", ".join(states) or "none"
@@ -110,10 +110,13 @@ def light_state(library: str, override: "str | None", hint: "str | None") -> str
     match = next((s for s in states if hint and s.lower() == hint.strip().lower()), None)
     if match:
         return match
-    if "day" in states:
-        return "day"
     if len(states) == 1:
         return states[0]
+    if "day" in states:
+        why = f"state_in.light {hint!r} is not a state of {Path(library).name}" if hint else "no light is set"
+        warnings.append(f'{why}, so the shot is rendered as day (the library has: {have}); set "state_in": '
+                        '{"light": "<state>"} on the shot in shots.json, or "light_state" in driver_overrides.json')
+        return "day"
     raise DriverError(f"which light state? set \"light_state\" in driver_overrides.json; {Path(library).name} has: "
                       f"{have}")
 
