@@ -118,7 +118,7 @@ def test_the_default_prices_are_the_ones_films_have_always_had():
         "edit_happywan_480p_per_s": 0.10, "edit_happywan_720p_per_s": 0.20,
         "edit_happywan_prime_480p_per_s": 0.1088, "edit_happywan_prime_720p_per_s": 0.224,
         "image": 0.07, "review_call": 0.01, "omni_in_per_token": 1.5e-6, "omni_out_per_token": 12e-6,
-        "omni_think_per_token": 9e-6, "tts_per_s": 0.00025}
+        "omni_think_per_token": 9e-6, "tts_per_s": 0.00025, "music_call": 0.10}
 
 
 def test_every_listed_resolution_has_a_default_price_key():

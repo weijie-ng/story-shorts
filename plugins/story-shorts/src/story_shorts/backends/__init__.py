@@ -127,3 +127,11 @@ def tts_backend_for(cfg, root: Path) -> TtsBackend:
     from story_shorts.project import load_key
 
     return GeminiTts(load_key(root), cfg.models["tts"], cfg.prices["tts_per_s"])
+
+
+def music_backend_for(cfg, root: Path):
+    """Google's Lyria, with the model from [models] music."""
+    from story_shorts.backends.lyria import Lyria
+    from story_shorts.project import load_key
+
+    return Lyria(load_key(root), cfg.models["music"])

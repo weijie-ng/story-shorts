@@ -29,6 +29,8 @@ review = "gemini-4-hydrogen"
 # Model that edits a "driver" shot's render into footage: "alibaba/happywan" or "alibaba/happywan-prime", both on
 # OpenRouter (OPENROUTER_API_KEY in .env). Remove the "#" to change it.
 # driver = "alibaba/happywan"
+# Model that makes `story-shorts music` tracks: Google's Lyria, on the Gemini key (no free tier).
+music = "lyria-4"
 
 [prices]
 # models:begin toml-prices
@@ -68,6 +70,8 @@ omni_out_per_token = 1.2e-5
 omni_think_per_token = 9e-6
 # Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens).
 tts_per_s = 0.00025
+# Estimated US$ per `story-shorts music` track: a flat price, whatever its length.
+music_call = 0.10
 # models:end toml-prices
 
 [checks]

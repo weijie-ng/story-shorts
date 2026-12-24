@@ -32,6 +32,7 @@ DEFAULT_MODELS = {
     "review": "gemini-4-hydrogen",
     "tts": "gemini-3.8-flash-tts",
     "driver": model_table.DEFAULT_DRIVER_MODEL,  # edits a driver shot's render (video_models.driver_model)
+    "music": model_table.DEFAULT_MUSIC_MODEL,
 }
 DEFAULT_PRICES = model_table.default_prices(DEFAULT_MODELS["image"])  # the records hold the figures
 DEFAULT_GFLOW = {"output_dir": "", "gap_s": 90}

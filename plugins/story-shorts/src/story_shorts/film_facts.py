@@ -38,6 +38,11 @@ def narration_register(root: Path) -> "str | None":
     return _line(root, "Narration register") or None
 
 
+def music_mood(root: Path) -> str:
+    """The brief's music mood as written; "" when the brief does not say."""
+    return _line(root, "Music / sound mood")
+
+
 def _key(name: str) -> str:
     """A name as people write it: case, spaces, hyphens and underscores do not count."""
     return re.sub(r"[\s_-]+", "", name).casefold()

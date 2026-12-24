@@ -174,6 +174,7 @@ OTHER_OUTPUTS = {
     ("model_docs.py", "main"): "the plugin's own docs, rewritten from the model table; no film file",
     ("narration_draft.py", "_save"): "a new draft_vN.json, created exclusively so two runs never share one",
     ("narration_draft.py", "run_draft"): "the .md of the draft_vN.json this run created",
+    ("music.py", "_save"): "a new music_vN and its notes, created exclusively so two runs never share one",
     ("patch_take.py", "patch_take"): "a new take's video, moved into place under an id held for it",
     ("progress.py", "_write"): "a render's progress file, swapped in whole, written by its one render",
     ("progress.py", "resumable"): "the fingerprint beside a render's frames, written by its one render",

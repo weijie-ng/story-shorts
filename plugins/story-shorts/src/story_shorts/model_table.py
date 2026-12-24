@@ -11,6 +11,7 @@ UNVERIFIED = "unverified"  # a px_source: the list was not read from the vendor'
 PRICE_SIZE = "2K"  # the image size that the flat [prices] image stands for
 DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3"  # the image model a new film names; its PRICE_SIZE price is the template's [prices] image
 DEFAULT_DRIVER_MODEL = "alibaba/happywan"  # [models] driver when a film names none
+DEFAULT_MUSIC_MODEL = "lyria-4"  # [models] music: `story-shorts music`, on the Gemini API
 
 
 class UnknownModel(ValueError):
@@ -119,6 +120,7 @@ OTHER_PRICES = {
     "omni_out_per_token": (12e-6, "Estimated US$ per output token for video."),
     "omni_think_per_token": (9e-6, "Estimated US$ per thinking token for video."),
     "tts_per_s": (0.00025, "Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens)."),
+    "music_call": (0.10, "Estimated US$ per `story-shorts music` track: a flat price, whatever its length."),
 }
 
 
