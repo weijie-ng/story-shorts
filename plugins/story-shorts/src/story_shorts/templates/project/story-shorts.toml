@@ -26,6 +26,8 @@ image_size = "2K"
 video = "gemini-omni-1.2-flash"
 # Model that reviews stills and clips.
 review = "gemini-4-hydrogen"
+# Model that edits a "driver" shot's render into footage. Remove the "#" to change it.
+# driver = "alibaba/happywan"
 
 [prices]
 # models:begin toml-prices
@@ -45,6 +47,14 @@ video_happywan_prime_720p_per_s = 0.14
 edit_360p_per_s = 0.036
 # Estimated US$ per second of Omni edit at 720p (a blender take's clay restyle, or `story-shorts edit`; provisional: not yet measured).
 edit_720p_per_s = 0.11
+# Estimated US$ per second of HappyWan edit at 480p (a driver take; per second of the driver video, input and output both billed).
+edit_happywan_480p_per_s = 0.10
+# Estimated US$ per second of HappyWan edit at 720p (a driver take; per second of the driver video, input and output both billed).
+edit_happywan_720p_per_s = 0.20
+# Estimated US$ per second of HappyWan Prime edit at 480p (a driver take; per second of the driver video, input and output both billed).
+edit_happywan_prime_480p_per_s = 0.1088
+# Estimated US$ per second of HappyWan Prime edit at 720p (a driver take; per second of the driver video, input and output both billed).
+edit_happywan_prime_720p_per_s = 0.224
 # Estimated US$ per generated still at 2K. The model's own price per size applies unless you change this line; then the other sizes keep their steps from it.
 image = 0.07
 # Estimated US$ per review call.
@@ -58,6 +68,16 @@ omni_think_per_token = 9e-6
 # Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens).
 tts_per_s = 0.00025
 # models:end toml-prices
+
+[checks]
+# The limits the free checks flag at; remove a "#" to change one.
+# A step in light at a cut inside one scene, in L*: flagged as medium and as high.
+# light_step_medium = 4
+# light_step_high = 8
+# A head turned within this many degrees of the lens counts as looking into it.
+# lens_deg = 35
+# How far a prop's size may be off its clay or driver render, in percent.
+# prop_size_pct = 10
 
 [budget]
 # An optional spend cap in US$. Every paid call is refused before it is made when it would take the film
