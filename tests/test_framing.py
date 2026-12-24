@@ -33,9 +33,9 @@ BACKGROUND = _shapes(1, W, H, 260)
 PROP_PICTURE = _shapes(7, PROP[2], PROP[3], 40)
 
 
-def frame(prop_scale=1.0, zoom=1.0, background=None):
+def frame(prop_scale=1.0, zoom=1.0, pan=0, background=None):
     """One frame: the room with the prop on it, the prop `prop_scale` times its size about its centre, then the whole
-    picture zoomed about the frame's centre."""
+    picture zoomed about the frame's centre and moved `pan` pixels right."""
     image = (BACKGROUND if background is None else background).copy()
     x, y, w, h = PROP
     pw, ph = round(w * prop_scale), round(h * prop_scale)
@@ -43,8 +43,9 @@ def frame(prop_scale=1.0, zoom=1.0, background=None):
     prop = cv2.resize(PROP_PICTURE, (pw, ph))
     cv2.rectangle(prop, (0, 0), (pw - 1, ph - 1), (255, 255, 255), 3)
     image[py:py + ph, px:px + pw] = prop
-    if zoom != 1.0:
+    if zoom != 1.0 or pan:
         matrix = cv2.getRotationMatrix2D((W / 2, H / 2), 0, zoom)
+        matrix[0, 2] += pan
         image = cv2.warpAffine(image, matrix, (W, H), borderMode=cv2.BORDER_REFLECT)
     return image
 
@@ -116,6 +117,16 @@ def test_a_camera_that_moves_in_is_flagged_and_high_only_when_it_stays(driver, t
     flags, _, _ = compare(driver, tmp_path, late)
     camera = next(f for f in flags if f.category == "layout")
     assert camera.severity == "medium" and camera.at == 2.0
+
+
+@pytest.mark.parametrize("zoom, pan", [(1.35, 0), (1.6, 0), (0.75, 0), (1.0, W // 4)],
+                         ids=["much closer", "far closer", "much further", "far aside"])
+def test_a_camera_that_moved_far_is_flagged_not_unjudged(driver, tmp_path, zoom, pan):
+    flags, metrics, notes = compare(driver, tmp_path, [edited(frame(zoom=zoom, pan=pan))] * FRAMES)
+    assert metrics["camera"]["verdict"] == "off", notes
+    assert any(f.category == "layout" and f.severity == "high" and "camera" in f.text for f in flags)
+    assert metrics["camera"]["scale"] == pytest.approx(zoom, abs=0.02)
+    assert metrics["camera"]["shift"] == pytest.approx(pan / W, abs=0.02)
 
 
 def test_what_cannot_be_registered_is_said_and_not_judged(driver, tmp_path):

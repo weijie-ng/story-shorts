@@ -19,7 +19,7 @@ CAMERA_SCALE, CAMERA_SHIFT = 0.04, 0.03  # a change of scale; a shift of the fra
 PROP_SCALE, PROP_SHIFT = 0.12, 0.25  # a change of scale; a shift of the prop's centre, as a share of its width
 CAMERA_MIN_ECC, PROP_MIN_ECC = 0.6, 0.4  # a registration that correlates less than this says nothing
 PROP_MIN_PIXELS = 150  # a prop smaller than this in the driver is not measured
-PROP_STARTS = (1.0, 0.75, 1.3, 1.6)  # scales a prop's registration starts from: from 1 alone it cannot reach 1.6
+STARTS = (1.0, 0.75, 1.3, 1.6)  # scales a registration starts from: from 1 alone it cannot reach 1.6
 RUN = 2  # bad samples in a row before anything is flagged
 JUDGEABLE = 2 / 3  # the share of the camera's samples that must register for "held"
 FIRMER = ("Keep the camera, the framing and every prop at exactly the same place and the same size in the frame as in "
@@ -88,25 +88,41 @@ def _movers_mask(masks: Path, movers: list, number: int, size: tuple):
     return cv2.dilate(out, np.ones((margin, margin), np.uint8)) > 0
 
 
-def _register(driver, take, mask, centre: tuple, starts=(1.0,)) -> "tuple | None":
+def _register(driver, take, mask, centre: tuple) -> "tuple | None":
     """(correlation, matrix) of the affine that maps driver coordinates to take coordinates, or None when none is
-    found. `mask` says which driver pixels count. The best of the starting scales `starts` (about `centre`) wins."""
+    found. `mask` says which driver pixels count.
+
+    A registration only finds what is near where it starts, and a camera that moved far is what this has to catch, so
+    it is searched first on half-size pictures from several scales (about `centre`) and from the best plain shift, and
+    the best of those is refined. Starting full size from no change at all is kept as one more candidate."""
     import cv2
     import numpy as np
 
     criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-5)
     template, image = _edges(take), _edges(driver)  # the mask belongs to the input image, so the driver is the input
-    best = None
-    for start in starts:
-        k = 1 / start
-        warp = np.float32([[k, 0, (1 - k) * centre[0]], [0, k, (1 - k) * centre[1]]])
+    weight = mask.astype(np.uint8) * 255
+
+    def fit(t, i, m, warp) -> "tuple | None":
         try:
-            ecc, warp = cv2.findTransformECC(template, image, warp, cv2.MOTION_AFFINE, criteria,
-                                             mask.astype(np.uint8) * 255, 5)
+            ecc, warp = cv2.findTransformECC(t, i, warp.copy(), cv2.MOTION_AFFINE, criteria, m, 5)
         except cv2.error:
-            continue
-        if np.isfinite(ecc) and (best is None or ecc > best[0]):
-            best = (float(ecc), warp)
+            return None
+        return (float(ecc), warp) if np.isfinite(ecc) else None
+
+    half = [cv2.resize(a, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA) for a in (template, image)]
+    small = cv2.resize(weight, half[0].shape[::-1], interpolation=cv2.INTER_NEAREST)
+    shift = cv2.phaseCorrelate(np.float64(half[0]), np.float64(half[1]))[0]
+    starts = [np.float32([[1, 0, shift[0]], [0, 1, shift[1]]])]
+    for scale in STARTS:
+        k = 1 / scale
+        starts.append(np.float32([[k, 0, (1 - k) * centre[0] / 2], [0, k, (1 - k) * centre[1] / 2]]))
+    coarse = max(filter(None, (fit(*half, small, w) for w in starts)), key=lambda got: got[0], default=None)
+    full = [np.eye(2, 3, dtype=np.float32)]
+    if coarse is not None:
+        warp = coarse[1].copy()
+        warp[:, 2] *= 2
+        full.append(warp)
+    best = max(filter(None, (fit(template, image, weight, w) for w in full)), key=lambda got: got[0], default=None)
     return None if best is None else (best[0], cv2.invertAffineTransform(best[1]))
 
 
@@ -161,7 +177,7 @@ def _prop_sample(driver, take, prop, moving) -> "tuple | None":
     if mask.sum() < 100:
         return None
     centre = (float((x0 + x1) / 2 - window[1].start), float((y0 + y1) / 2 - window[0].start))
-    got = _register(driver[window], take[window], mask, centre, PROP_STARTS)
+    got = _register(driver[window], take[window], mask, centre)
     if got is None or got[0] < PROP_MIN_ECC:
         return None, None
     scale, moved = _change(got[1], centre)
