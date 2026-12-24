@@ -274,7 +274,7 @@ def gallery(root: Path, name: str, engine) -> list:
     cache_file = root / CACHE
     try:
         cache = json.loads(cache_file.read_text(encoding="utf-8"))
-        known = dict(cache["people"].get(name, {})) if cache["engine"] == engine.id else {}
+        known = dict(cache["found"].get(name, {})) if cache["engine"] == engine.id else {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         known = {}
     paths, now = [], {}
@@ -282,24 +282,25 @@ def gallery(root: Path, name: str, engine) -> list:
         digest = _sha256(path)
         paths.append((path, digest))
         entry = known.get(digest)
-        if not (isinstance(entry, dict) and "faces" in entry):
+        if entry is None:
             img = imread(path)
             found = [] if img is None else engine.detect(img) or engine.detect(img, RETRY_MIN)
-            entry = {"faces": [{"px": f.px, "emb": [round(float(v), 6) for v in engine.embed(img, f)]}
-                               for f in sorted(found, key=lambda f: -f.px * f.px * f.det)]}
+            entry = [{"px": f.px, "emb": [round(float(v), 6) for v in engine.embed(img, f)]}
+                     for f in sorted(found, key=lambda f: -f.px * f.px * f.det)]
         now[digest] = entry
     if now != known:
         def keep(data):
             if data.get("engine") != engine.id:
                 data.clear()
             data.setdefault("engine", engine.id)
-            data.setdefault("people", {})[name] = now
+            data.pop("people", None)  # where one face a photo was kept, which an older version still asks for
+            data.setdefault("found", {})[name] = now
 
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         (cache_file.parent / ".gitignore").write_text("*\n", encoding="utf-8")
         records.update_json(cache_file, keep, default={}, kind=dict)
 
-    found = [[{"px": f["px"], "emb": np.array(f["emb"], dtype=np.float64)} for f in now[d]["faces"]] for _, d in paths]
+    found = [[{"px": f["px"], "emb": np.array(f["emb"], dtype=np.float64)} for f in now[d]] for _, d in paths]
     out = []
     for i, (path, digest) in enumerate(paths):
         others = [f[0] for j, f in enumerate(found) if j != i and f and f[0]["px"] >= MIN_PX]

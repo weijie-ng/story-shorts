@@ -285,10 +285,10 @@ def test_the_cached_embeddings_stay_out_of_git_and_go_with_their_photo(cast):
     faces.Judge(root)
     cache = root / faces.CACHE
     assert (cache.parent / ".gitignore").read_text(encoding="utf-8") == "*\n"
-    assert len(json.loads(cache.read_text(encoding="utf-8"))["people"]["ann"]) == 2
+    assert len(json.loads(cache.read_text(encoding="utf-8"))["found"]["ann"]) == 2
     (root / "02_references" / "characters" / "ann" / "source" / "photo2.png").unlink()
     faces.Judge(root)
-    assert len(json.loads(cache.read_text(encoding="utf-8"))["people"]["ann"]) == 1
+    assert len(json.loads(cache.read_text(encoding="utf-8"))["found"]["ann"]) == 1
 
 
 @pytest.mark.parametrize("start,end,fix", [(0.0, 1.0, "trim"), (4.75, 5.75, "trim"), (0.0, 5.75, "retake"),
