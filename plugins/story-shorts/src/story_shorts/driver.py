@@ -333,13 +333,13 @@ def _stamp(path: Path, stamp: dict) -> None:
     path.write_text(json.dumps({**data, **stamp}), encoding="utf-8")
 
 
-def run_measure(root, sid: str, *, cpu: bool = False) -> Path:
+def run_measure(root, sid: str) -> Path:
     """Write the shot's motion facts (driver/measure.json) from the blocking as it is now, rendering nothing."""
     root = Path(root)
     cfg = load_config(root)
     p = driver_files.driver_paths(root, sid)
     overrides = load_overrides(overrides_path(root, sid))
-    spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=cpu)
+    spec = _spec(root, sid, cfg, overrides, res=RES, samples=SAMPLES, cpu=False)  # no picture is rendered
     p.dir.mkdir(parents=True, exist_ok=True)
     stamp = _measure_stamp(root, sid)  # before the run: a change made during it is measured again
     with tempfile.TemporaryDirectory() as tmp:

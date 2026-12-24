@@ -754,7 +754,6 @@ def test_a_driver_take_refuses_in_the_order_of_every_paid_take_and_a_dry_run_say
     _edit(p.json, drop="approved_hash")
     _edit(p.json, drop="face_free")
     _motion_flags(monkeypatch, "a")
-    monkeypatch.setattr(driver_files, "_gate", lambda *a: None)  # the flag turned up after the approvals below
     monkeypatch.setattr(prompt_checks, "blocking", lambda *a: ["block S01: a word too many"])
     video = backend()
     capsys.readouterr()
@@ -773,9 +772,11 @@ def test_a_driver_take_refuses_in_the_order_of_every_paid_take_and_a_dry_run_say
     refused("2 rejected paid results")
     take_cmd.add_cause(driver, "S01", "the hands", "blocking")
     refused("driver is not approved")
+    _motion_flags(monkeypatch)  # the flag turns up after the approvals
     approve(driver, "S01:driver")
     refused("has not confirmed")
     approve(driver, "S01:driver", face_free=True)
+    _motion_flags(monkeypatch, "a")
     refused("must-fix motion flag")
     _motion_flags(monkeypatch)
     refused("a word too many")

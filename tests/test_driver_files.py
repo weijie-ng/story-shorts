@@ -1,11 +1,10 @@
 """The driver's folder, record, states and approval (driver_files)."""
 import json
-import sys
 import types
 
 import pytest
 
-from story_shorts import approvals, driver_files as df
+from story_shorts import approvals, driver_files as df, motion_check
 from story_shorts.approvals import approve
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
@@ -16,12 +15,6 @@ def render(film, content=b"driver-1", sources=(), **data):
     p.dir.mkdir(parents=True, exist_ok=True)
     p.mp4.write_bytes(content)
     return df.record_render(film, "S04", {"fps": 24, "duration_s": 5.0, **data}, sources)
-
-
-@pytest.fixture(autouse=True)
-def _no_motion_checks(monkeypatch):
-    """Approval as on a film with no motion checks, whether or not motion_check is installed."""
-    monkeypatch.setattr(df, "_gate", lambda *a: None)
 
 
 def test_paths(film):
@@ -115,14 +108,11 @@ def test_file_state_of_a_driver(film):
 
 
 def _fake_gate(monkeypatch, **result):
-    """The motion checks' verdict, through the real lazy import."""
-    monkeypatch.undo()
+    """Give the motion checks this verdict; returns the (shot, override) they were asked about."""
     seen = []
     base = {"refuse": False, "message": "", "warnings": [], "overridden": []}
-    module = types.ModuleType("story_shorts.motion_check")
-    module.gate = lambda root, sid, override: (seen.append((sid, override))
-                                               or types.SimpleNamespace(**{**base, **result}))
-    monkeypatch.setitem(sys.modules, "story_shorts.motion_check", module)
+    monkeypatch.setattr(motion_check, "gate", lambda root, sid, override: (
+        seen.append((sid, override)) or types.SimpleNamespace(**{**base, **result})))
     return seen
 
 
@@ -135,24 +125,6 @@ def test_must_fix_motion_flags_refuse_and_an_override_is_recorded(film, monkeypa
     approve(film, "S04:driver", override=" the user's words ")
     assert seen == [("S04", "the user's words")] and "warn  S04: should-fix" in capsys.readouterr().out
     assert df.load(film, "S04")["check_override"] == {"reason": "the user's words", "flags": ["off_lens:a"]}
-
-
-def test_an_absent_motion_check_module_is_no_gate(film, monkeypatch):
-    monkeypatch.undo()
-    import importlib
-
-    def absent(name):
-        raise ModuleNotFoundError(name=name)
-
-    monkeypatch.setattr(importlib, "import_module", absent)
-    assert df._gate(film, "S04", None) is None
-
-    def broken(name):
-        raise ModuleNotFoundError(name="numpy")
-
-    monkeypatch.setattr(importlib, "import_module", broken)
-    with pytest.raises(ModuleNotFoundError):
-        df._gate(film, "S04", None)
 
 
 def test_approval_records_the_characters_rules(film):
