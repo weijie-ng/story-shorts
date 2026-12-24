@@ -42,6 +42,9 @@ class VideoModel:
     cut_search_s: float = 1.0        # PROVISIONAL: the split looks this far either side of a planned cut
     whole_seconds_in: bool = False   # the restyle role takes a clip input only in whole seconds (a clay is padded to them)
     sets_audio: bool = False         # the request can say whether the clip carries sound (generate_audio)
+    # an edit takes its source video as a public https URL only, and the output follows the source: the request carries
+    # no duration, aspect or size
+    edit_needs_url: bool = False
     backend: str = "gemini-omni"     # the id of the backend that runs it (a key of backends.BACKENDS)
     key_env: str = GEMINI_KEY        # the .env key that backend needs
     # what it can do: "frames" (a start/end-frame take), "restyle" (a clay in), "driver" (edits a textured driver video)
@@ -78,7 +81,7 @@ OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, 
              provisional=(("edit", "720p"),), roles=frozenset({"frames", "restyle", "driver"}))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
-                      cuts_in_take=True, sets_audio=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
+                      cuts_in_take=True, sets_audio=True, edit_needs_url=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
                       group_min_shot_s=PROVISIONAL_GROUP_MIN_SHOT_S,
                       backend="openrouter-video", key_env=OPENROUTER_KEY, roles=frozenset({"frames", "driver"}))
 
