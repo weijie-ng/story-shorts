@@ -66,11 +66,12 @@ def _planes(clip, first: int, n: int, tags: dict, size):
         if abs(rate - FPS) < 0.01:
             raise ProjectError(f"{name} has fewer frames than the {first + n} the cut needs")
         sid = name.split("_")[0]
+        new = f"{sid}_{FPS}fps.mp4"
         raise ProjectError(f'{name} is {rate:g} fps: a shot\'s "edit" that picks or reorders frames ("from", "drop", '
-                           f'"hold_s" and the like) counts them at {FPS} fps. Convert the take and add it as a new one: '
-                           f'ffmpeg -i {folders.GENERATIONS}/{name} -vf fps={FPS} {sid}_{FPS}fps.mp4, then story-shorts '
-                           f'take add {sid} {sid}_{FPS}fps.mp4 --note "{FPS} fps" --cost 0 --keep (a "take" that names '
-                           "the old one must name the new one)")
+                           f'"hold_s" and the like) counts them at {FPS} fps. Convert the take and add it as a new '
+                           f'one: ffmpeg -i {folders.GENERATIONS}/{name} -vf fps={FPS} {new}, then story-shorts take '
+                           f'add {sid} {new} --note "{FPS} fps" --cost 0 --keep (a "take" that names the old one must '
+                           "name the new one)")
     return np.frombuffer(raw, np.uint8, n * each).reshape(n, each)
 
 

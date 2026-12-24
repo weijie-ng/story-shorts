@@ -102,7 +102,8 @@ def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
     pad_to = None
     if abs(seconds - round(seconds)) > 0.1:
         if math.ceil(seconds) - seconds > PAD_S + 1e-6:
-            return EditPlan(res, None, note, f"the clip is {seconds:.2f} s; a {rec.family} edit takes whole seconds: cut it to whole seconds first")
+            return EditPlan(res, None, note, f"the clip is {seconds:.2f} s; a {rec.family} edit takes whole seconds: "
+                                             "cut it to whole seconds first")
         pad_to = math.ceil(seconds)
     if not rec.min_s <= round(pad_to or seconds) <= rec.max_s:  # a take of another model can run longer
         return EditPlan(res, None, note, f"the clip is {seconds:g} s, but a {rec.family} edit takes a clip of "
@@ -166,8 +167,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     if plan.note:
         print(plan.note)
     if plan.pad_to:
-        print(f"note: {src.name} is {seconds:.2f} s, so the copy that is sent holds its last frame up to {plan.pad_to} s, "
-              f"and the result is trimmed back to {seconds:.2f} s")
+        print(f"note: {src.name} is {seconds:.2f} s, so the copy that is sent holds its last frame up to "
+              f"{plan.pad_to} s, and the result is trimmed back to {seconds:.2f} s")
     take_gate.first_checks(root, [sid], dry_run)
     for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
         print(line)

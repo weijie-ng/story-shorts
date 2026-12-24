@@ -111,8 +111,8 @@ def refuse_edit_only(root, sid: str) -> None:
     source, take = take_source(root, sid)
     if source != sid:
         shown = f"{source}'s {take or 'kept'} take"
-        raise ProjectError(f'{sid} is made from {shown} (its "edit" has "from"), so it has no take, prompt file or clay '
-                           f"of its own: run this on {source}")
+        raise ProjectError(f'{sid} is made from {shown} (its "edit" has "from"), so it has no take, prompt file or '
+                           f"clay of its own: run this on {source}")
 
 
 def to_camera_ids(raw_shot: dict) -> "bool | set":

@@ -124,8 +124,8 @@ def clip_hook(root, sid: str, clip) -> tuple:
 def shot_warnings(root, sids, frames=(), refs=(), chain=None, said=()) -> None:
     """Print what the pictures of a paid shot say before it is paid for: a face under a person's line, a look into the
     lens in a frame, and a person whose face no picture sent shows large enough. `frames` are the start and end frames,
-    `refs` the reference images, `chain` (previous shot, clip, take) a chained start frame, `said` the people the command has already
-    warned that no picture of theirs is sent."""
+    `refs` the reference images, `chain` (previous shot, clip, take) a chained start frame, `said` the people the
+    command has already warned that no picture of theirs is sent."""
     root = Path(root)
     label = "+".join(sids)
     try:
