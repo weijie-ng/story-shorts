@@ -2,8 +2,9 @@
 builds): where a shot's prompt goes against Google's guidance for Omni (the camera skill's
 references/omni-prompting.md), or against the colours of its clay. These rules fit Omni only: another model's rule
 set lives in its own module, and a check that fits every model (control tags, an empty SOUND) is in wording_checks.
-CHECKS declares each check here with its scope. Advice only: they never change the exit code. Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a prompt
-that runs long. Check 9 also reads the colour-script keys (a `MOOD_*` variable) and the light states a shot
+CHECKS declares each check here with its scope. Advice only, except that a negative (O9) and a prompt over the word
+limit (O11) block a shot (see prompt_checks). Checks 9 to 11 read the shot's wording: a negative, a beat said twice, a
+prompt that runs long. Check 9 also reads the colour-script keys (a `MOOD_*` variable) and the light states a shot
 pastes, so a negative there is named with its variable and file."""
 import contextlib
 import io
@@ -95,12 +96,12 @@ CHECKS = [
     Check("O8", "video", "Omni", "a colour film's action ties each coloured shape to its character",
           "documented", {"action": "She walks.", "route": "blender"}, True),
     Check("O9", "video", "Omni", "omni-prompting.md: Omni draws what a negative names (the HappyWan guide measured the opposite)",
-          "documented", {"action": "She never opens the door.", "route": "frames"}),
+          "documented", {"action": "She never opens the door.", "route": "frames"}, blocks=True),
     Check("O10", "video", "Omni", "Google: overly descriptive prompts can lead to unintended changes (untested elsewhere)",
           "documented", {"camera": "Mira walks slowly across the wooden floor toward the door.",
                          "action": "Mira walks slowly across the wooden floor toward the door.", "route": "frames"}),
     Check("O11", "video", "Omni", "Google: overly descriptive prompts can lead to unintended changes (untested elsewhere)",
-          "documented", {"action": "word " * 1100, "route": "frames"}),
+          "documented", {"action": "word " * 1100, "route": "frames"}, blocks=True),
 ]
 
 
