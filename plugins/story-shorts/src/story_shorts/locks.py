@@ -30,12 +30,13 @@ def _acquire(fd: int, timeout: float, label: str) -> None:
         import msvcrt
 
         deadline = time.monotonic() + timeout
+        mode = msvcrt.LK_LOCK if timeout > 0 else msvcrt.LK_NBLCK  # a timeout of 0 tries once
         while True:  # LK_LOCK gives up after ~10 s with EDEADLOCK; keep waiting up to the deadline
             try:
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                msvcrt.locking(fd, mode, 1)
                 return
             except OSError as e:
-                if e.errno != errno.EDEADLOCK:
+                if timeout > 0 and e.errno != errno.EDEADLOCK:
                     raise
                 if time.monotonic() >= deadline:
                     raise ProjectError(

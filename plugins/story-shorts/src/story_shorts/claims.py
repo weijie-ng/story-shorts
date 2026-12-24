@@ -9,14 +9,17 @@ anything is uploaded, and only one run can make it. Its state says how far the m
     done       the job is over; the next run of the shot takes the record again
 
 The claim is released (deleted) when nothing was sent, or OpenRouter refused the request with a clear 4xx. Anything
-else keeps it, and no new job is sent while it is there. It is a file and not a lock: a lock drops when its process
-dies, and a submitted job does not."""
+else keeps it, and no new job is sent while it is there. The record is a file and not a lock: a lock drops when its
+process dies, and a submitted job does not. A lock says the other thing, that a command is on the record right now
+(`working`): only one sends or fetches a label's job at a time, so no job is fetched or counted twice."""
+import contextlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
-from story_shorts import progress, records
+from story_shorts import locks, records
 from story_shorts.project import ProjectError
 
 DIR = Path(".story-shorts") / "claims"
@@ -43,26 +46,62 @@ def read(root, label: str) -> "dict | None":
     return data
 
 
-def running(record: dict) -> bool:
-    """Whether another process that made or uses the record is still running."""
-    pid = record.get("pid")
-    return pid != os.getpid() and progress._alive(pid)
+@contextlib.contextmanager
+def working(root, label: str):
+    """Held by the one command that sends or fetches `label`'s job, from before the claim until its take is saved. A
+    second command is refused at once. The system drops it when its process dies, so a record left in any state by a
+    dead run is never taken for a live one."""
+    sid, res = label.rsplit("_", 1)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(locks.hold(Path(root) / locks.LOCK_DIR / f"claim-{label}.lock", timeout=0))
+        except ProjectError:
+            raise ProjectError(f"{sid} at {res}: another story-shorts command is sending or fetching this take. Nothing "
+                               "was sent. Wait for it to end.") from None
+        yield
 
 
 def refusal(label: str, record: dict) -> str:
-    """Why no new job is sent for `label` while `record` stands, and what to do."""
+    """Why no new job is sent for `label` while `record`, of a job that was sent, stands, and what to do."""
     sid, res = label.rsplit("_", 1)
     where = f"{DIR.as_posix()}/{label}.json"
-    live = f" A story-shorts command (process {record.get('pid')}) is still on it: wait for it." if running(record) else ""
     if record["state"] == "submitted":
         return (f"{sid} at {res}: job {record.get('job_id')} was already submitted and its video is not in the film yet. "
-                f"Nothing was sent.{live} Fetch it, with no new spend: story-shorts shot {sid} --recover --res {res} "
+                f"Nothing was sent. Fetch it, with no new spend: story-shorts shot {sid} --recover --res {res} "
                 f"(if that job cannot be fetched any more, delete {where})")
-    if record["state"] == "sent":
-        return (f"{sid} at {res}: a request was sent and no job id is recorded, so a job may exist and be billed. "
-                f"Nothing was sent now.{live} Check {ACTIVITY}: if the job is there, story-shorts shot {sid} --recover "
-                f"<job id> --res {res}; only if it is not, delete {where} and run the shot again")
-    return f"{sid} at {res}: another run is preparing this take (process {record.get('pid')}). Nothing was sent."
+    return (f"{sid} at {res}: a request was sent and no job id is recorded, so a job may exist and be billed. "
+            f"Nothing was sent now. Check {ACTIVITY}: if the job is there, story-shorts shot {sid} --recover <job id> "
+            f"--res {res}; only if it is not, delete {where} and run the shot again")
+
+
+def check(root, label: str) -> None:
+    """Raise the refusal while an earlier job of `label` was sent and is not over."""
+    old = read(root, label)
+    if old is not None and old["state"] not in ("claimed", "done"):
+        raise ProjectError(refusal(label, old))
+
+
+def logged(entries: list, job_id) -> bool:
+    """Whether the spend log `entries` already hold job `job_id`: a job is never counted twice."""
+    if not job_id:
+        return False
+    mark = re.compile(rf"interaction {re.escape(job_id)}(?![\w-])")
+    return any(e.get("job_id") == job_id or mark.search(str(e.get("detail", ""))) for e in entries)
+
+
+def unlogged_usd(root, held: set, entries: list) -> float:
+    """The estimates of the jobs that were sent, are not over and are in neither the spend log `entries` nor a running
+    command's reservation (`held`: their items): they may be billed, so the budget cap still counts them."""
+    usd = 0.0
+    for p in sorted((Path(root) / DIR).glob("*.json")):
+        try:
+            record = read(root, p.stem)
+        except ProjectError:
+            continue  # its own shot refuses to run and says why; it must not stop every other paid call
+        if (record and record["state"] in ("sent", "submitted") and Path(str(record.get("out"))).stem not in held
+                and not logged(entries, record.get("job_id"))):
+            usd += float(record.get("estimate_usd") or 0)
+    return usd
 
 
 class Claim:
@@ -97,18 +136,14 @@ class Claim:
 
 
 def acquire(root, label: str, out: str, estimate_usd: float) -> Claim:
-    """Claim `label` for a new paid job writing `out` (a path in the film). Raises a ProjectError, with what to do,
-    while an earlier job of the label is unfinished."""
+    """Claim `label` for a new paid job writing `out` (a path in the film); call it inside `working`. Raises a
+    ProjectError, with what to do, while an earlier job of the label is unfinished."""
     p = path(root, label)
     record = {"label": label, "out": out, "state": "claimed", "job_id": None, "ts": time.time(), "pid": os.getpid(),
               "estimate_usd": estimate_usd}
     with records.locked(p):
-        old = read(root, label)
-        if old is not None:
-            stale = old["state"] == "claimed" and not progress._alive(old.get("pid"))
-            if old["state"] != "done" and not stale:
-                raise ProjectError(refusal(label, old))
-            p.unlink()
+        check(root, label)
+        p.unlink(missing_ok=True)  # a finished job, or a run that died before it sent anything
         p.parent.mkdir(parents=True, exist_ok=True)
         try:
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)

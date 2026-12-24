@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from story_shorts import (characters, claims, conformance, driver_files, film_facts, folders, look_light, media,
-                          model_table, source_host, spend, video_inputs, video_models)
+                          model_table, shot_fields, source_host, spend, video_inputs, video_models)
 from story_shorts import shot as shot_cmd  # shot imports this module only when it meets a driver shot
 from story_shorts.backends import video_backend_for
 from story_shorts.model_docs import money
@@ -85,9 +85,15 @@ def _face_images_first(root: Path, shot, data: dict, paths: list) -> tuple:
     """(the references with the face images of the real people shown first, those people). Warns for each of them of
     whom no face image is attached: without one the model draws someone else."""
     spec = look_light.read_spec(root)
-    shown = [d.name for d in characters.shot_characters(root, spec, shot.id, shot.prompt)]
-    shown += [n for n in data.get("people") or [] if isinstance(n, str)]
     real = film_facts.real_people(root)
+    listed = shot_fields.shot_entry(root, shot.id).get("characters")
+    if isinstance(listed, list):  # as written: the person with no picture at all is the one to warn about
+        shown = [n for n in listed if isinstance(n, str)]
+    else:
+        shown = [d.name for d in characters.shot_characters(root, spec, shot.id, shot.prompt)]
+        shown += [d.name for d in characters.character_dirs(root)
+                  if d.name in real and characters.is_named(root, d, shot.prompt)]
+    shown += [n for n in data.get("people") or [] if isinstance(n, str)]
     people = list(dict.fromkeys(n for n in shown if n in real))
 
     def face_of(path) -> "str | None":
@@ -106,7 +112,7 @@ def _face_images_first(root: Path, shot, data: dict, paths: list) -> tuple:
 
 
 def _print_leaving(root, shot, rec, data_len: int, seconds: float, refs: list, people: list,
-                   source_url: "str | None", tunnel: bool) -> None:
+                   source_url: "str | None", tunnel: bool, review: "str | None") -> None:
     mp4 = shot_cmd._rel(root, driver_files.driver_paths(root, shot.id).mp4)
     to = f"OpenRouter and {rec.family}'s provider"
     if source_url:
@@ -123,6 +129,9 @@ def _print_leaving(root, shot, rec, data_len: int, seconds: float, refs: list, p
         print(f"  images  {', '.join(shot_cmd._ref_name(root, p) for p in refs)}: shrunk JPEGs inside the request, to "
               f"{to}{who}")
     print(f"  words   the prompt, to {to}")
+    if review:
+        print(f"  review  afterwards check-clip sends stills of each new take, with the film's character, prop and look "
+              f"pictures, to the review model ({review}); --no-check leaves it out")
     print("  The providers keep what they receive under their own terms; story-shorts cannot delete it.")
 
 
@@ -177,7 +186,8 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     if ref_paths:  # the order can differ from "attach" (faces first), and a prompt may name images by number
         print("reference images, in the order sent: "
               + ", ".join(f"{i} {shot_cmd._ref_name(root, p)}" for i, p in enumerate(ref_paths, 1)))
-    _print_leaving(root, shot, rec, len(blob), seconds, ref_paths, people, source_url, tunnel)
+    _print_leaving(root, shot, rec, len(blob), seconds, ref_paths, people, source_url, tunnel,
+                   cfg.models["review"] if check else None)
     confirm = (f"the user has not confirmed that {sid}'s driver shows no real face and no private text (printed names "
                f"count): look at it with them and, after their yes, run `story-shorts approve {sid}:driver "
                "--face-free`")
@@ -203,13 +213,15 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     audio = wants_audio(root, sid)
     ref_note = ", ".join(shot_cmd._ref_name(root, p) for p in ref_paths) or "none"
     made = []
-    with source_host.hosted(blob, source_url) as public_url:
+    label = f"{sid}_{res}"
+    with claims.working(root, label), source_host.hosted(blob, source_url) as public_url:
+        claims.check(root, label)  # before the cap is asked: an unfinished job says to recover, not to raise the cap
         for i in range(count):
             tid = shot_cmd.next_free_take(root, sid)
             item = f"{sid}_{tid}_{res}"
             target = dest / f"{item}.mp4"
             with spend.reserve(root, cfg, per_take, item):
-                claim = claims.acquire(root, f"{sid}_{res}", shot_cmd._rel(root, target), per_take)
+                claim = claims.acquire(root, label, shot_cmd._rel(root, target), per_take)
                 video.job, video.may_have_started = claim, False
                 try:
                     url = public_url()
@@ -254,26 +266,22 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     return made
 
 
-def _logged(root, job_id: str) -> bool:
-    """Whether the spend log already holds this job: it is keyed by the job id, so no job is counted twice."""
-    mark = re.compile(rf"interaction {re.escape(job_id)}(?![\w-])")
-    return any(e.get("job_id") == job_id or mark.search(str(e.get("detail", ""))) for e in spend.entries(root))
-
-
 def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, video=None) -> "str | None":
     """Fetch a driver take's job that was sent earlier, without sending anything new, and save it as a take; returns
     its take id (None when there is nothing to fetch, or for a dry run). With no `job_id` the claim says which job.
     A job that is still running is waited for. Its cost is logged only when the log does not hold it yet."""
-    sid = shot.id
     rec = _record(cfg)
     spend._check_res(res, rec)
+    with claims.working(root, f"{shot.id}_{res}"):  # two recoveries at once would save and count the job twice
+        return _recover(root, shot, cfg, rec, job_id, res, check, dry_run, video)
+
+
+def _recover(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_run: bool, video) -> "str | None":
+    sid = shot.id
     label = f"{sid}_{res}"
     record = claims.read(root, label)
     if record and record["state"] == "done":
         record = None
-    if record and claims.running(record) and job_id in ("", record.get("job_id")):
-        raise ProjectError(f"{sid}: a story-shorts command (process {record.get('pid')}) is still on this job; wait for "
-                           "it, so the take is not saved twice")
     if not job_id:
         if record is None:
             raise ProjectError(f"no unfinished job is recorded for {sid} at {res}; with a job id: story-shorts shot "
@@ -286,12 +294,14 @@ def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, vid
                 claims.Claim(root, label, record).release()
             print(f"{sid}: the run stopped before it sent anything, so nothing was billed and there is nothing to fetch")
             return None
-    mine = record if record and record.get("job_id") in (job_id, None) else None
-    claim = claims.Claim(root, label, mine) if mine else None
-    known = bool(mine) and mine.get("job_id") == job_id  # a job this film is known to have sent
     rows = takes(root, sid)
     in_row = re.compile(rf"(?:, id |recovered from ){re.escape(job_id)}(?![\w-])")
     have = next((t for t in rows if in_row.search(t.notes)), None)
+    known = bool(record) and record.get("job_id") == job_id  # a job this film is known to have sent
+    # a record with no id takes the given one only when that job is new to the film: an older job is not the lost one
+    unnamed = bool(record) and not record.get("job_id") and not have and not claims.logged(spend.entries(root), job_id)
+    mine = record if known or unnamed else None
+    claim = claims.Claim(root, label, mine) if mine else None
     if have:
         if claim and not dry_run:
             claim.done()
@@ -310,8 +320,9 @@ def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, vid
     media.require_ffmpeg()
     seconds = driver_files.seconds(root, sid) or shot.duration
     video = video or _backend(root, cfg)
+    video.job = claim
     cost = video.resume(job_id, res, seconds, out)
-    logged = _logged(root, job_id)
+    logged = claims.logged(spend.entries(root), job_id)
     if cost is None:
         if video.billed and not logged:
             shot_cmd.record_billed_failure(root, "shot", out.stem, video, recover_hint=False)

@@ -2,9 +2,11 @@
 OpenRouter's HTTP layer is faked; no request leaves the machine."""
 import dataclasses
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from types import SimpleNamespace
@@ -369,8 +371,10 @@ def test_two_concurrent_launches_make_one_submit(driver, clips):
     try:
         assert inside.wait(30)
         second = backend()
-        with pytest.raises(ProjectError, match="a request was sent"):
+        with pytest.raises(ProjectError, match="another story-shorts command is sending or fetching"):
             take(driver, second)
+        with pytest.raises(ProjectError, match="another story-shorts command"):
+            recover_take(driver, "S01", "", res="480p", video=second)
         assert not second._http.calls
     finally:
         release.set()
@@ -385,7 +389,10 @@ def test_claims_made_at_the_same_time_give_one_winner(tmp_path):
     def run():
         start.wait()
         try:
-            won.append(claims.acquire(tmp_path, "S01_480p", "out.mp4", 1.0))
+            with claims.working(tmp_path, "S01_480p"):
+                won.append(claims.acquire(tmp_path, "S01_480p", "out.mp4", 1.0))
+                while len(lost) < 7:  # still on the job while the others ask
+                    time.sleep(0.01)
         except ProjectError as e:
             lost.append(str(e))
 
@@ -395,15 +402,14 @@ def test_claims_made_at_the_same_time_give_one_winner(tmp_path):
     for t in threads:
         t.join(60)
     assert len(won) == 1 and len(lost) == 7
-    assert all("another run is preparing" in m for m in lost)
+    assert all("another story-shorts command" in m for m in lost)
 
 
 def test_a_claim_of_a_run_that_died_before_sending_is_taken_over(tmp_path):
+    """Whatever process number it left: numbers are reused, so a live one proves nothing."""
     (tmp_path / "story-shorts.toml").write_text("", encoding="utf-8")
-    dead = subprocess.Popen([sys.executable, "-c", "pass"])
-    dead.wait()
     claim = claims.acquire(tmp_path, "S01_480p", "out.mp4", 1.0)
-    claim.path.write_text(json.dumps({**claim.record, "pid": dead.pid}), encoding="utf-8")
+    claim.path.write_text(json.dumps({**claim.record, "pid": os.getppid()}), encoding="utf-8")
     assert claims.acquire(tmp_path, "S01_480p", "out.mp4", 1.0).state == "claimed"
     claim.path.write_text("{", encoding="utf-8")
     with pytest.raises(ProjectError, match="cannot be read"):
@@ -504,6 +510,97 @@ def test_a_recovery_that_cannot_reach_openrouter_keeps_the_claim(driver):
         assert claim_of(driver)["state"] == "submitted" and not spend_lines(driver)
 
 
+def test_two_recoveries_at_once_save_and_count_the_job_once(driver, clips):
+    stop_after_submit(driver)
+    inside, release = threading.Event(), threading.Event()
+
+    def slow_reply():
+        inside.set()
+        assert release.wait(30)
+        return done()
+
+    result = {}
+    first = backend(slow_reply, (200, clips[1]))
+    thread = threading.Thread(
+        target=lambda: result.update(tid=recover_take(driver, "S01", "", res="480p", video=first)))
+    thread.start()
+    try:
+        assert inside.wait(30)
+        for job in ("", JOB):
+            second = backend(done(), (200, clips[1]))
+            with pytest.raises(ProjectError, match="another story-shorts command"):
+                recover_take(driver, "S01", job, res="480p", video=second)
+            assert not second._http.calls
+    finally:
+        release.set()
+        thread.join(60)
+    assert result["tid"] == "T01" and len(spend_lines(driver)) == 1 and len(takes(driver, "S01")) == 1
+
+
+def test_a_recovery_records_the_job_id_of_a_request_that_got_no_reply(driver, monkeypatch):
+    assert take(driver, backend(TimeoutError("timed out"))) == []
+    monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
+    pending = _json({"status": "pending"})
+    with pytest.raises(ProjectError, match="could not recover"):
+        recover_take(driver, "S01", JOB, res="480p", video=backend(pending, pending))
+    assert (claim_of(driver)["state"], claim_of(driver)["job_id"]) == ("submitted", JOB)
+    assert len(spend_lines(driver)) == 1
+
+
+def test_an_older_jobs_id_does_not_close_the_record_of_a_lost_one(driver, clips):
+    assert take(driver, backend(*ok_replies(clips, "old-job"))) == ["T01"]
+    assert take(driver, backend(TimeoutError("timed out"))) == []
+    assert recover_take(driver, "S01", "old-job", res="480p", video=backend()) == "T01"
+    assert claim_of(driver)["state"] == "sent"
+    again = backend()
+    with pytest.raises(ProjectError, match="a job may exist"):
+        take(driver, again)
+    assert not again._http.calls
+
+
+# ---------------------------------------------------------------- the budget cap
+
+def _cap(root, usd):
+    toml = root / "story-shorts.toml"
+    text = toml.read_text(encoding="utf-8")
+    toml.write_text(text.replace("[budget]", f"[budget]\ncap_usd = {usd}"), encoding="utf-8")
+    return load_config(root)
+
+
+@pytest.mark.parametrize("stop", ["ctrl+c", "no reply"])
+def test_the_cap_counts_a_sent_job_that_is_not_logged_yet(driver, clips, stop):
+    """Its reservation is gone once the command ends, and the provider still bills it."""
+    cfg = _cap(driver, 0.90)
+    if stop == "ctrl+c":
+        stop_after_submit(driver)
+    else:
+        assert take(driver, backend(TimeoutError("timed out"))) == []
+    assert not spend_lines(driver) and not spend.fits(driver, cfg, 0.41)
+    with pytest.raises(ProjectError, match="budget cap.*US\\$0.50 reserved"):
+        with spend.reserve(driver, cfg, 0.50, "S02_T01_480p"):
+            pass
+    with pytest.raises(ProjectError, match="already submitted|a job may exist"):  # not "raise the cap"
+        take(driver, backend())
+
+
+def test_a_logged_or_running_job_is_counted_once_under_the_cap(driver, clips, monkeypatch):
+    cfg = _cap(driver, 1.00)
+    during = []
+
+    def while_it_runs():
+        during.append((spend.fits(driver, cfg, 0.49), spend.fits(driver, cfg, 0.51)))
+        return done()
+
+    assert take(driver, backend(accepted("a"), while_it_runs, (200, clips[1]))) == ["T01"]
+    assert during == [(True, False)], "the reservation and the claim of one job are not added up"
+    monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
+    cfg = dataclasses.replace(cfg, cap_usd=2.00)
+    monkeypatch.setattr(shot_mod, "load_config", lambda root: cfg)
+    assert take(driver, backend(accepted("b"), _json({"status": "pending"}))) == []  # given up on: logged
+    assert spend.total(driver) == pytest.approx(1.48)
+    assert spend.fits(driver, cfg, 0.52) and not spend.fits(driver, cfg, 0.53)
+
+
 def test_recover_without_a_job(driver, capsys):
     with pytest.raises(ProjectError, match="no unfinished job is recorded for S01 at 480p"):
         recover_take(driver, "S01", "", res="480p")
@@ -534,6 +631,15 @@ def _person(root, name="anna"):
         Image.new("RGB", (90, 160)).save(d / f)
 
 
+def test_the_dry_run_says_that_the_check_sends_the_take_to_the_review_model(driver, capsys):
+    review = load_config(driver).models["review"]
+    capsys.readouterr()
+    run_shot(driver, "S01", dry_run=True)
+    assert f"to the review model ({review}); --no-check leaves it out" in capsys.readouterr().out
+    run_shot(driver, "S01", dry_run=True, check=False)
+    assert "review model" not in capsys.readouterr().out
+
+
 def test_face_images_of_a_real_person_go_first(driver, capsys):
     _person(driver)
     build(driver, driver_shot(characters=["anna"], attach=["characters/anna/fullbody", "characters/anna/portrait"]))
@@ -551,6 +657,19 @@ def test_a_real_person_with_no_face_image_attached_warns(driver, capsys, listed)
     build(driver, driver_shot(attach=["characters/anna/fullbody"], characters=["anna"] if listed else []))
     if not listed:
         _edit(driver_files.driver_paths(driver, "S01").json, people=["anna"])
+    capsys.readouterr()
+    run_shot(driver, "S01", dry_run=True)
+    assert "warn  S01 shows anna, a real person, and no face image of them is attached" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_real_person_with_only_source_photos_still_warns(driver, capsys, listed):
+    """Named by the shot's list, or only by its text: the folder has no image of its own yet."""
+    d = driver / "02_references" / "characters" / "anna"
+    (d / "source").mkdir(parents=True)
+    (d / "character.md").write_text("# Character: Anna\n\n- **Type:** real person\n", encoding="utf-8")
+    Image.new("RGB", (90, 160)).save(d / "source" / "photo1.png")
+    build(driver, driver_shot(**({"characters": ["anna"]} if listed else {"action": "Anna walks."})))
     capsys.readouterr()
     run_shot(driver, "S01", dry_run=True)
     assert "warn  S01 shows anna, a real person, and no face image of them is attached" in capsys.readouterr().out

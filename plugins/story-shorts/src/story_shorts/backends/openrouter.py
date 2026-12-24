@@ -150,7 +150,7 @@ class OpenRouterVideo:
     edits a video that sits on a public https URL, and `resume` fetches such a job sent earlier.
 
     `job`, when the caller sets it, is told `sent()` just before the POST and `submitted(job id)` as soon as the reply
-    names one, so a paid job is on disk before anything waits for it. After a call, `may_have_started` is True when a
+    names one (or `resume` finds the job), so a paid job is on disk before anything waits for it. After a call, `may_have_started` is True when a
     job may exist on OpenRouter (anything but a clear 4xx refusal of a request that was sent), and `job_state` is
     "failed", "cancelled", "expired" or "gone" for a job that will never give a video.
 
@@ -259,6 +259,8 @@ class OpenRouterVideo:
             print(f"OpenRouter answered {status or 'no reply'} for job {job_id}: "
                   f"{self._say(data.decode(errors='replace'))[:300]}")
             return None
+        if self.job:  # the job exists: a run that recorded no id for it has one now
+            self.job.submitted(job_id)
         if reply.get("status") != "completed":
             reply = self._wait(job_id, url, res, seconds)
             if reply is None:
