@@ -53,7 +53,8 @@ from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_joi
 from story_shorts.edit_take import quietest_stretch
 from story_shorts.known_flaws import format_known_flaws, known_flaws, next_numbered, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
-from story_shorts.media import FPS, SR, audio_channels, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
+from story_shorts.media import FPS, SR, audio_channels, clip_frames, clip_size, feed, frame_size, has_audio
+from story_shorts.media import require_ffmpeg
 from story_shorts.media import capture as _capture, stderr_tail as _tail
 from story_shorts.outcomes import open_flag_lines
 from story_shorts.project import ProjectError, find_root, load_config
