@@ -58,6 +58,9 @@ UNKNOWN = 0.25  # the closest stranger assumed while there is no one else's phot
 DUPLICATE = 0.95  # two photos this alike are one picture (two crops): neither vouches for the other
 SLACK = 0.005  # reading one face again moves its score this much: a score that close to a line reaches it
 TURNED_DEG = 45  # a head turned further than this from the camera cannot be compared
+# ... but up to this a score that reaches the pass line still counts: side on, a right face often scores low and a wrong
+# one does not reach it (from one film, provisional)
+SIDE_DEG = 60
 TILTS = (-45, 45)  # the turns, in degrees, a crop is read at again before a tilted head is called unlike
 DETECT_MIN = 0.6  # YuNet's confidence for a face; a source photo with none is tried again at RETRY_MIN
 RETRY_MIN = 0.3
@@ -483,27 +486,31 @@ class Judge:
             face = found[i][0]
             face["name"] = name if self.theirs(score, name) else face["name"]
             what = verdict(score, face["px"], self.lines[name])
-            if what != "untrusted" and face["look"]["head_deg"] > TURNED_DEG:
+            off = face["look"]["head_deg"]
+            if what != "untrusted" and off > TURNED_DEG and (what != "pass" or off > SIDE_DEG):
                 what = "turned away"
             people[name] = {"verdict": what, "score": round(score, 3), "px": face["px"]}
         return {"faces": [f for f, _ in found], "people": people}
 
     def reference(self, img, name: str, exclude=()) -> dict:
         """The score of a reference image of `name`, whose every face is theirs (a sheet shows several views): the
-        median over the faces that can be compared. `exclude` are the sha256 of the photos it was made from, so a crop
+        median over the faces that can be compared. Those past TURNED_DEG that pass count only when there is no other:
+        beside faces to the front they could only raise the median. `exclude` are the sha256 of the photos it was made from, so a crop
         of a photo is not compared with itself (unless it is the only one)."""
         import statistics
 
-        judged, small, turned = [], [], 0
+        judged, side, small, turned = [], [], [], 0
         for face, scores in self.faces(img, exclude):
-            score = scores.get(name)
+            score, off = scores.get(name), face["look"]["head_deg"]
             if face["px"] < MIN_PX:
                 small.append(face["px"])
-            elif face["look"]["head_deg"] > TURNED_DEG:
-                turned += 1
-            else:
+            elif off <= TURNED_DEG:
                 judged.append((score, face["px"]))
-        if judged:
+            elif off <= SIDE_DEG and verdict(score, face["px"], self.lines[name]) == "pass":
+                side.append((score, face["px"]))
+            else:
+                turned += 1
+        if judged := judged or side:
             score = statistics.median(s for s, _ in judged)
             px = max(p for _, p in judged)
             return {"verdict": verdict(score, px, self.lines[name]), "score": round(score, 3), "px": px,

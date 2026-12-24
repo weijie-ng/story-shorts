@@ -374,3 +374,24 @@ def test_turning_the_crop_does_not_help_a_face_that_is_not_theirs(cast):
     _tilted(root / "F1.png", (0, 60, 200))
     faces.check_faces(root, "F1.png", ["ann"])
     assert _report(root, "F1")["result"]["people"]["ann"]["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("colour,yaw,verdict", [(PASS, 55, "pass"), (FAIL, 55, "turned away"),
+                                                (PASS, 70, "turned away")])
+def test_a_head_side_on_counts_only_when_it_reaches_the_pass_line(cast, colour, yaw, verdict):
+    root, _ = cast
+    picture(root / "F1.png", ((320, 180), 120, colour, yaw))
+    faces.check_faces(root, "F1.png", ["ann"])
+    assert _report(root, "F1")["result"]["people"]["ann"]["verdict"] == verdict
+    from story_shorts.review import imread
+
+    assert faces.Judge(root).reference(imread(root / "F1.png"), "ann")["verdict"] == verdict
+
+
+def test_a_side_view_does_not_raise_the_score_of_a_sheet(cast):
+    root, _ = cast
+    picture(root / "F1.png", ((150, 180), 120, CHECK), ((450, 180), 120, PASS, 55))
+    from story_shorts.review import imread
+
+    got = faces.Judge(root).reference(imread(root / "F1.png"), "ann")
+    assert got["verdict"] == "check" and got["faces"] == 1
