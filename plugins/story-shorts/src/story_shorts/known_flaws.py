@@ -36,8 +36,9 @@ def next_step(fix: str, shot: str, take: str, group: "str | None" = None) -> str
         "retake": (f"next: fix the shot in {folders.PROMPTS}/shots.json (or its clay, for a blender shot), run story-shorts prompts, "
                    f"then story-shorts shot {shot} --res 720p --dry-run"),
         "blocking": ("next: change where each character and prop stands, its path or where it looks in the shot's clay "
-                     "or driver (a frames shot: its start frame), render and approve it again, run story-shorts "
-                     f"prompts, then story-shorts shot {shot} --res 720p --dry-run; the change is free, the take is not"),
+                     "or driver, render and approve it again, run story-shorts prompts, then story-shorts shot "
+                     f"{shot} --res 720p --dry-run; the change is free, the take is not (a frames shot has no "
+                     "blocking: a new start frame is a paid image)"),
         "trim": f"next: write the new trim in {shot} {take}'s row in {folders.PROMPTS}/{shot}.md, then story-shorts cut",
         "hand fix": "next: the editor makes it in the cut and logs what it hides with --hand-fix; no paid call",
         "accept": "next: none; log the user's answer with story-shorts flaw --answer N",
@@ -52,21 +53,29 @@ ENTRY_REACH_S = 1.0  # a flag touches a logged flaw when its time is within this
 _TIME_IN_TEXT = re.compile(r"(\d+(?:\.\d+)?)\s*s\b")
 
 
+def _flag_end(flag: dict) -> float:
+    """When a stored flag's flaw ends: its "until" for one that lasts, else its "at"."""
+    until = flag.get("until")
+    return until if isinstance(until, (int, float)) else flag["at"]
+
+
 def entry_default_fix(kind) -> "str | None":
     return ENTRY_KIND_FIX.get(kind)
 
 
 def _entry_fix(entry, report, seconds, route=None) -> "str | None":
     """The suggested fix of a logged entry with no typed fix: its kind's fix, else the suggestion of the take's flags
-    that touch the entry (a non-low flag within ENTRY_REACH_S of a time its text names). A must-fix is never 'accept',
-    and a flag that says nothing about the entry gives it no fix: None means the reviewer chooses."""
+    that touch the entry (a non-low flag, or the stretch it lasts, within ENTRY_REACH_S of a time its text names).
+    A must-fix is never 'accept', and a flag that says nothing about the entry gives it no fix: None means the
+    reviewer chooses."""
     default = entry_default_fix(entry.get("kind"))
     if default:
         return default
     times = [float(x) for x in _TIME_IN_TEXT.findall(str(entry.get("text") or ""))]
     flags = report.get("flags") if isinstance(report, dict) and isinstance(report.get("flags"), list) else []
     near = [f for f in flags if isinstance(f, dict) and f.get("severity") != "low"
-            and isinstance(f.get("at"), (int, float)) and any(abs(f["at"] - t) <= ENTRY_REACH_S for t in times)]
+            and isinstance(f.get("at"), (int, float))
+            and any(f["at"] - ENTRY_REACH_S <= t <= _flag_end(f) + ENTRY_REACH_S for t in times)]
     if not near:
         return None
     from story_shorts import flaw_fixes

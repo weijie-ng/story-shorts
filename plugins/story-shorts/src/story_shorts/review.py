@@ -254,7 +254,8 @@ def kept_issue_flags(old) -> list:
         if not isinstance(i, dict):
             continue
         flag = issue_flag(i)
-        same = next((f for f in stored if f.get("category") == flag.category and f.get("at") == flag.at), None)
+        same = next((f for f in stored if f.get("category") == flag.category and f.get("at") == flag.at
+                     and str(f.get("text", "")).endswith(flag.text)), None)  # (a withdrawn one ends with its text)
         if same and same.get("severity") in SEVERITIES:
             flag.severity = same["severity"]
         out.append(flag)
