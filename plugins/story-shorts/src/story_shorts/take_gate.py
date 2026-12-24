@@ -5,7 +5,7 @@ and so should any other command that pays for a take of a shot; `edit`, which se
 has the first only.
 
 `before_take` reads the prompt findings from shots.json while the call sends the built 05_prompts file, so a file
-that is behind shots.json is warned about first. Then:
+that is behind shots.json is warned about first, and the words it holds are checked too. Then:
 
 1. A blocking prompt finding (a negative or an over-long Omni prompt, see prompt_checks) refuses the call, unless
    --allow-prompt-warnings.
@@ -20,8 +20,8 @@ import io
 import re
 from pathlib import Path
 
-from story_shorts import (attachments, film_facts, folders, gates, look_light, outcomes, prompt_checks, prompts,
-                          shotfile)
+from story_shorts import (attachments, film_facts, folders, frame_sentence, gates, look_light, outcomes, prompt_checks,
+                          prompts, shotfile)
 from story_shorts.project import ProjectError
 from story_shorts.variables import expand
 
@@ -50,14 +50,23 @@ def _sent_prompt(root: Path, sid: str) -> str:
         return ""
 
 
+def _shot_now(spec: dict, sid: str) -> "dict | None":
+    """Shot `sid` of `spec` with the defaults, or None."""
+    raw = next((s for s in spec["shots"] if s["id"] == sid), None)
+    return None if raw is None else {**spec.get("defaults", {}), **raw}
+
+
+def _field_text(spec: dict, shot: dict, key: str) -> str:
+    return re.sub(r"\s+", " ", expand(str(shot[key]), spec["variables"])).strip()
+
+
 def _behind(root: Path, spec: dict, sid: str) -> list:
     """The prompt fields in which 05_prompts/<sid>.md differs from what shots.json says now. `spec` is as
     prompts._load returns it."""
-    raw = next((s for s in spec["shots"] if s["id"] == sid), None)
+    shot = _shot_now(spec, sid)
     sent = _sent_prompt(root, sid).split("\n")
-    if raw is None or sent == [""]:
+    if shot is None or sent == [""]:
         return []
-    shot = {**spec.get("defaults", {}), **raw}
     out = []
     for key, label in prompts.PROMPT_FIELDS:
         lines = [x for x in sent if x.startswith(f"{label}: ")]
@@ -65,11 +74,33 @@ def _behind(root: Path, spec: dict, sid: str) -> list:
             if lines:
                 out.append(key)
             continue
-        text = re.sub(r"\s+", " ", expand(str(shot[key]), spec["variables"])).strip()
-        said = f"{label}: {text}"
-        if not any(x.startswith(said) for x in lines):  # a Blender camera line ends with a sentence `prompts` adds
+        said = [f"{label}: {_field_text(spec, shot, key)}"]
+        if key == "camera":  # a Blender camera line may end with the sentence `prompts` adds
+            said.append(f"{said[0]} {frame_sentence.PORTRAIT}")
+        if not any(x in said for x in lines):
             out.append(key)
     return out
+
+
+def _sent_blocks(root: Path, spec: dict, sid: str) -> list:
+    """The "block" lines of shot `sid` read with the words of 05_prompts/<sid>.md in place of shots.json's, less the
+    ones shots.json's own words earn too (so a negative that the checks leave alone there is left alone here)."""
+    shot = _shot_now(spec, sid)
+    fields = {label: key for key, label in prompts.PROMPT_FIELDS}
+    sent = {}
+    for line in _sent_prompt(root, sid).split("\n"):
+        label, found, text = line.partition(": ")
+        if found and label in fields:
+            sent[fields[label]] = text
+    now = {key: _field_text(spec, shot, key) for key in fields.values() if key in shot}
+    rest = {key: value for key, value in shot.items() if key not in fields.values()}
+
+    def lines(words: dict) -> list:
+        one = {**spec, "defaults": {}, "shots": [{**rest, **words}]}
+        return prompt_checks.blocking(root, one, [sid])
+
+    known = lines(now)
+    return [line for line in lines(sent) if line not in known]
 
 
 def _check_prompts(root: Path, sids: list, prompts_by_gid: dict, dry_run: bool, allow: bool) -> None:
@@ -79,11 +110,14 @@ def _check_prompts(root: Path, sids: list, prompts_by_gid: dict, dry_run: bool, 
     except ProjectError as e:
         print(f"warn  the prompt was not checked: {e}")
         return
+    stale = []
     for sid in sids:
         if fields := _behind(root, spec, sid):
             print(f"warn  {sid}: {folders.PROMPTS}/{sid}.md is behind {prompts.SHOTS_FILE} ({', '.join(fields)}), and "
                   "the file is what is sent; run `story-shorts prompts` first")
+            stale += _sent_blocks(root, spec, sid)
     lines = prompt_checks.blocking(root, spec, sids, prompts_by_gid)
+    lines += [line for line in stale if line not in lines]
     if not lines:
         return
     if allow:
