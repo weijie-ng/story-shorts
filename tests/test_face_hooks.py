@@ -387,7 +387,7 @@ def test_a_chained_start_frame_is_judged_before_the_take_is_paid_for(film_ann, c
     clip.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(png), "-t", "0.5", "-r", "24", "-pix_fmt",
                     "yuv444p", "-c:v", "libx264", "-crf", "8", str(clip)], check=True, capture_output=True)
-    face_hooks.shot_warnings(film_ann, ["S01"], chain=(clip, SimpleNamespace(trim=None)))
+    face_hooks.shot_warnings(film_ann, ["S01"], chain=("S00", clip, SimpleNamespace(trim=None)))
     out = capsys.readouterr().out
     assert "warn  S01: the last frame of S00_T01_360p.mp4: ann scores" in out
 

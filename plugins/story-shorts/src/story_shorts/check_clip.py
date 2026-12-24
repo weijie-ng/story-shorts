@@ -118,10 +118,14 @@ class Previous(NamedTuple):
     take: str = ""
 
 
+def _take_end(clip: Path, take, out: Path) -> Path:
+    """Write to `out` the last picture of the take, at its trim."""
+    return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
+
+
 def _last_frame_of(clip: Path, take, qc: Path) -> Path:
     qc.mkdir(parents=True, exist_ok=True)
-    out = qc / f"{clip.stem}_last.png"
-    return media.cut_frame(clip, take.trim, out) if take.trim is not None else media.last_frame(clip, out)
+    return _take_end(clip, take, qc / f"{clip.stem}_last.png")
 
 
 def _one_line(text, limit: int = 100) -> str:
@@ -150,17 +154,31 @@ def _retimed_edit(root: Path, sid: str, notes: "list | None") -> "dict | None":
     return edit if edit_ops.retimes(edit) else None
 
 
-def _last_shown(clip: Path, take, edit: dict, sid: str, qc: Path) -> Path:
-    """The last picture the cut shows of shot `sid`, made from `clip` by its `edit`."""
+def _last_shown(clip: Path, take, edit: dict, sid: str, out: Path) -> Path:
+    """Write to `out` the last picture the cut shows of shot `sid`, made from `clip` by its `edit`."""
     source = edit.get("from")
     first, end = (edit_ops.frame_range(source["start_s"], source["end_s"]) if source
                   else edit_ops.take_range(media.clip_frames(clip), take.trim, take.head))
     positions = edit_ops.plan(first, end, edit).positions()
     if not positions:
         raise ProjectError(f'{sid}: its "edit" leaves no frames')
-    qc.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
     at = max(int(positions[-1] + 0.5) - 0.5, 0) / media.FPS  # half a frame early: ffmpeg takes the next one from there
-    return media.frame_at(clip, qc / f"{sid}_{clip.stem}_last.png", at)
+    media.frame_at(clip, out, at)
+    if not out.is_file():  # ffmpeg writes nothing, and says nothing, for a time past the end
+        raise ProjectError(f'{sid}: its "edit" ends on a frame that {clip.name} does not have')
+    return out
+
+
+def chain_picture(root: Path, prev_id: str, clip: Path, take, out: Path) -> Path:
+    """Write to `out` the picture a shot chained to `prev_id` starts from: the last one the cut shows of `clip`, the
+    take `take` it is made from. A paid call starts from it, so a malformed "edit" is refused, not passed over."""
+    edit = shot_fields.shot_entry(root, prev_id).get("edit")
+    if isinstance(edit, dict) and edit_ops.retimes(edit):
+        edit_ops.check_edit(edit, f"{folders.PROMPTS}/shots.json: {prev_id}")
+        return _last_shown(clip, take, edit, prev_id, out)
+    return _take_end(clip, take, out)
 
 
 def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = None) -> "Previous | None":
@@ -184,7 +202,8 @@ def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = 
     for clip, take, kind in candidates:
         try:
             older = kind == PREV_NEWEST and (newer_unreadable or failed_kept > _take_number(take.take))
-            image = _last_shown(clip, take, edit, prev_id, qc) if edit else _last_frame_of(clip, take, qc)
+            image = (_last_shown(clip, take, edit, prev_id, qc / f"{prev_id}_{clip.stem}_last.png") if edit
+                     else _last_frame_of(clip, take, qc))
             return Previous(image, clip.name, PREV_OLDER if older else kind, take.take)
         except ProjectError as e:
             newer_unreadable = newer_unreadable or kind == PREV_NEWEST

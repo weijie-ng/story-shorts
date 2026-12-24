@@ -277,7 +277,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     video = video or video_backend_for(cfg, root)  # a missing key stops here, before any spend
     images = list(files)
     if chain:
-        clip, take = chain
+        _, clip, take = chain
         images.insert(0, _chain_start(root, gid, g.chain_from, clip, take))
     made = []
     audio = shotfile.wants_audio(root, *(m.id for m in g.members))

@@ -19,7 +19,7 @@ from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, prop_dirs, shot_props
-from story_shorts.shotfile import GROUP_ID, RAW, SHOT_ID, append_take, kept_take, next_take_id, parse_shot, wants_audio
+from story_shorts.shotfile import GROUP_ID, RAW, SHOT_ID, append_take, next_take_id, parse_shot, wants_audio
 
 VARIABLE = re.compile(r"\{[A-Z_]+\}")  # a {VARIABLE} that `story-shorts prompts` could not fill
 
@@ -34,16 +34,18 @@ def _rel(root: Path, path: Path) -> str:
 def _plan(root: Path, shot, caps):
     """Check every input exists, before any key is read or call made.
 
-    Returns (chain, files): `chain` is (clip, take) for a chained start frame, else None;
+    Returns (chain, files): `chain` is (previous shot, clip, take) for a chained start frame, else None;
     `files` are the input images after it (the whole list when there is no chain)."""
     sid = shot.id
     chain, files = None, []
     if shot.chain_from:
-        clip, take = kept_take(root, shot.chain_from)
+        source, named = shot_fields.take_source(root, shot.chain_from)  # an edit-only shot shows another's take
+        clip, take = shotfile.named_take(root, source, named)
         if clip is None:
-            raise ProjectError(f"{sid} is chained from {shot.chain_from}, but no {shot.chain_from} take is marked "
-                               f"kept (✓) in {folders.PROMPTS}/{shot.chain_from}.md")
-        chain = (clip, take)
+            what = (f"no {source} take is marked kept (✓) in {folders.PROMPTS}/{source}.md" if named is None
+                    else f"{source} {named} is not a take on disk")
+            raise ProjectError(f"{sid} is chained from {shot.chain_from}, but {what}")
+        chain = (shot.chain_from, clip, take)
         files = [shot.chain_end] if shot.chain_end else []
     elif shot.mode == "i2v":
         files = list(shot.frames)
@@ -142,10 +144,8 @@ def _frame_refs(root: Path, shot, n_frames: int, caps) -> tuple:
 def _chain_start(root: Path, sid: str, prev: str, clip: Path, take) -> Path:
     frames = Path(root) / folders.GENERATIONS / "_frames"
     frames.mkdir(parents=True, exist_ok=True)
-    stem = f"{sid}_start_from_{prev}_{take.take}"
-    if take.trim is not None:
-        return media.cut_frame(clip, take.trim, frames / f"{stem}_at{take.trim:g}s.png")
-    return media.last_frame(clip, frames / f"{stem}.png")
+    at = f"_at{take.trim:g}s" if take.trim is not None else ""
+    return check_clip.chain_picture(root, prev, clip, take, frames / f"{sid}_start_from_{prev}_{take.take}{at}.png")
 
 
 def next_free_take(root: Path, sid: str) -> str:
@@ -669,7 +669,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     images = list(files)
     start_note = ""
     if chain:
-        clip, take = chain
+        _, clip, take = chain
         start = _chain_start(root, sid, shot.chain_from, clip, take)
         images.insert(0, start)
         start_note = f", start from {shot.chain_from} {take.take}" + (f" at {take.trim:g}s" if take.trim is not None else "")
