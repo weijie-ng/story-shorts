@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from story_shorts import (characters, claims, conformance, driver_files, film_facts, folders, look_light, media,
-                          model_table, motion_check, shot_fields, source_host, spend, take_gate, video_inputs,
+                          model_table, motion_check, paid_results, shot_fields, source_host, spend, take_gate, video_inputs,
                           video_models)
 from story_shorts import shot as shot_cmd  # shot imports this module only when it meets a driver shot
 from story_shorts.backends import video_backend_for
@@ -337,7 +337,8 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
     video = video or _backend(root, cfg)
     video.job = claim
     cost = video.resume(job_id, res, seconds, out)
-    logged = claims.logged(spend.entries(root), job_id)
+    log = spend.entries(root)
+    logged = claims.logged(log, job_id)
     if cost is None:
         if video.billed and not logged:
             shot_cmd.record_billed_failure(root, "shot", out.stem, video, recover_hint=False)
@@ -345,6 +346,14 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
             spend.record(root, "shot", out.stem, estimate_usd,
                          f"unconfirmed: the job expired before it was fetched; interaction {job_id}",
                          extra={"no_video": True, "recoverable": False, "job_id": job_id})
+        elif video.job_state and logged and job_id not in paid_results.over_jobs(log):
+            # the log still advises a recovery, on the line of a run that stopped waiting: take that back, at no cost
+            item = next(str(e.get("item")) for e in log if claims.logged([e], job_id))
+            spend.record(root, "recover", item, 0.0,
+                         f"the job is {video.job_state}: nothing to recover; interaction {job_id}",
+                         extra={"recoverable": False, "job_id": job_id})
+            print(f"the estimate already logged for it stays, and counts under the cap: {claims.ACTIVITY} shows whether "
+                  "the job was billed")
         if video.job_state and known:  # it will never give a video: the shot may be sent again
             claim.done()
         kept = (f"; {shot_cmd._rel(root, claim.path)} is kept, so the shot is not sent again"

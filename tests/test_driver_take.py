@@ -507,6 +507,27 @@ def test_a_job_given_up_on_is_counted_once(driver, clips, monkeypatch, capsys):
     assert len(spend_lines(driver)) == 1 and claim_of(driver)["state"] == "done"
 
 
+@pytest.mark.parametrize("later", [
+    _json({"status": "failed", "error": "could not fetch the input video"}), _json({"error": "gone"}, 404),
+], ids=["failed", "gone"])
+def test_a_job_given_up_on_that_is_over_is_not_advised_for_recovery(driver, clips, monkeypatch, capsys, later):
+    monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
+    assert take(driver, backend(accepted(), _json({"status": "pending"}))) == []
+    assert any("Recover it" in line for line in paid_results.lines(driver))
+    spent = spend.total(driver)
+    capsys.readouterr()
+    for job in ("", JOB):  # asked twice, it is written down once
+        with pytest.raises(ProjectError, match="could not recover"):
+            recover_take(driver, "S01", job, res="480p", video=backend(later, later))
+    assert capsys.readouterr().out.count("shows whether the job was billed") == 1
+    assert claim_of(driver)["state"] == "done" and len(spend_lines(driver)) == 2
+    assert spend.total(driver) == pytest.approx(spent)  # the estimate stays until the activity page is read
+    (line,) = [text for text in paid_results.lines(driver) if "billed, no video" in text]
+    assert "cannot be recovered" in line and "Recover it" not in line
+    (call,) = outcomes.Book(driver).calls()
+    assert call.outcome == "rejected"
+
+
 def test_recovery_waits_for_a_job_that_is_still_running(driver, clips):
     stop_after_submit(driver)
     pending = _json({"status": "in_progress"})
