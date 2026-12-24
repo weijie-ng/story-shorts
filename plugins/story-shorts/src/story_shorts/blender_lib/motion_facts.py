@@ -24,10 +24,12 @@ C: "com" [x, y, z] volume-weighted centre of mass of its parts; "low_z" its lowe
    null: nothing under it); "parts" {contact part: {"sole_z", "gap" (as above, for this part), "carrier" the object
    under its sole (or null), "place" [x, y] of the sole's centre in the carrier's frame, scale left out}};
    "body_gap" as "gap", for the parts that are not contact parts (a body at 0 lies or leans on something);
+   "held_by" the character its root is parented or constrained to, who carries it, or null;
+   "in_hands" the character with a left and a right hand or arm within HOLD_GAP_M of it, or null;
    "hull" [[x, y], ...] the convex hull of the soles of the parts within PLANTED_M of their support;
    "head" null, or what clay_measure.head_view says ({"centre", "lens_deg", "yaw_deg", "source"}) with
    "on_screen" bool, "screen" [x, y] and "hidden_by" (name of what stands between the lens and the head, or null).
-P: "com", "low_z", "gap" (as above); "loc" and "rot" (quaternion w, x, y, z) of its root; "tilt_deg" angle between the
+P: "com", "low_z", "gap", "in_hands" (as above); "loc" and "rot" (quaternion w, x, y, z) of its root; "tilt_deg" angle between the
    root's local z and world z; "parent" what holds it on this frame (a parent, or the target of a child-of or copy
    constraint; for a library prop, what holds its stand-in), or null; "held_by" the entity that object belongs to,
    or null (an empty that only carries the prop itself holds nothing).
@@ -41,6 +43,7 @@ inside, so only its surface is measured).
 """
 import functools
 import math
+import re
 
 import bpy
 import numpy as np
@@ -57,6 +60,8 @@ STAND_IN = ".standin"  # the end of a hidden stand-in's name, whose library prop
 _HOLDING = ("CHILD_OF", "COPY_LOCATION", "COPY_TRANSFORMS")  # constraints that carry an object along
 NEAR_M = 0.05  # pairs further apart than this are not listed
 PLANTED_M = 0.012  # a contact part this close to its support carries weight (the hull)
+HOLD_GAP_M = 0.03  # a left and a right hand or arm this close to a thing hold it: a blocking's mittens rarely touch
+_ARM = re.compile(r"(^|_)(upperarm|forearm|arm|hand|paw)_(?P<side>[lr])($|[_.])", re.IGNORECASE)
 SOLE_BAND_M = 0.006  # a sole is the vertices within this of the part's lowest point
 LOW_BAND_M = 0.02  # an entity's lowest points, for its gap
 RAY_RISE_M, RAY_REACH_M = 0.02, 0.25  # as clay_measure: a ray down starts at the part's top, kept in this range
@@ -333,15 +338,27 @@ class Facts:
                                       "forward": _vec(cam.matrix_world.to_3x3() @ Vector((0, 0, -1))),
                                       "lens": _r(cam.data.lens, 2)},
                "chars": {}, "props": {}, "movers": {}, "pairs": []}
+        arms: dict = {}  # character -> (its left hand and arm bodies, its right ones)
+        for name in self.groups["character"]:
+            sides = {"l": [], "r": []}
+            for b in parts.get(name, ()):
+                if found := _ARM.search(b.name):
+                    sides[found["side"].lower()].append(b)
+            if sides["l"] and sides["r"]:
+                arms[name] = (sides["l"], sides["r"])
         for kind, group in self.groups.items():
             for name, objects in group.items():
                 if name not in parts:
                     continue
                 others = [b for other, bs in everything.items() if other != name for b in bs]
+                if kind != "mover":
+                    holding = self._in_hands(name, parts[name], arms)
                 if kind == "character":
                     row["chars"][name] = self._character(name, objects, parts[name], others, dg, cam)
+                    row["chars"][name]["in_hands"] = holding
                 elif kind == "prop":
                     row["props"][name] = self._prop(name, objects, parts[name], others, dg)
+                    row["props"][name]["in_hands"] = holding
                 else:
                     row["movers"][name] = self._mover(name, objects, parts[name], still, dg)
         names = list(everything)
@@ -360,6 +377,11 @@ class Facts:
         before, now = self.gaps
         now[key] = before[key] if key in before else distance(a, b, limit)
         return now[key]
+
+    def _in_hands(self, name: str, group: list, arms: dict) -> "str | None":
+        """The other character with both a left and a right hand or arm within HOLD_GAP_M of `group`, or None."""
+        return next((who for who, sides in arms.items() if who != name
+                     and all(self._distance(group, side, limit=HOLD_GAP_M) is not None for side in sides)), None)
 
     def _common(self, group: list, others: list) -> dict:
         volumes = [b.volume for b in group]
@@ -395,6 +417,8 @@ class Facts:
         low = np.vstack([_band(b.verts, LOW_BAND_M) for b in rest]) if rest else None
         out["body_gap"] = None if low is None else _gap(_band(low, LOW_BAND_M), others, max(b.hi[2] for b in rest))
         out["parts"], out["hull"] = feet, _hull(soles)
+        carrier = self._entity(self._holder(self._root(objects, dg)[0], dg), name)
+        out["held_by"] = carrier if carrier in self.groups["character"] else None  # furniture carries nobody
         out["head"] = self._head(name, objects, group, others, dg, cam)
         return out
 

@@ -184,6 +184,46 @@ def test_deep_overlap_is_flagged_but_not_with_whoever_holds_the_prop():
     assert set(judged(furniture)[0]) == {("overlap", "cup+set_table")}
 
 
+def test_a_thing_held_between_two_hands_neither_floats_nor_moves_by_itself():
+    def cup(holder):
+        return lambda f: {**prop(z=0.5 if f < 20 else 0.5 + 0.01 * (f - 19)), "in_hands": holder}
+
+    assert judged(facts(48, chars={"ana": lambda f: person()}, props={"cup": cup("ana")}))[0] == {}
+    assert ("hover", "cup") in judged(facts(48, chars={"ana": lambda f: person()}, props={"cup": cup(None)}))[0]
+
+
+def test_what_a_character_carries_is_held_up_by_it():
+    def child(**held):
+        return lambda f: {**person(z=0.6, hull=False), "parts": {}, **held}
+
+    for held in ({"held_by": "ana"}, {"in_hands": "ana"}):
+        assert judged(facts(24, chars={"ana": lambda f: person(), "ben": child(**held)}))[0] == {}
+    assert ("hover", "ben") in judged(facts(24, chars={"ana": lambda f: person(), "ben": child()}))[0]
+
+
+def test_an_overlap_names_the_declaration_that_passes_it_and_only_between_the_two():
+    measure = facts(24, chars={"ana": lambda f: person(), "ben": lambda f: person(x=0.1)},
+                    statics=("set_floor", "set_wall"),
+                    pairs=lambda f: [["ana", "ben", -0.08], ["set_wall", "ben", -0.08]])
+    flags = judged(measure)[0]
+    assert set(flags) == {("overlap", "ana+ben"), ("overlap", "ben+set_wall")}
+    assert "motion_checks" not in flags[("overlap", "ben+set_wall")]["fix"]  # through a wall: move it
+    fix = flags[("overlap", "ana+ben")]["fix"]
+    assert flags[("overlap", "ana+ben")]["severity"] == "high"
+    typed = json.loads("{" + fix[fix.index('"motion_checks"'):] + "}")["motion_checks"]  # exactly as it says
+    for name in ("ana+ben", "ben+ana"):
+        typed["skip"][0]["name"] = name
+        limits, skips = mc.parse_limits(typed, "S01")
+        left = mc.evaluate(measure, "S01", {**limits, "lens_deg": 35}, skips)["flags"]
+        assert [f["id"] for f in left] == ["S01:overlap:ben+set_wall"]
+
+
+def test_a_carried_character_may_overlap_its_carrier():
+    measure = facts(24, chars={"ana": lambda f: person(), "ben": lambda f: {**person(x=0.1), "held_by": "ana"}},
+                    pairs=lambda f: [["ana", "ben", -0.08]])
+    assert judged(measure)[0] == {}
+
+
 # ---------------------------------------------------------------- a resting prop
 
 def test_a_resting_prop_that_moves_with_nothing_near_is_must_fix():
@@ -677,3 +717,37 @@ open(OUT, "w").write(json.dumps(got))
     run_in_blender(tmp_path, script, out)
     got = json.loads(out.read_text(encoding="utf-8"))
     assert got == {"rests": [1, 1.0, -0.5], "grows": [3, 2.0, 2.5], "walks": [3, 1.0, -4.5]}
+
+
+@pytest.mark.blender
+def test_the_facts_say_who_carries_a_character_and_whose_two_hands_hold_a_thing(tmp_path):
+    out = tmp_path / "held.json"
+    script = COMMON + '''
+from story_shorts.blender_lib import motion_facts as mf
+clear()
+sc = bpy.context.scene
+def empty(name, parent=None):
+    o = bpy.data.objects.new(name, None)
+    sc.collection.objects.link(o)
+    o.parent = parent
+    return o
+floor = box("set_floor", 4.0, 4.0, 0.1, z=-0.1)
+ana_root = empty("ana_root")
+ana = [ana_root, box("ana_body", 0.3, 0.2, 0.9, y=0.4, parent=ana_root)]
+ana += [box(f"ana_hand_{side}", 0.06, 0.06, 0.06, x=x, z=0.8, parent=ana_root) for side, x in (("L", 0.16), ("R", -0.16))]
+ben_root = empty("ben_root", parent=ana[1])
+ben = [ben_root, box("ben_body", 0.2, 0.2, 0.3, y=1.0, z=0.5, parent=ben_root)]
+cup = box("cup", 0.22, 0.06, 0.06, z=0.8)  # 2 cm from each hand
+ball = box("ball", 0.06, 0.06, 0.06, x=0.24, z=0.8)  # 2 cm from one hand only
+sc.camera = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+sc.collection.objects.link(sc.camera)
+bpy.context.view_layer.update()
+facts = mf.Facts(sc, {"ana": ana, "ben": ben}, {"cup": [cup], "ball": [ball]}, {}, [floor], ground=["set_floor"])
+facts.sample(1)
+row = facts.finish()["frames"][0]
+open(OUT, "w").write(json.dumps({"carried": {n: c["held_by"] for n, c in row["chars"].items()},
+                                 "in_hands": {n: p["in_hands"] for n, p in row["props"].items()}}))
+'''
+    run_in_blender(tmp_path, script, out)
+    assert json.loads(out.read_text(encoding="utf-8")) == {"carried": {"ana": None, "ben": "ana"},
+                                                           "in_hands": {"cup": "ana", "ball": None}}

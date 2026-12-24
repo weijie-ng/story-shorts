@@ -39,6 +39,7 @@ DRESS = (f"a script, {LIBRARY}/dress_library.py, run as `story-shorts blender ru
          f"{LIBRARY}/{STARTING_LIBRARY}` (layout skill), not by hand")
 OVERRIDES = "driver_overrides.json"
 RES, SAMPLES = "720p", 32
+MEASURE_FACTS = 2  # raise it when motion_facts records more, so older facts are measured again
 PREVIEW_RES, PREVIEW_SAMPLES = "360p", 8
 LOW_ALPHA = 24  # fainter than this in props_rgba is sheer cloth or glass leaking through the holdout
 SHEET_TILES = 48
@@ -316,7 +317,7 @@ def _measure_stamp(root, sid: str) -> dict:
     root = Path(root)
     files = [clay.clay_paths(root, sid).blend, overrides_path(root, sid), root / clay_values.VALUES,
              *library_files(root)]
-    return {"sources": {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()},
+    return {"facts": MEASURE_FACTS, "sources": {f.relative_to(root).as_posix(): progress.fingerprint([f], None) for f in files if f.is_file()},
             "cast": _character_kinds(root, sid)}
 
 

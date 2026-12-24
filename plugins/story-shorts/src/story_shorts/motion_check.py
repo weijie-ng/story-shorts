@@ -12,7 +12,8 @@ The checks (CHECKS), each over every frame:
 - slide: a planted contact part that moves along its support
 - contact: a contact part sunk into what it stands on
 - balance: in a hold, the centre of mass outside the planted soles with nothing else to lean on (should-fix at most)
-- overlap: two bodies, or a body and furniture, deeper in each other than the limit
+- overlap: two bodies, or a body and furniture, deeper in each other than the limit; not a thing or a character and
+  whoever it is parented (or child-of) to
 - rest: a prop that was at rest moves, rises or stands itself up with nothing touching it (must-fix)
 - sweep: a moving set piece (a door, a lid, a drawer) goes through furniture (must-fix) or nearly does
 - screen_gap: the same piece comes close to furniture as the shot camera sees it (should-fix)
@@ -23,7 +24,8 @@ Severity is the clay checks' (share of the judged frames, and the longest run), 
 
     {"slide_mm": 60, "skip": [{"check": "hover", "name": "balloon*", "reason": "it floats on a string"}]}
 
-A "skip" without a "name" leaves out the whole check; a reason is always needed. The limits come from one film and
+A "name" may be a pair, "ana+ben", for what is between those two alone. A "skip" without a "name" leaves out the
+whole check; a reason is always needed. The limits come from one film and
 are not calibrated on labelled data: they are provisional.
 """
 import fnmatch
@@ -156,7 +158,7 @@ class _Facts:
         loose = {**row["chars"], **row["props"]}
         up |= {n for n, r in loose.items() if r.get("gap") is not None and r["gap"] <= hover_m}
         links = [tuple(pair) for pair, d in self.pairs[i].items() if d <= TOUCH_M]
-        links += [(n, r["held_by"]) for n, r in loose.items() if r.get("held_by")]
+        links += [(n, r[key]) for n, r in loose.items() for key in ("held_by", "in_hands") if r.get(key)]
         grew = True
         while grew:
             grew = False
@@ -234,8 +236,8 @@ def check_flight(f: _Facts, sid: str, limits: dict):
             elif r.get("gap") is None:  # nothing under it at all: off the set, or over a void
                 unknown += 1
                 air.append(None)
-            elif group == "props" and (r.get("held_by") or any(f.kind(o) == "character"
-                                                               for o in f.touching(i, name, TOUCH_M))):
+            elif group == "props" and (r.get("held_by") or r.get("in_hands")
+                                       or any(f.kind(o) == "character" for o in f.touching(i, name, TOUCH_M))):
                 air.append(False)  # it goes where its carrier goes: the carrier is judged
             else:
                 air.append(True)
@@ -367,7 +369,8 @@ def check_balance(f: _Facts, sid: str, limits: dict) -> list:
 
 
 def check_overlap(f: _Facts, sid: str, limits: dict) -> list:
-    """Every pair with a character or prop in it, but not a prop and whoever holds it."""
+    """Every pair with a character or prop in it, but not a thing and whoever it is parented to. Nothing else in the
+    blocking says a penetration is meant: a clash moves like a grip. So a meant one is declared, by the pair."""
     flags = []
     for pair in dict.fromkeys(p for pairs in f.pairs for p in pairs):
         a, b = sorted(pair, key=lambda n: (f.kind(n) not in ("character", "prop"), n))
@@ -383,9 +386,14 @@ def check_overlap(f: _Facts, sid: str, limits: dict) -> list:
             marks[i] = d is not None and not held and -d > limits["overlap_mm"] / 1000 + _EPS
             if marks[i]:
                 deep = max(deep, -d)
+        fix = f"Move {a} or {b} apart, or re-block the path so they pass clear."
+        kinds = {f.kind(a), f.kind(b)}
+        if "character" in kinds and kinds <= {"character", "prop"}:
+            fix += (" If one holds, carries or places the other, parent what is carried to what carries it (or "
+                    'give it a child-of), or declare the contact on the shot in shots.json: "motion_checks": {"skip": '
+                    f'[{{"check": "overlap", "name": "{a}+{b}", "reason": "who holds, carries or places whom"}}]}}')
         flags.append(_flag(sid, "overlap", f"{a}+{b}", marks,
-                           f"{a} and {b} go {deep * 1000:.0f} mm into each other",
-                           f"Move {a} or {b} apart, or re-block the path so they pass clear.",
+                           f"{a} and {b} go {deep * 1000:.0f} mm into each other", fix,
                            worst={"depth_mm": round(deep * 1000, 1)}))
     return flags
 
@@ -400,7 +408,7 @@ def check_rest(f: _Facts, sid: str) -> list:
         rows = f.series("props", name)
 
         def woken(i: int) -> bool:
-            if rows[i].get("held_by"):
+            if rows[i].get("held_by") or rows[i].get("in_hands"):
                 return True
             for other in f.touching(i, name, NEAR_TOUCH_M):
                 if f.kind(other) in ("character", "mover"):
@@ -538,8 +546,9 @@ def evaluate(measure: dict, sid: str, limits: dict, skips: list = (), to_camera=
     kept = []
     for flag in filter(None, flags):
         names = flag.id.split(":", 2)[-1].split("+")
+        called = [*names, "+".join(names), "+".join(reversed(names))]  # one of a pair, or the pair in either order
         skip = next((s for s in skips if s[0] == flag.check
-                     and (s[1] is None or any(fnmatch.fnmatchcase(n.lower(), s[1].lower()) for n in names))), None)
+                     and (s[1] is None or any(fnmatch.fnmatchcase(n.lower(), s[1].lower()) for n in called))), None)
         if skip is None:
             kept.append(flag)
         else:
