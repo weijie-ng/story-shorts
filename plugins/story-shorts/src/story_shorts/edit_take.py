@@ -4,8 +4,6 @@ The picture frames are picked from the take as it stores them (yuv420p, in its o
 written lossless; only a slow-down makes new ones (interpolate). The sound follows the picture: a dropped range is cut
 out with 10 ms crossfades, reversed footage is silent, a speed change keeps the pitch (atempo), and frames added at the
 end get the quietest stretch of the shot's own sound. The take itself is only read."""
-import subprocess
-import tempfile
 from pathlib import Path
 
 from story_shorts import edit_ops, interpolate, media
@@ -61,7 +59,7 @@ def _planes(clip, first: int, n: int, tags: dict, size):
     each = w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)
     vf = (f"trim=start_frame={first}:end_frame={first + n},setpts=PTS-STARTPTS,fps={FPS},"
           f"scale=in_range={tags['range']}:out_range={tags['range']}:flags={media.EXACT},format=yuv420p")
-    raw = _run(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", media.EXACT,
+    raw = media.capture(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", media.EXACT,
                 "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
     if len(raw) < n * each:
         raise ProjectError(f"{Path(clip).name} has fewer frames than the {first + n} the cut needs")
@@ -79,38 +77,7 @@ def _encode(frames, out: Path, size, tags: dict, sound=None) -> None:
         raw.write_bytes(sound.astype("float32").tobytes())
         cmd += ["-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw)]
         keep += ["-map", "1:a", "-c:a", "pcm_f32le"]
-    with tempfile.TemporaryFile() as err:
-        try:
-            enc = subprocess.Popen([*cmd, *keep, str(out)], stdin=subprocess.PIPE, stderr=err)
-        except OSError as e:
-            raise ProjectError(f"could not start ffmpeg: {e}") from None
-        broken = False
-        try:
-            for frame in frames:
-                enc.stdin.write(memoryview(frame))
-        except OSError:  # BrokenPipeError: the encoder died; its log says why
-            broken = True
-        finally:
-            try:
-                enc.stdin.close()
-            except OSError:
-                broken = True
-            code = enc.wait()
-        if code != 0 or broken:
-            err.seek(0)
-            raise ProjectError(f"ffmpeg failed writing an edited take: {_tail(err.read())}")
-
-
-def _tail(err: bytes) -> str:
-    return (err or b"").decode("utf-8", errors="replace").strip()[-400:]
-
-
-def _run(cmd: list, data: "bytes | None" = None) -> bytes:
-    how = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
-    r = subprocess.run(cmd, capture_output=True, **how)
-    if r.returncode != 0:
-        raise ProjectError(f"ffmpeg failed: {_tail(r.stderr)}")
-    return r.stdout
+    media.feed([*cmd, *keep, str(out)], frames, "writing an edited take")
 
 
 def _zeros(n: int):
@@ -154,7 +121,7 @@ def _tempo(a, n: int):
         ratio /= 0.5
     steps.append(f"atempo={ratio:.8f}")
     pipe = ["-f", "f32le", "-ar", str(SR), "-ac", "2"]
-    raw = _run(["ffmpeg", "-v", "error", *pipe, "-i", "-", "-af", ",".join(steps), *pipe, "-"],
+    raw = media.capture(["ffmpeg", "-v", "error", *pipe, "-i", "-", "-af", ",".join(steps), *pipe, "-"],
                a.astype(np.float32).tobytes())
     return _take(np.frombuffer(raw, np.float32).reshape(-1, 2), 0, n)
 

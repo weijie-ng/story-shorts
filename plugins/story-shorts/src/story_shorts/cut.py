@@ -52,7 +52,8 @@ from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_joi
 from story_shorts.edit_take import quietest_stretch
 from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
-from story_shorts.media import FPS, SR, clip_frames, clip_size, frame_size, has_audio, require_ffmpeg
+from story_shorts.media import FPS, SR, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
+from story_shorts.media import capture as _capture, stderr_tail as _tail
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import kept_take
 
@@ -282,18 +283,6 @@ def cut_size(rows, aspect="9:16") -> tuple:
     return w, h
 
 
-def _tail(err: bytes) -> str:
-    return (err or b"").decode("utf-8", errors="replace").strip()[-400:]
-
-
-def _capture(cmd) -> bytes:
-    """Run an ffmpeg command and return its stdout; a failure is a ProjectError with the stderr tail."""
-    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True)
-    if r.returncode != 0:
-        raise ProjectError(f"ffmpeg failed: {_tail(r.stderr)}")
-    return r.stdout
-
-
 def _read_into(cmd, out) -> int:
     """Run an ffmpeg command, reading its stdout straight into the array `out` (no second copy of the
     frames is ever held); returns the number of bytes read. A failure is a ProjectError with the stderr tail."""
@@ -402,26 +391,7 @@ def _tone_record(rows, i, raw, ends) -> dict:
 def _encode_shot(frames, out: Path, size, tags: dict) -> None:
     """One shot's frames as their own H.264 file, so that no shot's encode depends on another's. No B-frames: their
     reorder delay differs for a shot of a frame or two, and the joined file's timestamps would break there."""
-    with tempfile.TemporaryFile() as err:
-        try:
-            enc = subprocess.Popen([*media.encode_args(size, FPS, tags), "-bf", "0", str(out)], stdin=subprocess.PIPE,
-                                   stderr=err)
-        except OSError as e:
-            raise ProjectError(f"could not start ffmpeg: {e}") from None
-        broken = False
-        try:
-            enc.stdin.write(memoryview(frames).cast("B"))  # the array itself, not a copy of it
-        except OSError:  # BrokenPipeError: the encoder died; its log says why
-            broken = True
-        finally:
-            try:
-                enc.stdin.close()
-            except OSError:
-                broken = True
-            code = enc.wait()
-        if code != 0 or broken:
-            err.seek(0)
-            raise ProjectError(f"ffmpeg failed encoding the picture: {_tail(err.read())}")
+    feed([*media.encode_args(size, FPS, tags), "-bf", "0", str(out)], [frames], "encoding the picture")
 
 
 def _match_size(im, aspect="9:16"):

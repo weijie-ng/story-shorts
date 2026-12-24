@@ -39,6 +39,45 @@ def _probe(args: list) -> str:
     return r.stdout
 
 
+def stderr_tail(err: bytes) -> str:
+    """The end of what ffmpeg wrote about a failure, for the message."""
+    return (err or b"").decode("utf-8", errors="replace").strip()[-400:]
+
+
+def capture(cmd: list, data: "bytes | None" = None) -> bytes:
+    """Run an ffmpeg command, `data` on its stdin, and return its stdout; a failure is a ProjectError."""
+    how = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
+    r = subprocess.run(cmd, capture_output=True, **how)
+    if r.returncode != 0:
+        raise ProjectError(f"ffmpeg failed: {stderr_tail(r.stderr)}")
+    return r.stdout
+
+
+def feed(cmd: list, chunks, doing: str) -> None:
+    """Run an ffmpeg command, writing each of `chunks` (bytes-like, never copied) to its stdin; a failure is a
+    ProjectError "ffmpeg failed <doing>"."""
+    with tempfile.TemporaryFile() as err:
+        try:
+            enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err)
+        except OSError as e:
+            raise ProjectError(f"could not start ffmpeg: {e}") from None
+        broken = False
+        try:
+            for chunk in chunks:
+                enc.stdin.write(memoryview(chunk).cast("B"))
+        except OSError:  # BrokenPipeError: the encoder died; its log says why
+            broken = True
+        finally:
+            try:
+                enc.stdin.close()
+            except OSError:
+                broken = True
+            code = enc.wait()
+        if code != 0 or broken:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed {doing}: {stderr_tail(err.read())}")
+
+
 def clip_frames(clip) -> int:
     require_ffmpeg()
     out = _probe(["-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets",
