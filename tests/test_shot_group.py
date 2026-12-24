@@ -594,3 +594,13 @@ def test_the_group_spend_line_records_frame_rate_and_sound(gfilm):
     (line,) = spend_lines(gfilm)
     assert line["asked"]["fps"] == 24 and line["asked"]["audio"] is True
     assert line["got"]["fps"] == 24.0 and line["got"]["audio"] is True and line["off"] == []
+
+
+def test_a_group_on_a_film_that_needs_route_reasons_is_refused_and_a_dry_run_warns(gfilm, capsys):
+    brief = gfilm / "01_story" / "brief.md"
+    brief.write_text("- **Film kind:** photoreal\n", encoding="utf-8")
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match='no "route_reason"'):
+        group_take.run_group(gfilm, "G01", video=fake)
+    assert group_take.run_group(gfilm, "G01", dry_run=True, video=fake) == []
+    assert "warn  01_story/brief.md says" in capsys.readouterr().out

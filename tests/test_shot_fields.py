@@ -116,3 +116,8 @@ def test_an_edit_only_shot_in_the_shot_list_is_no_mismatch(project, capsys):
         "| Shot | Dur | Route |\n|---|---|---|\n| S01 | 5s | frames |\n| S02 | 2s | frames |\n", encoding="utf-8")
     build_prompts(project)
     assert "shot list" not in capsys.readouterr().out
+
+
+def test_an_edit_only_shot_is_no_driver_shot(project):
+    _shots(project, [_edit_only(route="driver")])
+    assert not sf.has_driver_shot(project)

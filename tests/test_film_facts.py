@@ -107,3 +107,14 @@ def test_status_says_which_routes_are_missing(film, monkeypatch, capsys):
     _shots(film, [_shot("S01")])
     assert main(["status"]) == 0
     assert "Routes missing:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["none, all invented", "No.", "n/a", "nobody", "-", "None; every face is drawn"])
+def test_other_ways_of_saying_none(project, value):
+    brief(project, real_people=value)
+    assert ff.real_people(project) == set()
+
+
+def test_photo_real_written_apart(project):
+    brief(project, film_kind="photo real")
+    assert ff.film_kind(project) == "photoreal"

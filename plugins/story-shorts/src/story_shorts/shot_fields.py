@@ -108,11 +108,12 @@ def beats(raw_shot: dict) -> dict:
 
 
 def has_driver_shot(root: Path) -> bool:
-    """True when a shot of shots.json is on the "driver" route."""
+    """True when a generated shot of shots.json is on the "driver" route (an edit-only one is not generated)."""
     from story_shorts import look_light  # lazily: it pulls in the image libraries
 
     spec = look_light.read_spec(root)
-    return any(look_light.merged(spec, sid).get("route") == "driver" for sid in look_light.order(spec))
+    shots = (look_light.merged(spec, sid) for sid in look_light.order(spec))
+    return any(s.get("route") == "driver" and not is_edit_only(s) for s in shots)
 
 
 def shot_entry(root: Path, sid: str) -> dict:

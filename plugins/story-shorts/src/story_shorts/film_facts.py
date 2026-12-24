@@ -29,8 +29,8 @@ def _line(root: Path, label: str) -> str:
 def film_kind(root: Path) -> "str | None":
     """"animated", "photoreal" or "mixed"; None when the brief does not say (or still lists the choices)."""
     value = _line(root, "Film kind").lower()
-    m = re.match(r"(animated|photo-?real|mixed)", value)
-    return m.group(1).replace("-", "") if m and not re.search(r"[/|]", value) else None
+    m = re.match(r"(animated|photo[- ]?real|mixed)", value)
+    return re.sub(r"[- ]", "", m.group(1)) if m and not re.search(r"[/|]", value) else None
 
 
 def narration_register(root: Path) -> "str | None":
@@ -41,8 +41,11 @@ def narration_register(root: Path) -> "str | None":
 def real_people(root: Path) -> set:
     """The ids of the real people in the film: those the brief's "Real people" line lists, and every character folder
     whose character.md says `**Type:** real person`."""
-    listed = (n.strip().strip("`*").strip() for n in re.split(r"[,;]|\band\b", _line(root, "Real people")))
-    found = {n for n in listed if n and n.lower() != "none"}
+    value = _line(root, "Real people")
+    if re.match(r"(none|no one|nobody|no|n/?a|-)(?=$|[\s,;.:])", value, re.I):  # "none, all invented"
+        value = ""
+    listed = (n.strip().strip("`*").strip() for n in re.split(r"[,;]|\band\b", value))
+    found = {n for n in listed if n}
     return found | {d.name for d in characters.character_dirs(root) if characters.is_real_person(d)}
 
 
