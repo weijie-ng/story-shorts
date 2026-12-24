@@ -29,6 +29,17 @@ def test_the_angle_is_to_the_camera_not_to_the_screen():
     assert gaze.head_off(_landmarks(0, x=300), (1280, 720)) == pytest.approx(math.degrees(math.atan(0.5)), abs=1.5)
 
 
+@pytest.mark.parametrize("yaw,looks", [(0, True), (60, False)])
+def test_noise_in_the_height_of_the_nose_does_not_change_the_answer(yaw, looks):
+    """A detector places the nose a few pixels high or low; that reads as a tilt of tens of degrees."""
+    face = faces.Face((573, 300, 707, 434), 0.9, _landmarks(yaw), None)
+    for dy in (-12, -6, 0, 6, 12):
+        face.landmarks[2][1] = _landmarks(yaw)[2][1] + dy
+        look = gaze.Reader(why="a test").look(np.zeros((720, 1280, 3), np.uint8), face)
+        assert look["head_deg"] == pytest.approx(yaw, abs=5)
+        assert (look["severity"] == "medium") is looks and (look["head_deg"] > faces.TURNED_DEG) is not looks
+
+
 def _eyes(shift=0.0):
     """Mesh points with both eyes 40 px wide, the iris `shift` of the width right of centre, level."""
     points = np.zeros((478, 2))

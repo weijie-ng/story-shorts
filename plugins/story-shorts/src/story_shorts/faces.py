@@ -560,7 +560,7 @@ def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool =
         for a, b, worst in gaze.ranges(mine, step):
             who = name or "a face"
             how = (f"gaze {worst['off_deg']:.0f} deg off the lens" if worst["basis"] == "iris" else
-                   f"head direction only, the eyes are not read: {worst['off_deg']:.0f} deg off the lens")
+                   f"head direction only, yaw only, the eyes are not read: {worst['off_deg']:.0f} deg off the lens")
             what = f"{who} looks into the lens" if worst["basis"] == "iris" else f"{who}'s head faces the lens"
             hint = f" (deliberate? add {who} to the shot's \"to_camera\")" if name and to_camera else ""
             out.append(Flag("lens_look", worst["severity"],
