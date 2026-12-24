@@ -592,6 +592,20 @@ def test_a_rejected_take_cannot_be_made_a_test_to_get_past_the_stop(shots, capsy
     assert main(["take", "reject", "S02", "T01", "--reason", "no kind"]) == 2
 
 
+@pytest.mark.ffmpeg
+def test_a_line_separator_in_typed_or_reported_text_does_not_lose_its_line(shots):
+    a = paid(shots)
+    report(shots, "S01", a, ("anatomy", "high", "a sixth finger\u2028on the left hand", 1.5))
+    assert main(["take", "answer", "S01", a, "--flag", "1", "--dismissed", "--seen", "1.5"]) == 0
+    assert main(["take", "keep", "S01", a]) == 0
+    b, c = paid(shots), paid(shots)
+    reject("S01", b, reason="six fingers\u2028at 2s")
+    reject("S01", c, reason="a bent\x85wrist at 3s")
+    assert len(outcomes.Book(shots).open_rejections("S01")) == 2
+    assert main(["take", "cause", "S01", "--cause", "the pose\u2029hides the hand", "--change", "blocking"]) == 0
+    assert outcomes.Book(shots).open_rejections("S01") == []
+
+
 # ---------------------------------------------------------------- one take id, one run
 
 class Meanwhile(FakeVideo):
