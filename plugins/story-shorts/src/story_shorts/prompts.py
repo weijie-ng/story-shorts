@@ -24,6 +24,7 @@ from story_shorts import (attachments, clay, clay_check, continuity, driver_file
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
+from story_shorts.prompt_check_types import said_once
 from story_shorts.props import described_in, named_props, prop_locked
 from story_shorts.shotfile import CLAY_MODE, DRIVER_MODE, GROUP_ID, RUNS_HEADER, SHOT_ID, TAKES_HEADER
 from story_shorts.variables import expand
@@ -419,7 +420,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         raise ProjectError(refusal)
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
-    problems = 0
+    errors = []
     gids = grouping.group_ids(spec)
     group_lines, group_prompts, windows = [], {}, {}
     if gids or spec.get("groups"):  # a grouped take needs a model that can cut within a take
@@ -431,17 +432,18 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             try:
                 group_prompts[gid] = grouping.build_prompt(root, spec, gid)
             except ProjectError as e:
-                print(f"error {e}")
-                problems += 1
+                errors.append(f"error {e}")
         group_lines += prompt_checks.group_warnings(root, spec, group_prompts)
     findings = (_shot_list_warnings(root, spec) + _pasted_rule_warnings(root, spec)
                 + _unpasted_prop_warnings(root, spec) + _clay_checks_warnings(root, spec)
                 + _feasibility_warnings(root, spec) + prompt_checks.warnings(root, spec) + group_lines
                 + prompt_checks.instruction_warnings(root, spec) + _frame_job_warnings(root)
                 + continuity.warnings(spec) + attachments.report(root, spec))
-    for line in findings:
+    blocks = [line for line in findings if line.startswith("block ")]  # said last, with the errors: what stops the film
+    blocked = [line.split()[1].rstrip(":") for line in blocks]
+    advice = [line for line in findings if line.startswith("warn ")]
+    for line in [x for x in findings if x not in blocks and x not in advice] + said_once(advice):
         print(line)
-    blocked = [line.split()[1].rstrip(":") for line in findings if line.startswith("block ")]
     out_dir = root / spec.get("out_dir", folders.PROMPTS)
     out_dir.mkdir(parents=True, exist_ok=True)
     order = [x["id"] for x in spec["shots"]]
@@ -478,8 +480,7 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
                 text = frame_sentence.add_to_camera(text, aspect)
             left = re.findall(r"\{[A-Z_]+\}", text)
             if left:
-                print(f"error {sid}: unknown variable(s) {' '.join(left)} in {key}")
-                problems += 1
+                errors.append(f"error {sid}: unknown variable(s) {' '.join(left)} in {key}")
             lines.append(f"{label}: {text}")
         prompt = "\n".join(lines)
 
@@ -525,9 +526,11 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             continue
         pending.append((out_dir / f"{gid}.md", _group_file(root, spec, gid, windows[gid], prompt, order),
                         len(prompt.split()), "## Runs", RUNS_HEADER))
-    if problems:  # a {VARIABLE} left in a prompt would reach Omni as written: write nothing
-        print(f"nothing written: fix the {problems} error(s) above, then run `story-shorts prompts` again")
-        return [], problems, len(blocked)
+    if errors:  # a {VARIABLE} left in a prompt would reach Omni as written: write nothing
+        for line in said_once(blocks) + errors:
+            print(line)
+        print(f"nothing written: fix the {len(errors)} error(s) above, then run `story-shorts prompts` again")
+        return [], len(errors), len(blocked)
     for out, text, words, marker, header in pending:
         with records.locked(out):  # the old table is read and the file written under one lock
             takes = header
@@ -538,8 +541,10 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
             out.write_text(text + takes, encoding="utf-8", newline="\n")
         print(f"built  {out.relative_to(root).as_posix()} ({words} words)")
         built.append(out)
+    for line in said_once(blocks):
+        print(line)
     shown = {p.stem for p in built}  # with --only, what was built: a member brings its group's file along
-    return built, problems, sum(1 for item in blocked if not only or item in shown)
+    return built, 0, sum(1 for item in blocked if not only or item in shown)
 
 
 def build_prompts(root, shots_path: Path | None = None, only: str | None = None) -> list[Path]:

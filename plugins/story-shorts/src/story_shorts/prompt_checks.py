@@ -28,7 +28,7 @@ from pathlib import Path
 from story_shorts import (happywan_checks, image_checks, look_light, model_table, omni_checks, shot_fields, tts_checks,
                           video_inputs, video_models, wording_checks)
 from story_shorts.project import ProjectError, load_config
-from story_shorts.prompt_check_types import Check, Finding
+from story_shorts.prompt_check_types import Check, Finding, Line
 from story_shorts.variables import expand
 
 RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set
@@ -73,7 +73,7 @@ def _declared(messages: list) -> list:
 def _line(item: str, message) -> str:
     """One shot's or group's message as it is printed: "block" for a check that blocks, else "warn"."""
     blocks = isinstance(message, Finding) and message.check in DECLARED and DECLARED[message.check].blocks
-    return f"{'block' if blocks else 'warn '} {item}: {message}"
+    return Line("block" if blocks else "warn", item, message)
 
 
 def blocking(root: Path, spec: dict, sids, prompts_by_gid: "dict | None" = None) -> list[str]:
@@ -164,7 +164,7 @@ def instruction_warnings(root: Path, spec: dict) -> list[str]:
 
 def _instruction_lines(rules, common, sid: str, name: str, text: str) -> list[str]:
     messages = rules.instruction(sid, name, text) if rules is not None and hasattr(rules, "instruction") else []
-    return [f"warn  {sid}: {m}" for m in _declared(list(messages) + common.instruction(sid, name, text))]
+    return [Line("warn", sid, m) for m in _declared(list(messages) + common.instruction(sid, name, text))]
 
 
 def edit_text_warnings(root: Path, sid: str, text: str, name: str = "") -> list[str]:
@@ -219,7 +219,7 @@ def image_warnings(root: Path, spec: dict, jobs: list[dict], default_model: str,
             messages += rules[name].job(job, prompt, edit, model)
         if shot_rules:
             messages += shot_rules.job(job, prompt, edit, made)
-        out += [f"warn  {job['id']}: {m}" for m in _declared(messages)]
+        out += [Line("warn", job["id"], m) for m in _declared(messages)]
     return out
 
 
