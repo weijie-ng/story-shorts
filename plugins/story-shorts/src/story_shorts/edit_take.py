@@ -59,8 +59,8 @@ def _planes(clip, first: int, n: int, tags: dict, size):
     each = w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)
     vf = (f"trim=start_frame={first}:end_frame={first + n},setpts=PTS-STARTPTS,fps={FPS},"
           f"scale=in_range={tags['range']}:out_range={tags['range']}:flags={media.EXACT},format=yuv420p")
-    raw = media.capture(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", media.EXACT,
-                "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+    raw = media.capture(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf,
+                         "-sws_flags", media.EXACT, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
     if len(raw) < n * each:
         raise ProjectError(f"{Path(clip).name} has fewer frames than the {first + n} the cut needs")
     return np.frombuffer(raw, np.uint8, n * each).reshape(n, each)
