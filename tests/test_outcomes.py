@@ -17,7 +17,7 @@ from helpers_group import build_group_film
 from test_shot import _shot, build_film
 
 from story_shorts import check_clip as cc
-from story_shorts import outcomes, progress, shotfile, spend, take_cmd
+from story_shorts import outcomes, paid_results, progress, shotfile, spend, take_cmd
 from story_shorts.cli import main
 from story_shorts.edit import run_edit
 from story_shorts.project import ProjectError, load_config
@@ -670,3 +670,14 @@ def test_a_group_split_leaves_a_held_take_id_alone(film, monkeypatch):
     with held_take(film, "S02"):
         group_take.run_group(film, "G01", video=FakeVideo(seconds=17.0), check=False)
     assert [t.take for sid in ("S01", "S02", "S03") for t in takes(film, sid)] == ["T01", "T02", "T01"]
+
+
+# ---------------------------------------------------------------- what status counts as paid
+
+@pytest.mark.ffmpeg
+def test_a_free_added_take_is_not_one_of_the_paid_videos(shots):
+    clip = make_clip(shots / "fix.mp4", seconds=2.0)
+    take_cmd.add_take(shots, "S01", clip, note="local fix", cost=0)
+    assert paid_results.lines(shots) == []
+    paid(shots)
+    assert paid_results.lines(shots)[0] == "Paid videos: 1 take; US$0.14 in all"

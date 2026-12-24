@@ -24,6 +24,7 @@ OLD = "_old"  # versions.py: the folder a replaced paid result moves to
 # A paid video's spend item and its file name: <shot or group>_<T or R number>_<resolution>.
 ITEM = re.compile(rf"^({SHOT_ID}|{GROUP_ID})_([TR]\d+)_(\S+)$")
 ITEM_COMMANDS = ("shot", "edit", "take")  # the commands whose spend lines are videos (others: checks, narration, doctor)
+ADDED = "added from "  # how the notes of a row made by `take add` start
 RECOVERED = re.compile(r"recovered from (\S+?)(?=[,\s|]|$)")
 INTERACTION = re.compile(r"interaction (?!id\b)([^\s,;]+)")  # "no interaction id" holds none
 _NO_VIDEO = re.compile(r"; (?:interaction |no interaction id)")  # shot.record_billed_failure's detail, for a line written before it marked itself
@@ -209,6 +210,8 @@ def ledger(root) -> Ledger:
                 if m.group(1) not in tables:
                     tables[m.group(1)] = _tables(root, stem)
                 row = tables[m.group(1)].get(m.group(2))
+                if stem not in spent and str(getattr(row, "notes", "")).startswith(ADDED):
+                    continue  # `take add --cost 0`: a free local fix, not a paid video
                 first = stem not in seen
                 seen.add(stem)
                 state = _classify(root, path, folder, row, stem in spent)

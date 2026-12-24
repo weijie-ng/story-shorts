@@ -110,7 +110,7 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
         draft.unlink(missing_ok=True)
     if cost > 0:  # money first: the spend line is written before the take row
         spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"), extra={"src_sha256": digest})
-    shotfile.append_take(root, sid, tid, res, _plain_note(f"added from {src.name}, US${cost:.3f}{sound}: {note}"))
+    shotfile.append_take(root, sid, tid, res, _plain_note(f"{paid_results.ADDED}{src.name}, US${cost:.3f}{sound}: {note}"))
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f}{sound})")
     for name in result.off:
         label = conformance.PROPS[name].label if name in conformance.PROPS else name
