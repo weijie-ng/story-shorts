@@ -1,7 +1,8 @@
 """Music from Google's Lyria on the Gemini API (Interactions API): one track per call, at a flat price.
 
-story-shorts has not called Lyria live yet: the request follows Google's pages, and the reply is read loosely, so a
-shape they do not show still hands back its bytes to be saved."""
+One live call has confirmed the request and the reply's shape: a prompt asking for 60 s gave a 58.5 s WAV, with no
+interaction id (`store` is false). The command's own wording, long tracks and a refusal are untried, so the reply is
+read loosely: a shape not seen yet still hands back its bytes to be saved."""
 import base64
 import http.client
 import json

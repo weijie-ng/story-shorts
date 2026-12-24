@@ -17,7 +17,7 @@ from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DIR = f"{folders.EDIT}/music"
 MIN_S, MAX_S = 45, 300  # Google's page: Lyria 4 makes about 45 seconds to 5 minutes
-# Provisional wording: not yet tried live
+# Provisional wording: the one live call was worded differently
 PROMPT = ("Instrumental background music for a short film, about {seconds} seconds long. Mood and sound: {mood}. "
           "Keep it quiet, even and sparse under a speaking voice, with a soft ending. Instrumental only, no vocals.")
 _NUMBERED = re.compile(r"music_v(\d+)\.")
