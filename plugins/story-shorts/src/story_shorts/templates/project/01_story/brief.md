@@ -14,6 +14,9 @@ Stage 1: fill it in one section at a time. The guides are in the director skill'
 - **Target length:** (seconds, and number of shots)
 - **Rough budget:** (US$, from the prices in `story-shorts.toml`)
 - **Audience:** (age range, and anything that must stay gentle)
+- **Film kind:** (animated, photoreal or mixed)
+- **Real people:** (none, or the character folder names of the real people in the film)
+- **Narration register:** (how the narrator speaks, e.g. plain, warm, wry, formal; leave as it is for a wordless film)
 
 ## Characters
 One row per character or important prop. The user gives each size; a style word such as "miniature" or "toy" does not settle it, so ask.
