@@ -440,5 +440,6 @@ def run(args) -> int:
         return 0
     made = run_group(find_root(), gid, res=args.res, count=args.count, backend=args.backend, dry_run=args.dry_run,
                      check=not args.no_check, refs=not args.no_refs, allow_unapproved=args.allow_unapproved,
-                     skip_test=args.skip_test)
+                     skip_test=args.skip_test, allow_prompt_warnings=args.allow_prompt_warnings,
+                     allow_missing_refs=args.allow_missing_refs)
     return 1 if not args.dry_run and len(made) < args.count else 0

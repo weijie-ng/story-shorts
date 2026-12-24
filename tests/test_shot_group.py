@@ -629,3 +629,15 @@ def test_a_group_that_leaves_out_a_locked_prop_is_refused_before_any_call(gfilm,
     assert "a real run would be refused: G01 names compass" in out and "dry run: nothing sent" in out
     made, _ = run_group(gfilm, allow_missing_refs=True)
     assert made and "sent anyway (--allow-missing-refs)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag", ["--allow-missing-refs", "--allow-prompt-warnings"])
+def test_the_command_line_hands_a_group_its_overrides(gfilm, monkeypatch, flag):
+    from story_shorts.cli import main
+
+    seen = {}
+    monkeypatch.setattr(group_take, "run_group", lambda root, gid, **kw: seen.update(kw) or [])
+    monkeypatch.chdir(gfilm)
+    main(["shot", "G01", "--dry-run", flag])
+    other = {"--allow-missing-refs": "allow_prompt_warnings", "--allow-prompt-warnings": "allow_missing_refs"}[flag]
+    assert seen[flag[2:].replace("-", "_")] is True and seen[other] is False
