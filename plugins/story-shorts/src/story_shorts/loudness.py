@@ -42,9 +42,9 @@ def _encode(raw: list, gain: float, ceiling: float, out: Path) -> None:
                    "-c:a", "aac", "-b:a", "192k", str(out)])
 
 
-def set_loudness(sound, target: float, tmp: Path) -> tuple:
+def set_loudness(sound, target: float, tmp: Path, music: bool = False) -> tuple:
     """(the .m4a in `tmp` of `sound`, (n, 2) float samples at SR, brought to `target` LUFS; the lines that say what was
-    done). The file is None for a silent sound, which is left as it is."""
+    done). `music` says a track is in it already. The file is None for a silent sound, which is left as it is."""
     import numpy as np
 
     pcm, out = Path(tmp) / "loudness.f32", Path(tmp) / "loudness.m4a"
@@ -81,8 +81,9 @@ def set_loudness(sound, target: float, tmp: Path) -> tuple:
                      "lower --loudness")
     if target - after > TOLERANCE_LU:
         if gain >= MAX_BOOST_DB:
-            why = (f"the largest boost is +{MAX_BOOST_DB:g} dB, so the film is very quiet: add narration or music, or "
-                   "use --loudness off")
+            add = "narration" if music else "narration or music"
+            why = (f"the largest boost is +{MAX_BOOST_DB:g} dB, so the film is very quiet: add {add}, or use "
+                   "--loudness off")
         elif limited > MAX_LIMIT_DB - 0.05:  # the gain was capped by what the limiter may be asked to take
             why = f"its peaks leave no more room (the limiter takes at most {MAX_LIMIT_DB:g} dB off them)"
         else:

@@ -17,7 +17,7 @@ from pathlib import Path
 from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
 from story_shorts.cut import _tail, duck_envelope, read_audio
-from story_shorts.dead_stretches import SILENT_PEAK, dead_stretches
+from story_shorts.dead_stretches import dead_stretches
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
 from story_shorts.loudness import LUFS, set_loudness
 from story_shorts.media import FPS, SR, clip_duration, clip_size, has_audio, require_ffmpeg
@@ -27,6 +27,10 @@ MUSIC_DB = -18.0
 SEAM_S = 2.0  # a short music track repeats with a crossfade this long ...
 SILENT_END = 10 ** (-50 / 20)  # ... from which its silent head and tail are taken off (both provisional)
 SHORT_END_S = 5.0  # music that stops this little before the film does is not repeated (provisional)
+# with no narration, the bed is lowered only under a cut that sounds above OWN_SOUND (rms over 0.1 s) for at least
+# OWN_SHARE of its length: takes that talk or carry full sound, not room tone or a few laid effects (both provisional)
+OWN_SOUND = 10 ** (-40 / 20)
+OWN_SHARE = 0.25
 EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
 
@@ -162,8 +166,8 @@ def loop_bed(bed, n: int) -> tuple:
 
 def mix_music(cut: Path, music: Path, spans):
     """The cut's own sound plus the music (looped or cut to length, faded out over its last second) at MUSIC_DB,
-    ducked by DUCK_DB under each narration span; stereo float samples at SR. Music that is the film's only sound is not
-    lowered. Says where a repeated track starts over, or that a slightly short one ends before the film."""
+    ducked by DUCK_DB under each narration span; stereo float samples at SR. In a film with no narration that is
+    mostly silent or faint, the music is not lowered. Says where a repeated track starts over, or that a slightly short one ends before the film."""
     import numpy as np
     base = read_audio(cut)
     n = max(len(base), round(clip_duration(cut) * SR))
@@ -183,8 +187,9 @@ def mix_music(cut: Path, music: Path, spans):
               "film does; listen there")
     fade = min(end, SR)
     bed[end - fade:end] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
-    # a bed MUSIC_DB under nothing would need more than the largest boost to reach a film's loudness
-    level = MUSIC_DB if np.abs(mix).max() >= SILENT_PEAK else 0.0
+    # MUSIC_DB is the room left for a voice; with none, a bed that far under nothing cannot reach a film's loudness
+    heard = [np.sqrt(np.square(mix[a:a + SR // 10]).mean()) >= OWN_SOUND for a in range(0, n, SR // 10)]
+    level = MUSIC_DB if spans or np.mean(heard) >= OWN_SHARE else 0.0
     mix += bed * np.float32(10 ** (level / 20)) * _duck_envelope(n, spans)[:, None]
     return mix
 
@@ -235,7 +240,8 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
         mix = mix_music(cut, Path(music), spans) if music is not None else None
         made, said = None, []
         if loudness is not None and (mix is not None or has_audio(cut)):
-            made, said = set_loudness(read_audio(cut) if mix is None else mix, loudness, tmp)
+            made, said = set_loudness(read_audio(cut) if mix is None else mix, loudness, tmp,
+                                      music=mix is not None)
         if made:
             cmd += ["-i", str(made)]
             audio = ["-map", f"{len(cues) + 1}:a", "-c:a", "copy"]
@@ -302,8 +308,9 @@ def _loudness(text: str) -> "float | None":
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
     p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
-    p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB (not lowered when it is the only sound), "
-                                   "ducked under the narration; one far shorter than the film repeats with a crossfade")
+    p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration (not lowered in a film "
+                                   "with no narration and little sound of its own); one far shorter than the film "
+                                   "repeats with a crossfade")
     p.add_argument("--loudness", type=_loudness, default=LUFS, metavar="LUFS|off",
                    help=f"the loudness of the finished film (default {LUFS:g}); off leaves the sound at its own level")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")

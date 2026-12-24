@@ -446,6 +446,17 @@ def test_a_film_left_short_says_what_held_it(tmp_path, monkeypatch, before, peak
     assert any("short of -14" in line and why in line for line in said)
 
 
+@pytest.mark.parametrize("music, advice", [(False, "add narration or music, or use"), (True, "add narration, or use")])
+def test_a_very_quiet_film_is_not_told_to_add_music_it_has(tmp_path, monkeypatch, music, advice):
+    from story_shorts import loudness
+
+    monkeypatch.setattr(loudness, "_encode", lambda raw, gain, ceiling, out: None)
+    heard = iter([(-40.0, -30.0), *[(-25.0, -15.0)] * 3])
+    monkeypatch.setattr(loudness, "measure", lambda source: next(heard))
+    said = loudness.set_loudness(np.zeros((48000, 2), np.float32), -14.0, tmp_path, music=music)[1]
+    assert any(advice in line for line in said)
+
+
 @pytest.mark.ffmpeg
 def test_music_that_is_the_only_sound_is_not_lowered(tmp_path):
     from story_shorts.export import mix_music
@@ -457,6 +468,23 @@ def test_music_that_is_the_only_sound_is_not_lowered(tmp_path):
     under = np.abs(mix_music(_sound_cut(tmp_path, "0.05*sin(2*PI*440*t)"), track, [])[:, 0])
     assert alone[48000] == pytest.approx(0.354, abs=0.02)  # the track's own level (mono, on two channels)
     assert under[48000] < 0.12  # 18 dB down, plus the cut's own tone
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("sound, spans, lowered", [
+    ("0.5*sin(2*PI*440*t)*between(t,3,3.5)", [], False),  # a laid effect
+    ("0.003*sin(2*PI*440*t)", [], False),  # faint room tone
+    ("0.05*sin(2*PI*440*t)*between(t,2,5)", [], True),  # takes that talk for half the film
+    ("0.5*sin(2*PI*440*t)*between(t,3,3.5)", [(3.0, 0.5)], True),  # a narration line
+])
+def test_without_narration_the_music_is_lowered_only_under_a_film_that_mostly_sounds(tmp_path, sound, spans, lowered):
+    from story_shorts.export import mix_music
+
+    track = tmp_path / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=6", str(track)],
+                   check=True)
+    bed = np.abs(mix_music(_sound_cut(tmp_path, sound), track, spans)[48000, 0])  # where the cut is silent or faint
+    assert bed == pytest.approx(0.354 * (10 ** (-18 / 20) if lowered else 1), abs=0.02)
 
 
 @pytest.mark.ffmpeg
