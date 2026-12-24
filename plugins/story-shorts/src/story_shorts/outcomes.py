@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from story_shorts import conformance, folders, paid_results, progress, records, shotfile, spend
-from story_shorts.flaw_fixes import FREE_FIXES
+from story_shorts.flaw_fixes import FREE_FIXES, FREE_TEXT, route_of
 from story_shorts.known_flaws import CLIP_NAME, _group_reject, take_report
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import SHOT_ID
@@ -237,10 +237,7 @@ def kind_warnings(book: Book, sids=None) -> list:
 
 
 def _free_option(book: Book, sid: str) -> str:
-    try:
-        route = shotfile.parse_shot(book.root, sid).route
-    except (ProjectError, OSError, ValueError):
-        route = None
+    route = route_of(book.root, sid)
     options = ["trim the bad stretch off", "hide it with a hand fix in the cut"]
     if route == "blender":
         options.append("change the blocking and render the clay again")
@@ -250,7 +247,7 @@ def _free_option(book: Book, sid: str) -> str:
     for line in reversed(book.open_rejections(sid)):
         take = line["item"].split("_")[1]
         fix = (take_report(book.root, sid, take) or {}).get("suggested_fix")
-        if fix in FREE_FIXES:
+        if FREE_FIXES.get(fix) == FREE_TEXT:  # not "blocking": the take made from that change is paid
             return f"{text} check-clip suggests a free fix for {take}: {fix}."
     return text
 
