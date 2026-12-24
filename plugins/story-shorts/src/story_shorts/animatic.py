@@ -15,7 +15,6 @@ differs across each join) and animatic.json, and registers the `animatic` gate o
 json holds nothing that changes from run to run, so running again with the same film keeps an approval."""
 import json
 import re
-import subprocess
 import tempfile
 import textwrap
 from pathlib import Path
@@ -264,32 +263,26 @@ def _write_video(root: Path, film: dict, rows: list, out: Path, narration_text: 
     lines = _lines(root, film, rows)
     words = [(round(x["at_s"] * media.FPS), round((x["at_s"] + x["dur_s"]) * media.FPS),
               render_caption(x["text"], size[0], size[1], aspect)) for x in lines] if narration_text else []
-    total = 0
+    total = edit_ops.total_frames(rows)
+
+    def pictures():
+        at, held = 0, None  # the frames written, and those a dissolve takes from the shot before
+        for i, entry in enumerate(film["shots"]):  # one shot in memory at a time
+            frames = _segment(root, entry, size)
+            if rows[i].get("dissolve_frames"):
+                _blend(held, frames)
+            out_of = rows[i + 1].get("dissolve_frames", 0) if i + 1 < len(rows) else 0
+            held = frames[len(frames) - out_of:]
+            for frame in frames[:len(frames) - out_of]:
+                for first, last, caption in words:
+                    if first <= at < last:
+                        frame = _overlay(frame, caption)
+                yield np.ascontiguousarray(frame)
+                at += 1
+
     with tempfile.TemporaryDirectory() as tmp:
         silent, sound = Path(tmp) / "video.mp4", Path(tmp) / "sound.f32"
-        with tempfile.TemporaryFile() as log:
-            encoder = subprocess.Popen(media.encode_args(size, media.FPS) + [str(silent)], stdin=subprocess.PIPE,
-                                       stderr=log)
-            try:
-                held = None  # the frames a dissolve takes from the shot before
-                for i, entry in enumerate(film["shots"]):  # one shot in memory at a time
-                    frames = _segment(root, entry, size)
-                    if rows[i].get("dissolve_frames"):
-                        _blend(held, frames)
-                    out_of = rows[i + 1].get("dissolve_frames", 0) if i + 1 < len(rows) else 0
-                    held = frames[len(frames) - out_of:]
-                    for frame in frames[:len(frames) - out_of]:
-                        for first, last, caption in words:
-                            if first <= total < last:
-                                frame = _overlay(frame, caption)
-                        encoder.stdin.write(frame.tobytes())
-                        total += 1
-            finally:
-                encoder.stdin.close()
-                encoder.wait()
-            if encoder.returncode != 0:
-                log.seek(0)
-                raise ProjectError(f"ffmpeg failed: {log.read().decode('utf-8', 'replace').strip()[-400:]}")
+        media.feed([*media.encode_args(size, media.FPS), str(silent)], pictures(), "writing the animatic")
         mix = np.zeros((total * media.SR // media.FPS, 2), np.float32)
         placed = [{**x, "speech": (x["at_s"], x["at_s"] + x["dur_s"])} for x in lines if x["wav"]]
         sound.write_bytes(np.clip(lay_narration(mix, placed), -1, 1).astype(np.float32).tobytes())

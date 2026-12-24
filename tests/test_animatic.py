@@ -269,3 +269,10 @@ def test_a_shot_with_its_own_take_is_re_timed_as_the_cut_re_times_it(film, edit,
     heard = {"speed": 0.75, "hold_s": 1.5, "drop": 1.0}[next(iter(edit))]
     assert plan["narration"][0]["offset_s"] == pytest.approx(heard, abs=0.05)
     assert len(_frames(animatic.build(film))) == seconds * 24
+
+
+def test_an_encoder_that_fails_is_said_in_words(film, monkeypatch):
+    _film(film)
+    monkeypatch.setattr(media, "encode_args", lambda *a, **k: ["ffmpeg", "-v", "error", "-no-such-option"])
+    with pytest.raises(ProjectError, match="ffmpeg failed writing the animatic"):
+        animatic.build(film)
