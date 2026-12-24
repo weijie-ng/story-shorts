@@ -2,7 +2,8 @@
 
 The picture is read from the cut (no captions or letterbox, and its frames are the edit list's), the sound from the
 export. What the edit list shows was meant (a hold, a muted or ducked shot, a reverse) is not reported, nor what a film
-does on purpose: a dip to black, a fade, a dim shot, a title or last picture that stays (silent or not). A false alarm costs more
+does on purpose: a dip to black, a fade, a dim shot, a title or last picture that stays (silent or not,
+behind a fade or black too). A false alarm costs more
 than a miss. The limits are provisional: one film's cuts and made-up clips."""
 import json
 from pathlib import Path
@@ -36,15 +37,17 @@ def _stretches(flags: list) -> list:
 
 def _picture(frames, held: set) -> tuple:
     """(black, still, meant) stretches of `frames` (BGR), as (first, end) frame numbers: `meant` are the title or ending
-    cards and the fades at the film's ends, which are not reported. `held` frames are never still."""
+    cards and the fades at the film's ends, which are not reported. A still picture with only black or its own fade
+    between it and the film's start or end is a card. `held` frames are never still."""
     import cv2
     import numpy as np
 
-    black, still, anchor, first, n = [], [], None, 0, 0
+    black, still, small, anchor, first, n = [], [], [], None, 0, 0
     for n, frame in enumerate(frames, 1):
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         bright = np.percentile(grey, 99)
         black.append(bright < BLACK_LUMA)
+        small.append(cv2.resize(grey, (grey.shape[1] // 8, grey.shape[0] // 8), interpolation=cv2.INTER_AREA))
         usable = n - 1 not in held and bright >= DARK_LUMA
         if usable and anchor is not None:
             moved = cv2.resize(cv2.absdiff(grey, anchor).astype(np.float32),
@@ -56,13 +59,24 @@ def _picture(frames, held: set) -> tuple:
         anchor, first = (grey, n - 1) if usable else (None, n)
     if anchor is not None and n - first >= STILL_FRAMES:
         still.append((first, n))
+
+    def faded(i, card):
+        """True when frame i is black, or the picture of frame `card` dimmed: what a fade to or from black shows."""
+        x, y = small[i].astype(np.float32), small[card].astype(np.float32)
+        return black[i] or np.abs(x - y * ((x * y).sum() / (y * y).sum())).max() < STILL_DIFF
+
+    cards, fades = [], []
+    for a, b in still:
+        before, after = all(faded(i, a) for i in range(a)), all(faded(i, a) for i in range(b, n))
+        if before or after or b > n - FPS:
+            cards.append((a, b))
+            fades += [(0, a)] * before + [(b, n)] * after
     black = _stretches(black)
     # a picture that stands at the film's start or end is a title or an ending, and a short black there is a fade
-    meant = ([(a, b) for a, b in still if not a or b > n - FPS]
-             + [(a, b) for a, b in black if (not a or b == n) and b - a <= FADE_FRAMES])
-    still = [(a, b) for a, b in still if (a, b) not in meant]
+    meant = cards + [(a, b) for a, b in black if (not a or b == n) and b - a <= FADE_FRAMES]
+    still = [x for x in still if x not in cards]
     black = [(a, b) for a, b in black if (a, b) not in meant and b - a >= BLACK_FRAMES]
-    return black, still, meant
+    return black, still, meant + fades
 
 
 def _silences(sound, frames: int, meant: set) -> list:

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from story_shorts.cli import main
+from story_shorts.dead_stretches import _picture as _picture_stretches
 from story_shorts.dead_stretches import dead_stretches
 from story_shorts.media import encode_args, feed
 
@@ -85,6 +86,22 @@ def test_silent_cards_and_fades_at_the_ends_are_not_reported(film):
     assert dead_stretches(cut, cut) == []
     cut = _film(film, [("black", 2, {}), ("move", 2, {})], quiet=[(0, 2)])
     assert dead_stretches(cut, cut) == []
+
+
+def test_a_card_behind_a_fade_from_or_to_black_is_still_a_card():
+    """Black, a fade in, the card, the film, the card, a fade out, black: all as the film was meant."""
+    noise = np.random.default_rng(2).integers(40, 220, (SIZE[1] // 4, SIZE[0] // 4, 3), np.uint8)
+    noise = noise.repeat(4, axis=0).repeat(4, axis=1)
+    black = [_picture("black", 0, noise)] * 12
+    fade = [(noise * (k / 13)).astype(np.uint8) for k in range(1, 13)]
+    card = [noise] * 72
+    move = [_picture("move", i, noise[::-1]) for i in range(48)]
+    frames = black + fade + card + move + card + fade[::-1] + black * 2
+    black_said, still, meant = _picture_stretches(frames, set())
+    assert black_said == [] and still == []
+    quiet = {i for a, b in meant for i in range(a, b)}
+    assert quiet >= set(range(96)) | set(range(len(frames) - 108, len(frames)))  # silent there is meant too
+    assert len(_picture_stretches(black + move + card + move, set())[1]) == 1  # a picture that stands mid-film
 
 
 def test_a_silent_stretch_under_a_music_track_is_not_blamed_on_the_take_alone(film, monkeypatch, capsys):
