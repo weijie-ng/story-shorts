@@ -97,6 +97,21 @@ def test_check_frame_does_not_flag_an_unnamed_face_of_a_shot_with_a_deliberate_l
         assert any(f["category"] == "lens_look" for f in _frame_report(film)["flags"]) is flagged
 
 
+def test_a_real_persons_name_in_the_brief_need_not_be_spelled_as_the_folder(film, monkeypatch):
+    facekit.use(monkeypatch)
+    person(film, "ann-lee", A1, A2, real=False)  # only the brief says they are real
+    (film / "01_story").mkdir(exist_ok=True)
+    brief = film / "01_story" / "brief.md"
+    brief.write_text("- **Real people:** Ann Lee\n", encoding="utf-8")
+    portrait = "02_references/characters/ann-lee/portrait.png"
+    assert face_refs.person_of(film, portrait) == "ann-lee"
+    assert face_refs.hero_refusal(film, {"id": "ann-lee_hero", "out": portrait})
+    assert face_hooks.expected(film, None, "ann-lee walks in") == ["ann-lee"]
+    brief.write_text("- **Real people:** Anne\n", encoding="utf-8")  # no such folder: doctor says so, once
+    lines = [name for name, *_ in face_hooks.doctor_checks(film) if name.startswith("Anne")]
+    assert len(lines) == 1 and "no 02_references/characters/Anne/" in lines[0] and "ann-lee" in lines[0]
+
+
 def test_a_film_with_no_one_real_is_checked_as_before(film, monkeypatch):
     facekit.use(monkeypatch)
     person(film, "ann", A1, real=False)

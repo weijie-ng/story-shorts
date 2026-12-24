@@ -206,6 +206,12 @@ def doctor_checks(root) -> list:
     if problems:
         models += f": NOT ready, so no face is checked; run `story-shorts check-faces --setup` ({'; '.join(problems)})"
     notes = [models, gaze.available()[1]]
-    notes += [f"{n}: a real person with no photos in {characters.CHARACTERS}/{n}/{faces.SOURCE_DIR}/, so likeness is "
-              "not measured" for n in sorted(film_facts.real_people(root)) if not faces.photos(root, n)]
+    ids = [d.name for d in characters.character_dirs(root)]
+    for n in sorted(film_facts.real_people(root)):
+        if n not in ids:
+            notes.append(f'{n}: under "Real people" in {film_facts.BRIEF}, but there is no {characters.CHARACTERS}/{n}/ '
+                         f"(the folders: {', '.join(ids) or 'none'}), so no picture is read as theirs")
+        elif not faces.photos(root, n):
+            notes.append(f"{n}: a real person with no photos in {characters.CHARACTERS}/{n}/{faces.SOURCE_DIR}/, so "
+                         "likeness is not measured")
     return [(note, True, "") for note in notes]

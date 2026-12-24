@@ -39,14 +39,22 @@ def narration_register(root: Path) -> "str | None":
     return _line(root, "Narration register") or None
 
 
+def _key(name: str) -> str:
+    """A name as people write it: case, spaces, hyphens and underscores do not count."""
+    return re.sub(r"[\s_-]+", "", name).casefold()
+
+
 def real_people(root: Path) -> set:
     """The ids of the real people in the film: those the brief's "Real people" line lists, and every character folder
-    whose character.md says `**Type:** real person`."""
+    whose character.md says `**Type:** real person`. A listed name is read as the folder it names ("Ann Lee" is
+    ann-lee); one that names no folder stays as written."""
     value = _line(root, "Real people")
     if re.match(r"(none|no one|nobody|no|n/?a|-)(?=$|[\s,;.:])", value, re.I):  # "none, all invented"
         value = ""
-    found = {n.strip() for n in re.split(r"[,;]|\band\b", value) if n.strip()}
-    return found | {d.name for d in characters.character_dirs(root) if characters.is_real_person(d)}
+    dirs = characters.character_dirs(root)
+    ids = {_key(d.name): d.name for d in dirs}
+    found = {ids.get(_key(n), n.strip()) for n in re.split(r"[,;]|\band\b", value) if n.strip()}
+    return found | {d.name for d in dirs if characters.is_real_person(d)}
 
 
 def needs_route_reason(root: Path) -> bool:
