@@ -11,8 +11,8 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, film_facts, folders, grouping, media, records, shotfile, spend, timing,
-                          video_inputs, video_models)
+from story_shorts import (conformance, film_facts, folders, grouping, media, outcomes, records, shotfile, spend,
+                          timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
@@ -219,6 +219,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     cfg, caps = _load(root, gid, backend=backend)
     g = shotfile.parse_group(root, gid)
     grouping.check_group_now(root, gid, caps)
+    outcomes.guard(root, [m.id for m in g.members], dry_run)  # attempts and spend; refuses a patch loop
     if refusal := film_facts.route_refusal(root):
         if not dry_run:
             raise ProjectError(refusal)

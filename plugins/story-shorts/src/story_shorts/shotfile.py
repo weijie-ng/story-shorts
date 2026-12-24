@@ -202,6 +202,28 @@ def append_take(root: Path, sid: str, take: str, res: str, notes: str) -> None:
     _append_row(_require(root, sid), "Takes", TAKES_HEADER, f"| {take} | {res} |  | {notes} |")
 
 
+def tick_take(root: Path, sid: str, take: str, kept: bool = True) -> None:
+    """Tick the take's row in the ## Takes table and untick every other one (a shot has one kept take); with
+    `kept` False only untick that row."""
+    f = _require(root, sid)
+    with records.locked(f):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = _ROW.match(line)
+            if m and (kept or m.group(1) == take):
+                mark = "✓" if kept and m.group(1) == take else ""
+                lines[i] = f"{line[:m.end(2)]} | {mark} | {line[m.start(4):]}"
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+
+def without_cut_points(text: str) -> str:
+    """Free text made safe for a Takes row's notes: on one line, and with "trim 3s", "trim to 3s" or "head 1s"
+    written "trim: 3s", so the words are never read as the row's own cut points."""
+    text = " ".join(str(text).split()).replace("|", "/")
+    return re.sub(r"\b(trim|head)\b(?=\s+(?:(?:at|to)\s+)?\d)", r"\1:", text, flags=re.I)
+
+
 def head_of(root: Path, sid: str) -> float:
     """Where the kept take starts in the edit: "head N.NNs" in its notes, else 0."""
     _require(root, sid)
