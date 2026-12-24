@@ -349,6 +349,8 @@ def run_driver(root, sid: str, *, preview: bool = False, frames: "list | None" =
     res = PREVIEW_RES if preview else RES
     samples = PREVIEW_SAMPLES if preview else overrides.get("samples", SAMPLES)
     spec = _spec(root, sid, cfg, overrides, res=res, samples=samples, cpu=cpu)
+    # before any frame is looked at: the ones a running render has not finished would be deleted as unreadable
+    clay.refuse_running(progress.read(p.progress), f"the driver render of {sid}")
     require_ffmpeg()  # before a render that can take minutes
     size = frame_size(cfg.aspect, res)
     beauty = p.dir / "preview" if preview else p.beauty
