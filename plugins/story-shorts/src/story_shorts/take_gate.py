@@ -85,9 +85,10 @@ def _behind(root: Path, spec: dict, sid: str) -> list:
             if lines:
                 out.append(key)
             continue
-        said = [f"{label}: {_field_text(spec, shot, key)}"]
+        text = _field_text(spec, shot, key)
+        said = [f"{label}: {text}"]
         if key == "camera":  # a Blender camera line may end with the sentence `prompts` adds
-            said.append(f"{said[0]} {frame_sentence.PORTRAIT}")
+            said.append(f"{label}: {frame_sentence.add_to_camera(text, '9:16')}")
         if not any(x in said for x in lines):
             out.append(key)
     return out
