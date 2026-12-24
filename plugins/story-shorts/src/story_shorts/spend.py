@@ -9,7 +9,7 @@ from typing import NamedTuple
 from datetime import datetime, timezone
 from pathlib import Path
 
-from story_shorts import locks, model_table
+from story_shorts import locks, model_table, records
 from story_shorts.project import Config, ProjectError
 
 _LOCK = threading.Lock()
@@ -69,20 +69,7 @@ def total(root: Path) -> float:
 def entries(root: Path) -> list[dict]:
     """Every JSON object line of the spend log. Blank and unreadable lines are skipped quietly, so advice built
     on the log cannot fail a command (`total` still raises for a corrupt line)."""
-    path = Path(root) / LOG
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
-    out = []
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict):
-            out.append(entry)
-    return out
+    return records.read_jsonl(Path(root) / LOG)
 
 
 def _read_reservations(root: Path) -> list[dict]:

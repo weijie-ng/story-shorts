@@ -48,9 +48,10 @@ def _mime(data: bytes) -> str:
 
 
 class GeminiReviewer:
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str, temperature: float = 0.2):
         self.api_key = api_key
         self.model = model
+        self.temperature = temperature  # low for judging; the narration draft asks for a high one, to vary
         self.last_usage = None  # {"prompt_tokens", "reply_tokens", "total_tokens"} of the latest call, None if unknown
 
     def review(self, images: list, prompt: str, schema: dict, *, video_fps: "float | None" = None) -> dict:
@@ -72,7 +73,7 @@ class GeminiReviewer:
         resp = client.models.generate_content(
             model=self.model, contents=[types.Content(role="user", parts=parts)],
             config=types.GenerateContentConfig(response_mime_type="application/json",
-                                               response_json_schema=schema, temperature=0.2))
+                                               response_json_schema=schema, temperature=self.temperature))
         usage = getattr(resp, "usage_metadata", None)
         if usage is not None:
             self.last_usage = {"prompt_tokens": getattr(usage, "prompt_token_count", None),

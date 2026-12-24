@@ -5,19 +5,20 @@ at planned times. The video is kept as paid for in 06_generations/_groups/. It i
 into one take per shot (`<shot>_T##_<res>.mp4`, a row in that shot's Takes table), so `cut`, `check-clip`, `flaw`,
 `restore`, `edit` and chaining work on each piece as on any take. Behaviour comes from the model record, never from a
 model name."""
+import contextlib
 import dataclasses
 import json
 import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, film_facts, folders, grouping, media, records, shotfile, spend, timing,
-                          video_inputs, video_models)
+from story_shorts import (conformance, film_facts, folders, grouping, media, outcomes, records, shotfile, spend,
+                          timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shot import (RAW, _alone_has_own_start, _alone_sends_group_refs, _check_frames_approved, _check_take, _chain_start, _plan,
-                               _ref_name, _rel, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note)
+                               _ref_name, _rel, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note)
 
 # provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md)
 PROVISIONAL_CUT_MIN_STEP = 8.0  # grey levels: the smallest frame-to-frame change that counts as a cut
@@ -111,12 +112,13 @@ def split_group(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: floa
                                f"logged. The group is kept at {_rel(root, raw)}")
     gen = root / folders.GENERATIONS
     pieces = []
-    for i, m in enumerate(members):
-        pieces.append({"shot": m.id, "take": next_free_take(root, m.id), "from_s": bounds[i], "to_s": bounds[i + 1],
-                       "planned_s": m.dur, "length_s": bounds[i + 1] - bounds[i], "trim_s": None,
-                       "planned_from": m.start, "planned_to": m.end})
-    for p in pieces:
-        media.cut_segment(raw, gen / f"{p['shot']}_{p['take']}_{res}.mp4", p["from_s"], p["to_s"])
+    with contextlib.ExitStack() as held:  # each piece's id is this run's until its file is cut
+        for i, m in enumerate(members):
+            pieces.append({"shot": m.id, "take": held.enter_context(held_take(root, m.id)), "from_s": bounds[i],
+                           "to_s": bounds[i + 1], "planned_s": m.dur, "length_s": bounds[i + 1] - bounds[i],
+                           "trim_s": None, "planned_from": m.start, "planned_to": m.end})
+        for p in pieces:
+            media.cut_segment(raw, gen / f"{p['shot']}_{p['take']}_{res}.mp4", p["from_s"], p["to_s"])
 
     tol = caps.cut_tol_s
     total = float(g.total)
@@ -219,6 +221,7 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     cfg, caps = _load(root, gid, backend=backend)
     g = shotfile.parse_group(root, gid)
     grouping.check_group_now(root, gid, caps)
+    outcomes.guard(root, [m.id for m in g.members], dry_run)  # attempts and spend; refuses a patch loop
     if refusal := film_facts.route_refusal(root):
         if not dry_run:
             raise ProjectError(refusal)
@@ -276,33 +279,34 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     made = []
     audio = shotfile.wants_audio(root, *(m.id for m in g.members))
     for i in range(count):
-        rid = shotfile.next_free_run(root, gid)
-        raw = shotfile.group_clip(root, gid, rid, res)
-        raw.parent.mkdir(parents=True, exist_ok=True)
-        item = f"{gid}_{rid}_{res}"
-        wait = (f"a {caps.family} take can take up to {openrouter.poll_timeout_s(g.total) // 60} minutes; "
-                "run it in the background" if caps.long_wait else "this can take a few minutes")
-        print(f"{gid} run {i + 1}: sending {g.total} s to the {cfg.backend} backend ({wait})", flush=True)
-        with spend.reserve(root, cfg, est.group_usd, item):  # one run's price, the whole group against the cap
-            video_inputs.guard(root, images)
-            cost = video.generate(g.prompt, images, roles, res, g.total, raw, audio=audio)
-            if cost is None:
-                record_billed_failure(root, "shot", item, video)
-                print(f"{gid} run {i + 1}: no video; stopping ({len(made)} of {count} run(s) made)")
+        with shotfile.held_run(root, gid) as rid:  # this run's until its video is on disk, in _groups/ or _raw/
+            raw = shotfile.group_clip(root, gid, rid, res)
+            raw.parent.mkdir(parents=True, exist_ok=True)
+            item = f"{gid}_{rid}_{res}"
+            wait = (f"a {caps.family} take can take up to {openrouter.poll_timeout_s(g.total) // 60} minutes; "
+                    "run it in the background" if caps.long_wait else "this can take a few minutes")
+            print(f"{gid} run {i + 1}: sending {g.total} s to the {cfg.backend} backend ({wait})", flush=True)
+            with spend.reserve(root, cfg, est.group_usd, item):  # one run's price, the whole group against the cap
+                video_inputs.guard(root, images)
+                cost = video.generate(g.prompt, images, roles, res, g.total, raw, audio=audio)
+                if cost is None:
+                    record_billed_failure(root, "shot", item, video)
+                    print(f"{gid} run {i + 1}: no video; stopping ({len(made)} of {count} run(s) made)")
+                    break
+                result = conformance.check_video(raw, cfg.aspect, g.total, audio=audio, task="frames", model=caps,
+                                                 res=res)
+                size = result.refused
+                # money first: one spend line for the whole group, before the split and any row
+                cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
+                spend.record(root, "shot", item, cost,
+                             result.detail(f"{cfg.backend}, group of {len(g.members)}, {g.total}s{shape_note(video)}"
+                                           f"{id_note(video)}" + (f"; {cost_note}" if cost_note else "")),
+                             extra={**result.fields("frames", cfg.models["video"], res), "group": gid, "run": rid,
+                                    "shots": [m.id for m in g.members], "seconds": g.total})
+            if size:
+                keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
+                print(f"{gid} run {i + 1}: wrong shape; stopping ({len(made)} of {count} run(s) made)")
                 break
-            result = conformance.check_video(raw, cfg.aspect, g.total, audio=audio, task="frames", model=caps, res=res)
-            size = result.refused
-            # money first: one spend line for the whole group, before the split and any row
-            cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
-            spend.record(root, "shot", item, cost,
-                         result.detail(f"{cfg.backend}, group of {len(g.members)}, {g.total}s{shape_note(video)}"
-                                       f"{id_note(video)}" + (f"; {cost_note}" if cost_note else "")),
-                         extra={**result.fields("frames", cfg.models["video"], res), "group": gid, "run": rid,
-                                "shots": [m.id for m in g.members], "seconds": g.total})
-        if size:
-            keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
-            print(f"{gid} run {i + 1}: wrong shape; stopping ({len(made)} of {count} run(s) made)")
-            break
         pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=cost, tail=f"{shape_note(video)}{id_note(video)}")
         made.append(rid)
         print(f"saved  {_rel(root, raw)}  (US${cost:.3f}, {g.total} s)", flush=True)
@@ -327,27 +331,29 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
     cfg, caps = _load(root, gid)
     g = shotfile.parse_group(root, gid)
     spend._check_res(res, caps)
-    rid = shotfile.next_free_run(root, gid)
-    raw = shotfile.group_clip(root, gid, rid, res)
-    print(f"{gid}: recovering interaction {interaction_id} as {_rel(root, raw)} (already billed: no new spend)")
-    if dry_run:
-        n = len(g.members)
-        print(spend.format_estimate([(f"{gid} check-clip review x{n}", n * cfg.prices["review_call"]),
-                                     (f"{gid} group check review x1", cfg.prices["review_call"])], root, cfg)
-              if check else "nothing paid is sent")
-        print("dry run: nothing sent")
-        return None
-    media.require_ffmpeg()  # for the split
-    video = video or video_backend_for(cfg, root)
-    raw.parent.mkdir(parents=True, exist_ok=True)
-    if not video.recover(interaction_id, raw):
-        raise ProjectError(f"{gid}: could not recover {interaction_id}; no take was logged")
-    import shutil
+    with contextlib.ExitStack() as run:  # the id is this run's until its video is on disk
+        rid = shotfile.next_free_run(root, gid) if dry_run else run.enter_context(shotfile.held_run(root, gid))
+        raw = shotfile.group_clip(root, gid, rid, res)
+        print(f"{gid}: recovering interaction {interaction_id} as {_rel(root, raw)} (already billed: no new spend)")
+        if dry_run:
+            n = len(g.members)
+            print(spend.format_estimate([(f"{gid} check-clip review x{n}", n * cfg.prices["review_call"]),
+                                         (f"{gid} group check review x1", cfg.prices["review_call"])], root, cfg)
+                  if check else "nothing paid is sent")
+            print("dry run: nothing sent")
+            return None
+        media.require_ffmpeg()  # for the split
+        video = video or video_backend_for(cfg, root)
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        if not video.recover(interaction_id, raw):
+            raise ProjectError(f"{gid}: could not recover {interaction_id}; no take was logged")
+        import shutil
 
-    size = conformance.check_video(raw, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused
-    if size:
-        keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
-        raise ProjectError(f"{gid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
+        size = conformance.check_video(raw, cfg.aspect,
+                                       lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused
+        if size:
+            keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
+            raise ProjectError(f"{gid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=0.0, tail=f", recovered from {interaction_id}")
     print(f"saved  {_rel(root, raw)}  (recovered, no new spend)", flush=True)
     if check:

@@ -22,10 +22,11 @@ RAW = "_raw"  # shot.RAW and shot.keep_wrong_shape: a test pins that they agree 
 OLD = "_old"  # versions.py: the folder a replaced paid result moves to
 
 # A paid video's spend item and its file name: <shot or group>_<T or R number>_<resolution>.
-_ITEM = re.compile(rf"^({SHOT_ID}|{GROUP_ID})_([TR]\d+)_(\S+)$")
-_ITEM_COMMANDS = ("shot", "edit")  # the commands whose spend lines are videos (others: checks, narration, doctor)
-_RECOVERED = re.compile(r"recovered from (\S+?)(?=[,\s|]|$)")
-_INTERACTION = re.compile(r"interaction (?!id\b)([^\s,;]+)")  # "no interaction id" holds none
+ITEM = re.compile(rf"^({SHOT_ID}|{GROUP_ID})_([TR]\d+)_(\S+)$")
+ITEM_COMMANDS = ("shot", "edit", "take")  # the commands whose spend lines are videos (others: checks, narration, doctor)
+ADDED = "added from "  # how the notes of a row made by `take add` start
+RECOVERED = re.compile(r"recovered from (\S+?)(?=[,\s|]|$)")
+INTERACTION = re.compile(r"interaction (?!id\b)([^\s,;]+)")  # "no interaction id" holds none
 _NO_VIDEO = re.compile(r"; (?:interaction |no interaction id)")  # shot.record_billed_failure's detail, for a line written before it marked itself
 _STAMP = re.compile(r"^(.*)-\d{8}-\d{6}(?:-\d+)?(\.[^.]*)?$")  # versions.stamped
 
@@ -45,6 +46,12 @@ class Ledger:
     videos: list
     old: dict  # folder holding an _old/ -> (earlier versions kept, files they are versions of)
     usd: float  # everything the spend log paid for videos
+
+
+def is_no_video(entry: dict) -> bool:
+    """True for the spend line of a call that was billed and gave no video."""
+    detail = entry.get("detail")
+    return bool(entry.get("no_video") or (isinstance(detail, str) and _NO_VIDEO.search(detail)))
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -144,7 +151,7 @@ def _prompt_text(root: Path) -> str:
 
 def _tables(root: Path, stem: str):
     """(Takes rows of a shot, or Runs rows of a group) as {id: row}; empty when the file is missing or unreadable."""
-    m = _ITEM.match(stem)
+    m = ITEM.match(stem)
     try:
         if m and re.fullmatch(GROUP_ID, m.group(1)):
             return {shotfile.canon_run(r.run): r for r in shotfile.group_runs(root, m.group(1))}
@@ -161,7 +168,7 @@ def _classify(root: Path, path: Path, folder: str, row, has_spend: bool) -> str:
         return "other folder"
     if base == "take":
         if row is not None:
-            return "recovered" if _RECOVERED.search(row.notes) else "take"
+            return "recovered" if RECOVERED.search(row.notes) else "take"
         return "no row" if has_spend else "unlogged"
     if base == "untrimmed":
         return "untrimmed" if row is not None else "refused"
@@ -175,18 +182,18 @@ def ledger(root) -> Ledger:
     billed: list = []
     for e in spend.entries(root):
         item, detail = e.get("item"), e.get("detail")
-        if e.get("command") not in _ITEM_COMMANDS or not isinstance(item, str) or not _ITEM.match(item):
+        if e.get("command") not in ITEM_COMMANDS or not isinstance(item, str) or not ITEM.match(item):
             continue
         usd = _float(e.get("usd"))
         if usd <= 0:
             continue
-        if e.get("no_video") or (isinstance(detail, str) and _NO_VIDEO.search(detail)):
-            m = _INTERACTION.search(detail) if isinstance(detail, str) else None
+        if is_no_video(e):
+            m = INTERACTION.search(detail) if isinstance(detail, str) else None
             billed.append((item, usd, m.group(1) if m else "", e.get("recoverable") is not False))
         else:
             spent[item] = spent.get(item, 0.0) + usd
     text = _prompt_text(root)
-    recovered_ids = set(_RECOVERED.findall(text))
+    recovered_ids = set(RECOVERED.findall(text))
     gen = root / folders.GENERATIONS
     videos: list = []
     seen: set = set()
@@ -197,12 +204,14 @@ def ledger(root) -> Ledger:
                 folder = path.parent.relative_to(gen).as_posix()
                 folder = "" if folder == "." else folder
                 stem = path.stem
-                m = _ITEM.match(stem)
+                m = ITEM.match(stem)
                 if not m:
                     continue  # not a take or a run: a clip of another kind
                 if m.group(1) not in tables:
                     tables[m.group(1)] = _tables(root, stem)
                 row = tables[m.group(1)].get(m.group(2))
+                if stem not in spent and str(getattr(row, "notes", "")).startswith(ADDED):
+                    continue  # `take add --cost 0`: a free local fix, not a paid video
                 first = stem not in seen
                 seen.add(stem)
                 state = _classify(root, path, folder, row, stem in spent)

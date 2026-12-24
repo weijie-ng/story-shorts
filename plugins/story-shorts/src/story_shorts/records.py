@@ -1,6 +1,7 @@
 """Record files (takes.json, flaws.json, frames.json): one atomic write, and one read-change-write that applies a
 change to the file as it is on disk just now, so a run that finished meanwhile keeps its entries.
-Both hold the file's lock (see locks), so parallel runs never lose each other's entries."""
+Append-only logs of one JSON object a line (spend.jsonl, outcomes.jsonl) are read and appended here too.
+All of them hold the file's lock (see locks), so parallel runs never lose each other's entries."""
 import json
 import os
 import time
@@ -56,3 +57,35 @@ def update_json(path: Path, change, *, default, kind=None):
         result = data if result is None else result
         write_json(path, result)
     return result
+
+
+def append_jsonl(path: Path, entry: dict) -> None:
+    """Add `entry` as one line at the end of an append-only log."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    with locked(path):
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Every JSON object line of a log. A missing or unreadable file holds none, and a blank or unreadable line is
+    skipped, so advice built on a log cannot fail a command. Only a newline ends a line: text written into one may
+    hold U+2028 or another character that str.splitlines also breaks on."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").split("\n")
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out

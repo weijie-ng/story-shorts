@@ -1,16 +1,20 @@
 """Shot prompt files (05_prompts/<id>.md): the prompt, the frames and the Takes table."""
+import contextlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import folders, records
+from story_shorts import folders, progress, records
 from story_shorts.project import ProjectError
 
 SHOT_ID = r"S\d+[a-z0-9]*"
 GROUP_ID = r"G\d+[a-z0-9]*"
 GROUPS_DIR = "_groups"  # 06_generations/_groups/: the whole video of a grouped take, outside the S*_T*_*.mp4 pattern
+RAW = "_raw"  # 06_generations/_raw/: untrimmed restyles and wrong-shape videos (outside the takes' file pattern)
+HELD_IDS = Path(folders.STATE) / "held_takes"  # <shot>_<take> and <group>_<run> files: the pid of the run writing it
 
 _ROW = re.compile(r"^\|\s*(T\d+)\s*\|\s*(\S+)\s*\|\s*(✓?)\s*\|\s*(.*?)\s*\|?\s*$")
 _TRIM = re.compile(r"trim (?:at )?(\d+(?:\.\d+)?)s", re.I)  # "Trim 3.2s" counts too
@@ -202,6 +206,28 @@ def append_take(root: Path, sid: str, take: str, res: str, notes: str) -> None:
     _append_row(_require(root, sid), "Takes", TAKES_HEADER, f"| {take} | {res} |  | {notes} |")
 
 
+def tick_take(root: Path, sid: str, take: str, kept: bool = True) -> None:
+    """Tick the take's row in the ## Takes table and untick every other one (a shot has one kept take); with
+    `kept` False only untick that row."""
+    f = _require(root, sid)
+    with records.locked(f):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = _ROW.match(line)
+            if m and (kept or m.group(1) == take):
+                mark = "✓" if kept and m.group(1) == take else ""
+                lines[i] = f"{line[:m.end(2)]} | {mark} | {line[m.start(4):]}"
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+
+def without_cut_points(text: str) -> str:
+    """Free text made safe for a Takes row's notes: on one line, and with "trim 3s", "trim to 3s" or "head 1s"
+    written "trim: 3s", so the words are never read as the row's own cut points."""
+    text = " ".join(str(text).split()).replace("|", "/")
+    return re.sub(r"\b(trim|head)\b(?=\s+(?:(?:at|to)\s+)?\d)", r"\1:", text, flags=re.I)
+
+
 def head_of(root: Path, sid: str) -> float:
     """Where the kept take starts in the edit: "head N.NNs" in its notes, else 0."""
     _require(root, sid)
@@ -327,13 +353,50 @@ def canon_run(run: str) -> str:
 
 
 def next_free_run(root: Path, gid: str) -> str:
-    """The next run id: past every row in ## Runs and every file in 06_generations/_groups/ (a paid video is never overwritten)."""
-    n = max((int(r.run[1:]) for r in group_runs(root, gid)), default=0) + 1
-    for p in (Path(root) / folders.GENERATIONS / GROUPS_DIR).glob(f"{gid}_R*_*"):
+    """The next run id, past every row in ## Runs, every video of a run in 06_generations/_groups/ and _raw/ (a
+    wrong-shape one), and every id a running command holds (a paid video is never overwritten)."""
+    gen = Path(root) / folders.GENERATIONS
+    used = [int(r.run[1:]) for r in group_runs(root, gid)]
+    for p in [*(gen / GROUPS_DIR).glob(f"{gid}_R*_*"), *(gen / RAW).glob(f"{gid}_R*_*")]:
         m = re.match(rf"{re.escape(gid)}_R(\d+)_", p.name)
         if m:
-            n = max(n, int(m.group(1)) + 1)
-    return f"R{n:02d}"
+            used.append(int(m.group(1)))
+    return f"R{max(used + held_numbers(root, gid, 'R'), default=0) + 1:02d}"
+
+
+def held_numbers(root: Path, head: str, letter: str) -> list:
+    """The numbers of `head`'s take (letter "T") or run ("R") ids that a running command holds."""
+    out = []
+    for p in (Path(root) / HELD_IDS).glob(f"{head}_{letter}*"):
+        try:
+            pid = int(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        m = re.fullmatch(rf"{re.escape(head)}_{letter}(\d+)", p.name)
+        if m and progress._alive(pid):  # a run that died holds nothing
+            out.append(int(m.group(1)))
+    return out
+
+
+@contextlib.contextmanager
+def held_id(root: Path, record: Path, head: str, next_free):
+    """`next_free(root, head)`, this run's until the block ends, chosen under the lock of `record` (the prompt file of
+    `head`). Keep the block open until the video is on disk: before that nothing else says the id is taken, and a
+    second run would write over it."""
+    with records.locked(record):
+        new = next_free(root, head)
+        mark = Path(root) / HELD_IDS / f"{head}_{new}"
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        yield new
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+def held_run(root: Path, gid: str):
+    """The next free run id of group `gid`, held until the block ends (see held_id)."""
+    return held_id(root, group_path(root, gid), gid, next_free_run)
 
 
 def append_group_run(root: Path, gid: str, run: str, res: str, pieces: list, notes: str) -> None:

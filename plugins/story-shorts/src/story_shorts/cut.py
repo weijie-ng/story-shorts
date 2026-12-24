@@ -36,6 +36,7 @@ from story_shorts.check_cuts import camera_move
 from story_shorts.edit_ops import EDIT_KEYS
 from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
 from story_shorts.media import FPS, SR, clip_frames, clip_size, frame_size, has_audio, require_ffmpeg
+from story_shorts.outcomes import open_flag_lines
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import kept_take
 
@@ -334,16 +335,20 @@ def _run(cmd):
 
 
 def narration_lines(root, rows) -> list:
-    """The narration lines whose shot is in the cut, each placed at that shot's start plus offset_s: dicts with
-    id, at_s, dur_s (the file's real length), the speech span and the wav. [] when there is no narration or no
-    recorded takes.json. A line placed at or past the cut's end is left out, with a warning."""
+    """The narration lines whose shot is in the cut, each placed at that shot's start plus its offset (offset_s, or
+    where its anchor puts it: narration_place): dicts with id, at_s, dur_s (the file's real length), the speech span
+    and the wav. [] when there is no narration or no recorded takes.json. A line placed at or past the cut's end is
+    left out, one placed before its start begins at it, each with a warning."""
+    from story_shorts import narration_place
     from story_shorts.narrate import NARRATION_FILE, VO_DIR, _load_narration
 
     root = Path(root)
     if not (root / NARRATION_FILE).is_file() or not (root / VO_DIR / "takes.json").is_file():
         return []
     data = _load_narration(root)
+    takes = narration_place.takes_of(root)
     starts = {r["id"]: r["start_frame"] / FPS for r in rows}
+    heads = {r["id"]: r.get("first_frame", 0) / FPS for r in rows}  # the take time each shot begins at
     length = sum(r["frames"] for r in rows) / FPS
     all_ids = {s["id"] for s in _shots(root)}
     placed = []
@@ -356,10 +361,16 @@ def narration_lines(root, rows) -> list:
         wav = root / VO_DIR / f"{x['id']}.wav"
         if not wav.is_file():
             raise ProjectError(f"narration {x['id']}: {VO_DIR}/{x['id']}.wav does not exist; run `story-shorts narrate`")
+        if narration_place.reworded(x, takes):
+            print(f"warn  narration {x['id']}: its words changed since it was recorded; the cut plays the old "
+                  "recording (run `story-shorts narrate --dry-run`)")
         mono = read_audio(wav)[:, 0]
         loud = (abs(mono) > 0.004).nonzero()[0]
         lead, speech = (loud[0] / SR, (loud[-1] - loud[0]) / SR) if len(loud) else (0.0, len(mono) / SR)
-        at = starts[shot] + float(x.get("offset_s", 0))
+        at = starts[shot] + narration_place.offset_s(root, x, wav=wav, head_s=heads[shot])
+        if at < 0:
+            print(f"warn  narration {x['id']}: would start {-at:.2f}s before the cut; it starts with the cut")
+            at = 0.0
         if at >= length:
             print(f"warn  narration {x['id']}: starts at {at:.2f}s, at or past the end of the cut ({length:.2f}s); "
                   "left out")
@@ -594,6 +605,6 @@ def run(args) -> int:
         print(f"  narration {x['id']:<5} at {x['at_s']:6.2f}s, {x['dur_s']:.2f}s")
     if edl["smooth"]:
         print(f"  peak {edl['peak_dbfs_before']} dBFS, gain {edl['gain_db']} dB to keep it under -1 dBFS")
-    for line in format_known_flaws(known_flaws(root, rows)) + unreadable_notice(root):
+    for line in format_known_flaws(known_flaws(root, rows)) + unreadable_notice(root) + open_flag_lines(root, rows):
         print(line)
     return 0

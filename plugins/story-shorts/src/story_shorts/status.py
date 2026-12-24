@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import (__version__, approvals, clay, conformance, film_facts, gates, migrate, model_table,
+from story_shorts import (__version__, approvals, clay, conformance, film_facts, gates, migrate, model_table, outcomes,
                           paid_results, spend)
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -322,6 +322,8 @@ def run(args) -> int:
                               spec_lines(root) + paid_results.lines(root)):
         print(line)
     for line in gates.lines(root):
+        print(line)
+    for line in outcomes.status_lines(root):
         print(line)
     if refusal := film_facts.route_refusal(root):
         print(f"Routes missing: {refusal}")
