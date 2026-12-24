@@ -11,7 +11,6 @@ not (an unrecorded line lasts words / 2 a second).
 Writes 07_edit/animatic/animatic_vNN.mp4, animatic_vNN.md (each shot's length, picture and declared states, and what
 differs across each join) and animatic.json, and registers the `animatic` gate over animatic.json and the pictures. The
 json holds nothing that changes from run to run, so running again with the same film keeps an approval."""
-import importlib
 import json
 import re
 import subprocess
@@ -100,26 +99,20 @@ def _entry(root: Path, spec: dict, sid: str) -> dict:
     return entry
 
 
-def _placed(root: Path, lines: list) -> list:
-    """`lines` with "offset_s" worked out as `cut` works it out: a line may be anchored to a beat of its shot, which
-    narration_place reads, where that module exists."""
-    try:
-        place = importlib.import_module("story_shorts.narration_place")
-    except ModuleNotFoundError as e:
-        if e.name != "story_shorts.narration_place":
-            raise
-        return lines
-    return place.resolve(root, lines, place.takes_of(root))
-
-
 def _narration(root: Path) -> list:
-    """The lines of 01_story/narration.json that name a shot; [] when the film has none."""
-    from story_shorts.narrate import NARRATION_FILE, _load_narration  # lazily: the TTS imports
+    """The lines of 01_story/narration.json, each with its offset in its shot as `cut` works it out (narration_place:
+    a line may be anchored to a beat of its shot, measured in its recording); [] when the film has none."""
+    from story_shorts import narration_place
+    from story_shorts.narrate import NARRATION_FILE, VO_DIR, _load_narration  # lazily: the TTS imports
 
     if not (root / NARRATION_FILE).is_file():
         return []
-    return [{"id": x["id"], "shot": x.get("shot", ""), "offset_s": float(x.get("offset_s") or 0), "text": x["text"]}
-            for x in _placed(root, _load_narration(root)["lines"])]
+    out = []
+    for x in _load_narration(root)["lines"]:
+        wav = root / VO_DIR / f"{x['id']}.wav"
+        offset = narration_place.offset_s(root, x, wav=wav if wav.is_file() else None)
+        out.append({"id": x["id"], "shot": x.get("shot", ""), "offset_s": offset, "text": x["text"]})
+    return out
 
 
 def plan(root) -> dict:
@@ -241,7 +234,11 @@ def _lines(root: Path, film: dict) -> list:
             continue
         wav = root / VO_DIR / f"{line['id']}.wav"
         wav = wav if wav.is_file() else None
-        out.append({"id": line["id"], "at_s": starts[line["shot"]] + line["offset_s"], "text": line["text"],
+        at_s = starts[line["shot"]] + line["offset_s"]
+        if at_s < 0:  # as `cut` lays it; a line placed before the first frame would not be heard at all
+            print(f"warn  narration {line['id']}: would start {-at_s:.2f}s before the film; it starts with the film")
+            at_s = 0.0
+        out.append({"id": line["id"], "at_s": at_s, "text": line["text"],
                     "dur_s": wav_seconds(wav) if wav else len(line["text"].split()) / WPS, "wav": wav})
     return out
 

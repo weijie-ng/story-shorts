@@ -182,20 +182,28 @@ def test_an_animatic_the_film_has_moved_past_cannot_be_approved(film, monkeypatc
     assert main(["approve", "animatic"]) == 0
 
 
-def test_a_narration_line_is_placed_as_the_cut_places_it(film, monkeypatch):
-    """Where the film can anchor a line to a beat (narration_place), the animatic asks it for the offset."""
-    import sys
-    import types
+def test_a_narration_line_is_placed_as_the_cut_places_it(film):
+    """A line anchored to a beat of its shot starts so that its word is said there (narration_place)."""
+    _film(film, [_shot("S01", route="blender", dur="3s", beats={"door": 2.0})])
+    (film / "01_story").mkdir(exist_ok=True)
+    lines = [{"id": "N1", "shot": "S01", "text": "Then it opens.", "anchor": {"beat": "door", "word": "opens"}}]
+    (film / "01_story" / "narration.json").write_text(json.dumps({"lines": lines}), encoding="utf-8")
+    assert animatic.plan(film)["narration"][0]["offset_s"] == 1.0  # two words before it, at 2 words a second
 
-    fake = types.ModuleType("story_shorts.narration_place")
-    fake.takes_of = lambda root: {}
-    fake.resolve = lambda root, lines, takes: [{**x, "offset_s": 0.75} for x in lines]
-    monkeypatch.setitem(sys.modules, "story_shorts.narration_place", fake)
+
+def test_a_line_placed_before_the_film_starts_with_it_and_is_heard(film, capsys):
+    from story_shorts.cut import read_audio
+
     _film(film)
     (film / "01_story").mkdir(exist_ok=True)
-    lines = [{"id": "N1", "shot": "S01", "text": "Anchored.", "anchor": {"beat": "door"}}]
+    lines = [{"id": "N1", "shot": "S01", "text": "Early line.", "offset_s": -0.5}]
     (film / "01_story" / "narration.json").write_text(json.dumps({"lines": lines}), encoding="utf-8")
-    assert animatic.plan(film)["narration"][0]["offset_s"] == 0.75
+    tone = film / VO_DIR / "N1.wav"
+    tone.parent.mkdir(parents=True, exist_ok=True)
+    media._ffmpeg(["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "24000", "-ac", "1", str(tone)])
+    sound = read_audio(animatic.build(film))
+    assert np.abs(sound[int(0.1 * media.SR):int(0.6 * media.SR)]).mean() > 0.01
+    assert "narration N1: would start 0.50s before the film" in capsys.readouterr().out
 
 
 def test_a_card_reads_a_variable_as_its_name(film):
