@@ -133,6 +133,13 @@ def has_audio(clip) -> bool:
     return "audio" in _probe(["-show_entries", "stream=codec_type", "-of", "csv=p=0", str(clip)])
 
 
+def audio_channels(clip) -> int:
+    """How many channels `clip`'s first sound stream has."""
+    require_ffmpeg()
+    return int(_probe(["-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "csv=p=0",
+                       str(clip)]).split()[0].strip(","))
+
+
 def _rate(text: str) -> float:
     """A frame rate as ffprobe writes it ("24/1", "2997/125"); 0.0 when it is "0/0" or not a rate."""
     try:
