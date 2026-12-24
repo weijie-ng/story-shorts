@@ -215,3 +215,120 @@ def test_a_restyle_model_that_needs_whole_seconds_names_itself_and_one_that_does
         video_models.input_seconds(zed, clip)
     assert video_models.input_seconds(dataclasses.replace(zed, whole_seconds_in=False), clip) in (3, 4)
     assert video_models.input_seconds(model_table.OMNI, make_clip(tmp_path / "w.mp4", seconds=3.0, size=(64, 64))) == 3
+
+
+# Exact colour: a smooth mid-gamut picture, so nothing clips and every level lost is the conversion's own.
+SIZE = (320, 180)
+
+
+def _yuv_clip(path, tags=None, lumas=None, frames=8, size=SIZE):
+    """A lossless yuv420p H.264 written from raw planes (no conversion), tagged with `tags` or not at all. `lumas`
+    gives each frame a flat Y (the left half 20 levels brighter) instead of the smooth picture."""
+    import numpy as np
+
+    w, h = size
+    if lumas is None:
+        x, y = np.linspace(0, 1, w), np.linspace(0, 1, h)
+        planes = [(70 + 110 * (x[None, :] + y[:, None]) / 2),
+                  np.tile(112 + 32 * x[::2], (h // 2, 1)), np.tile(112 + 32 * y[::2, None], (1, w // 2))]
+        raw = b"".join(np.rint(p).astype(np.uint8).tobytes() for p in planes) * frames
+    else:
+        pictures = []
+        for value in lumas:
+            luma = np.full((h, w), value, np.uint8)
+            luma[:, :w // 2] += 20
+            pictures.append(luma.tobytes() + bytes([128]) * (w * h // 2))
+        raw = b"".join(pictures)
+    tag = []
+    if tags:
+        tag = ["-vf", f"setparams=colorspace={tags['matrix']}:color_primaries={tags['primaries']}:"
+                      f"color_trc={tags['transfer']}:range={tags['range']}"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}", "-r",
+                    "24", "-i", "-", *tag, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", str(path)],
+                   input=raw, check=True, capture_output=True)
+    return path
+
+
+def _round_trip(decode, encode, out):
+    frames = subprocess.run(decode, stdin=subprocess.DEVNULL, check=True, capture_output=True).stdout
+    subprocess.run([*encode, str(out)], input=frames, check=True, capture_output=True)
+    return out
+
+
+PROVIDER = {"range": "tv", "primaries": "bt709", "transfer": "iec61966-2-1"}
+CLIPS = {"bt709": {**PROVIDER, "matrix": "bt709"}, "smpte170m": {**PROVIDER, "matrix": "smpte170m"},
+         "untagged": None, "full range": {**PROVIDER, "matrix": "bt709", "range": "pc"}}
+
+
+@pytest.mark.parametrize("name", list(CLIPS))
+def test_the_exact_round_trip_keeps_the_luma_that_default_flags_lose(tmp_path, name):
+    source = _yuv_clip(tmp_path / "in.mp4", CLIPS[name])
+    tags = media.colour_tags(source)
+    assert tags == (CLIPS[name] or media.BT709)
+    w, h = SIZE
+    plain = _round_trip(
+        ["ffmpeg", "-v", "error", "-i", str(source), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", "24", "-i", "-",
+         "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"], tmp_path / "plain.mp4")
+    exact = _round_trip(media.decode_args(source), media.encode_args(SIZE, 24, tags), tmp_path / "exact.mp4")
+    before = media.mean_luma(source)
+    if name != "full range":  # the plain pipe turns a full-range picture into a limited one: far more than a level
+        assert abs(media.mean_luma(plain) - before) > 1
+    assert abs(media.mean_luma(exact) - before) < 0.3
+    assert media.colour_tags(exact) == tags
+
+
+def test_exact_flags_on_one_side_only_are_not_enough(tmp_path):
+    source = _yuv_clip(tmp_path / "in.mp4", CLIPS["bt709"])
+    plain_decode = ["ffmpeg", "-v", "error", "-i", str(source), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+    out = _round_trip(plain_decode, media.encode_args(SIZE, 24), tmp_path / "half.mp4")
+    assert abs(media.mean_luma(out) - media.mean_luma(source)) > 0.3
+
+
+def test_decode_args_scales_after_the_callers_filters(tmp_path):
+    source = _yuv_clip(tmp_path / "in.mp4")
+    args = media.decode_args(source, (160, 90), "rgb24", filters="trim=start_frame=2:end_frame=5,setpts=PTS-STARTPTS")
+    out = subprocess.run(args, stdin=subprocess.DEVNULL, check=True, capture_output=True).stdout
+    assert len(out) == 3 * 160 * 90 * 3
+
+
+def test_colour_tags_of_no_video_is_project_error(tmp_path):
+    sound = tmp_path / "a.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(sound)], check=True)
+    with pytest.raises(ProjectError, match="no video stream"):
+        media.colour_tags(sound)
+
+
+def test_mean_luma_reads_the_stored_plane_over_the_frames_and_mask_asked_for(tmp_path):
+    import numpy as np
+
+    clip = _yuv_clip(tmp_path / "a.mp4", lumas=[60, 80, 100])
+    assert media.mean_luma(clip) == pytest.approx(90)  # 60, 80, 100 and half of each 20 brighter
+    assert media.mean_luma(clip, frames=[0]) == pytest.approx(70)
+    assert media.mean_luma(clip, frames=range(1, 3)) == pytest.approx(100)
+    left = np.zeros((180, 320), bool)
+    left[:, :160] = True
+    assert media.mean_luma(clip, frames=[2], mask=left) == pytest.approx(120)
+    assert media.mean_luma(clip, mask=(~left).astype(np.uint8) * 255) == pytest.approx(80)
+    with pytest.raises(ProjectError, match="the mask is"):
+        media.mean_luma(clip, mask=left.T)
+    with pytest.raises(ProjectError, match="no pixels"):
+        media.mean_luma(clip, frames=[99])
+
+
+def test_mean_luma_of_a_non_media_file_is_project_error(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    with pytest.raises(ProjectError):
+        media.mean_luma(bad)
+
+
+def test_encode_images_converts_exactly_and_tags_bt709(tmp_path):
+    from PIL import Image
+
+    src = tmp_path / "flat.png"
+    Image.new("RGB", (64, 64), (200, 40, 40)).save(src)
+    mp4 = media.encode_images([src], tmp_path / "flat.mp4")
+    assert media.colour_tags(mp4) == media.BT709
+    # BT.709 limited range: Y = 16 + 219 * (0.2126 R + 0.7152 G + 0.0722 B) / 255; with BT.601 it would be near 91
+    assert media.mean_luma(mp4) == pytest.approx(16 + 219 * (0.2126 * 200 + 0.7874 * 40) / 255, abs=1)
