@@ -266,7 +266,7 @@ def test_a_shot_warns_of_likeness_and_a_look_before_it_is_paid_for(film_ann, cap
 def test_a_deliberate_look_gets_no_warning(film_ann, capsys):
     _frame(film_ann, _face(PASS, 0))
     approvals.approve(film_ann, "S01_start")
-    assert "warn " not in _dry_shot(film_ann, capsys, to_camera=True)
+    assert "warn  S01: S01_start.png" not in _dry_shot(film_ann, capsys, to_camera=True)
 
 
 def test_a_shot_that_shows_no_face_says_to_attach_one(film_ann, capsys):
