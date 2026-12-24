@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import facekit
-from facekit import A1, A2, FAIL, PASS, person, picture
+from facekit import A1, A2, B1, B2, CHECK, FAIL, PASS, person, picture
 from fakes import FakeImages, FakeReviewer, FakeVideo
 from helpers_group import build_group_film
 from test_shot import _blender_film, _fake_clay
@@ -94,6 +94,26 @@ def test_a_film_with_no_one_real_is_checked_as_before(film, monkeypatch):
     data = _frame_report(film)
     assert "faces" not in data and not any("faces:" in n for n in data["notes"])
     assert face_hooks.doctor_checks(film) == []
+
+
+def test_a_photo_of_someone_else_neither_lowers_the_line_nor_scores(film_ann, capsys):
+    picture(film_ann / SHEET, (CENTRE, 120, CHECK))
+    with pytest.raises(ProjectError, match="below the line 0.86"):
+        approvals.approve(film_ann, SHEET)
+    group = "02_references/characters/ann/source/photo3.png"
+    picture(film_ann / group, (CENTRE, 200, B1))  # a group photo in which someone else's face is the largest
+    with pytest.raises(ProjectError, match="below the line 0.86"):
+        approvals.approve(film_ann, SHEET)
+    assert f"{group} does not match the other photos" in capsys.readouterr().out
+    picture(film_ann / SHEET, (CENTRE, 120, B2))  # the other person in that photo
+    with pytest.raises(ProjectError, match="far below the line"):
+        approvals.approve(film_ann, SHEET)
+    picture(film_ann / SHEET, (CENTRE, 120, PASS))  # a pass too is the user's to accept while the photo is there
+    with pytest.raises(ProjectError, match="passes a line in doubt.*photo3.png"):
+        approvals.approve(film_ann, SHEET)
+    assert "likeness: pass" in approvals.approve(film_ann, SHEET, override="they are all ann")
+    (film_ann / group).unlink()
+    assert "likeness: pass" in approvals.approve(film_ann, SHEET)
 
 
 # ---------------------------------------------------------------- check-clip

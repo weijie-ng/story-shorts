@@ -132,7 +132,8 @@ def _measure(root: Path, rel: str, name: str, photos: list) -> tuple:
 
 def approve(root, item_id: str, override: "str | None" = None) -> str:
     """Approve a real person's reference image (its path in the film). With photos of them in source/, anything but a
-    pass (under the line, too small to score, no face, or not measurable) needs `override`, the user's reason."""
+    pass (under the line, too small to score, no face, or not measurable) needs `override`, the user's reason, and so
+    does a pass while one of those photos does not match the others."""
     root = Path(root)
     rel = _rel(root, root / item_id.replace("\\", "/"))
     name = person_of(root, rel)
@@ -162,10 +163,15 @@ def approve(root, item_id: str, override: "str | None" = None) -> str:
                 "turned away": "shows no face turned enough to the camera to compare",
                 "not found": "shows no face",
             }[result["verdict"]]
+    for note in line.notes if line else []:
+        print(f"note  {note}")
+    advice = f"Make it from the photo itself (a crop job from {faces.SOURCE_DIR}/)"
+    if not problem and line and line.strays:
+        problem = f"passes a line in doubt: {', '.join(line.strays)} does not match the other photos of {name}"
+        advice = f"Crop it to {name}'s face or take it out of {faces.SOURCE_DIR}/"
     if problem and not override:
-        raise ProjectError(f"{rel} {problem}. Make it from the photo itself (a crop job from {faces.SOURCE_DIR}/), or, "
-                           f'when the user accepts it as it is, run `story-shorts approve {rel} --override "<their '
-                           'words>"`')
+        raise ProjectError(f"{rel} {problem}. {advice}, or, when the user accepts it as it is, run `story-shorts "
+                           f'approve {rel} --override "<their words>"`')
     record = {"person": name, "approved_hash": digest, "provenance": made, "ts": time.strftime("%Y-%m-%dT%H:%M:%S")}
     if result is not None:
         record["likeness"] = {**result, "line": round(line.pass_, 3), "basis": line.basis}
