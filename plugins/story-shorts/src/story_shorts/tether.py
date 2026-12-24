@@ -34,7 +34,8 @@ def main(command: list) -> int:
             child.kill()
 
     threading.Thread(target=end_with_the_starter, daemon=True).start()
-    return child.wait()
+    code = child.wait()
+    return code - (1 << 32) if code >= 1 << 31 else code  # a Windows crash code, as sys.exit can pass it on
 
 
 if __name__ == "__main__":

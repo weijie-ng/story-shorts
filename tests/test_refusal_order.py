@@ -5,12 +5,14 @@ import json
 import pytest
 from conftest import spend_lines
 from fakes import FakeVideo
+from helpers import _refs, _shots
 from helpers_group import build_group_film
 from test_shot import _blender_film, _fake_clay, _list_frames, _shot, build_film, keep
 
 from story_shorts import group_take, outcomes, spend, take_cmd
 from story_shorts.edit import run_edit
 from story_shorts.project import ProjectError
+from story_shorts.prompts import build_prompts
 from story_shorts.shot import run_shot
 
 ROUTE = "warn  01_story/brief.md says"
@@ -118,3 +120,15 @@ def test_an_edit_wants_the_route_reason_before_it_says_stop(film, capsys):
     with pytest.raises(ProjectError, match="2 rejected paid results"):
         run_edit(film, "S01", "T01", instruction="x", video=fake)
     assert fake.calls == []
+
+
+def test_a_shot_whose_route_changed_since_prompts_is_told_to_run_prompts(film, capsys):
+    """Everything after this would answer for the route the shot has left, such as asking for a clay approval."""
+    (film / "02_references" / "hero.png").write_bytes(b"x")
+    _refs(film)
+    _shots(film, [_shot("S01", route="blender", attach=["hero"])])
+    build_prompts(film)
+    _shots(film, [_shot("S01", route="driver", attach=["hero"])])
+    with pytest.raises(ProjectError, match="built for the blender route, but .* on the driver route: run "
+                                           "`story-shorts prompts`"):
+        run_shot(film, "S01", dry_run=True)

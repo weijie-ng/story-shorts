@@ -115,6 +115,16 @@ def test_prompts_refuses_and_lists_the_shots(project):
     assert not (project / "05_prompts" / "S01.md").exists()
 
 
+def test_a_long_film_with_no_routes_is_refused_in_one_short_list(project):
+    brief(project, film_kind="mixed", real_people="a_one")
+    character(project, "a_one", "- **Type:** animal")
+    ids = [f"S{n:02d}" for n in range(1, 15)]
+    spec = {"shots": [{"id": s} if s == "S09" else {"id": s, "route": "frames"} for s in ids]}
+    text = ff.route_refusal(project, spec)
+    assert text.startswith("01_story/brief.md says the film is mixed and lists real people, so every shot")
+    assert text.endswith('(why that route): S01-S08, S10-S14 (13 shots): no "route_reason"; '
+                         'S09: no "route" and no "route_reason"')
+
 def test_a_paid_shot_refuses_and_a_dry_run_warns(film, capsys):
     (film / "02_references" / "hero.png").write_bytes(b"x")
     _shots(film, [_shot("S01", attach=["hero"])], variables={"PLACE": "glade"})

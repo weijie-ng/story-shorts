@@ -139,10 +139,10 @@ def _result_call(entry: dict) -> "tuple[str, str, str, bool, list | None, bool, 
     """(task, model, resolution, a driver take, what is off or None when unreadable, portrait sentence sent, the
     properties the call recorded as asked, a note on its pixel size: "unknown", "unverified" or "") for a spend line of a
     paid result checked by `conformance`; None for any other line (checks, narration, billed lines with no result,
-    doctor probes). Rows written before `task` existed are read from their detail text, which
-    `conformance.Result.detail` writes: change both together."""
+    doctor probes, a row with a task and no "off", which nothing checked). Rows written before `task` existed are
+    read from their detail text, which `conformance.Result.detail` writes: change both together."""
     task = entry.get("task")
-    if task in conformance.TASKS:
+    if task in conformance.TASKS and "off" in entry:  # a checked result always says what was off, even nothing
         off = entry.get("off")
         off = off if isinstance(off, list) and "unreadable" not in off else None
         asked = entry.get("asked")

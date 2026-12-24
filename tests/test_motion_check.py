@@ -6,7 +6,7 @@ import json
 import pytest
 
 from helpers import _clay_shot, _shots
-from helpers_driver import MEANT, make_film
+from helpers_driver import COMMON, MEANT, make_film, run_in_blender
 from story_shorts import clay, clay_check as cc, clip_review, driver, driver_files, motion_check as mc
 from story_shorts.approvals import approve
 from story_shorts.cli import main
@@ -135,6 +135,20 @@ def test_a_planted_foot_that_slides_is_flagged_above_the_limit():
     assert ("slide", "ana") in judged(walk(0.001), slide_mm=10)[0]
 
 
+@pytest.mark.parametrize("step, frames", [
+    (lambda f: 0.012 * min(max(f - 10, 0), 5), "(frames 10-15)"),  # a skid of five frames in a long stance
+    (lambda f: 0.0015 * max(f - 40, 0) + (0.03 if f > 4 else 0.0), "(frames 4-5, 40-48)")],
+    ids=["one skid", "two spells"])
+def test_a_slide_gives_the_frames_in_which_the_foot_moves(step, frames):
+    flag = only(facts(48, chars={"ana": lambda f: person(x=step(f), hull=False)}))
+    assert flag["check"] == "slide" and frames in flag["message"] and flag["severity"] == "high"  # the whole stance's
+
+
+def test_a_creep_with_no_frame_that_stands_out_gives_its_stretch():
+    flag = only(facts(120, chars={"ana": lambda f: person(x=0.0004 * f, hull=False)}))
+    assert flag["check"] == "slide" and "(frames 1-120)" in flag["message"]
+
+
 def test_a_sunk_contact_part_is_flagged_and_a_rug_is_allowed_more():
     def sunk(carrier):
         return facts(24, chars={"ana": lambda f: person(foot_gap=-0.012, carrier=carrier, hull=False)})
@@ -168,6 +182,46 @@ def test_deep_overlap_is_flagged_but_not_with_whoever_holds_the_prop():
     furniture = facts(24, props={"cup": lambda f: prop()}, statics=("set_floor", "set_table"),
                       pairs=lambda f: [["set_table", "cup", -0.05]])
     assert set(judged(furniture)[0]) == {("overlap", "cup+set_table")}
+
+
+def test_a_thing_held_between_two_hands_neither_floats_nor_moves_by_itself():
+    def cup(holder):
+        return lambda f: {**prop(z=0.5 if f < 20 else 0.5 + 0.01 * (f - 19)), "in_hands": holder}
+
+    assert judged(facts(48, chars={"ana": lambda f: person()}, props={"cup": cup("ana")}))[0] == {}
+    assert ("hover", "cup") in judged(facts(48, chars={"ana": lambda f: person()}, props={"cup": cup(None)}))[0]
+
+
+def test_what_a_character_carries_is_held_up_by_it():
+    def child(**held):
+        return lambda f: {**person(z=0.6, hull=False), "parts": {}, **held}
+
+    for held in ({"held_by": "ana"}, {"in_hands": "ana"}):
+        assert judged(facts(24, chars={"ana": lambda f: person(), "ben": child(**held)}))[0] == {}
+    assert ("hover", "ben") in judged(facts(24, chars={"ana": lambda f: person(), "ben": child()}))[0]
+
+
+def test_an_overlap_names_the_declaration_that_passes_it_and_only_between_the_two():
+    measure = facts(24, chars={"ana": lambda f: person(), "ben": lambda f: person(x=0.1)},
+                    statics=("set_floor", "set_wall"),
+                    pairs=lambda f: [["ana", "ben", -0.08], ["set_wall", "ben", -0.08]])
+    flags = judged(measure)[0]
+    assert set(flags) == {("overlap", "ana+ben"), ("overlap", "ben+set_wall")}
+    assert "motion_checks" not in flags[("overlap", "ben+set_wall")]["fix"]  # through a wall: move it
+    fix = flags[("overlap", "ana+ben")]["fix"]
+    assert flags[("overlap", "ana+ben")]["severity"] == "high"
+    typed = json.loads("{" + fix[fix.index('"motion_checks"'):] + "}")["motion_checks"]  # exactly as it says
+    for name in ("ana+ben", "ben+ana"):
+        typed["skip"][0]["name"] = name
+        limits, skips = mc.parse_limits(typed, "S01")
+        left = mc.evaluate(measure, "S01", {**limits, "lens_deg": 35}, skips)["flags"]
+        assert [f["id"] for f in left] == ["S01:overlap:ben+set_wall"]
+
+
+def test_a_carried_character_may_overlap_its_carrier():
+    measure = facts(24, chars={"ana": lambda f: person(), "ben": lambda f: {**person(x=0.1), "held_by": "ana"}},
+                    pairs=lambda f: [["ana", "ben", -0.08]])
+    assert judged(measure)[0] == {}
 
 
 # ---------------------------------------------------------------- a resting prop
@@ -632,3 +686,68 @@ def test_a_thing_scaled_to_nothing_stops_no_clay_measurement(tmp_path):
     clay.run_clay(root, "S01")
     drawing = cc.load_report(root, "S01")["drawings"][0]
     assert drawing["chars"]["mira"]["head"]["hidden_by"] is None and drawing["chars"]["mira"]["feet"]
+
+
+@pytest.mark.blender
+def test_what_has_not_changed_is_built_once_and_a_shape_that_changes_is_seen(tmp_path):
+    """A shape key moves no matrix, so the place alone does not say that a thing is as it was."""
+    out = tmp_path / "built.json"
+    script = COMMON + """
+from story_shorts.blender_lib import motion_facts as mf
+clear()
+sc = bpy.context.scene
+rests, grows, walks = box("rests", 1, 1, 1), box("grows", 1, 1, 1, x=3), box("walks", 1, 1, 1, x=-3)
+grows.shape_key_add(name="Basis")
+tall = grows.shape_key_add(name="tall")
+for v in tall.data[4:]:
+    v.co.z += 1.0
+for frame, value, x in ((1, 0.0, -3), (3, 1.0, -4)):
+    tall.value, walks.location.x = value, x
+    tall.keyframe_insert("value", frame=frame)
+    walks.keyframe_insert("location", frame=frame)
+built, frames = {}, []
+for frame in (1, 2, 3):
+    sc.frame_set(frame)
+    frames.append(mf.bodies([rests, grows, walks], bpy.context.evaluated_depsgraph_get(), 1.0, built))
+names = ("rests", "grows", "walks")
+got = {name: [len({id(bodies[i]) for bodies in frames}), float(frames[-1][i].hi[2]), float(frames[-1][i].lo[0])]
+       for i, name in enumerate(names)}
+open(OUT, "w").write(json.dumps(got))
+"""
+    run_in_blender(tmp_path, script, out)
+    got = json.loads(out.read_text(encoding="utf-8"))
+    assert got == {"rests": [1, 1.0, -0.5], "grows": [3, 2.0, 2.5], "walks": [3, 1.0, -4.5]}
+
+
+@pytest.mark.blender
+def test_the_facts_say_who_carries_a_character_and_whose_two_hands_hold_a_thing(tmp_path):
+    out = tmp_path / "held.json"
+    script = COMMON + '''
+from story_shorts.blender_lib import motion_facts as mf
+clear()
+sc = bpy.context.scene
+def empty(name, parent=None):
+    o = bpy.data.objects.new(name, None)
+    sc.collection.objects.link(o)
+    o.parent = parent
+    return o
+floor = box("set_floor", 4.0, 4.0, 0.1, z=-0.1)
+ana_root = empty("ana_root")
+ana = [ana_root, box("ana_body", 0.3, 0.2, 0.9, y=0.4, parent=ana_root)]
+ana += [box(f"ana_hand_{s}", 0.06, 0.06, 0.06, x=x, z=0.8, parent=ana_root) for s, x in (("L", 0.16), ("R", -0.16))]
+ben_root = empty("ben_root", parent=ana[1])
+ben = [ben_root, box("ben_body", 0.2, 0.2, 0.3, y=1.0, z=0.5, parent=ben_root)]
+cup = box("cup", 0.22, 0.06, 0.06, z=0.8)  # 2 cm from each hand
+ball = box("ball", 0.06, 0.06, 0.06, x=0.24, z=0.8)  # 2 cm from one hand only
+sc.camera = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+sc.collection.objects.link(sc.camera)
+bpy.context.view_layer.update()
+facts = mf.Facts(sc, {"ana": ana, "ben": ben}, {"cup": [cup], "ball": [ball]}, {}, [floor], ground=["set_floor"])
+facts.sample(1)
+row = facts.finish()["frames"][0]
+open(OUT, "w").write(json.dumps({"carried": {n: c["held_by"] for n, c in row["chars"].items()},
+                                 "in_hands": {n: p["in_hands"] for n, p in row["props"].items()}}))
+'''
+    run_in_blender(tmp_path, script, out)
+    assert json.loads(out.read_text(encoding="utf-8")) == {"carried": {"ana": None, "ben": "ana"},
+                                                           "in_hands": {"cup": "ana", "ball": None}}

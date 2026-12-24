@@ -464,8 +464,8 @@ def _money_lines(book: Book) -> list:
     for (command, model), mine in sorted(groups.items()):
         judged = sum(c.outcome in ("used", "rejected", "superseded") for c in mine)
         used = sum(c.outcome == "used" for c in mine)
-        rate = f"{used} of {judged} judged ({round(100 * used / judged)}%)" if judged else "nothing judged yet"
-        out.append(f"  {command} on {model}: {_money(mine)}; hit rate {rate}")
+        rate = f"hit rate {used} of {judged} judged ({round(100 * used / judged)}%)" if judged else "nothing judged yet"
+        out.append(f"  {command} on {model}: {_money(mine)}; {rate}")
     return out
 
 

@@ -74,11 +74,12 @@ def real_people(root: Path) -> set:
 def _route_causes(root: Path) -> list:
     """Why this film needs a route and a reason on every shot, each naming the file that says so; [] when it needs
     none."""
-    causes = []
+    brief = []
     if (kind := film_kind(root)) in ("photoreal", "mixed"):
-        causes.append(f"{BRIEF} says the film is {kind}")
+        brief.append(f"says the film is {kind}")
     if _listed_people(root):
-        causes.append(f"{BRIEF} lists real people")
+        brief.append("lists real people")
+    causes = [f"{BRIEF} {' and '.join(brief)}"] if brief else []
     causes += [f"{characters.CHARACTERS}/{d.name}/character.md says real person" for d in _declared_people(root)]
     return causes
 
@@ -109,8 +110,15 @@ def route_refusal(root: Path, spec: "dict | None" = None) -> "str | None":
     defaults to the film's shots.json."""
     from story_shorts import look_light  # lazily: it pulls in the image libraries
 
-    problems = route_problems(root, look_light.read_spec(root) if spec is None else spec)
+    spec = look_light.read_spec(root) if spec is None else spec
+    problems = route_problems(root, spec)
     if not problems:
         return None
+    lacking: dict = {}  # what is missing -> the shots missing it, so a long film is not one line per shot
+    for line in problems:
+        sid, _, what = line.partition(": ")
+        lacking.setdefault(what, []).append(sid)
+    order = [str(s.get("id")) for s in spec.get("shots", []) if isinstance(s, dict)]
     return (f"{' and '.join(_route_causes(root))}, so every shot in {folders.PROMPTS}/shots.json needs a \"route\" "
-            'and a "route_reason" (why that route): ' + "; ".join(problems))
+            'and a "route_reason" (why that route): '
+            + "; ".join(f"{shot_fields.shot_ranges(ids, order)}: {what}" for what, ids in lacking.items()))

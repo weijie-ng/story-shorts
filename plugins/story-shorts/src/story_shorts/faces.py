@@ -4,7 +4,8 @@ Likeness is the SFace cosine between a face in the picture and the person's own 
 02_references/characters/<id>/source/ (a photo that matches none of the others is left out and named: it may show
 someone else). The line a score must reach is calibrated per person by leaving one photo out:
 the weakest of those best matches is what their own photos reach ("pass"), and half way between it and the closest
-stranger is "check". Looks into the lens are read by gaze.py on every face found, named or not.
+stranger is "check". A face is named only from that person's check line up. Looks into the lens are read by gaze.py on
+every face found, named or not; one that matches no one may be a drawing or a stranger, so its look is a low flag.
 
 The engine is OpenCV's YuNet (finds faces, MIT) and SFace (compares them, Apache-2.0). `check-faces --setup` is the only
 thing that downloads them, into a cache of the user's, checked against a pinned sha256. insightface's packs are not
@@ -53,10 +54,14 @@ CACHE = f"{folders.STATE}/faces/cache.json"
 MIN_PX = 60  # a face narrower than this cannot be scored: "untrusted", never a pass
 SAME_PERSON = 0.363  # OpenCV's same-person cosine for SFace: no calibrated line goes under it
 FIXED_PASS = 0.55  # the pass line while a person has too few photos to calibrate (from one film, not calibrated)
-UNKNOWN = 0.25  # under this, a face is not named
+UNKNOWN = 0.25  # the closest stranger assumed while there is no one else's photo to measure against
 DUPLICATE = 0.95  # two photos this alike are one picture (two crops): neither vouches for the other
 SLACK = 0.005  # reading one face again moves its score this much: a score that close to a line reaches it
 TURNED_DEG = 45  # a head turned further than this from the camera cannot be compared
+# ... but up to this a score that reaches the pass line still counts: side on, a right face often scores low and a wrong
+# one does not reach it (from one film, provisional)
+SIDE_DEG = 60
+TILTS = (-45, 45)  # the turns, in degrees, a crop is read at again before a tilted head is called unlike
 DETECT_MIN = 0.6  # YuNet's confidence for a face; a source photo with none is tried again at RETRY_MIN
 RETRY_MIN = 0.3
 STEP_S = 0.25  # a clip is sampled this often
@@ -143,6 +148,10 @@ def _same_face(a, b) -> bool:
     return both / (one + two - both) > 0.3 or both / min(one, two) > 0.7
 
 
+class ModelsMissing(ProjectError):
+    """The face models are not downloaded: nothing about the pictures can be said until they are."""
+
+
 class Engine:
     """YuNet and SFace on the CPU. `id` names the pair, so cached embeddings are dropped when a model changes."""
 
@@ -153,7 +162,7 @@ class Engine:
         import numpy as np
 
         if model_problems():  # its lines name this machine's cache folder, and a film's reports keep this message
-            raise ProjectError("the face models are missing: run `story-shorts check-faces --setup`")
+            raise ModelsMissing("the face models are missing: run `story-shorts check-faces --setup`")
         data = [np.fromfile(str(cache_dir() / m.file), np.uint8) for m in MODELS]  # any path, as bytes
         empty = np.empty(0, np.uint8)
         level = cv2.utils.logging.getLogLevel()
@@ -239,9 +248,24 @@ class Line:
     strays: tuple = ()  # those of their photos that do not match the others: until that is settled the line is in doubt
 
 
+def _their_face(found: list, others: list) -> dict:
+    """The face of one photo that is the person's, of the {"px", "emb"} found in it, largest and surest first: the first,
+    unless it matches none of the `others` (the first face of each of their other photos) and another one does. So a
+    large false detection, or someone else in front, does not stand in for them."""
+    def best(face) -> float:
+        return max((cosine(face["emb"], o["emb"]) for o in others), default=0.0)
+
+    if not found:
+        return {"px": 0, "emb": None}
+    if best(found[0]) >= SAME_PERSON:
+        return found[0]
+    theirs = max((f for f in found if f["px"] >= MIN_PX), key=best, default=found[0])
+    return theirs if best(theirs) >= SAME_PERSON else found[0]
+
+
 def gallery(root: Path, name: str, engine) -> list:
-    """The largest face of each photo of `name`, its embedding taken from the cache when the photo and the models
-    are unchanged. The cache keeps only the photos that are there now."""
+    """The person's face in each photo of `name`, the faces of each photo taken from the cache when the photo and the
+    models are unchanged. The cache keeps only the photos that are there now."""
     import numpy as np
 
     from story_shorts.review import imread
@@ -250,32 +274,38 @@ def gallery(root: Path, name: str, engine) -> list:
     cache_file = root / CACHE
     try:
         cache = json.loads(cache_file.read_text(encoding="utf-8"))
-        known = dict(cache["people"].get(name, {})) if cache["engine"] == engine.id else {}
+        known = dict(cache["found"].get(name, {})) if cache["engine"] == engine.id else {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         known = {}
-    out, now = [], {}
+    paths, now = [], {}
     for path in photos(root, name):
         digest = _sha256(path)
+        paths.append((path, digest))
         entry = known.get(digest)
         if entry is None:
             img = imread(path)
-            faces = [] if img is None else engine.detect(img) or engine.detect(img, RETRY_MIN)
-            best = max(faces, key=lambda f: f.px * f.px * f.det, default=None)
-            entry = {"px": 0, "emb": None} if best is None else {
-                "px": best.px, "emb": [round(float(v), 6) for v in engine.embed(img, best)]}
+            found = [] if img is None else engine.detect(img) or engine.detect(img, RETRY_MIN)
+            entry = [{"px": f.px, "emb": [round(float(v), 6) for v in engine.embed(img, f)]}
+                     for f in sorted(found, key=lambda f: -f.px * f.px * f.det)]
         now[digest] = entry
-        emb = None if entry["emb"] is None else np.array(entry["emb"], dtype=np.float64)
-        out.append(Photo(path.relative_to(root).as_posix(), digest, entry["px"], emb))
     if now != known:
         def keep(data):
             if data.get("engine") != engine.id:
                 data.clear()
             data.setdefault("engine", engine.id)
-            data.setdefault("people", {})[name] = now
+            data.pop("people", None)  # where one face a photo was kept, which an older version still asks for
+            data.setdefault("found", {})[name] = now
 
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         (cache_file.parent / ".gitignore").write_text("*\n", encoding="utf-8")
         records.update_json(cache_file, keep, default={}, kind=dict)
+
+    found = [[{"px": f["px"], "emb": np.array(f["emb"], dtype=np.float64)} for f in now[d]] for _, d in paths]
+    out = []
+    for i, (path, digest) in enumerate(paths):
+        others = [f[0] for j, f in enumerate(found) if j != i and f and f[0]["px"] >= MIN_PX]
+        face = _their_face(found[i], others)
+        out.append(Photo(path.relative_to(root).as_posix(), digest, face["px"], face["emb"]))
     return out
 
 
@@ -378,25 +408,65 @@ class Judge:
         mine = [p for p in mine if p.sha256 not in exclude] or mine
         return max((cosine(emb, p.emb) for p in mine), default=None)
 
-    def faces(self, img) -> list:
-        """Every face found, as (dict of what is reported, embedding)."""
+    def theirs(self, score: float, name: str) -> bool:
+        """Whether a face that scores `score` may be called `name`'s: it reaches their check line. Under it, it is as
+        likely a drawing, a toy or a stranger, and calling it theirs flags someone who may not even be in the picture."""
+        return score >= self.lines[name].check - SLACK
+
+    def _turned(self, img, face) -> list:
+        """The embeddings of one face with its crop turned each way in TILTS. The detector places the five points badly
+        on a head tilted far over, and a face aligned by them is not like itself."""
+        import cv2
+
+        left, top, right, bottom = face.box
+        side = int(round(max(right - left, bottom - top) * 2))
         out = []
-        for f in self.engine.detect(img):
-            emb = self.engine.embed(img, f)
-            scores = {n: s for n in self.lines if (s := self._score(emb, n)) is not None}
-            name = max(scores, key=scores.get, default=None)
-            look = self.reader.look(img, f)
-            out.append(({"box": [round(v, 1) for v in f.box], "px": f.px, "det": round(f.det, 3),
-                         "name": name if name and scores[name] >= UNKNOWN else None,
-                         "score": round(scores[name], 3) if name else None, "look": look}, emb))
+        for angle in TILTS:
+            matrix = cv2.getRotationMatrix2D(((left + right) / 2, (top + bottom) / 2), angle, 1.0)
+            matrix[:, 2] += (side / 2 - (left + right) / 2, side / 2 - (top + bottom) / 2)
+            crop = cv2.warpAffine(img, matrix, (side, side), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            off = lambda f: (abs((f.box[0] + f.box[2] - side) / 2), abs((f.box[1] + f.box[3] - side) / 2))
+            here = [f for f in self.engine.detect(crop)
+                    if off(f)[0] < (right - left) * 0.35 and off(f)[1] < (bottom - top) * 0.35]
+            if here:
+                out.append(self.engine.embed(crop, min(here, key=lambda f: sum(off(f)))))
         return out
 
-    def _anothers(self, emb, name: str) -> bool:
+    def _scores(self, img, face, exclude=()) -> dict:
+        """{name: score} of one face. A face that would fail against someone is read again with its crop turned, and a
+        turn counts only when it lifts the face to that person's check line. Not tried on a face that reaches another
+        person's pass line: whose it is is not in doubt."""
+        emb = self.engine.embed(img, face)
+        scores = {n: s for n in self.lines if (s := self._score(emb, n, exclude)) is not None}
+        low = [n for n, s in scores.items() if not self.theirs(s, n)]
+        if not low or face.px < MIN_PX or any(s >= self.lines[n].pass_ - SLACK for n, s in scores.items()):
+            return scores
+        for again in self._turned(img, face):
+            for n in low:
+                if self.theirs(score := self._score(again, n, exclude), n):
+                    scores[n] = max(scores[n], score)
+        return scores
+
+    def faces(self, img, exclude=()) -> list:
+        """Every face found, as (dict of what is reported, its score against each person)."""
+        out = []
+        for f in self.engine.detect(img):
+            scores = self._scores(img, f, exclude)
+            name = max((n for n, s in scores.items() if self.theirs(s, n)), key=scores.get, default=None)
+            score = scores[name] if name else max(scores.values(), default=None)
+            look = self.reader.look(img, f)
+            if not name and scores and look["severity"]:  # there was someone to match, and it is none of them
+                look = {**look, "severity": "low", "unmatched": True}
+            out.append(({"box": [round(v, 1) for v in f.box], "px": f.px, "det": round(f.det, 3), "name": name,
+                         "score": None if score is None else round(score, 3), "look": look}, scores))
+        return out
+
+    def _anothers(self, scores: dict, name: str) -> bool:
         """The face is clearly someone else's: under `name`'s check line and at another person's pass line. So a person
         who has left the picture is not scored on whoever is still in it."""
-        if self._score(emb, name) >= self.lines[name].check - SLACK:
+        if self.theirs(scores[name], name):
             return False
-        return any(self._score(emb, n) >= line.pass_ - SLACK for n, line in self.lines.items() if n != name)
+        return any(scores[n] >= line.pass_ - SLACK for n, line in self.lines.items() if n != name)
 
     def picture(self, img, expect=()) -> dict:
         """{"faces": [...], "people": {expected id: {"verdict", "score", "px"}}}. Each expected person takes the face
@@ -406,8 +476,8 @@ class Judge:
         found = self.faces(img)
         people = {n: {"verdict": "not found" if n in self.lines else "no photos", "score": None, "px": None}
                   for n in expect}
-        pairs = sorted(((self._score(emb, n), n, i) for n in people if n in self.lines
-                        for i, (_, emb) in enumerate(found) if not self._anothers(emb, n)), key=lambda x: -x[0])
+        pairs = sorted(((scores[n], n, i) for n in people if n in self.lines
+                        for i, (_, scores) in enumerate(found) if not self._anothers(scores, n)), key=lambda x: -x[0])
         taken, done = set(), set()
         for score, name, i in pairs:
             if i in taken or name in done:
@@ -415,29 +485,33 @@ class Judge:
             taken.add(i)
             done.add(name)
             face = found[i][0]
-            face["name"] = name if score >= UNKNOWN else face["name"]
+            face["name"] = name if self.theirs(score, name) else face["name"]
             what = verdict(score, face["px"], self.lines[name])
-            if what != "untrusted" and face["look"]["head_deg"] > TURNED_DEG:
+            off = face["look"]["head_deg"]
+            if what != "untrusted" and off > TURNED_DEG and (what != "pass" or off > SIDE_DEG):
                 what = "turned away"
             people[name] = {"verdict": what, "score": round(score, 3), "px": face["px"]}
         return {"faces": [f for f, _ in found], "people": people}
 
     def reference(self, img, name: str, exclude=()) -> dict:
         """The score of a reference image of `name`, whose every face is theirs (a sheet shows several views): the
-        median over the faces that can be compared. `exclude` are the sha256 of the photos it was made from, so a crop
+        median over the faces that can be compared. Those past TURNED_DEG that pass count only when there is no other:
+        beside faces to the front they could only raise the median. `exclude` are the sha256 of the photos it was made from, so a crop
         of a photo is not compared with itself (unless it is the only one)."""
         import statistics
 
-        judged, small, turned = [], [], 0
-        for face, emb in self.faces(img):
-            score = self._score(emb, name, exclude)
+        judged, side, small, turned = [], [], [], 0
+        for face, scores in self.faces(img, exclude):
+            score, off = scores.get(name), face["look"]["head_deg"]
             if face["px"] < MIN_PX:
                 small.append(face["px"])
-            elif face["look"]["head_deg"] > TURNED_DEG:
-                turned += 1
-            else:
+            elif off <= TURNED_DEG:
                 judged.append((score, face["px"]))
-        if judged:
+            elif off <= SIDE_DEG and verdict(score, face["px"], self.lines[name]) == "pass":
+                side.append((score, face["px"]))
+            else:
+                turned += 1
+        if judged := judged or side:
             score = statistics.median(s for s, _ in judged)
             px = max(p for _, p in judged)
             return {"verdict": verdict(score, px, self.lines[name]), "score": round(score, 3), "px": px,
@@ -547,7 +621,8 @@ def _likeness_flag(name: str, what: str, score, at=None):
 def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool = True) -> list:
     """A flag for each stretch in which a face looks into the lens, from `at` to `until` when `timed`. `to_camera`
     (True or character ids) is the shot's deliberate look: those faces are not judged, and nor is a face that cannot be
-    named (an invented character, an animal, a poor likeness), which may be any of them."""
+    named (an invented character, an animal, a poor likeness), which may be any of them. A look of a face that matched
+    none of the people with photos is low: it may be a drawing or a stranger."""
     from story_shorts.review import Flag
 
     by_name = {}
@@ -561,9 +636,10 @@ def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool =
             how = (f"gaze {worst['off_deg']:.0f} deg off the lens" if worst["basis"] == "iris" else
                    f"head direction only, yaw only, the eyes are not read: {worst['off_deg']:.0f} deg off the lens")
             what = f"{who} looks into the lens" if worst["basis"] == "iris" else f"{who}'s head faces the lens"
+            unmatched = ": it matches no one, so it may be a drawing or a stranger" if worst.get("unmatched") else ""
             hint = f" (deliberate? add {who} to the shot's \"to_camera\")" if name and to_camera else ""
             out.append(Flag("lens_look", worst["severity"],
-                            f"{what}{' ' + _when(a, b) if timed else ''} ({how}){hint}",
+                            f"{what}{' ' + _when(a, b) if timed else ''} ({how}){unmatched}{hint}",
                             a if timed else None, until=b if timed else None, who=name))
     return sorted(out, key=lambda f: f.at or 0)
 
