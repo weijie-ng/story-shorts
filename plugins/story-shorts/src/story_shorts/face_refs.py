@@ -67,8 +67,8 @@ def provenance(root, rel: str, name: str) -> dict:
         if job is None or path in seen:
             return set(), False
         try:
-            inputs = [str(s).replace("\\", "/") for s in jobs._sources(job)]
-        except (KeyError, TypeError):
+            inputs = [s.replace("\\", "/") for s in jobs._sources(job)]
+        except ProjectError:
             return set(), False
         traced = [trace(s, seen | {path}) for s in inputs]
         photos = set().union(*(t[0] for t in traced)) if traced else set()
