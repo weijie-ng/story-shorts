@@ -68,7 +68,7 @@ Read 2026-12-09; the edit rows measured on one film since. OpenRouter documents 
 | Result | follows the source's shape and length, about 3 frames (0.125 s) short of it |
 | Price | per second of source video, input and output together: <!-- models:begin edit-price alibaba/happywan -->US$0.10 per second at 480p and US$0.20 at 720p<!-- models:end edit-price alibaba/happywan -->; Prime <!-- models:begin edit-price alibaba/happywan-prime -->US$0.1088 per second at 480p and US$0.224 at 720p<!-- models:end edit-price alibaba/happywan-prime --> |
 | Before the call | the driver is approved, unchanged since, and marked face-free by the user; the command prints what leaves the machine |
-| A stopped run | the job goes on and is billed. `story-shorts shot <id> --recover` fetches it by the record in `.story-shorts/claims/`, with no new charge; the same record refuses a second submit |
+| A stopped run | the job goes on and is billed. `story-shorts shot <id> --recover --res <480p or 720p>` fetches it by the record in `.story-shorts/claims/`, with no new charge; the same record refuses a second submit |
 
 Extend adds <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan --> and returns only the new part. `reference_task_type` is a passthrough field whose values are undocumented.
 
