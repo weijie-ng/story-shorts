@@ -551,6 +551,34 @@ def test_takes_added_at_once_get_their_own_ids(shots, monkeypatch):
     assert sorted(map(sha, saved)) == sorted(map(sha, clips))  # neither wrote over the other
 
 
+@pytest.mark.ffmpeg
+def test_the_same_add_run_twice_at_once_logs_the_money_once(shots, monkeypatch):
+    clip = make_clip(shots / "fix.mp4", seconds=2.0)
+    real = take_cmd._refuse_logged
+
+    def slow(*a):
+        real(*a)
+        time.sleep(0.5)
+
+    monkeypatch.setattr(take_cmd, "_refuse_logged", slow)
+    refused = []
+
+    def add():
+        try:
+            take_cmd.add_take(shots, "S01", clip, note="x", cost=0.5)
+        except ProjectError as e:
+            refused.append(str(e))
+
+    runs = [threading.Thread(target=add) for _ in range(2)]
+    for t in runs:
+        t.start()
+    for t in runs:
+        t.join()
+    assert len(spend_lines(shots)) == 1 and len(takes(shots, "S01")) == 1
+    assert len(refused) == 1 and "already in the spend log" in refused[0]
+    assert not list((shots / "06_generations").glob("_adding_*"))
+
+
 def test_status_tells_a_job_a_process_is_on_from_one_left_behind(shots):
     claims = shots / ".story-shorts" / "claims"
     claims.mkdir(parents=True)
