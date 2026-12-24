@@ -470,3 +470,17 @@ def test_doctor_reports_the_models_their_licences_and_the_gaze_package(film_ann,
     assert not any("no photos" in c.name for c in checks)
     person(film_ann, "cat")
     assert any(c.ok and c.name.startswith("cat: a real person with no photos") for c in run_checks(film_ann))
+
+
+def test_doctor_marks_what_the_film_needs_and_does_not_have_and_still_passes(film_ann, monkeypatch, tmp_path,
+                                                                            capsys):
+    monkeypatch.setenv(faces.CACHE_ENV, str(tmp_path / "empty"))
+    person(film_ann, "cat")
+    checks = run_checks(film_ann)
+    marked = [c.name.split(" ")[0] for c in checks if c.warn]
+    assert marked == ["face", "cat:"] and all(c.ok for c in checks if c.warn)
+    monkeypatch.chdir(film_ann)
+    main(["doctor"])
+    out = capsys.readouterr().out
+    assert "! face models" in out and "! cat: a real person with no photos" in out
+    assert "✓ face models" not in out
