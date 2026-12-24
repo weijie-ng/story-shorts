@@ -3977,3 +3977,27 @@ def test_the_ends_image_makes_its_folder(tmp_path):
 
     clip = make_clip(tmp_path / "c.mp4", seconds=1.0)
     assert write_ends_image(clip, tmp_path / "qc" / "clips" / "c_ends.png").is_file()
+
+
+def test_a_hold_the_rows_cut_points_leave_out_is_not_flagged(film_with_shots):
+    _take(film_with_shots, seconds=4.0, freeze_tail=2.0)
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert "frozen last half second" in [f["text"] for f in _flags(film_with_shots)]
+    f = film_with_shots / "05_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("| api |", "| api, trim 4s |"), encoding="utf-8")
+    check_clip(film_with_shots, "S01", local_only=True)
+    assert [x for x in _flags(film_with_shots) if x["category"] == "frozen"] == []
+
+
+def test_holds_are_measured_between_head_and_trim():
+    """Times stay the take's own, and a hold that is still shown is still a trim."""
+    import numpy as np
+
+    from story_shorts.check_clip import shown_frozen_flags
+
+    d = np.array([0.0] * 46 + [5.0] * 100 + [0.0] * 25)  # still for the first 1.9 s and the last 1 s of 7.2 s
+    flags, held = shown_frozen_flags(d, 24, 7.17, 1.58, None, video_s=7.17)
+    assert [f.text for f in flags] == ["frozen last half second"] and held[0] == pytest.approx(8 / 24, abs=0.01)
+    flags, held = shown_frozen_flags(d, 24, 7.17, 0.5, 6.0, video_s=7.17)
+    assert [(f.text, f.at, f.fix) for f in flags] == [("frozen first half second", 0.5, "trim")]
+    assert held == (pytest.approx(34 / 24, abs=0.01), 0.0)

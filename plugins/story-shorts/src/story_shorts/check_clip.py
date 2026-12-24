@@ -1123,6 +1123,27 @@ def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tai
     return flags
 
 
+def shown_frozen_flags(d, fps: float, dur: float, head: "float | None", trim: "float | None", *, video_s: float,
+                       hold_head: bool = False, hold_tail: bool = False) -> tuple:
+    """(flags, held): `frozen_flags` and `held_seconds` of the part of the take the cut shows, from its row's "head"
+    to its "trim": a hold that they leave out is not in the film. Times stay the take's own."""
+    from story_shorts import flaw_fixes
+
+    total = len(d) + 1
+    first, end = edit_ops.take_range(total, trim, head) if len(d) else (0, total)
+    if end - first < 2:  # cut points that leave nothing are the cut's to refuse; the whole take is judged here
+        first, end = 0, total
+    cut = (first, end) != (0, total)
+    shown_s = (end - first) / fps if cut else video_s
+    shown = d[first:end - 1]
+    flags = frozen_flags(shown, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=shown_s)
+    if cut:
+        for f in flags:
+            f.fix = flaw_fixes.suggest_fix(f, shown_s)  # an end of what is shown is an end of the take to the cut
+            f.at = round(f.at + first / fps, 2)
+    return flags, held_seconds(shown, fps) if len(shown) else (0.0, 0.0)
+
+
 def planned_holds(shot) -> tuple:
     """(head, tail): whether the plan expects the take to hold still at its start and at its end. A frames-route
     take that starts from a designed start frame or from a chain may hold its head; one with a designed end frame
@@ -1304,13 +1325,14 @@ def _snap_text(r: dict) -> str:
 
 
 def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=False, hold_head=False,
-                 hold_tail=False, audio_wanted=True) -> tuple:
+                 hold_tail=False, audio_wanted=True, head=None, trim=None) -> tuple:
     """Free measurements: (flags, metrics).
 
     `trimmed`: the clip was cut to exactly `planned_s` (a Blender take, cut to its clay's real length), so a video
     more than 0.1 s short of it came back short from the model: a high flag.
     `hold_head`, `hold_tail`: the plan expects the take to hold still at its start or end (see `planned_holds`
     and `clay_holds`), so that is not flagged as frozen.
+    `head`, `trim`: the cut points of the take's row; a frozen head or tail is measured between them.
     `audio_wanted`: False for a shot the plan mutes ("audio": {"mute": true}): a missing or silent track is then
     not a flaw."""
     import cv2
@@ -1362,7 +1384,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     if MEASURES["snap_aligned"]["flags"]:
         snap_regions = sorted((snap_regions + aligned_regions)[:MAX_SNAP_FLAGS], key=lambda r: r["step"])
     tone_jumps = find_tone_jumps(tone_frames, fps, jumps, pops)
-    held = held_seconds(d, fps) if len(d) else (0.0, 0.0)
+    frozen, held = shown_frozen_flags(d, fps, dur, head, trim, video_s=video_s, hold_head=hold_head,
+                                      hold_tail=hold_tail)
 
     match = None
     if prev_last is not None and first is not None:
@@ -1393,7 +1416,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         flags.append(Flag("audio", "medium", "no audio track"))
     elif audio_wanted and float(mean.group(1)) < -55:
         flags.append(Flag("audio", "medium", f"audio nearly silent ({mean.group(1)} dB)"))
-    flags += frozen_flags(d, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=video_s)
+    flags += frozen
     if len(d) and median < STILL and busiest < STILL:
         flags.append(Flag("motion", "medium", "almost no motion in the whole clip"))
     flags += jump_flags(jumps)
@@ -2113,7 +2136,8 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     if source and source.is_file():  # the clay (or driver) is measured like the take: where it is still, a hold is planned
         hold_head, hold_tail = clay_holds(source, planned_s)
     flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
-                                  hold_tail=hold_tail, audio_wanted=wants_audio(root, sid))
+                                  hold_tail=hold_tail, audio_wanted=wants_audio(root, sid),
+                                  head=row.head if row else None, trim=row.trim if row else None)
     extra = {"clip": clip.name, "previous": previous.name if previous else None,
              "previous_kind": previous.kind if previous else None, "local": metrics, "notes": notes}
     face_flags, face_notes, faces_found = face_hooks.clip_hook(root, sid, clip)  # [] for a film with no one to check
