@@ -302,3 +302,31 @@ def test_a_trim_is_suggested_only_for_a_look_at_the_head_or_tail(start, end, fix
     assert flaw_fixes.suggest_fix(flag, 6.0, "frames") == fix
     assert flaw_fixes.suggest_fix(flag, 6.0, "driver") == ("trim" if fix == "trim" else "blocking")
     assert faces.lens_flags(looks, to_camera={"Ann"}) == []  # read as the clay and driver checks read "to_camera"
+
+
+def test_a_face_under_the_check_line_is_given_no_ones_name(film, monkeypatch):
+    """A drawing or a toy scores a little against someone's photos. Calling it theirs flags a person who may not be
+    in the picture; the person expected there is still reported as failing."""
+    facekit.use(monkeypatch)
+    person(film, "ann", A1, A2)
+    picture(film / "F1.png", ((150, 180), 120, FAIL, 0), ((450, 180), 120, PASS, 0))  # FAIL scores 0.37, check 0.56
+    faces.check_faces(film, "F1.png")
+    data = _report(film, "F1")
+    assert [(f["name"], f["score"] > faces.UNKNOWN) for f in data["result"]["faces"]] == [(None, True), ("ann", True)]
+    other, ann = sorted(data["flags"], key=lambda f: f["severity"] != "low")
+    assert other["severity"] == "low" and "may be a drawing or a stranger" in other["text"]
+    assert ann["severity"] == "medium" and ann["who"] == "ann" and "drawing" not in ann["text"]
+
+    picture(film / "F2.png", ((150, 180), 120, FAIL, 0))
+    faces.check_faces(film, "F2.png", ["ann"])
+    data = _report(film, "F2")
+    assert data["result"]["people"]["ann"]["verdict"] == "fail" and data["result"]["faces"][0]["name"] is None
+    assert [(f["category"], f["severity"]) for f in data["flags"]] == [("likeness", "medium"), ("lens_look", "low")]
+
+
+def test_with_no_one_to_match_a_look_is_ranked_as_before(film, monkeypatch):
+    facekit.use(monkeypatch)
+    picture(film / "F1.png", ((320, 180), 120, PASS, 0))
+    faces.check_faces(film, "F1.png")
+    flag, = _report(film, "F1")["flags"]
+    assert flag["severity"] == "medium" and "drawing" not in flag["text"]

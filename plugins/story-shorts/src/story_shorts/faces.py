@@ -4,7 +4,8 @@ Likeness is the SFace cosine between a face in the picture and the person's own 
 02_references/characters/<id>/source/ (a photo that matches none of the others is left out and named: it may show
 someone else). The line a score must reach is calibrated per person by leaving one photo out:
 the weakest of those best matches is what their own photos reach ("pass"), and half way between it and the closest
-stranger is "check". Looks into the lens are read by gaze.py on every face found, named or not.
+stranger is "check". A face is named only from that person's check line up. Looks into the lens are read by gaze.py on
+every face found, named or not; one that matches no one may be a drawing or a stranger, so its look is a low flag.
 
 The engine is OpenCV's YuNet (finds faces, MIT) and SFace (compares them, Apache-2.0). `check-faces --setup` is the only
 thing that downloads them, into a cache of the user's, checked against a pinned sha256. insightface's packs are not
@@ -53,7 +54,7 @@ CACHE = f"{folders.STATE}/faces/cache.json"
 MIN_PX = 60  # a face narrower than this cannot be scored: "untrusted", never a pass
 SAME_PERSON = 0.363  # OpenCV's same-person cosine for SFace: no calibrated line goes under it
 FIXED_PASS = 0.55  # the pass line while a person has too few photos to calibrate (from one film, not calibrated)
-UNKNOWN = 0.25  # under this, a face is not named
+UNKNOWN = 0.25  # the closest stranger assumed while there is no one else's photo to measure against
 DUPLICATE = 0.95  # two photos this alike are one picture (two crops): neither vouches for the other
 SLACK = 0.005  # reading one face again moves its score this much: a score that close to a line reaches it
 TURNED_DEG = 45  # a head turned further than this from the camera cannot be compared
@@ -378,23 +379,30 @@ class Judge:
         mine = [p for p in mine if p.sha256 not in exclude] or mine
         return max((cosine(emb, p.emb) for p in mine), default=None)
 
+    def theirs(self, score: float, name: str) -> bool:
+        """Whether a face that scores `score` may be called `name`'s: it reaches their check line. Under it, it is as
+        likely a drawing, a toy or a stranger, and calling it theirs flags someone who may not even be in the picture."""
+        return score >= self.lines[name].check - SLACK
+
     def faces(self, img) -> list:
         """Every face found, as (dict of what is reported, embedding)."""
         out = []
         for f in self.engine.detect(img):
             emb = self.engine.embed(img, f)
             scores = {n: s for n in self.lines if (s := self._score(emb, n)) is not None}
-            name = max(scores, key=scores.get, default=None)
+            name = max((n for n, s in scores.items() if self.theirs(s, n)), key=scores.get, default=None)
+            score = scores[name] if name else max(scores.values(), default=None)
             look = self.reader.look(img, f)
-            out.append(({"box": [round(v, 1) for v in f.box], "px": f.px, "det": round(f.det, 3),
-                         "name": name if name and scores[name] >= UNKNOWN else None,
-                         "score": round(scores[name], 3) if name else None, "look": look}, emb))
+            if not name and scores and look["severity"]:  # there was someone to match, and it is none of them
+                look = {**look, "severity": "low", "unmatched": True}
+            out.append(({"box": [round(v, 1) for v in f.box], "px": f.px, "det": round(f.det, 3), "name": name,
+                         "score": None if score is None else round(score, 3), "look": look}, emb))
         return out
 
     def _anothers(self, emb, name: str) -> bool:
         """The face is clearly someone else's: under `name`'s check line and at another person's pass line. So a person
         who has left the picture is not scored on whoever is still in it."""
-        if self._score(emb, name) >= self.lines[name].check - SLACK:
+        if self.theirs(self._score(emb, name), name):
             return False
         return any(self._score(emb, n) >= line.pass_ - SLACK for n, line in self.lines.items() if n != name)
 
@@ -415,7 +423,7 @@ class Judge:
             taken.add(i)
             done.add(name)
             face = found[i][0]
-            face["name"] = name if score >= UNKNOWN else face["name"]
+            face["name"] = name if self.theirs(score, name) else face["name"]
             what = verdict(score, face["px"], self.lines[name])
             if what != "untrusted" and face["look"]["head_deg"] > TURNED_DEG:
                 what = "turned away"
@@ -547,7 +555,8 @@ def _likeness_flag(name: str, what: str, score, at=None):
 def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool = True) -> list:
     """A flag for each stretch in which a face looks into the lens, from `at` to `until` when `timed`. `to_camera`
     (True or character ids) is the shot's deliberate look: those faces are not judged, and nor is a face that cannot be
-    named (an invented character, an animal, a poor likeness), which may be any of them."""
+    named (an invented character, an animal, a poor likeness), which may be any of them. A look of a face that matched
+    none of the people with photos is low: it may be a drawing or a stranger."""
     from story_shorts.review import Flag
 
     by_name = {}
@@ -561,9 +570,10 @@ def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool =
             how = (f"gaze {worst['off_deg']:.0f} deg off the lens" if worst["basis"] == "iris" else
                    f"head direction only, yaw only, the eyes are not read: {worst['off_deg']:.0f} deg off the lens")
             what = f"{who} looks into the lens" if worst["basis"] == "iris" else f"{who}'s head faces the lens"
+            unmatched = ": it matches no one, so it may be a drawing or a stranger" if worst.get("unmatched") else ""
             hint = f" (deliberate? add {who} to the shot's \"to_camera\")" if name and to_camera else ""
             out.append(Flag("lens_look", worst["severity"],
-                            f"{what}{' ' + _when(a, b) if timed else ''} ({how}){hint}",
+                            f"{what}{' ' + _when(a, b) if timed else ''} ({how}){unmatched}{hint}",
                             a if timed else None, until=b if timed else None, who=name))
     return sorted(out, key=lambda f: f.at or 0)
 
