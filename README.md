@@ -4,7 +4,7 @@ A Claude Code plugin for making a short AI film, vertical (9:16) or widescreen (
 "let's make a short" and the **director** skill walks you through the story, the look, the narration, the references,
 the Blender blocking, the takes and the cut. Four crew agents (art designer, camera, layout, editor) and a reviewer do
 the specialist work. The bundled `story-shorts` command does the paid and file-heavy parts: image and video generation
-with Gemini, headless Blender renders, continuity checks and the rough cut.
+with Gemini (or HappyWan through OpenRouter), headless Blender renders, continuity checks and the rough cut.
 
 ## Install
 
@@ -15,6 +15,7 @@ You need:
 - [ffmpeg](https://ffmpeg.org/) with `ffprobe` on your PATH (Windows: `winget install Gyan.FFmpeg`; macOS: `brew install ffmpeg`; Linux: `sudo apt install ffmpeg`)
 - [Blender](https://www.blender.org/download/) 5.2 or newer (run headless; no add-on needed). On Linux, put `blender` on your PATH or set `[blender] path` in the film's `story-shorts.toml`: there is no standard install folder to look in.
 - A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+- An [OpenRouter](https://openrouter.ai/) API key, only for a film that uses HappyWan or has a `driver` shot
 
 This repository is the marketplace. In Claude Code:
 
@@ -31,6 +32,23 @@ Install at **user** scope: choose it when `/plugin install` asks, or run
 plugin only in the folder you installed from, so it would be off in the film folder that `init` makes inside it.
 
 Then run `/reload-plugins` or start a new session. The plugin puts `story-shorts` on the Bash tool's PATH.
+
+### Optional tools
+
+A stylised film with invented characters needs none of these. None is shipped with the plugin.
+
+| Tool | For | How to get it | Licence |
+|---|---|---|---|
+| [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) | `shot --tunnel` on a `driver` shot; not needed if you host the video yourself (`--source-url`) | Windows `winget install Cloudflare.cloudflared`; other systems, the linked page | Apache-2.0 |
+| [ComfyUI](https://github.com/comfyanonymous/ComfyUI), which you install and run yourself | `fix-frame`, and slow motion in the cut (`speed` below 1) | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
+| YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
+| mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
+
+The ComfyUI model files are, under its `models/` folder: for `fix-frame`,
+`diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors`,
+`text_encoders/qwen3vl_8b_int8_convrot.safetensors` and `vae/qwen_image_2.1_vae_bf16.safetensors`; for slow motion,
+`frame_interpolation/film_net_fp16.safetensors`. The insightface face models are not used: they are licensed for
+non-commercial research only.
 
 ## Your first film
 
@@ -60,11 +78,12 @@ GEMINI_API_KEY=your-key-here
 
 Never commit a real key. Then open the `my-film` folder in Claude Code and say "let's make a short". At stage 0 the
 director runs `story-shorts doctor` (checks uv, ffmpeg, Blender, the Python packages and the key; run it again when
-something on the machine changes) and, once per film, `story-shorts doctor --live` (small paid calls, one for each route the film uses; about <!-- models:begin doctor-live-cost -->US$0.25<!-- models:end doctor-live-cost --> for every route, that show a changed request before a film
+something on the machine changes; its lines on optional tools are information, apart from `cloudflared` on a film
+with a `driver` shot) and, once per film, `story-shorts doctor --live` (small paid calls, one for each route the film uses; about <!-- models:begin doctor-live-cost -->US$0.25<!-- models:end doctor-live-cost --> for every route, that show a changed request before a film
 depends on it; a film on HappyWan sends its own model's clip, <!-- models:begin doctor-clip-probe -->a 2 s clip at 480p, about US$0.10, or US$0.14 on Prime<!-- models:end doctor-clip-probe -->, in place of the
 Omni one; a film with no `blender` shot skips the restyle call; `--route <!-- models:begin doctor-routes -->restyle|frames|image|tts<!-- models:end doctor-routes -->` probes one route). A
 wrong-shape take points at the probe of its own route. Each session starts with
-`story-shorts status`, which shows the stage you are at, the paid videos the film holds (takes, untrimmed restyles, refused videos, group runs, billed calls with no video, each with the command that deals with it) and every `_old/` folder with what it keeps. `story-shorts off-spec <film> <film> ...` pools the Off spec counts of several films' spend logs (free, read-only), because one film makes too few calls to judge a change.
+`story-shorts status`, which shows the stage you are at, the paid videos the film holds (takes, untrimmed restyles, refused videos, group runs, billed calls with no video, each with the command that deals with it), the money spent on used, rejected and open results, renders and paid jobs that are not finished, and every `_old/` folder with what it keeps. `story-shorts off-spec <film> <film> ...` pools the Off spec counts of several films' spend logs (free, read-only), because one film makes too few calls to judge a change.
 
 ## The stages
 
@@ -80,9 +99,19 @@ Each stage ends only when you say yes. The film's state lives in `production.md`
 | 5 | Shot list | 12 | Rough cut |
 | 6 | References | 13 | Assemble and export |
 
-Each shot takes one of two routes: `blender` (block the shot in 3D, render a lit, value-coded clay pass, restyle it
-with Omni) or `frames` (generate start and end frames, then a clip). Details are in the
+Each shot takes one of three routes: `blender` (block the shot in 3D, render a lit, value-coded clay pass, restyle it
+with Omni), `frames` (generate start and end frames, then a clip) or `driver` (render the blocking with textured sets
+and props, then have HappyWan edit that video into footage). `driver` is for photoreal or mixed films, and films with
+real people, where a face or a prop must stay the same from shot to shot: the flat clay does not guarantee that. Those
+films also record why each shot has its route, and try 2 or 3 shots as a pilot before the full build. Before the paid
+takes, `story-shorts animatic` cuts the whole film from free pictures for you to approve. Details are in the
 [director skill](plugins/story-shorts/skills/director/SKILL.md).
+
+**Real people.** The brief lists them, and each one's `character.md` says `**Type:** real person`. Put their own photos
+in `02_references/characters/<name>/source/`, at least two different ones, cropped to that person. A photo is their
+identity reference, so no hero portrait is generated for them. `story-shorts check-faces` scores likeness on your
+machine; a score is a reason to look, never a verdict, and it is weak for young children. Attached photos go to the
+model providers, so use only photos you may send, of people who agreed to be in the film.
 
 The look is stated once and checked everywhere. The locked style gives the base look and its base grade. The director's colour script (`02_references/style/colour-script.md`) plans each change of grade, and each shot names its key in `mood`. Each light state of a location also gives its weather. The camera pastes them into the prompt, and `story-shorts check-clip` and `story-shorts check-cuts` check the take against the same words and images. The limits of the cut flags are provisional until they are set on real cuts.
 
@@ -95,26 +124,26 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 
 | Path | Stage | Written by | What it holds | Read by |
 |---|---|---|---|---|
-| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices | every command |
+| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices, budget cap, check limits (`[checks]`), local ComfyUI address (`[local]`) | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
-| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
-| `.story-shorts/` | any paid run | the tools | `spend.jsonl`, one line per paid call; `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/`, one lock file per record file, so parallel runs do not lose each other's updates (safe to ignore) | the cost gate, the cap and the record writers; never delete the log, never edit these files by hand |
+| `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a `driver` shot, or with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
+| `.story-shorts/` | any | the tools | `spend.jsonl`, one line per paid call; `outcomes.jsonl`, what became of each paid result and why a shot kept failing; `claims/`, one record per paid driver job, so no job is paid twice; `faces/`, face measurements of real people (kept out of git); `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/` and `held_takes/`, which keep parallel runs off each other's records and take numbers (safe to ignore) | the cost gate, the cap, `status` and the record writers; never delete the logs, never edit these files by hand, and delete a claim only when a command's message says to |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
-| `01_story/` | 1, 3, 4, 5 | director; `timing.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json` | `check-cuts` reads the first paragraph of `brief.md`; `narrate` reads `narration.json`; layout reads `timing.json` |
-| `02_references/` | 2, 6, 7 | art designer | `style/` (with `colour-script.md`: the colour plan and its keys), `voice/`, `characters/<name>/`, `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables) | `refs`, `frames`, `prompts`, `check-clip`, layout |
-| `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `shots/<shot>/` (`.blend`, `clay/`, `stills/`, `handoff.md`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, camera, reviewer |
+| `01_story/` | 1, 3, 4, 5, 12, 13 | director; `timing.json` and `captions.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json`, `captions.json` (optional: captions moved, retimed or hidden) | `check-cuts` reads the first paragraph of `brief.md`; `prompts` and `shot` read its film kind and real people; `narrate` reads `narration.json`; layout reads `timing.json`; `export` reads `captions.json` |
+| `02_references/` | 2, 6, 7 | art designer; `approved.json`: `approve` | `style/` (with `colour-script.md`: the colour plan and its keys), `voice/`, `characters/<name>/` (a real person's own photos in its `source/`), `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables), `approved.json` (approved images of real people and where each came from) | `refs`, `frames`, `prompts`, `check-clip`, `check-faces`, `check-props`, layout |
+| `03_blender/` | 7, 8, 9 | layout | `locations/` (location blockouts), `standins/`, `library/` (textured sets, props and lights for driver renders), `shots/<shot>/` (`.blend`, `clay/`, `stills/`, `handoff.md`; for a driver shot, `driver/` and `driver_overrides.json`), `clay-values.json`; a set or stand-in has `<name>-handoff.md` beside its `.blend` | `clay`, `check-clay`, `check-standin`, `driver`, `check-motion`, `check-props`, `shot`, camera, reviewer |
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
-| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json` | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve` |
-| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for | `check-clip`, `cut` |
-| `07_edit/` | 4, 12, 13 | editor | `vo/` (the narration recordings), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export` |
+| `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json`; `gates.json` (what the pilot and animatic approvals cover, written by `approve` and `animatic`) | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve`, `status` |
+| `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for; `_edits/` records what each `edit` was asked to change | `check-clip`, `cut` |
+| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export`, `approve` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
-| `qc/` | 2, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/`, `locations/`, `references/`, `clay/` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
+| `qc/` | 2 to 4, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/` (with `fix/`, the `fix-frame` candidates), `locations/`, `references/`, `clay/`, `motion/`, `faces/`, `props/`, `patch/`, `narration/` (narration drafts), `flaws.json`, `flag-answers.jsonl` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
 | `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
 
-Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend log, the cap's reservations and the `locks/` folder of lock files, all kept by the tools), `08_exports/` and
+Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend and outcome logs, the claims of paid driver jobs, the cap's reservations and the `locks/` folder of lock files, all kept by the tools), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
 style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`, each with an optional fix type (`--fix`, or `--set-fix N TYPE` on one already logged; a typed fix also replaces the suggestion on that take's kept-reject line); when none is typed, the block shows the fix the take's flags suggest, marked `suggested` (a check-clip or check-group report stores it as `suggested_fix`, and an older report has it worked out on reading; it is advice, never a decision); each fix line also shows its estimated cost, and the cost of each other paid fix after `also`, worked out for free from the clip's length and resolution with the same functions the paid commands quote with (no network; `--dry-run` is the quote); `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). A paid result that a re-run replaces is never lost: `story-shorts refs --force` and
-`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. One thing stays serial: two paid commands on the same shot or group must not run at once, because the take or run number is picked before the paid call and both would write the same video file. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
+`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. One thing stays serial: do not run two paid commands on the same shot or group at once, because a group's run number and a driver take's number are picked before the paid call, so a second run can pick the same one. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
 
 ## What it costs
 
@@ -122,7 +151,10 @@ Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`
 `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
-and make the keeper at 720p. With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan -->, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
+and make the keeper at 720p. A `driver` shot is edited by the `[models] driver` model (HappyWan or HappyWan Prime) whatever
+`video` is, and is billed for each second of its driver video at the model's edit price below. After two rejected paid
+results on a shot, the next paid call on it is refused until the cause is written down (`story-shorts take cause`).
+With `video = "alibaba/happywan"` (or `alibaba/happywan-prime`) under `[models]`, clips run <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan -->, tests are at 480p and keepers at 720p, and the key is `OPENROUTER_API_KEY` in `.env`; Blender shots still restyle on Omni. Video on OpenRouter is not eligible for Zero Data Retention. A failed job that OpenRouter still charged is not in the spend log; check openrouter.ai/activity. Blender work, clay renders and cuts are free, and so is `check-cuts --added-to` (it lists the sounds an effects mix adds to the file it was mixed onto; not one quieter than -36 dBFS below 4 kHz).
 
 Every model story-shorts has a record for, with its limits and estimated prices (a model with no record is read as Omni, and `story-shorts doctor` says so):
 
@@ -144,6 +176,45 @@ Every model story-shorts has a record for, with its limits and estimated prices 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
 says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; an image reply that held no image, or narration audio that the voice backend could not write, was paid for but is not in the spend log. An image that came back but could not be read or saved is in the log ("billed, image not saved").
+
+## Free checks and fixes
+
+The crew runs these for you. All are free and run on your machine, except the narration draft.
+
+| Command | What it does |
+|---|---|
+| `story-shorts driver <shot>` | renders a `driver` shot's video from its blocking (`--init-library` once per film starts the library of textured sets and props) |
+| `story-shorts check-motion <shot>` | finds physics and staging faults in the blocking, such as a hovering prop or a door through furniture; it needs that library |
+| `story-shorts animatic` | cuts the film from drivers, clays, frames or labelled cards, for `story-shorts approve animatic` |
+| `story-shorts take` | records each paid result as kept or rejected, and adds a clip made elsewhere as a take |
+| `story-shorts check-faces <image or clip>` | likeness of real people against their `source/` photos, and looks into the lens |
+| `story-shorts check-props` | a sheet of every key prop in every shot beside its reference, with its size |
+| `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI |
+| `story-shorts patch <take>` | covers part of a still-camera take with a clean plate; the result is a new take |
+| `story-shorts narrate --draft` | paid, one review call: alternative versions of the whole narration to pick lines from; `narration.json` is not changed |
+
+`cut` also applies free edits written in a shot's `edit` in `shots.json` (take part of another take, drop a range,
+reverse, change speed, hold, dissolve, match the light, reuse a sound), and never changes a take. Try these before a
+paid retake. A clay or driver render that was cut off keeps its finished drawings while its inputs are unchanged: run the command
+again.
+
+## What leaves your machine
+
+A paid command sends its prompt and the pictures and clips it attaches to the model's provider: Google, or OpenRouter
+and the model's maker for HappyWan. Photos of real people that a call attaches go with it. story-shorts cannot delete
+what a provider keeps.
+
+- **A `driver` take:** the driver video, the shot's reference images (as smaller JPEGs) and the prompt go to
+  OpenRouter and HappyWan's maker. They fetch the video from a public address: with `--tunnel`, a temporary Cloudflare
+  quick tunnel from your machine (one random path that serves only that video; anyone with the address can fetch it
+  until the command ends), or with `--source-url`, your own host, until you take the file down. It is sent only after
+  you confirm it shows no real face and no private text (`story-shorts approve <shot>:driver --face-free`). Afterwards
+  `check-clip` sends stills of the take, with character, prop and look pictures, to the review model (`--no-check`
+  leaves that out).
+- **`narrate --draft`:** the brief, the script, the narration lines and each shot's action go to the review model.
+- **`check-clip` of an edited take:** stills of the source and of the edit go to the review model.
+- **ComfyUI:** frames go to the address in `[local] comfy_url`, by default your own machine.
+- **`check-faces --setup`** downloads two model files from GitHub and sends nothing about your film.
 
 ## Optional: live Blender connection
 

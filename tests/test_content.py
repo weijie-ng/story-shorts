@@ -278,7 +278,7 @@ def test_the_folder_maps_say_which_file_is_the_source_of_the_words_and_who_reads
     claude = _read("src/story_shorts/templates/project/CLAUDE.md")
     for text in (readme, claude):
         assert "narration.json` is the source of the spoken words" in text.replace("\r\n", "\n").replace("\n", " ")
-    assert "no command reads it" in claude and "| `qc/` | 2, 6 to 13 |" in claude
+    assert "no command reads it" in claude and "| `qc/` | 2 to 4, 6 to 13 |" in claude
     assert "cap's reservation files" in claude
     assert "source of the spoken words and `script.md` is your draft" in _read("skills/director/SKILL.md")
     assert "README's \"The film folder\"" not in _read("skills/director/SKILL.md")
