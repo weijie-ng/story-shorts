@@ -63,7 +63,7 @@ def _spoken(root: Path, line: str, phrase_list: list, dur_s: float) -> "list | N
         return voice_onsets.phrase_times(path, phrase_list)
     except (OSError, EOFError, wave.Error, ProjectError) as e:
         print(f"note: the captions of {line} are timed by their length: {path.name} could not be read "
-              f"({e or type(e).__name__})")
+              f"({str(e) or type(e).__name__})")
         return None
 
 
