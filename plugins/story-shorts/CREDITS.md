@@ -115,3 +115,9 @@ Reworded from https://github.com/zenstory-ai/drama-skills at commit `745075395ed
 (`skills/short-drama-review/references/generated-media.md`, `skills/short-drama-edit/references/editing-guide.md`,
 `skills/short-drama-storyboard/references/stage-contract.md`), MIT licence, Copyright (c) 2026 drama-skills
 contributors (the permission notice is the MIT text printed above).
+
+## skills/director (studying a video the user brings)
+
+Picking the first frame and each scene change with ffmpeg follows https://github.com/bradautomates/claude-video
+(`skills/watch/scripts/frames.py`) at commit `03ceb42f7fa2c4439aca01752118044baabffb8f`, MIT licence, Copyright (c) 2026
+Bradley Bonanno (the permission notice is the MIT text printed above). Its code is not copied.
