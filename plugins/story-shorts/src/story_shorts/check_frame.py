@@ -163,7 +163,7 @@ def frame_slot(root: Path, name: str) -> "tuple[str, str] | None":
     if role is None:
         return None
     shot = look_light.merged(spec, sid)
-    if shot.get("route") == "blender" or (role == "start" and shot.get("chain")):
+    if shot.get("route") in ("blender", "driver") or (role == "start" and shot.get("chain")):
         return None
     return sid, "first" if role == "start" else "last"
 

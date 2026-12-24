@@ -2,6 +2,8 @@
 
 Copy this `_template` folder to `characters/<name>/` for each character. See `STANDARDS.md` in the art-designer skill's `references/` folder.
 
+- **Type:** animated character / real person / animal
+
 ## Files (make them in this order)
 - [ ] `portrait.png` (1:1): **hero image.** Front head-and-shoulders, neutral expression. Approve this before anything else.
 - [ ] `fullbody.png` (9:16): head to shoes, same outfit, generated *from* the portrait

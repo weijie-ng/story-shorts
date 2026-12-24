@@ -1,16 +1,24 @@
-"""`story-shorts approve <id>`: approve a frame, or a shot's clay as `<shot>:clay` (see approvals.approve)."""
+"""`story-shorts approve <id>`: approve a frame, a shot's clay (`<shot>:clay`) or driver render (`<shot>:driver`), or
+the `pilot` or `animatic` gate (see approvals.approve)."""
 from story_shorts.approvals import FRAMES, approve
 from story_shorts.project import find_root
 
 
 def register(sub) -> None:
-    p = sub.add_parser("approve", help=f"Approve a frame ({FRAMES}) by its id, or a shot's clay as <shot>:clay.")
-    p.add_argument("id", help="the frame id, e.g. S01_start, or <shot>:clay, e.g. S04:clay")
+    p = sub.add_parser("approve", help=f"Approve a frame ({FRAMES}) by its id, a shot's <shot>:clay or <shot>:driver, "
+                                       "or the pilot or animatic gate.")
+    p.add_argument("id", help="the frame id, e.g. S01_start, or <shot>:clay, <shot>:driver, pilot or animatic")
     p.add_argument("--override", metavar="REASON",
-                   help="approve a clay although its checks have must-fix flags; only when the user decided to "
-                        "accept them (REASON is recorded). Applies to <shot>:clay only.")
+                   help="approve a clay or driver although its checks have must-fix flags; only when the user decided "
+                        "to accept them (REASON is recorded)")
+    p.add_argument("--face-free", action="store_true",
+                   help="<shot>:driver only: record that the USER confirmed no real face and no private text is "
+                        "visible in it, since a driver take may put the file on a public URL")
+    p.add_argument("--shots", metavar="S01,S04",
+                   help="pilot only: the shots whose kept (else newest) takes the pilot covers")
 
 
 def run(args) -> int:
-    print(approve(find_root(), args.id, args.override))
+    shots = None if args.shots is None else [s.strip() for s in args.shots.split(",") if s.strip()]
+    print(approve(find_root(), args.id, args.override, face_free=args.face_free, shots=shots))
     return 0

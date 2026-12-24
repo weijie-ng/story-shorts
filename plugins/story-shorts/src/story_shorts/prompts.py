@@ -6,8 +6,10 @@ from the variables file (default 02_references/refs.json) plus shots.json's own 
 "@file.md#Heading" reads the quoted (> ...) lines under that heading. Anything under a file's
 "## Takes" heading (the take log) is kept when the file is rebuilt.
 
-A shot's "route" is "blender" (the default: Omni restyles the shot's approved clay, so it needs no "mode")
-or "frames" (start frames or ingredients, with a "mode").
+A shot's "route" is "blender" (the default: Omni restyles the shot's approved clay, so it needs no "mode"),
+"driver" (a video model edits the shot's textured driver render, so no "mode" either) or "frames" (start frames or
+ingredients, with a "mode"). The other optional keys are in shot_fields; "eyeline" becomes the EYELINES: line.
+An edit-only shot (made in the cut from another shot's take) gets no prompt file.
 
 A shot may name its colour-script key in "mood" (see look_light.py): a key name such as "warm-attic". The prompt file
 shows it as a **Mood:** line; the key's grade reaches the prompt through its variable in the shot's "style".
@@ -16,12 +18,13 @@ import json
 import re
 from pathlib import Path
 
-from story_shorts import clay, clay_check, folders, frame_sentence, grouping, look_light, prompt_checks, records, video_models
+from story_shorts import (clay, clay_check, driver_files, film_facts, folders, frame_sentence, grouping, look_light,
+                          prompt_checks, records, shot_fields, video_models)
 from story_shorts.characters import NOT_TEXT_KEYS, character_dirs
 from story_shorts.jobs import load_spec, resolve_spec
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.props import described_in, named_props, prop_locked
-from story_shorts.shotfile import CLAY_MODE, GROUP_ID, RUNS_HEADER, SHOT_ID, TAKES_HEADER
+from story_shorts.shotfile import CLAY_MODE, DRIVER_MODE, GROUP_ID, RUNS_HEADER, SHOT_ID, TAKES_HEADER
 from story_shorts.variables import expand
 
 SHOTS_FILE = f"{folders.PROMPTS}/shots.json"
@@ -36,6 +39,9 @@ FIELDS = [
     ("sound", "SOUND"),
     ("text", "ON-SCREEN TEXT"),
 ]
+# Every field a prompt may hold, in prompt order: FIELDS, which each shot needs, and the optional "eyeline". Whatever
+# reads a shot's prompt (the build, a group's prompt, the prompt checks) goes through this, not FIELDS.
+PROMPT_FIELDS = FIELDS + [("eyeline", "EYELINES")]
 MODES = {
     "T2V": "Text→Video",
     "F2V": "Frames→Video",
@@ -43,8 +49,11 @@ MODES = {
     "EXT": "Extend",
     "V2V": "Video→Video",
 }
-ROUTES = ("blender", "frames")
+ROUTES = ("blender", "frames", "driver")
 DEFAULT_ROUTE = "blender"
+# The first line of a driver shot's prompt: the video model edits a video it is sent, beside reference images.
+DRIVER_EDIT = "EDIT: Turn the input video into the footage described below. Keep its camera, framing, timing and movements."
+DRIVER_REFS = " Take the look of each character and prop from the reference images."
 SHOT_LIST = f"{folders.STORY}/shot-list.md"
 RULE_SECTIONS = ("Locked description", "Moving", "Cannot")  # a character's rules, which prompts pull in by variable
 PASTE_MIN = 40  # a verbatim run this long, from one of those sections, was pasted rather than pulled in
@@ -97,12 +106,12 @@ def _check(spec, name: str, family: str = "the restyle model") -> None:
         if not isinstance(sid, str) or not re.fullmatch(SHOT_ID, sid):
             raise ProjectError(f'{name}: shot {index + 1} has "id" {sid!r}; expected a shot id like S01 or S10a')
         shot = {**defaults, **raw}
-        dur = shot.get("dur")
-        if not isinstance(dur, str) or not re.fullmatch(r"\d+s", dur):
+        dur, edit_only = shot.get("dur"), shot_fields.is_edit_only(raw)  # an edit-only shot's length is its range
+        if (dur is not None or not edit_only) and not (isinstance(dur, str) and re.fullmatch(r"\d+s", dur)):
             raise ProjectError(f'{name}: {sid} has "dur" {dur!r}; expected whole seconds such as "6s"')
         route = shot.get("route", DEFAULT_ROUTE)
         if route not in ROUTES:
-            raise ProjectError(f'{name}: {sid} has "route" {route!r}; expected "blender" or "frames"')
+            raise ProjectError(f'{name}: {sid} has "route" {route!r}; expected "blender", "frames" or "driver"')
         if "mood" in shot and not (isinstance(shot["mood"], str) and look_light.KEY_NAME.fullmatch(shot["mood"])):
             raise ProjectError(f'{name}: {sid} has "mood" {shot["mood"]!r}; expected a colour-script key such as '
                                '"warm-attic"')
@@ -110,8 +119,18 @@ def _check(spec, name: str, family: str = "the restyle model") -> None:
             raise ProjectError(f'{name}: {sid} has "group" {shot["group"]!r}; expected a group id like G01')
         if "solo" in shot and not isinstance(shot["solo"], bool):
             raise ProjectError(f'{name}: {sid} has "solo" {shot["solo"]!r}; expected true or false')
+        shot_fields.check_shot(shot, f"{name}: {sid}")
+        if edit_only:
+            if dropped := [k for k in ("group", "chain", "frames") if raw.get(k)]:
+                raise ProjectError(f"{name}: {sid} is edit-only (made from another shot's take), so it takes no "
+                                   + " or ".join(f'"{k}"' for k in dropped))
+            continue
         chain = bool(shot.get("chain"))
-        if route == "blender":  # anything that would be sent on the Frames route must not be silently dropped
+        if route == "driver":
+            if chain or shot.get("frames") or shot.get("group"):
+                raise ProjectError(f'{name}: {sid} is a driver shot: a video model edits its driver render, so it takes '
+                                   'no "frames", "chain" or "group"')
+        elif route == "blender":  # anything that would be sent on the Frames route must not be silently dropped
             if chain or shot.get("frames"):
                 raise ProjectError(f'{name}: {sid} is a Blender shot (the default route): {family} restyles its clay, so '
                                    'it takes no "frames" or "chain"; give it "route": "frames" to start from frames')
@@ -122,6 +141,9 @@ def _check(spec, name: str, family: str = "the restyle model") -> None:
                 raise ProjectError(f"{name}: {sid}: no '{key}' field (set it on the shot or in defaults)")
         if chain and index == 0:
             raise ProjectError(f"{name}: {sid} is chained, but it is the first shot")
+        if chain and shot_fields.is_edit_only(shots[index - 1]):
+            raise ProjectError(f"{name}: {sid} is chained to {shots[index - 1]['id']}, an edit-only shot, which has no "
+                               "take of its own")
         if "clay_checks" in raw:  # a malformed block fails here, before any file is written
             clay_check.parse_intents(raw["clay_checks"], f"{name}: {sid}")
 
@@ -190,11 +212,11 @@ def _shot_list_warnings(root: Path, spec: dict) -> list[str]:
     for sid in both_json:
         row, shot = listed[sid], shots[sid]
         m = re.search(r"\d+", row.get("dur", ""))
-        if m and f"{int(m.group())}s" != shot["dur"]:
+        if m and shot.get("dur") and f"{int(m.group())}s" != shot["dur"]:
             out.append(f'warn  shot list: {sid} has length {int(m.group())} s in the shot list but "dur" '
                        f'{shot["dur"]} in shots.json')
         route, want = row.get("route", "").lower(), shot.get("route", DEFAULT_ROUTE)
-        if route in ROUTES and route != want:
+        if route in ROUTES and route != want and not shot_fields.is_edit_only(shot):
             out.append(f'warn  shot list: {sid} has route {route} in the shot list but "route" {want} in shots.json')
         if any("group" in r for r in rows):
             listed_group = row.get("group", "")
@@ -208,11 +230,15 @@ def _shot_list_warnings(root: Path, spec: dict) -> list[str]:
     return out
 
 
+def _generated(spec: dict) -> list[dict]:
+    """The shots that get a prompt: all but the edit-only ones."""
+    return [s for s in spec["shots"] if not shot_fields.is_edit_only(s)]
+
+
 def _feasibility_warnings(root: Path, spec: dict) -> list[str]:
     """The stage-5 size warnings (true heights against a `sizes` ask). Advice only."""
     defaults = spec.get("defaults", {})
-    blender = [s for s in spec.get("shots", [])
-               if not isinstance(s, dict) or {**defaults, **s}.get("route", DEFAULT_ROUTE) == "blender"]
+    blender = [s for s in _generated(spec) if {**defaults, **s}.get("route", DEFAULT_ROUTE) == "blender"]
     return clay_check.feasibility_warnings(root, {**spec, "shots": blender})
 
 
@@ -231,18 +257,19 @@ def _frame_job_warnings(root: Path) -> list[str]:
 
 
 def _clay_checks_warnings(root: Path, spec: dict) -> list[str]:
-    """A shot's `clay_checks` that cannot work: on a "frames" route shot (it has no clay), or naming a character
+    """A shot's `clay_checks` that cannot work: on a "frames" or "driver" route shot (it has no clay), or naming a character
     that is not one of the shot's characters. Advice only."""
     import contextlib
     import io
 
     out = []
-    for raw in spec["shots"]:
+    for raw in _generated(spec):
         if not isinstance(raw.get("clay_checks"), dict):
             continue
         sid = raw["id"]
-        if {**spec.get("defaults", {}), **raw}.get("route", DEFAULT_ROUTE) != "blender":
-            out.append(f"warn  {sid}: clay_checks ignored: frames route (only a Blender shot has a clay)")
+        route = {**spec.get("defaults", {}), **raw}.get("route", DEFAULT_ROUTE)
+        if route != "blender":
+            out.append(f"warn  {sid}: clay_checks ignored: {route} route (only a Blender shot has a clay)")
             continue
         try:
             intents = clay_check.parse_intents(raw["clay_checks"], sid)
@@ -290,7 +317,7 @@ def _pasted_rule_warnings(root: Path, spec: dict) -> list[str]:
         return []
     defaults = spec.get("defaults", {})
     out = []
-    for raw in spec["shots"]:
+    for raw in _generated(spec):
         shot = {**defaults, **raw}
         fields = {k: re.sub(r"\s+", " ", v) for k, v in shot.items() if k not in NOT_TEXT_KEYS and isinstance(v, str)}
         for name, sections in rules.items():
@@ -318,12 +345,12 @@ def _unpasted_prop_warnings(root: Path, spec: dict) -> list[str]:
     is nowhere in the shot's expanded prompt. Omni then draws the prop from its name alone. Advice only."""
     variables, defaults = spec["variables"], spec.get("defaults", {})
     out = []
-    for raw in spec["shots"]:
+    for raw in _generated(spec):
         shot = {**defaults, **raw}
         action = shot.get("action")
         if not isinstance(action, str):
             continue
-        whole = " ".join(expand(shot[k], variables) for k, _l in FIELDS if isinstance(shot.get(k), str))
+        whole = " ".join(expand(shot[k], variables) for k, _l in PROMPT_FIELDS if isinstance(shot.get(k), str))
         for folder in named_props(root, expand(action, variables)):
             if described_in(root, folder, whole):
                 continue
@@ -384,6 +411,8 @@ def _group_file(root: Path, spec: dict, gid: str, windows: list, prompt: str, or
 def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[Path], int]:
     root = Path(root)
     spec = _load(root, Path(shots_path or SHOTS_FILE))
+    if refusal := film_facts.route_refusal(root, spec):  # not in _load: other commands read the shots through it
+        raise ProjectError(refusal)
     variables = spec["variables"]
     defaults = spec.get("defaults", {})
     problems = 0
@@ -416,19 +445,27 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
         sid = shot["id"]
         if only and only not in sid:
             continue
+        if shot_fields.is_edit_only(shot):
+            print(f"skip  {sid}: edit-only shot (its \"edit\" has \"from\"): no prompt file")
+            continue
         shot = {**defaults, **shot}
-        blender = shot.get("route", DEFAULT_ROUTE) == "blender"
-        chain = bool(shot.get("chain"))  # never on a Blender shot: _check saw to it
+        route = shot.get("route", DEFAULT_ROUTE)
+        blender, driver = route == "blender", route == "driver"
+        chain = bool(shot.get("chain"))  # never on a Blender or driver shot: _check saw to it
+        driver_mp4 = driver_files.driver_paths(root, sid).mp4.relative_to(root).as_posix() if driver else None
         clay_mp4 = clay.clay_paths(root, sid).mp4.relative_to(root).as_posix() if blender else None
         files = [f"{folders.REFERENCES}/{p}.png" for p in shot.get("attach", [])]
         files += [f"{folders.FRAMES}/{p}.png" for p in shot.get("frames", [])[1 if chain else 0:]]
         files += [clay_mp4] if blender else []
+        files += [driver_mp4] if driver else []
         for f in files:
             if not (root / f).exists():
                 print(f"warn  {sid}: missing {f}")
 
-        lines = []
-        for key, label in FIELDS:  # every field is there: _check saw to it
+        lines = [DRIVER_EDIT + (DRIVER_REFS if shot.get("attach") else "")] if driver else []
+        for key, label in PROMPT_FIELDS:
+            if key not in shot:  # only "eyeline": _check saw to the others
+                continue
             text = re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
             if key == "camera" and blender:  # a 9:16 restyle: the output frame, in words (#40)
                 text = frame_sentence.add_to_camera(text, aspect)
@@ -441,11 +478,15 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
 
         if blender:
             mode = CLAY_MODE
+        elif driver:
+            mode = DRIVER_MODE
         else:
             mode = "Frames→Video (chained)" if chain else MODES.get(shot["mode"], shot["mode"])
         head = [f"# {sid} · {shot['dur']} · {mode}", ""]
         if blender:  # what Omni restyles; `story-shorts shot` sends it only once it is approved
             head.append(f"**Clay:** `{clay_mp4}`")
+        elif driver:  # what the video model edits
+            head.append(f"**Driver:** `{driver_mp4}`")
         elif chain:
             prev = order[index - 1]  # never the first shot: _check saw to it
             end = f" · end `{folders.FRAMES}/{shot['frames'][1]}.png`" if shot.get("frames") else ""

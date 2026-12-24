@@ -1,5 +1,5 @@
 """HappyWan's rule set for the advisory prompt checks (prompt_checks runs it for the shots the film's HappyWan model
-receives, which are its Frames shots; a Blender shot is read by the rules of the film's restyle model). Advice only:
+receives, which are its Frames shots and its driver shots; a Blender shot is read by the rules of the film's restyle model). Advice only:
 they never change the exit code. The limits and the family name come from the film's video-model record. CHECKS
 declares each check here with its scope; the checks that fit every model (control tags, an empty SOUND) are in
 wording_checks."""
@@ -52,14 +52,14 @@ class Rules:
     """HappyWan's rule set for one `prompts` run (see prompt_checks): `shot` returns the messages for one shot."""
 
     def __init__(self, root: Path, spec: dict):
-        self.caps = video_models.video_model(load_config(root).models["video"])
+        self.cfg = load_config(root)
 
     def shot(self, raw: dict, shot: dict, texts: dict, route: str) -> list[str]:
         """H1, H2 and the reference lines on one shot; `texts` are its expanded text fields."""
-        from story_shorts.prompts import FIELDS  # lazily: prompts imports this module
+        from story_shorts.prompts import PROMPT_FIELDS  # lazily: prompts imports this module
 
-        caps = self.caps
-        prompt = "\n".join(f"{label}: {texts[key]}" for key, label in FIELDS if key in texts)
+        caps = video_models.video_model_for(self.cfg, route)  # a driver shot goes to [models] driver
+        prompt = "\n".join(f"{label}: {texts[key]}" for key, label in PROMPT_FIELDS if key in texts)
         messages = []
         if long := _long_prompt(caps, len(prompt)):  # H1
             messages.append(long)
@@ -74,4 +74,5 @@ class Rules:
 
     def group(self, gid: str, prompt: str) -> list[str]:
         """H1 on a group's prompt (the whole take)."""
-        return [m for m in (_long_prompt(self.caps, len(prompt)),) if m]
+        caps = video_models.video_model_for(self.cfg, "frames")
+        return [m for m in (_long_prompt(caps, len(prompt)),) if m]

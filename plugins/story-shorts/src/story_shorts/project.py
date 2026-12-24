@@ -31,11 +31,15 @@ DEFAULT_MODELS = {
     "video": "gemini-omni-1.2-flash",
     "review": "gemini-4-hydrogen",
     "tts": "gemini-3.8-flash-tts",
+    "driver": model_table.DEFAULT_DRIVER_MODEL,  # edits a driver shot's render (video_models.driver_model)
 }
 DEFAULT_PRICES = model_table.default_prices(DEFAULT_MODELS["image"])  # the records hold the figures
 DEFAULT_GFLOW = {"output_dir": "", "gap_s": 90}
 DEFAULT_BLENDER = {"path": "", "standin_iou": 0.85}
 ASPECTS = ("9:16", "16:9")
+# [checks]: the limits the free checks flag at. A cut's light step in L* (medium, high), the widest angle between a head
+# and the lens that counts as looking into it, and how far a prop's size may be off its clay or driver, in percent.
+DEFAULT_CHECKS = {"light_step_medium": 4, "light_step_high": 8, "lens_deg": 35, "prop_size_pct": 10}
 
 
 @dataclass
@@ -51,6 +55,7 @@ class Config:
     letterbox: str | None = None
     blender: dict = field(default_factory=dict)
     cap_usd: float | None = None  # [budget] cap_usd: no cap when unset
+    checks: dict = field(default_factory=lambda: dict(DEFAULT_CHECKS))  # [checks], over DEFAULT_CHECKS
 
 
 def check_layout(root: Path) -> None:
@@ -90,7 +95,7 @@ def load_config(root: Path) -> Config:
         raise ProjectError(f"{CONFIG_NAME} not found in {root}") from None
     except tomllib.TOMLDecodeError as e:
         raise ProjectError(f"{CONFIG_NAME} is not valid TOML: {e}") from None
-    for table in ("models", "prices", "gflow", "blender", "budget"):
+    for table in ("models", "prices", "gflow", "blender", "budget", "checks"):
         if not isinstance(data.get(table, {}), dict):
             raise ProjectError(f"{CONFIG_NAME}: [{table}] must be a table")
     backend = data.get("backend", "api")
@@ -106,6 +111,14 @@ def load_config(root: Path) -> Config:
     if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or not cap > 0):
         raise ProjectError(f"{CONFIG_NAME}: [budget] cap_usd = {cap!r} is not valid; use a number above zero, "
                            "or remove the line for no cap")
+    checks = data.get("checks", {})
+    unknown = [k for k in checks if k not in DEFAULT_CHECKS]
+    if unknown:
+        raise ProjectError(f"{CONFIG_NAME}: [checks] has unknown key(s) {', '.join(map(repr, unknown))}; the known keys "
+                           f"are {', '.join(DEFAULT_CHECKS)}")
+    for key, value in checks.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+            raise ProjectError(f"{CONFIG_NAME}: [checks] {key} = {value!r} is not valid; use a number above zero")
     title = data.get("title", "Untitled")
     models = {**DEFAULT_MODELS, **data.get("models", {})}
     image_size = models.pop("image_size", None) or "2K"
@@ -122,6 +135,7 @@ def load_config(root: Path) -> Config:
         letterbox=letterbox,
         blender={**DEFAULT_BLENDER, **data.get("blender", {})},
         cap_usd=float(cap) if cap is not None else None,
+        checks={**DEFAULT_CHECKS, **checks},
     )
 
 

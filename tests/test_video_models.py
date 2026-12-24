@@ -109,9 +109,9 @@ def test_every_record_declares_a_role_and_every_route_has_a_model_that_serves_it
         assert any(role in rec.roles for rec in model_table.VIDEO_MODELS.values()), route
 
 
-def test_a_restyle_record_prices_every_resolution_it_lists():
+def test_a_record_that_edits_prices_every_resolution_it_lists():
     for name, rec in model_table.VIDEO_MODELS.items():
-        if "restyle" in rec.roles:
+        if rec.roles & {"restyle", "driver"}:
             assert set(rec.edit_prices) == set(rec.resolutions), name
         else:
             assert not rec.edit_prices, name

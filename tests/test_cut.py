@@ -493,3 +493,16 @@ def test_cut_says_an_unusable_flaws_file(film, monkeypatch, capsys):
     (film / "qc" / "flaws.json").write_text("{nope", encoding="utf-8")
     assert main(["cut", "--plain", "--out", "07_edit/a.mp4"]) == 0
     assert "qc/flaws.json could not be read" in capsys.readouterr().out
+
+
+def test_the_cut_refuses_an_unknown_edit_key_and_names_the_known_ones(film):
+    from story_shorts.cut import _shots
+    from story_shorts.edit_ops import EDIT_KEYS
+
+    f = film / "05_prompts" / "shots.json"
+    f.write_text(json.dumps({"shots": [{"id": "S01", "edit": {"sped": 2}}]}), encoding="utf-8")
+    with pytest.raises(ProjectError, match=r"""S01: unknown "edit" key\(s\) 'sped'; the known keys are reframe, from,"""):
+        _shots(film)
+    f.write_text(json.dumps({"shots": [{"id": "S01", "edit": {k: None for k in EDIT_KEYS if k != "reframe"}}]}),
+                 encoding="utf-8")
+    assert _shots(film)[0]["id"] == "S01"

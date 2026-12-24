@@ -35,10 +35,10 @@ def shot_timings(narration: dict, takes: dict, *, tail_s: float = 0.5, min_s: in
 
 def _limits(root: Path, default: int) -> "tuple[callable, object]":
     """(shot id -> the longest clip its route makes, the film's Frames model record). A Frames shot on a HappyWan
-    film runs longer than `default`. The route comes from 05_prompts/shots.json (the default route is blender); the
-    lookup raises KeyError for a shot with no route yet (the file is still the template at stage 4) and gives
-    `default` when the file or config is unreadable."""
-    from story_shorts import video_models
+    film runs longer than `default`, and an edit-only shot, which no model makes, has no limit. The route comes
+    from 05_prompts/shots.json (the default route is blender); the lookup raises KeyError for a shot with no route
+    yet (the file is still the template at stage 4) and gives `default` when the file or config is unreadable."""
+    from story_shorts import shot_fields, video_models
     from story_shorts.project import load_config
 
     try:
@@ -50,10 +50,13 @@ def _limits(root: Path, default: int) -> "tuple[callable, object]":
         spec = json.loads((root / folders.PROMPTS / "shots.json").read_text(encoding="utf-8"))
         defaults = spec.get("defaults") or {}
         routes = {s["id"]: {**defaults, **s}.get("route", "blender") for s in spec["shots"]}
+        edit_only = {s["id"] for s in spec["shots"] if shot_fields.is_edit_only(s)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return (lambda shot: default), frames
 
     def lookup(shot):
+        if shot in edit_only:
+            return math.inf
         return video_models.video_model_for(cfg, routes[shot]).max_s
     return lookup, frames
 

@@ -92,8 +92,10 @@ def check_structure(spec: dict, caps) -> None:
                                    "a group is a run of consecutive shots")
         for m in members:  # E3
             if m.get("route", "blender") != "frames":
-                raise ProjectError(f'{gid}: {m["id"]} is a Blender shot; only "frames" shots can share a call '
-                                   "(a Blender shot is a restyle of its clay)")
+                kind, why = (("driver", "an edit of its driver video") if m.get("route") == "driver"
+                             else ("Blender", "a restyle of its clay"))
+                raise ProjectError(f'{gid}: {m["id"]} is a {kind} shot; only "frames" shots can share a call '
+                                   f"(a {kind} shot is {why})")
         total = sum(_secs(m) for m in members)  # E4
         limit, both = _limit(members, caps)
         if total > limit:
@@ -149,18 +151,18 @@ def build_prompt(root, spec: dict, gid: str, members: "list | None" = None) -> s
     A field that reads the same in every shot (style, lighting, location, voice, sound, text) is written once at the
     top; a field that differs is written inside each shot's range. "camera" and "action" are always per shot.
     `members` lets a lone retake pass one shot of the group (it then reads as one take with one range)."""
-    from story_shorts.prompts import FIELDS
+    from story_shorts.prompts import PROMPT_FIELDS
 
     chosen = members if members is not None else members_of(spec, gid)
     full = members_of(spec, gid)
     windows = plan(spec, gid, chosen)
-    texts = [{key: _text(spec, m, key) for key, _label in FIELDS} for m in chosen]
+    texts = [{key: _text(spec, m, key) for key, _label in PROMPT_FIELDS} for m in chosen]
     for m, t in zip(chosen, texts):
         left = [x for v in t.values() for x in re.findall(r"\{[A-Z_]+\}", v)]
         if left:
             raise ProjectError(f"{gid}: unknown variable(s) {' '.join(dict.fromkeys(left))} in {m['id']}")
     shared = {key for key in SHARED_KEYS if all(t[key] == texts[0][key] for t in texts) and texts[0][key]}
-    labels = dict(FIELDS)
+    labels = dict(PROMPT_FIELDS)
     total = windows[-1].end
     if len(chosen) == 1:
         lines = [f"ONE TAKE: {total} s, one shot."]
@@ -186,7 +188,7 @@ def build_prompt(root, spec: dict, gid: str, members: "list | None" = None) -> s
         if key in shared:
             lines.append(f"{labels[key]}: {texts[0][key]}")
     for w, t in zip(windows, texts):
-        body = " ".join(f"{label}: {t[key]}" for key, label in FIELDS if key not in shared and t[key])
+        body = " ".join(f"{label}: {t[key]}" for key, label in PROMPT_FIELDS if key not in shared and t[key])
         lines.append(f"{w.start}-{w.end}s: {body}")
     return "\n".join(lines)
 

@@ -19,8 +19,8 @@ def video_model(name: str) -> VideoModel:
         raise ProjectError(f"[models] video = {e}") from None
 
 
-ROLES = ("frames", "restyle")  # what a record's `roles` may hold; each route of a shot needs a model with the role it uses
-ROUTE_ROLE = {"blender": "restyle", "frames": "frames"}  # a shot's route -> the role of the model that serves it
+ROLES = ("frames", "restyle", "driver")  # what a record's `roles` may hold; each route needs a model with its role
+ROUTE_ROLE = {"blender": "restyle", "frames": "frames", "driver": "driver"}  # a shot's route -> that role
 
 
 def restyles(name: str) -> bool:
@@ -42,6 +42,23 @@ def restyle_record(cfg) -> VideoModel:
     return video_model(restyle_model(cfg))
 
 
+def driver_model(cfg) -> str:
+    """The model that edits a driver shot's render: [models] driver (HappyWan when unset). A model that cannot, or a
+    name with no record (a typo must not send a paid take to another model), is a ProjectError that names the known
+    ones that can."""
+    name = cfg.models.get("driver") or model_table.DEFAULT_DRIVER_MODEL
+    record = model_table.VIDEO_MODELS.get(name)
+    if record is None or "driver" not in record.roles:
+        able = ", ".join(repr(n) for n, r in model_table.VIDEO_MODELS.items() if "driver" in r.roles)
+        raise ProjectError(f"[models] driver = {name!r} cannot edit a driver video; use one of {able}")
+    return name
+
+
+def driver_record(cfg) -> VideoModel:
+    """The record of `driver_model`: its resolutions, length range, image cap and edit prices."""
+    return video_model(driver_model(cfg))
+
+
 def input_seconds(rec: VideoModel, clip) -> int:
     """The whole seconds of a clip sent for a restyle or an edit. A model that takes whole seconds only refuses a clip
     that is not (ProjectError, in the model's family name); any other is measured to the nearest second."""
@@ -59,10 +76,13 @@ def restyle_cfg(cfg):
 
 
 def video_model_for(cfg, route: str) -> VideoModel:
-    """The record for a shot's route: a Blender shot is a restyle (see `restyle_record`), a Frames shot uses the
-    film's video model."""
-    model = restyle_record(cfg) if route == "blender" else video_model(cfg.models["video"])
+    """The record for a shot's route: a Blender shot is a restyle (see `restyle_record`), a driver shot an edit by the
+    driver model (`driver_record`), and a Frames shot uses the film's video model."""
+    key = "driver" if route == "driver" else "video"
+    model = (restyle_record(cfg) if route == "blender" else driver_record(cfg) if route == "driver"
+             else video_model(cfg.models["video"]))
     if cfg.backend == "gflow" and model.backend != OMNI.backend:
-        raise ProjectError(f'backend = "gflow" runs Omni only, but [models] video is "{cfg.models["video"]}"; '
+        name = driver_model(cfg) if route == "driver" else cfg.models["video"]
+        raise ProjectError(f'backend = "gflow" runs Omni only, but [models] {key} is "{name}"; '
                            'set backend = "api", or use an Omni model')
     return model

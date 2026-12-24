@@ -15,7 +15,9 @@ POSE_SHEET = "pose-sheet.png"  # the poses the character uses in motion; the des
 FALLBACK_SHEET = "character-sheet.png"
 MAX_SHEETS = 4  # model sheets sent to one review: more costs tokens and dilutes the check
 # shots.json keys that are not text about the shot (style is the pasted style lock, which is not about a character)
-NOT_TEXT_KEYS = {"id", "dur", "route", "mode", "style", "scene", "characters", "sheets", "variables", "clay_checks", "mood", "group", "solo"}
+NOT_TEXT_KEYS = {"id", "dur", "route", "mode", "style", "scene", "characters", "sheets", "variables", "clay_checks",
+                 "mood", "group", "solo", "route_reason", "to_camera", "state_in", "state_out", "state_reason", "beats",
+                 "motion_checks", "edit"}
 
 
 def character_dirs(root: Path) -> list:
@@ -24,6 +26,22 @@ def character_dirs(root: Path) -> list:
     if not base.is_dir():
         return []
     return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith("_"))
+
+
+def unmarked(value: str) -> str:
+    """A value typed in a markdown file without its backticks and bold or italic asterisks."""
+    return re.sub(r"[`*]", "", value)
+
+
+def is_real_person(folder: Path) -> bool:
+    """True when the folder's character.md says `**Type:** real person` (the template's unfilled list of types does
+    not)."""
+    try:
+        text = (Path(folder) / "character.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    m = re.search(r"^[ \t]*(?:[-*][ \t]+)?\*\*Type:\*\*[ \t]*(.*)$", text, re.M | re.I)
+    return bool(m) and unmarked(m.group(1)).strip().lower().startswith("real person")
 
 
 def images_in(folder: Path) -> list:

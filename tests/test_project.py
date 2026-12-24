@@ -23,7 +23,8 @@ def test_config_defaults(project):
     c = load_config(project)
     assert (c.title, c.slug, c.aspect, c.backend) == ("Test Film", "test-film", "9:16", "api")
     assert c.models == {"image": "gemini-nano-banana-3", "video": "gemini-omni-1.2-flash", "review": "gemini-4-hydrogen",
-                        "tts": "gemini-3.8-flash-tts"}
+                        "tts": "gemini-3.8-flash-tts",
+                        "driver": "alibaba/happywan"}
     assert c.prices["video_720p_per_s"] == 0.07 and c.image_size == "2K"
     assert c.gflow == {"output_dir": "", "gap_s": 90}
 
@@ -133,4 +134,25 @@ def test_budget_cap_validated(project, value):
 def test_budget_must_be_a_table(project):
     _write(project, 'title = "T"\nbudget = 5\n')
     with pytest.raises(ProjectError, match=r"\[budget\] must be a table"):
+        load_config(project)
+
+
+def test_checks_default_and_override(project):
+    assert load_config(project).checks == {"light_step_medium": 4, "light_step_high": 8, "lens_deg": 35,
+                                           "prop_size_pct": 10}
+    _write(project, 'title = "T"\n[checks]\nlens_deg = 20.5\n[models]\ndriver = "gemini-omni-1.2-flash"\n')
+    c = load_config(project)
+    assert c.checks["lens_deg"] == 20.5 and c.checks["light_step_high"] == 8
+    assert c.models["driver"] == "gemini-omni-1.2-flash"
+
+
+@pytest.mark.parametrize("text, message", [
+    ("[checks]\nlens = 3\n", r"\[checks\] has unknown key\(s\) 'lens'; the known keys are light_step_medium"),
+    ('[checks]\nlens_deg = "35"\n', r"\[checks\] lens_deg = '35' is not valid"),
+    ("[checks]\nprop_size_pct = 0\n", "prop_size_pct = 0 is not valid"),
+    ("checks = 1\n", r"\[checks\] must be a table"),
+])
+def test_bad_checks_are_refused_by_name(project, text, message):
+    _write(project, 'title = "T"\n' + text)
+    with pytest.raises(ProjectError, match=message):
         load_config(project)

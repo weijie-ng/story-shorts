@@ -19,7 +19,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from story_shorts import blender, clay_values, folders, records
-from story_shorts.approvals import _input_hash, _read_json, _sha256, character_keys, record_inputs, review_reasons
+from story_shorts.approvals import (_input_hash, _read_json, _sha256, character_keys, record_inputs, render_state,
+                                    review_reasons)
 from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
@@ -98,14 +99,7 @@ def clay_state(root, sid: str) -> str:
     approved one, but a rule or file it was built from changed since) or "approved"."""
     p = clay_paths(root, sid)
     data = _load(root, p)
-    digest = _sha256(p.mp4)
-    if data is None or digest is None:
-        return "missing"
-    if not data.get("approved_hash"):
-        return "unapproved"
-    if digest != data["approved_hash"]:
-        return "stale"
-    return "review" if review_reasons(root, _inputs_of(data)) else "approved"
+    return render_state(root, data, p.mp4, _inputs_of(data))
 
 
 # Recorded by an earlier version, no longer: their effect reaches a clay only through the stand-in .blend and the

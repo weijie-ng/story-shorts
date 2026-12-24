@@ -19,6 +19,7 @@ _HEAD = re.compile(r"\bhead (\d+(?:\.\d+)?)s", re.I)
 TRIMMED_TO = re.compile(r"\btrim to (\d+(?:\.\d+)?)s\b")
 TAKES_HEADER = "## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n"
 CLAY_MODE = "Clay→Video"  # the header of a Blender shot: `# S04 · 5s · Clay→Video`
+DRIVER_MODE = "Driver→Video"  # the header of a driver shot, which also has a **Driver:** line
 RUNS_HEADER = "## Runs\n\n| Run | Res | Pieces | Notes |\n|---|---|---|---|\n"
 # The marker a piece's Takes row starts its notes with. It never holds "trim" or "head" followed by a number.
 GROUP_NOTE = re.compile(r"\bgroup (G\d+[a-z0-9]*) (R\d+) piece (\d+) of (\d+)\b")
@@ -31,13 +32,13 @@ _MEMBER = re.compile(rf"({SHOT_ID}) (\d+)-(\d+)s")
 class ShotFile:
     id: str
     duration: int
-    mode: str  # "i2v" or "r2v"; a Blender shot sends neither
+    mode: str  # "i2v" or "r2v"; a Blender or driver shot sends neither
     frames: list
     chain_from: "str | None"
     chain_end: "str | None"
     attach: list
     prompt: str
-    route: str = "frames"  # "blender" (its approved clay is restyled) or "frames"
+    route: str = "frames"  # "blender" (its approved clay is restyled), "driver" (its driver video is edited) or "frames"
     group: "str | None" = None  # the group the shot belongs to (its **Group:** line), if any
 
 
@@ -91,6 +92,7 @@ def parse_shot(root: Path, sid: str) -> ShotFile:
     attach_line = re.search(r"^\*\*Attach:\*\* (.+)$", text, re.M)
     attach = re.findall(r"`([^`]+)`", attach_line.group(1)) if attach_line else []
     blender = head.group(2).strip() == CLAY_MODE or re.search(r"^\*\*Clay:\*\* ", text, re.M)
+    driver = head.group(2).strip() == DRIVER_MODE or re.search(r"^\*\*Driver:\*\* ", text, re.M)
     return ShotFile(
         id=sid,
         duration=int(head.group(1)),
@@ -100,7 +102,7 @@ def parse_shot(root: Path, sid: str) -> ShotFile:
         chain_end=chained.group(2) if chained else None,
         attach=attach,
         prompt=prompt.group(1),
-        route="blender" if blender else "frames",
+        route="driver" if driver else "blender" if blender else "frames",
         group=group.group(1) if (group := _GROUP_LINE.search(text)) else None,
     )
 

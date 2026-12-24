@@ -10,6 +10,7 @@ OPENROUTER_KEY = "OPENROUTER_API_KEY"
 UNVERIFIED = "unverified"  # a px_source: the list was not read from the vendor's docs or measured, so a miss is only noted
 PRICE_SIZE = "2K"  # the image size that the flat [prices] image stands for
 DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3"  # the image model a new film names; its PRICE_SIZE price is the template's [prices] image
+DEFAULT_DRIVER_MODEL = "alibaba/happywan"  # [models] driver when a film names none
 
 
 class UnknownModel(ValueError):
@@ -43,10 +44,12 @@ class VideoModel:
     sets_audio: bool = False         # the request can say whether the clip carries sound (generate_audio)
     backend: str = "gemini-omni"     # the id of the backend that runs it (a key of backends.BACKENDS)
     key_env: str = GEMINI_KEY        # the .env key that backend needs
-    roles: frozenset = frozenset({"frames", "restyle"})  # what it can do: "frames" (a start/end-frame take), "restyle" (a clip in)
+    # what it can do: "frames" (a start/end-frame take), "restyle" (a clay in), "driver" (edits a textured driver video)
+    roles: frozenset = frozenset({"frames", "restyle"})
     label: str = ""                  # the model's name in docs and [prices] comments ("HappyWan Prime")
     prices: dict = field(default_factory=dict)       # resolution -> estimated US$ per second of a generation
-    edit_prices: dict = field(default_factory=dict)  # resolution -> estimated US$ per second of a restyle or edit; {} without the role
+    # resolution -> estimated US$ per SOURCE second of a restyle, edit or driver take; {} without "restyle" or "driver"
+    edit_prices: dict = field(default_factory=dict)
     provisional: tuple = ()          # ("edit", "720p"): prices not yet measured, named so in the docs
     sizes_px: dict = field(default_factory=dict)     # resolution -> aspect -> tuple of (w, h) the backend returns; {} when not known
     px_source: str = UNVERIFIED      # where sizes_px came from: "google docs", "measured on N videos" or UNVERIFIED
@@ -72,20 +75,21 @@ PROVISIONAL_GROUP_MIN_SHOT_S = 3
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
                   "Omni's top resolution is 720p; use 360p or 720p.",
              whole_seconds_in=True, label="Omni", prices={"360p": 0.023, "720p": 0.07}, edit_prices={"360p": 0.036, "720p": 0.11},
-             provisional=(("edit", "720p"),))
+             provisional=(("edit", "720p"),), roles=frozenset({"frames", "restyle", "driver"}))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
                       25000, "happywan_", "HappyWan runs at 480p or 720p here; use one of them.",
                       cuts_in_take=True, sets_audio=True, group_max_shots=PROVISIONAL_GROUP_SHOTS,
                       group_min_shot_s=PROVISIONAL_GROUP_MIN_SHOT_S,
-                      backend="openrouter-video", key_env=OPENROUTER_KEY, roles=frozenset({"frames"}))
+                      backend="openrouter-video", key_env=OPENROUTER_KEY, roles=frozenset({"frames", "driver"}))
 
 VIDEO_MODELS = {
     "gemini-omni-1.2-flash": OMNI,
     # HappyWan on OpenRouter (the catalog's duration_seconds_* prices); a take's real cost is the poll's usage.cost.
+    # An edit bills the input video too, so its price per source second is input plus output.
     "alibaba/happywan": replace(HAPPYWAN, price_slug="happywan_", label="HappyWan",
-                                prices={"480p": 0.05, "720p": 0.10}),
+                                prices={"480p": 0.05, "720p": 0.10}, edit_prices={"480p": 0.10, "720p": 0.20}),
     "alibaba/happywan-prime": replace(HAPPYWAN, price_slug="happywan_prime_", label="HappyWan Prime",
-                                      prices={"480p": 0.068, "720p": 0.14}),
+                                      prices={"480p": 0.068, "720p": 0.14}, edit_prices={"480p": 0.1088, "720p": 0.224}),
 }
 
 _NB_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
@@ -130,9 +134,10 @@ def price_entries(default_image: str) -> list:
     for rec in VIDEO_MODELS.values():
         for res, usd in rec.edit_prices.items():
             note = "; provisional: not yet measured" if ("edit", res) in rec.provisional else ""
+            what = ("a blender take's clay restyle, or `story-shorts edit`" if "restyle" in rec.roles else
+                    "a driver take; per second of the driver video, input and output both billed")
             out.append((video_price_key(rec, res, True), usd,
-                        f"Estimated US$ per second of {rec.label} edit at {res} (a blender take's clay restyle, "
-                        f"or `story-shorts edit`{note})."))
+                        f"Estimated US$ per second of {rec.label} edit at {res} ({what}{note})."))
     image = IMAGE_MODELS[default_image].sizes[PRICE_SIZE]
     out.append(("image", image, f"Estimated US$ per generated still at {PRICE_SIZE}. The model's own price per size "
                 "applies unless you change this line; then the other sizes keep their steps from it."))
@@ -209,13 +214,14 @@ def image_price(name: str, size: str, flat: float) -> float:
 
 
 def unrecorded_notes(models: dict) -> list:
-    """One line for each of [models] image and video whose name has no record, so a typo is visible: the legacy reading
+    """One line for each of [models] image, video and driver whose name has no record, so a typo is visible: the legacy reading
     it gets. A video name with a "/" and no record raises UnknownModel (its text lists the known ones)."""
     video_model(models["video"])  # raises for a "/" name with no record
     reads = {"image": (has_image_record, "read as a model with no size or reference table"),
-             "video": (has_video_record, "read as Omni")}
+             "video": (has_video_record, "read as Omni"),
+             "driver": (has_video_record, "a driver shot is refused until it names a known model")}
     return [f"[models] {kind} = {models[kind]!r}: no record: {read_as}"
-            for kind, (has, read_as) in reads.items() if not has(models[kind])]
+            for kind, (has, read_as) in reads.items() if kind in models and not has(models[kind])]
 
 
 def keys_for(models: dict) -> list:

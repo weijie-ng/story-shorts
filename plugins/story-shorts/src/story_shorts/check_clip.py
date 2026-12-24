@@ -13,7 +13,7 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import alignment, clay, conformance, folders, look_light, media, spend
+from story_shorts import alignment, clay, conformance, driver_files, folders, look_light, media, spend
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -168,7 +168,8 @@ def planned_length(root, shot, row) -> tuple:
     """(seconds, trimmed): how long a take should be, and whether it was cut to exactly that length.
 
     A Blender take is trimmed to its clay's real length, which its notes record ("trim to 4.5s"; the clay's
-    clay.json when they don't), so it should be exactly that long. Any other take is planned at the shot's length."""
+    clay.json when they don't), so it should be exactly that long. A driver take keeps its driver render's length.
+    Any other take is planned at the shot's length."""
     if shot.route == "blender":
         m = TRIMMED_TO.search(row.notes) if row else None
         if m:
@@ -177,6 +178,8 @@ def planned_length(root, shot, row) -> tuple:
             return float(json.loads(clay.clay_paths(root, shot.id).json.read_text(encoding="utf-8"))["real_s"]), True
         except (OSError, ValueError, KeyError, TypeError):
             pass
+    if shot.route == "driver" and (seconds := driver_files.seconds(root, shot.id)):
+        return seconds, False
     return shot.duration, False
 
 
@@ -1038,7 +1041,8 @@ def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tai
 def planned_holds(shot) -> tuple:
     """(head, tail): whether the plan expects the take to hold still at its start and at its end. A frames-route
     take that starts from a designed start frame or from a chain may hold its head; one with a designed end frame
-    may hold its tail. A Blender take is judged against its clay (`clay_holds`); any other route plans none."""
+    may hold its tail. A Blender or driver take is judged against its clay or driver render (`clay_holds`); any other
+    route plans none."""
     if shot.route != "frames":
         return False, False
     if shot.chain_from:
@@ -2007,8 +2011,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     inputs = group_inputs(root, piece) if piece else None
     hold_head, hold_tail = planned_holds(shot) if inputs is None else (inputs.head, inputs.tail)
     clay_mp4 = clay.clay_paths(root, sid).mp4 if shot.route == "blender" else None
-    if clay_mp4 and clay_mp4.is_file():  # the clay is measured like the take: where it is still, a hold is planned
-        hold_head, hold_tail = clay_holds(clay_mp4, planned_s)
+    source = driver_files.driver_paths(root, sid).mp4 if shot.route == "driver" else clay_mp4
+    if source and source.is_file():  # the clay (or driver) is measured like the take: where it is still, a hold is planned
+        hold_head, hold_tail = clay_holds(source, planned_s)
     flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
                                   hold_tail=hold_tail, audio_wanted=wants_audio(root, sid))
     extra = {"clip": clip.name, "previous": previous.name if previous else None,

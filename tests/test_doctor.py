@@ -545,7 +545,8 @@ def test_every_task_has_a_route_and_every_route_a_probe():
 def test_every_route_a_shot_can_take_names_a_probe():
     from story_shorts import video_models
 
-    assert set(video_models.ROUTE_ROLE.values()) <= set(doctor.PROBES)
+    # the driver route has no paid probe: its take needs the driver video on a public URL
+    assert set(video_models.ROUTE_ROLE.values()) - {"driver"} <= set(doctor.PROBES)
 
 
 def test_the_retry_advice_of_a_frames_or_image_miss_names_its_own_probe():

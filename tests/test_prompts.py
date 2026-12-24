@@ -175,7 +175,7 @@ def test_blender_route_ignores_mode(project):
 def test_route_must_be_blender_or_frames(project):
     _refs(project)
     _shots(project, [_shot("S01", route="clay")])
-    with pytest.raises(ProjectError, match=r'shots.json: S01 has "route" \'clay\'; expected "blender" or "frames"'):
+    with pytest.raises(ProjectError, match=r'shots.json: S01 has "route" \'clay\'; expected "blender", "frames" or "driver"'):
         build_prompts(project)
 
 

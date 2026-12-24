@@ -184,10 +184,10 @@ def _wording_problems(shot: dict, texts: dict, variables: dict, refs: dict,
 
 def _negatives(shot: dict, variables: dict, refs: dict, files: dict) -> list[str]:
     """`files`: the file each plain variable is defined in (None: shots.json's own "variables")."""
-    from story_shorts.prompts import DEFAULT_VARIABLES_FROM, FIELDS  # lazily: prompts imports this module
+    from story_shorts.prompts import DEFAULT_VARIABLES_FROM, PROMPT_FIELDS  # lazily: prompts imports this module
 
     out = []
-    for key, _label in FIELDS:
+    for key, _label in PROMPT_FIELDS:
         raw = shot.get(key)
         if key in UNSCANNED or not isinstance(raw, str):
             continue
@@ -263,13 +263,13 @@ def _restated_beats(shot: dict, variables: dict) -> list[str]:
 
 def _length_problem(texts: dict, shot: dict, variables: dict, limit: int) -> list[str]:
     """Check 11: the prompt as `story-shorts prompts` builds it (labels count) is over `limit` words."""
-    from story_shorts.prompts import FIELDS  # lazily: prompts imports this module
+    from story_shorts.prompts import PROMPT_FIELDS  # lazily: prompts imports this module
 
-    total = sum(len(f"{label}: {texts[key]}".split()) for key, label in FIELDS if key in texts)
+    total = sum(len(f"{label}: {texts[key]}".split()) for key, label in PROMPT_FIELDS if key in texts)
     if total <= limit:
         return []
     pasted: Counter = Counter()
-    for key, _label in FIELDS:
+    for key, _label in PROMPT_FIELDS:
         raw = shot.get(key)
         for name in _VARIABLE.findall(raw) if isinstance(raw, str) else []:
             if isinstance(variables.get(name), str):

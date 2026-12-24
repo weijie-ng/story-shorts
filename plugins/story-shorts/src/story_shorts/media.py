@@ -9,6 +9,17 @@ from story_shorts.project import ProjectError
 FPS = 24
 SR = 48000
 
+# Exact colour. swscale's default flags lose 1.5-2 luma levels per YUV -> RGB -> YUV trip, and more on every further
+# one. A global `-sws_flags` before `-i` does nothing: the flags go in every `scale` filter or are an output option,
+# on the decode and on the encode. decode_args and encode_args below do both.
+EXACT = "accurate_rnd+full_chroma_int"
+BT709 = {"matrix": "bt709", "range": "tv", "primaries": "bt709", "transfer": "bt709"}  # what an untagged clip is
+_TAG_FIELDS = {"matrix": "color_space", "range": "color_range", "primaries": "color_primaries",
+               "transfer": "color_transfer"}
+_MATRICES = ("bt709", "smpte170m", "bt470bg", "fcc", "smpte240m", "bt2020nc")  # what `scale` can convert with
+# The same coefficients under the names every ffmpeg's `scale` knows.
+_SCALE_NAMES = {"bt470bg": "smpte170m", "bt2020nc": "bt2020"}
+
 
 def require_ffmpeg() -> None:
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
@@ -95,6 +106,95 @@ def clip_fps(clip) -> float:
     return rate
 
 
+def colour_tags(clip) -> dict:
+    """{"matrix", "range", "primaries", "transfer"} of the clip's first video stream, in ffmpeg's names; a tag the
+    clip does not carry (or a matrix that is not a YUV one) reads as BT709's. Providers differ (bt709 and smpte170m
+    matrices both come back), so convert each clip with its own."""
+    require_ffmpeg()
+    out = _probe(["-select_streams", "v:0", "-show_entries", "stream=codec_type," + ",".join(_TAG_FIELDS.values()),
+                  "-of", "default=nw=1", str(clip)])
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    if not fields:
+        raise ProjectError(f"no video stream in {Path(clip).name}")
+    tags = dict(BT709)
+    for tag, field in _TAG_FIELDS.items():
+        value = fields.get(field, "").strip()
+        if value not in ("", "unknown", "reserved") and (tag != "matrix" or value in _MATRICES):
+            tags[tag] = value
+    return tags
+
+
+def _scale_matrix(matrix: str) -> str:
+    return _SCALE_NAMES.get(matrix, matrix)
+
+
+def decode_args(clip, size=None, pix_fmt: str = "bgr24", *, filters: str = "") -> list:
+    """The whole ffmpeg command that writes the clip's video to stdout as raw `pix_fmt` (an RGB format) frames,
+    converted exactly from the clip's own matrix and range (colour_tags). `size` (w, h) scales; `filters` run first,
+    on the source frames (for example "trim=start_frame=10,setpts=PTS-STARTPTS,fps=24")."""
+    tags = colour_tags(clip)
+    to = f"{size[0]}:{size[1]}:" if size else ""
+    scale = f"scale={to}in_color_matrix={_scale_matrix(tags['matrix'])}:in_range={tags['range']}:flags={EXACT}"
+    vf = ",".join(x for x in (filters, scale, f"format={pix_fmt}") if x)
+    return ["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", EXACT,
+            "-f", "rawvideo", "-pix_fmt", pix_fmt, "-"]
+
+
+def encode_filter(tags: dict = BT709) -> str:
+    """The filter chain that turns RGB frames into yuv420p in the matrix and range of `tags` (colour_tags' shape)
+    and tags them so. Plain `-color_*` output options lose tags on a raw pipe; `setparams` keeps all four."""
+    matrix, rng = tags["matrix"], tags["range"]
+    return (f"scale=out_color_matrix={_scale_matrix(matrix)}:out_range={rng}:flags={EXACT},format=yuv420p,"
+            f"setparams=colorspace={matrix}:color_primaries={tags['primaries']}:color_trc={tags['transfer']}:"
+            f"range={rng}")
+
+
+def encode_args(size, fps, tags: dict = BT709, *, pix_fmt: str = "bgr24") -> list:
+    """The ffmpeg command that reads raw `pix_fmt` frames of `size` (w, h) at `fps` from stdin and writes H.264
+    (crf 18) converted exactly and tagged with `tags`; append further output options, then the output path."""
+    w, h = size
+    return ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", pix_fmt, "-s", f"{w}x{h}", "-r", str(fps),
+            "-i", "-", "-vf", encode_filter(tags), "-sws_flags", EXACT, "-c:v", "libx264", "-crf", "18",
+            "-pix_fmt", "yuv420p"]
+
+
+def mean_luma(clip, frames=None, mask=None) -> float:
+    """The mean of the Y plane as the clip stores it (native yuv420p, no colour conversion), over `frames` (0-based
+    indices; None is every frame) and, with `mask` (an (h, w) array at the clip's size), only where it is non-zero.
+    Compare two clips that should look alike with this: an exact round trip stays within 0.3."""
+    import numpy as np
+
+    w, h = clip_size(clip)
+    keep = slice(None) if mask is None else np.asarray(mask) > 0
+    if mask is not None and keep.shape != (h, w):
+        raise ProjectError(f"the mask is {keep.shape}, but {Path(clip).name} is {(h, w)} (height, width)")
+    want = None if frames is None else set(frames)
+    last = None if want is None else max(want, default=-1)
+    total = count = n = 0
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf",
+                               "format=yuv420p,extractplanes=y", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err) as p:
+            while last is None or n <= last:
+                raw = p.stdout.read(w * h)
+                if len(raw) < w * h:
+                    break
+                if want is None or n in want:
+                    y = np.frombuffer(raw, np.uint8).reshape(h, w)[keep]
+                    total += int(y.sum(dtype=np.int64))
+                    count += y.size
+                n += 1
+            stopped = last is not None and n > last
+            if stopped:
+                p.kill()  # the rest of the clip is not asked for
+        if p.returncode != 0 and not stopped:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed: {err.read().decode('utf-8', 'replace').strip()[-400:]}")
+    if not count:
+        raise ProjectError(f"no pixels to measure in {Path(clip).name}: check the frames and the mask")
+    return total / count
+
+
 def frame_at(clip, out: Path, at: float) -> Path:
     """The frame at `at` seconds."""
     require_ffmpeg()
@@ -149,7 +249,8 @@ _STABLE = ["-map_metadata", "-1", "-fflags", "+bitexact"]
 
 
 def encode_images(images, out: Path, *, hold: int = 1, frames: int | None = None) -> Path:
-    """A 24 fps H.264 of `images` in order, each held `hold` frames (2 for drawings on twos), cut to `frames`."""
+    """A 24 fps H.264 of `images` in order, each held `hold` frames (2 for drawings on twos), cut to `frames`;
+    converted exactly and tagged bt709."""
     require_ffmpeg()
     images = [Path(p) for p in images]
     if not images:
@@ -160,7 +261,7 @@ def encode_images(images, out: Path, *, hold: int = 1, frames: int | None = None
             shutil.copyfile(src, Path(tmp) / f"d_{i:05d}{src.suffix}")
         count = ["-frames:v", str(frames)] if frames else []
         _ffmpeg(["-framerate", f"{FPS}/{hold}", "-start_number", "0", "-i", str(Path(tmp) / f"d_%05d{images[0].suffix}"),
-                 "-r", str(FPS), *count, *_H264, *_STABLE, str(out)])
+                 "-r", str(FPS), *count, "-vf", encode_filter(), "-sws_flags", EXACT, *_H264, *_STABLE, str(out)])
     return out
 
 
