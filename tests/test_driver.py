@@ -63,6 +63,30 @@ open(OUT, "w").write(json.dumps(got))
         assert '"state_in": {"light": "<state>"}' in warning and "driver_overrides.json" in warning
 
 
+@pytest.mark.blender
+def test_the_top_view_tells_furniture_from_the_floor_and_from_other_furniture(tmp_path):
+    out = tmp_path / "top.png"
+    script = COMMON + """
+from story_shorts.blender_lib import driver_scene as ds
+clear()
+sc = bpy.context.scene
+box("floor", 4.0, 4.0, 0.1, z=-0.1)
+box("table", 1.0, 1.0, 0.5)
+box("tray", 0.4, 0.4, 0.1, z=0.5)  # one piece on another, drawn in the same grey
+sc.camera = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+sc.collection.objects.link(sc.camera)
+sc.camera.location, sc.camera.rotation_euler = (0, -5, 1), (math.radians(90), 0, 0)
+bpy.context.view_layer.update()
+ds.views(sc, {"top": OUT}, {}, {}, {"walk": [(1.5, 1.5, 1.0)]})  # the view is cut just above the action
+"""
+    run_in_blender(tmp_path, script, out)
+    with Image.open(out) as im:
+        row = np.asarray(im.convert("L"), dtype=int)[360]  # across the middle of the 720 px view
+    floor, table, tray = row[90], row[300], row[360]
+    assert floor - table > 20 and tray == pytest.approx(table, abs=8)
+    assert row[310:345].min() < table - 8  # the edge of the tray is drawn
+
+
 # ---------------------------------------------------------------- without Blender
 
 def blocked(film, sid="S01"):

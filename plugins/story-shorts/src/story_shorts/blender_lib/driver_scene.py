@@ -691,9 +691,12 @@ def views(scene, out: dict, colours: dict, groups: dict, paths: dict) -> dict:
     scene.display.render_aa = "8"
     sh = scene.display.shading
     sh.light, sh.color_type, sh.background_type = "STUDIO", "OBJECT", "VIEWPORT"
+    sh.show_object_outline = True  # furniture and floor share a grey: without edges a path crosses nothing to see
     scene.view_settings.view_transform, scene.view_settings.exposure = "Standard", 0.0
+    light = set(floors(drawn))
     for o in drawn:
-        o.color = (0.35, 0.35, 0.35, 1.0)
+        grey = 0.65 if o.name in light else 0.3  # furniture stands out from what it stands on
+        o.color = (grey, grey, grey, 1.0)
     for name, objects in groups.items():
         for o in objects:
             o.color = (*colours[name], 1.0)
