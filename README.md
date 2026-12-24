@@ -69,6 +69,12 @@ If you prefer a terminal, `uv tool install ./plugins/story-shorts` from a clone 
 that don't need the bundled Blender skills: `story-shorts blender run` scripts that import their `bx_*` helpers work
 only through the plugin.
 
+**Check where you are first.** The default `blender` route uploads a video for Omni to edit. Google does not offer that in
+the European Economic Area, Switzerland or the UK (its Omni skill adds some US states): a film made there uses the
+`frames` or `driver` route, and `story-shorts edit` does not work. In the EEA, Switzerland and the UK Google also
+refuses images containing minors, and anywhere images of certain recognisable people
+([Google's Omni limitations](https://aistudio.google.com/docs/omni#limitations), read 2026-12-25; untried here).
+
 Before the first session, put your Gemini key (from Google AI Studio) in the film folder's `.env`: copy
 `.env.example`, which `init` writes, to `.env` (`.gitignore` already leaves `.env` out) and fill in:
 
