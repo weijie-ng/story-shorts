@@ -138,13 +138,13 @@ def lines(root) -> list[str]:
                     "stale": (" (a file changed since the approval; look at it and, after the user's yes, "
                               f"story-shorts approve {name})"),
                     "missing": f" (not registered yet: {HOW[name]})"}[state]
-            if name == "animatic" and state == "approved":
+            if name == "animatic" and state != "missing":
                 from story_shorts import animatic  # lazily: animatic imports this module, and the image libraries
 
-                if animatic.outdated(root):  # the covered files are unchanged, so the hashes cannot say it
-                    state = "stale"
-                    what = (f" (the film changed since the approval; run {HOW[name]}, have the user watch it and, "
-                            f"after their yes, story-shorts approve {name})")
+                try:
+                    animatic.check_current(root)  # what `approve animatic` refuses is not offered for approval
+                except ProjectError as e:  # also a changed shots.json, which the hashes of the files cannot say
+                    state, what = "stale", f" ({e})"
             out.append(f"{name.capitalize()} gate: {state}{what}")
     except (ProjectError, OSError, ValueError, TypeError, AttributeError) as e:
         out.append(f"warn  gates: {e}")

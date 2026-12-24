@@ -212,15 +212,21 @@ def test_a_card_reads_a_variable_as_its_name(film):
     assert animatic.plan(film)["shots"][0]["card"] == "Mira opens the Sea Chest."
 
 
-def test_status_says_when_the_approved_animatic_no_longer_matches_the_shots(film, monkeypatch, capsys):
+def test_status_says_when_the_animatic_no_longer_matches_the_film(film, monkeypatch, capsys):
     _film(film)
     monkeypatch.chdir(film)
+
+    def status():
+        capsys.readouterr()
+        assert main(["status"]) == 0
+        return next(x for x in capsys.readouterr().out.splitlines() if x.startswith("Animatic gate"))
+
     assert main(["animatic"]) == 0 and main(["approve", "animatic"]) == 0
-    capsys.readouterr()
-    assert main(["status"]) == 0
-    assert "Animatic gate: approved" in capsys.readouterr().out
+    assert status() == "Animatic gate: approved"
     path = film / "05_prompts" / "shots.json"
     path.write_text(path.read_text(encoding="utf-8").replace('"1s"', '"2s"'), encoding="utf-8")  # no picture changed
-    assert main(["status"]) == 0
-    assert "Animatic gate: stale (the film changed since the approval" in capsys.readouterr().out
-
+    assert status().startswith("Animatic gate: stale (the shots, their lengths or the narration changed after")
+    assert main(["animatic"]) == 0
+    _png(film / "04_frames" / "S02_start.png", (9, 9, 9))  # not approved yet, and approve would refuse it
+    assert status().startswith("Animatic gate: stale (04_frames/S02_start.png changed after the animatic was made")
+    assert "run `story-shorts animatic` again" in status()
