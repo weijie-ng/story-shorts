@@ -55,6 +55,7 @@ FIX_FOR_KIND: dict = {
 NOT_A_TAKE_FLAW: frozenset = frozenset({
     "size", "facing", "same_grey", "travel", "reveal", "feet",  # clay_check.CHECKS
     "silhouette", "safe-zone", "shift",  # stand-in and frame checks (a frame is remade, so it is never a kept take)
+    "prop_size",  # check-props compares a prop across every shot: its report is the film's, not a take's
 })
 
 
