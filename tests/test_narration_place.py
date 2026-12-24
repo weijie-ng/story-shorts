@@ -196,7 +196,7 @@ def test_narrate_reports_a_rewritten_line_before_recording_it(film, capsys):
     run_narrate(film, dry_run=True)
     out = capsys.readouterr().out
     assert ("warn  narration N01: 10 words (~5.0 s at 2 words a second) will not fit its slot of 2.2 s, from 0.30 s "
-            "to the end of S01 (3 s): cut it to 4 words") in out
+            "to 0.5 s before the end of S01 (3 s), which is kept free: cut it to 4 words") in out
     assert spend_lines(film) == []
 
 
