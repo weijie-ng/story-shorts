@@ -502,7 +502,7 @@ def tail_sound(a, length):
             return handle.copy(), "its own sound past the trim"
     best = quietest_stretch(a, length, x)
     tail = a[best:best + x].copy()
-    if len(tail) < round(XF_S * SR):  # too little for the crossfade: the take's sound stops before the stretch looked at
+    if len(tail) < round(XF_S * SR):  # too little to crossfade: the sound ended before this stretch
         return np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
     return tail, f"the quietest stretch of its tail, from {best / SR:.2f}s"
 
