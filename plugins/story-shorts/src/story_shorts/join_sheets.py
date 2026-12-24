@@ -106,6 +106,8 @@ def write(root, spec: dict, clip: Path, rows: list, folder: Path) -> tuple:
             if not said:
                 said = ["nothing declared differs" if j.state_out and j.state_in
                         else 'not checked: declare "state_out" and "state_in"']
+            if over := b.get("dissolve_frames", 0):
+                said = [f"a dissolve of {over / media.FPS:.2f}s: the stills are from outside it", *said]
             text = _text([[f"end of {a['id']}", *continuity.describe(j.state_out)],
                           [f"start of {b['id']}", *continuity.describe(j.state_in)]], said, strip.shape[1])
             out = folder / f"join_{_free_name(a['id'] + '_' + b['id'], used)}.png"
