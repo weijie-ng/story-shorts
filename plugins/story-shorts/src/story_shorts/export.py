@@ -1,6 +1,7 @@
 """`story-shorts export`: the rough cut to the finished film in 08_exports/.
 
-Captions burned in (phrases of at most five words timed over each narration line), an optional music bed at
+Captions burned in (phrases of at most five words, each from the moment its words are spoken in the line's recording;
+01_story/captions.json hides, moves or retimes them), an optional music bed at
 MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The picture stays in
 the cut's own colour, and an unplanned light step at or above [checks] light_step_high is warned about."""
 import json
@@ -8,10 +9,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
 
-from story_shorts import folders, look_light, media
-from story_shorts.captions import phrases, render_caption, timed
+from story_shorts import folders, look_light, media, voice_onsets
+from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
 from story_shorts.cut import _tail, duck_envelope, read_audio
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut
 from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
@@ -42,18 +44,60 @@ def _narration_spans(cut: Path) -> list[dict]:
     return json.loads(edl.read_text(encoding="utf-8")).get("narration") or []
 
 
-def caption_cues(root: Path, cut: Path) -> list[tuple[float, float, str]]:
-    """(start_s, end_s, phrase) for every narration line of the cut, from its EDL and 01_story/narration.json."""
-    from story_shorts.narrate import NARRATION_FILE, _load_narration
+def _spoken(root: Path, line: str, phrase_list: list, dur_s: float) -> "list | None":
+    """When each phrase is spoken in the line's recording (voice_onsets), or None, with a note, when the recording is
+    not there or is no longer the one the cut was built with."""
+    from story_shorts.narrate import VO_DIR
+
+    path = Path(root) / VO_DIR / f"{line}.wav"
+    if not path.is_file():
+        print(f"note: {VO_DIR}/{line}.wav is missing, so the captions of {line} are timed by their length")
+        return None
+    try:
+        with wave.open(str(path)) as w:
+            seconds = w.getnframes() / w.getframerate()
+        if abs(seconds - dur_s) > 0.05:
+            print(f"warn  {VO_DIR}/{line}.wav changed since the cut was built (run story-shorts cut again), so the "
+                  f"captions of {line} are timed by their length")
+            return None
+        return voice_onsets.phrase_times(path, phrase_list)
+    except (OSError, EOFError, wave.Error, ProjectError) as e:
+        print(f"note: the captions of {line} are timed by their length: {e}")
+        return None
+
+
+def caption_cues(root: Path, cut: Path) -> list:
+    """The Cues of every narration line of the cut, from its EDL, 01_story/narration.json and captions.json."""
+    from story_shorts.narrate import NARRATION_FILE, _load_narration, line_hash
     placed = _narration_spans(cut)
     if not placed or not (Path(root) / NARRATION_FILE).is_file():
         return []
-    texts = {x["id"]: x["text"] for x in _load_narration(root)["lines"]}
-    cues = []
+    lines = {x["id"]: x for x in _load_narration(root)["lines"]}
+    changed = overrides(root)
+    for line in changed:
+        if line not in lines:
+            print(f"warn  {OVERRIDES}: {line} is not a line of {NARRATION_FILE}")
+    out = []
     for p in placed:
-        if p["id"] in texts:
-            cues += timed(phrases(texts[p["id"]]), p["at_s"], p["dur_s"])
-    return cues
+        if p["id"] not in lines:
+            continue
+        over = changed.get(p["id"], {})
+        if over.get("text_sha1") and over["text_sha1"] != (now := line_hash(lines[p["id"]])):
+            print(f"warn  {OVERRIDES}: {p['id']} was written for other words (its text_sha1 is stale; the line's is "
+                  f"now {now}): the overrides are still applied, so check them")
+        phrase_list = phrases(lines[p["id"]]["text"])
+        out += line_cues(phrase_list, p["at_s"], p["dur_s"],
+                         None if over.get("hide") else _spoken(root, p["id"], phrase_list, p["dur_s"]), over, p["id"])
+    return out
+
+
+def _off_picture(image, cue, w: int, h: int, bar: int) -> bool:
+    """True when the moved caption's text reaches past the frame, or into a letterbox bar of height `bar`."""
+    box = image.getchannel("A").point(lambda a: 255 if a > 128 else 0).getbbox()  # the letters, not their shadow
+    if box is None:
+        return False
+    x, y = round(cue.dx * w), round(cue.dy * h)
+    return box[0] + x < 0 or box[2] + x > w or box[1] + y < bar or box[3] + y > h - bar
 
 
 def _duck_envelope(n: int, spans):
@@ -105,17 +149,21 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
     try:
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(cut)]
         tags = media.colour_tags(cut)
-        for i, (_, _, text) in enumerate(cues):
+        bar = (h - band_height(w)) // 2 if letter else 0
+        for i, cue in enumerate(cues):
             png = tmp / f"cap{i:04d}.png"
-            render_caption(text, w, h, cfg.aspect, cfg.letterbox).save(png)
+            image = render_caption(cue.text, w, h, cfg.aspect, cfg.letterbox)
+            if (cue.dx or cue.dy) and _off_picture(image, cue, w, h, bar):
+                print(f"warn  {OVERRIDES}: the caption {cue.text!r} is moved off the picture and is cut off")
+            image.save(png)
             cmd += ["-i", str(png)]
         steps, last = [], "[0:v]"
-        for i, (a, b, _) in enumerate(cues):
+        for i, cue in enumerate(cues):
             steps.append(f"[{i + 1}:v]{media.encode_filter(tags, 'yuva420p')}[c{i}]")  # RGB -> the film's own matrix
-            steps.append(f"{last}[c{i}]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[v{i}]")
+            steps.append(f"{last}[c{i}]overlay=x={round(cue.dx * w)}:y={round(cue.dy * h)}:"
+                         f"enable='between(t,{cue.start:.3f},{cue.end:.3f})'[v{i}]")
             last = f"[v{i}]"
         if letter:
-            bar = (h - band_height(w)) // 2
             steps.append(f"{last}drawbox=x=0:y=0:w=iw:h={bar}:color=black:t=fill,"
                          f"drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill[vout]")
             last = "[vout]"
