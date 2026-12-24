@@ -1,5 +1,6 @@
 """`story-shorts take`: register a take made outside `shot`, say what became of each paid one, answer check-clip's high
 flags and write down why a shot keeps failing. Free: nothing is sent to any model (see outcomes.py)."""
+import contextlib
 import hashlib
 import math
 import os
@@ -13,7 +14,7 @@ from story_shorts import conformance, edit_compare, folders, media, outcomes, pa
 from story_shorts.check_clip import planned_length
 from story_shorts.known_flaws import take_report
 from story_shorts.project import ProjectError, find_root, load_config
-from story_shorts.shot import next_free_take
+from story_shorts.shot import held_take, next_free_take
 from story_shorts.shotfile import SHOT_ID
 
 
@@ -59,6 +60,17 @@ def _refuse_logged(root: Path, sid: str, src: Path, digest: str) -> None:
         if again or (ours and item == src.stem and not paid_results.is_no_video(e)):
             raise ProjectError(f"{src.name} is already in the spend log as {item} (US${e.get('usd')}); nothing was "
                                "added. To add it as a take with no new spend, give --cost 0")
+
+
+@contextlib.contextmanager
+def new_take(root, sid: str):
+    """The id of a take made here with no call of `shot` (`take add`, `patch`), this run's until the block ends: keep it
+    open until the video is on disk and the row written (shot.held_take). It is past the ids of calls that gave no
+    video."""
+    with contextlib.ExitStack() as run:
+        with records.locked(shotfile.shot_path(root, sid)):  # two runs at once get two ids
+            tid = run.enter_context(held_take(root, sid, _free_id(root, sid)))
+        yield tid
 
 
 def _take_clip(root: Path, sid: str, tid: str, row) -> Path:
@@ -118,16 +130,17 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
     draft = gen / f"_adding_{uuid.uuid4().hex[:8]}.mp4"  # no take's name, so no other run reads half of it
     try:
         sound = _write_take_file(src, draft)
-        with records.locked(shotfile.shot_path(root, sid)):  # two runs at once get two ids
-            tid = _free_id(root, sid)
+        with new_take(root, sid) as tid:
             item = f"{sid}_{tid}_{res}"
             target = gen / f"{item}.mp4"
             os.replace(draft, target)
+            if cost > 0:  # money first: the spend line is written before the take row
+                spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"),
+                             extra={"src_sha256": digest})
+            shotfile.append_take(root, sid, tid, res,
+                                 _plain_note(f"{paid_results.ADDED}{src.name}, US${cost:.3f}{sound}: {note}"))
     finally:
         draft.unlink(missing_ok=True)
-    if cost > 0:  # money first: the spend line is written before the take row
-        spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"), extra={"src_sha256": digest})
-    shotfile.append_take(root, sid, tid, res, _plain_note(f"{paid_results.ADDED}{src.name}, US${cost:.3f}{sound}: {note}"))
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f}{sound})")
     for name in result.off:
         label = conformance.PROPS[name].label if name in conformance.PROPS else name

@@ -9,7 +9,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from story_shorts import folders, media, records, shotfile
+from story_shorts import folders, media, paid_results, records, shotfile
 from story_shorts.fix_frame import read_mask, soft_alpha
 from story_shorts.project import ProjectError, find_root
 
@@ -178,7 +178,8 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
     mask in every frame, also where something moves (for a set piece that moved and nothing passes in front of)."""
     import numpy as np
 
-    from story_shorts.shot import next_free_take
+    from story_shorts import edit_compare
+    from story_shorts.take_cmd import new_take
 
     root = Path(root).resolve()
     clip, sid, source, res = _take(root, name)
@@ -272,12 +273,14 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
         if abs(shift) > LUMA_SHIFT:
             raise ProjectError(f"the mean luma outside the mask moved by {shift:+.2f} (limit {LUMA_SHIFT}); "
                                "no take was added")
-        with records.locked(shotfile.shot_path(root, sid)):
-            tid = next_free_take(root, sid)
+        with new_take(root, sid) as tid:
             target = gen / f"{sid}_{tid}_{res}.mp4"
             part.replace(target)
             shotfile.append_take(root, sid, tid, res, _notes(root, sid, source, plate, start / fps, end / fps))
 
+    edit_compare.record(root, sid, tid, target, clip, source,  # check-clip then puts the two side by side
+                        f"replace one area of the frame with a clean plate ({plate}) from {start / fps:g}s to "
+                        f"{end / fps:g}s, and change nothing else")
     report = root / OUT_DIR / f"{target.stem}.png"
     _sheet(report, sorted(rows, key=lambda r: r[0]), mask)
     least = min(coverage, default=(1.0, start))
@@ -296,8 +299,9 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
               "differs from the take's still background, so it was left as something passing in front. If it is the "
               "fault itself, there for only part of the take, patch that part with --from/--to; if nothing passes "
               "there, --solid replaces it all")
-    print(f"before/after: {OUT_DIR}/{report.name}. Look at it and play the take; to keep it, tick its row in "
-          f"{folders.PROMPTS}/{sid}.md")
+    print(f"before/after: {OUT_DIR}/{report.name}. Look at it and play the take; to keep it: story-shorts take keep "
+          f"{sid} {tid}")
+    print(f"next: story-shorts check-clip {sid} --take {tid} (it compares it with {source})")
     return tid
 
 
@@ -312,7 +316,7 @@ def _notes(root: Path, sid: str, source: str, plate: str, start_s: float, end_s:
         carried += f", trim to {length:g}s" if length is not None else ""
     # without spaces a file's name cannot read as a cut point ("trim 3s") or end the table's cell
     what = plate if plate.startswith("frame:") else re.sub(r"[\s|]+", "_", Path(plate).name)
-    return f"patch of {source}{carried}: plate {what}, {start_s:g}s to {end_s:g}s, US$0"
+    return f"{paid_results.PATCHED}{source}{carried}: plate {what}, {start_s:g}s to {end_s:g}s, US$0"
 
 
 def register(sub) -> None:

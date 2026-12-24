@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from story_shorts import media, patch_take, shotfile
+from story_shorts import edit_compare, media, outcomes, paid_results, patch_take, shotfile, spend, take_cmd
 from story_shorts.cli import main
 
 pytestmark = pytest.mark.ffmpeg
@@ -252,3 +252,29 @@ def test_only_a_take_can_be_patched(take, film, capsys):
     take()
     assert main(["patch", "clean.png", "--box", BOX, "--plate", "clean.png"]) == 2
     assert "is not a take" in capsys.readouterr().err
+
+
+def test_a_patched_take_is_recorded_as_a_free_take_of_its_source(take, film, monkeypatch, capsys):
+    clip = take()
+    spend.record(film, "shot", "S01_T01_360p", 0.5, "made")
+    spend.record(film, "shot", "S01_T02_360p", 0.2, "billed, no video; no interaction id", extra={"no_video": True})
+    held, real = [], shotfile.append_take
+
+    def append_take(root, sid, tid, res, notes):
+        held.append((tid, (film / ".story-shorts" / "held_takes" / f"{sid}_{tid}").is_file()))
+        real(root, sid, tid, res, notes)
+
+    monkeypatch.setattr(shotfile, "append_take", append_take)
+    assert _patch() == 0
+    out = capsys.readouterr().out
+    assert held == [("T03", True)]  # past the id the call with no video holds, and held until the row is written
+    assert not list((film / ".story-shorts" / "held_takes").glob("*"))
+    patched = film / "06_generations" / "S01_T03_360p.mp4"
+    made = edit_compare.load(film, "S01", "T03", patched)
+    assert (made.take, made.source.resolve()) == ("T01", clip.resolve()) and "change nothing else" in made.asked
+    assert len(spend.entries(film)) == 2  # free
+    assert [v.item for v in paid_results.ledger(film).videos if v.path] == ["S01_T01_360p"]
+    assert "story-shorts take keep S01 T03" in out and "check-clip S01 --take T03 (it compares it with T01)" in out
+    take_cmd.keep_take(film, "S01", "T03")
+    assert [t.take for t in shotfile.takes(film, "S01") if t.kept] == ["T03"]
+    assert outcomes.Book(film).latest["S01_T01_360p"]["outcome"] == "superseded"
