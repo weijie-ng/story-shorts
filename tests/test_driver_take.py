@@ -1,6 +1,7 @@
 """The driver route's paid step: the edit request, the claim, recovery and what is refused before any of it.
 OpenRouter's HTTP layer is faked; no request leaves the machine."""
 import dataclasses
+import hashlib
 import json
 import os
 import shutil
@@ -182,7 +183,7 @@ def test_the_request_is_an_edit_of_the_url_and_the_take_is_logged(driver, clips)
     (row,) = takes(driver, "S01")
     assert "driver edit" in row.notes and f"id {JOB}" in row.notes and row.trim is None and row.head is None
     claim = claim_of(driver)
-    assert set(claim) == {"label", "out", "state", "job_id", "ts", "pid", "estimate_usd"}
+    assert set(claim) == {"label", "out", "state", "job_id", "ts", "pid", "estimate_usd", "driver"}
     assert (claim["label"], claim["out"], claim["state"], claim["job_id"]) == (
         "S01_480p", "06_generations/S01_T01_480p.mp4", "done", JOB)
     assert claim["estimate_usd"] == pytest.approx(0.5)
@@ -474,7 +475,8 @@ def test_killed_after_the_submit_then_recovered_without_a_new_charge(driver, cli
     (line,) = spend_lines(driver)
     assert (line["item"], line["usd"], line["job_id"]) == ("S01_T01_480p", 0.98, JOB)
     assert claim_of(driver)["state"] == "done"
-    assert takes(driver, "S01")[0].notes == f"recovered from {JOB}, driver edit"
+    sha = hashlib.sha256(clips[0]).hexdigest()[:12]  # the recovered take still says which driver was sent
+    assert takes(driver, "S01")[0].notes == f"recovered from {JOB}, driver edit, driver sha {sha}"
     # asked again, by id: it is in the film, so nothing is fetched or counted twice
     assert recover_take(driver, "S01", JOB, res="480p", video=backend()) == "T01"
     assert len(spend_lines(driver)) == 1
@@ -794,3 +796,17 @@ def test_a_recovery_does_not_take_the_id_a_running_take_holds(driver, clips):
         release.set()
         thread.join(60)
     assert (recovered, result["made"]) == ("T02", ["T01"])
+
+
+def test_the_driver_that_was_sent_is_kept_and_named_on_the_take(driver, clips, tmp_path):
+    p = driver_files.driver_paths(driver, "S01")
+    (p.masks / "box").mkdir(parents=True)
+    (p.masks / "box" / "f_0001.png").write_bytes(b"mask")
+    assert take(driver, backend(*ok_replies(clips))) == ["T01"]
+    sha = driver_files.sent_digest(takes(driver, "S01")[0].notes)
+    assert claim_of(driver)["driver"] == sha == hashlib.sha256(clips[0]).hexdigest()[:12]
+    p.mp4.write_bytes(b"a new render")
+    (p.masks / "box" / "f_0001.png").write_bytes(b"new mask")
+    kept = driver_files.sent_paths(driver, "S01", sha)
+    assert kept.mp4.read_bytes() == clips[0] and (kept.masks / "box" / "f_0001.png").read_bytes() == b"mask"
+    assert driver_files.read(driver, kept)["duration_s"] == 5.0

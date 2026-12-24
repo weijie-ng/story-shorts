@@ -266,14 +266,15 @@ def compare(driver_clip, take_clip, masks, movers: list, props: list) -> tuple:
     return flags, metrics, notes
 
 
-def check_take(root, sid: str, clip, flags: list, metrics: dict, notes: list) -> None:
-    """Add what the framing check finds on take `clip` of driver shot `sid` to check-clip's report. It never stops
-    the check: what it cannot read it says in a note."""
+def check_take(root, p: "driver_files.DriverPaths | None", clip, flags: list, metrics: dict, notes: list) -> None:
+    """Add what the framing check finds on take `clip` of a driver shot to check-clip's report. `p` is the driver the
+    take was made from (driver_files.sent_paths), None when the film does not hold it. It never stops the check: what
+    it cannot read it says in a note."""
     try:
-        p = driver_files.driver_paths(root, sid)
-        data = driver_files.load(root, sid)
+        data = driver_files.read(root, p) if p else None
         if data is None or not p.mp4.is_file():
-            notes.append("framing not checked: the shot has no driver render")
+            notes.append("framing not checked, it cannot be judged: this film does not hold the driver the take was "
+                         "made from (its row names none, or that render is gone)")
             return
         names = lambda key: [n for n in data.get(key) or [] if isinstance(n, str)]
         movers = list(dict.fromkeys(names("movers") + names("people")))

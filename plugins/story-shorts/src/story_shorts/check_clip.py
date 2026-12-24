@@ -221,6 +221,22 @@ def planned_length(root, shot, row) -> tuple:
     return shot.duration, False
 
 
+def driver_behind(root, sid: str, take: str, clip: Path):
+    """The files of the driver take `take` (the file `clip`) was made from (driver_files.sent_paths): the one its row
+    names, else the one behind the take it is an edit or a fix of. None when the film cannot say."""
+    rows = {t.take: t for t in takes(root, sid)}
+    seen: set = set()
+    while take in rows and take not in seen:
+        seen.add(take)
+        if digest := driver_files.sent_digest(rows[take].notes):
+            return driver_files.sent_paths(root, sid, digest)
+        edit = edit_compare.load(root, sid, take, clip)
+        if edit is None:
+            break
+        take, clip = edit.take, edit.source
+    return None
+
+
 STILL = 0.6  # mean grey-level change per frame below this reads as frozen
 # A step is a jump when it is above JUMP_FLOOR and JUMP_RATIO times the mean step in the JUMP_WINDOW_S either side
 # of it (the step itself left out). The neighbours, not the clip's median, say what normal is here: a cut in a
@@ -2055,7 +2071,12 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     inputs = group_inputs(root, piece) if piece else None
     hold_head, hold_tail = planned_holds(shot) if inputs is None else (inputs.head, inputs.tail)
     clay_mp4 = clay.clay_paths(root, sid).mp4 if shot.route == "blender" else None
-    source = driver_files.driver_paths(root, sid).mp4 if shot.route == "driver" else clay_mp4
+    made_from = None  # a driver take is judged against the driver it was sent, not the one on disk now
+    if shot.route == "driver":
+        made_from = driver_behind(root, sid, take, clip)
+        kept = driver_files.read(root, made_from) if made_from else None
+        planned_s = (kept or {}).get("duration_s") or planned_s
+    source = made_from.mp4 if made_from else clay_mp4
     if source and source.is_file():  # the clay (or driver) is measured like the take: where it is still, a hold is planned
         hold_head, hold_tail = clay_holds(source, planned_s)
     flags, metrics = local_checks(clip, planned_s, prev_last, cfg.aspect, trimmed=trimmed, hold_head=hold_head,
@@ -2081,7 +2102,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
     if shot.route == "driver":  # the take against its driver render: camera and prop sizes
         from story_shorts import framing
 
-        framing.check_take(root, sid, clip, flags, metrics, extra["notes"])
+        framing.check_take(root, made_from, clip, flags, metrics, extra["notes"])
     ends = qc / f"{sid}_{take}_ends.png"
     try:  # free; a still camera shows a changing set as a double image in the last tile
         write_ends_image(clip, ends)

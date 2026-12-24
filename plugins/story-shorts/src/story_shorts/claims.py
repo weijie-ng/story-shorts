@@ -135,12 +135,13 @@ class Claim:
         self.path.unlink(missing_ok=True)
 
 
-def acquire(root, label: str, out: str, estimate_usd: float) -> Claim:
+def acquire(root, label: str, out: str, estimate_usd: float, **kept) -> Claim:
     """Claim `label` for a new paid job writing `out` (a path in the film); call it inside `working`. Raises a
-    ProjectError, with what to do, while an earlier job of the label is unfinished."""
+    ProjectError, with what to do, while an earlier job of the label is unfinished. `kept` are further facts the record
+    holds for a recovery."""
     p = path(root, label)
     record = {"label": label, "out": out, "state": "claimed", "job_id": None, "ts": time.time(), "pid": os.getpid(),
-              "estimate_usd": estimate_usd}
+              "estimate_usd": estimate_usd, **kept}
     with records.locked(p):
         check(root, label)
         p.unlink(missing_ok=True)  # a finished job, or a run that died before it sent anything

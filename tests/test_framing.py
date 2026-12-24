@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 
 from helpers import _clay_shot, _shots
-from story_shorts import driver_files, framing
+from story_shorts import driver_files, edit_compare, framing
 from story_shorts.check_clip import check_clip
 from story_shorts.prompts import build_prompts
+from story_shorts.shotfile import append_take
 
 W, H, FPS, FRAMES = 360, 640, 24, 72  # 3 s: six samples
 PROP = (130, 370, 90, 110)  # x, y, width, height of the locked prop
@@ -137,7 +138,8 @@ def test_what_cannot_be_registered_is_said_and_not_judged(driver, tmp_path):
     assert any("camera cannot be judged" in n for n in notes) and any("prop box cannot be judged" in n for n in notes)
 
 
-def test_check_clip_runs_it_on_a_driver_shot(film, driver, tmp_path, capsys):
+def _driver_film(film, driver):
+    """A film whose driver shot S01 has a render with the locked prop; (its paths, the render's digest)."""
     _shots(film, [_clay_shot("S01", route="driver", route_reason="a face close up")], variables={"PLACE": "glade"})
     build_prompts(film)
     clip, masks = driver
@@ -148,20 +150,58 @@ def test_check_clip_runs_it_on_a_driver_shot(film, driver, tmp_path, capsys):
         (p.masks / "box").mkdir(parents=True, exist_ok=True)
         (p.masks / "box" / png.name).write_bytes(png.read_bytes())
     driver_files.record_render(film, "S01", {"duration_s": 3.0, "size": [W, H], "movers": [], "locked_props": ["box"]})
-    write(film / "06_generations" / "S01_T01_480p.mp4", [edited(frame(prop_scale=1.5))] * FRAMES)
-    (md,) = check_clip(film, "S01", local_only=True)
-    report = json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
-    assert report["local"]["framing"]["props"]["box"]["verdict"] == "larger"
+    return p, driver_files.keep_sent(film, "S01", p.mp4.read_bytes())
+
+
+def _checked(film, take="T01"):
+    (md,) = check_clip(film, "S01", take=take, local_only=True)
+    return json.loads(md.with_suffix(".json").read_text(encoding="utf-8"))
+
+
+def _take(film, take, notes, scale=1.5):
+    write(film / "06_generations" / f"S01_{take}_480p.mp4", [edited(frame(prop_scale=scale))] * FRAMES)
+    append_take(film, "S01", take, "480p", notes)
+
+
+def test_check_clip_runs_it_on_a_driver_shot(film, driver, capsys):
+    _, sha = _driver_film(film, driver)
+    _take(film, "T01", f"api, driver edit, {driver_files.sent_note(sha)}")
+    assert _checked(film)["local"]["framing"]["props"]["box"]["verdict"] == "larger"
     assert "[high] scale: prop box" in capsys.readouterr().out
+
+
+def test_a_take_is_compared_with_the_driver_it_was_sent_after_a_new_render(film, driver):
+    """The new render has the prop as large as the take drew it: against it the take would read as right."""
+    p, sha = _driver_film(film, driver)
+    _take(film, "T01", f"api, driver edit, {driver_files.sent_note(sha)}")
+    _take(film, "T02", "added from fixed.mp4")  # a fix of T01: judged against what T01 was sent
+    edit_compare.record(film, "S01", "T02", film / "06_generations" / "S01_T02_480p.mp4",
+                        film / "06_generations" / "S01_T01_480p.mp4", "T01", "fix the hand")
+    write(p.mp4, [frame(prop_scale=1.5)] * 48)
+    driver_files.record_render(film, "S01", {"duration_s": 2.0, "size": [W, H], "movers": [], "locked_props": []})
+    for take in ("T01", "T02"):
+        report = _checked(film, take)
+        assert report["local"]["framing"]["props"]["box"]["verdict"] == "larger", take
+        assert not [f for f in report["flags"] if f["category"] == "length"], take  # 3 s, as the driver sent
+
+
+def test_a_take_with_no_record_of_its_driver_cannot_be_judged(film, driver):
+    _driver_film(film, driver)
+    _take(film, "T01", "recovered from gen-9, driver edit")
+    report = _checked(film)
+    assert "framing" not in report["local"]
+    assert any("cannot be judged" in n and "driver" in n for n in report["notes"])
+    _take(film, "T02", f"api, driver edit, {driver_files.sent_note('0' * 12)}")  # its kept copy is gone
+    assert any("cannot be judged" in n for n in _checked(film, "T02")["notes"])
 
 
 def test_a_driver_that_cannot_be_read_does_not_stop_the_check(film):
     flags, metrics, notes = [], {}, []
-    framing.check_take(film, "S01", film / "nothing.mp4", flags, metrics, notes)
+    framing.check_take(film, None, film / "nothing.mp4", flags, metrics, notes)
     assert (flags, metrics) == ([], {}) and "framing not checked" in notes[0]
     p = driver_files.driver_paths(film, "S01")
     p.dir.mkdir(parents=True, exist_ok=True)
     p.mp4.write_bytes(b"not a video")
     driver_files.record_render(film, "S01", {"duration_s": 3.0})
-    framing.check_take(film, "S01", p.mp4, flags, metrics, notes)
+    framing.check_take(film, p, p.mp4, flags, metrics, notes)
     assert flags == [] and "no frames could be read" in notes[1]

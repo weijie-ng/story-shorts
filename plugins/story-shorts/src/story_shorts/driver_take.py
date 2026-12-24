@@ -221,13 +221,14 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     label = f"{sid}_{res}"
     with claims.working(root, label), source_host.hosted(blob, source_url) as public_url:
         claims.check(root, label)  # before the cap is asked: an unfinished job says to recover, not to raise the cap
+        sent = driver_files.keep_sent(root, sid, blob)  # check-clip compares the takes with exactly this
         for i in range(count):
             # the take id is this run's until the video is on disk: a run at another resolution gets its own
             with shot_cmd.held_take(root, sid) as tid:
                 item = f"{sid}_{tid}_{res}"
                 target = dest / f"{item}.mp4"
                 with spend.reserve(root, cfg, per_take, item):
-                    claim = claims.acquire(root, label, shot_cmd._rel(root, target), per_take)
+                    claim = claims.acquire(root, label, shot_cmd._rel(root, target), per_take, driver=sent)
                     video.job, video.may_have_started = claim, False
                     try:
                         url = public_url()
@@ -261,8 +262,8 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
                     claim.done()
                     print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
                     break
-                append_take(root, sid, tid, res, f"{cfg.backend} US${cost:.3f}, {model}, {seconds:g}s, driver edit, refs "
-                            f"{ref_note}{shot_cmd.shape_note(video)}"
+                append_take(root, sid, tid, res, f"{cfg.backend} US${cost:.3f}, {model}, {seconds:g}s, driver edit, "
+                            f"{driver_files.sent_note(sent)}, refs {ref_note}{shot_cmd.shape_note(video)}"
                             f"{shot_cmd.id_note(video)}")
                 claim.done()  # only now is the job in the film
                 made.append(tid)
@@ -271,6 +272,13 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
         for tid in made:
             shot_cmd._check_take(root, sid, tid)
     return made
+
+
+def _sent_seconds(root, sid: str, sent: "str | None") -> "float | None":
+    """The length of the driver a job was sent, or None when the film does not hold it."""
+    paths = driver_files.sent_paths(root, sid, sent)
+    data = driver_files.read(root, paths) if paths else None
+    return (data or {}).get("duration_s")
 
 
 def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, video=None) -> "str | None":
@@ -319,12 +327,12 @@ def _recover(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry
         tid = (shot_cmd.free_take(root, sid, wanted) if dry_run
                else run.enter_context(shot_cmd.held_take(root, sid, wanted)))
         return _fetch(root, shot, cfg, rec, job_id, res, check, dry_run, video, tid,
-                      claim, mine["estimate_usd"] if mine else None, known)
+                      claim, mine["estimate_usd"] if mine else None, mine.get("driver") if mine else None, known)
 
 
 def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_run: bool, video, tid: str, claim,
-           estimate_usd, known: bool) -> "str | None":
-    """Fetch job `job_id` into take `tid`."""
+           estimate_usd, sent: "str | None", known: bool) -> "str | None":
+    """Fetch job `job_id` into take `tid`; `sent` is the digest of the driver the job was sent, when a record says."""
     sid = shot.id
     out = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
     print(f"{sid}: recovering job {job_id} as {shot_cmd._rel(root, out)} (already submitted: no new job)")
@@ -334,7 +342,7 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
         print("dry run: nothing sent")
         return None
     media.require_ffmpeg()
-    seconds = driver_files.seconds(root, sid) or shot.duration
+    seconds = _sent_seconds(root, sid, sent) or driver_files.seconds(root, sid) or shot.duration
     video = video or _backend(root, cfg)
     video.job = claim
     cost = video.resume(job_id, res, seconds, out)
@@ -366,7 +374,8 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
             claim.done()
         raise ProjectError(f"{sid}: the recovered video is {result.refused}, not the film's {cfg.aspect}; no take was "
                            "logged")
-    append_take(root, sid, tid, res, f"recovered from {job_id}, driver edit")
+    named = f", {driver_files.sent_note(sent)}" if sent else ""
+    append_take(root, sid, tid, res, f"recovered from {job_id}, driver edit{named}")
     if claim:
         claim.done()
     print(f"saved  {shot_cmd._rel(root, out)}  (recovered)", flush=True)
