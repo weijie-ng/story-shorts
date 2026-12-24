@@ -96,9 +96,21 @@ def test_lines(film):
     assert gates.lines(film) == ["Animatic gate: approved"]
     _shots(film, [_shot("S01", route="driver")])
     assert gates.gate_needed(film)
-    assert gates.lines(film)[0] == "Pilot gate: missing (not registered yet: story-shorts approve pilot --shots S01,S04)"
+    assert gates.lines(film)[0] == ("Pilot gate: missing (not registered yet: look at the pilot takes and, after the "
+                                    "user's yes, story-shorts approve pilot --shots <the pilot's shots>)")
     (film / gates.FILE).write_text("{", encoding="utf-8")
     assert gates.lines(film)[0].startswith("warn  gates: ")
+
+
+def test_every_hint_that_approves_the_pilot_waits_for_the_users_yes(film):
+    waits = "after the user's yes, `story-shorts approve pilot --shots <"
+    with pytest.raises(ProjectError, match=waits):
+        approve(film, "pilot")
+    f = clip(film, "a.mp4")
+    gates.register(film, "pilot", [f])
+    f.unlink()
+    with pytest.raises(ProjectError, match=waits):
+        gates.approve_gate(film, "pilot")
 
 
 def test_status_prints_the_gates(film, monkeypatch, capsys):
