@@ -230,3 +230,42 @@ def test_status_says_when_the_animatic_no_longer_matches_the_film(film, monkeypa
     _png(film / "04_frames" / "S02_start.png", (9, 9, 9))  # not approved yet, and approve would refuse it
     assert status().startswith("Animatic gate: stale (04_frames/S02_start.png changed after the animatic was made")
     assert "run `story-shorts animatic` again" in status()
+
+
+def _colours(frames):
+    """For each frame, which of the middle's B, G and R are on: enough to tell flat colours and a blend of two apart."""
+    return np.array([_centre(f) for f in frames]) / 255
+
+
+@pytest.mark.parametrize("edit", [
+    {"from": {"shot": "S01", "start_s": 0.0, "end_s": 2.0}, "drop": [[0.5, 1.0]], "pingpong_s": 0.5},
+    {"from": {"shot": "S01", "start_s": 0.5, "end_s": 2.0}, "reverse": True, "speed": 2, "hold_s": 0.5},
+    {"from": {"shot": "S01", "start_s": 0.0, "end_s": 1.5}, "dissolve_s": 0.25},
+])
+def test_an_edit_only_shot_shows_the_frames_the_cut_shows(film, edit):
+    from story_shorts.cut import build_cut
+
+    _film(film, [_shot("S01", route="blender", dur="2s"), {"id": "S02", "edit": edit}])
+    colours = ["red", "lime", "blue", "white"]  # half a second each
+    make_color_clip(clay.clay_paths(film, "S01").mp4, colours, seconds=2.0)
+    make_color_clip(film / "06_generations" / "S01_T01_360p.mp4", colours, seconds=2.0)
+    (film / "05_prompts" / "S01.md").write_text(
+        "# S01 · 2s · x\n\n## Takes\n\n| Take | Res | Kept | Notes |\n|---|---|---|---|\n| T01 | 360p | ✓ |  |\n",
+        encoding="utf-8")
+    cut = _colours(_frames(build_cut(film, film / "07_edit" / "t.mp4", smooth=False)))
+    shown = _colours(_frames(animatic.build(film)))
+    assert len(shown) == len(cut)
+    assert np.abs(shown - cut).max(axis=1).max() < 0.2
+
+
+@pytest.mark.parametrize("edit, seconds", [({"speed": 2}, 1.0), ({"hold_s": 1.0}, 3.0), ({"drop": [[0.0, 0.5]]}, 1.5)])
+def test_a_shot_with_its_own_take_is_re_timed_as_the_cut_re_times_it(film, edit, seconds):
+    _film(film, [_shot("S01", route="blender", dur="2s", beats={"door": 1.5}, edit=edit)])
+    (film / "01_story").mkdir(exist_ok=True)
+    lines = [{"id": "N1", "shot": "S01", "text": "Open.", "anchor": {"beat": "door"}}]
+    (film / "01_story" / "narration.json").write_text(json.dumps({"lines": lines}), encoding="utf-8")
+    plan = animatic.plan(film)
+    assert plan["shots"][0]["seconds"] == seconds
+    heard = {"speed": 0.75, "hold_s": 1.5, "drop": 1.0}[next(iter(edit))]
+    assert plan["narration"][0]["offset_s"] == pytest.approx(heard, abs=0.05)
+    assert len(_frames(animatic.build(film))) == seconds * 24
