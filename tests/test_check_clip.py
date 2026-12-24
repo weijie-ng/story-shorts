@@ -3928,3 +3928,31 @@ def test_check_clip_reads_the_shots_mute_flag(film_with_shots):
     f.write_text(json.dumps(spec), encoding="utf-8")
     check_clip(film_with_shots, "S01", local_only=True)
     assert "audio" not in cats()
+
+
+@pytest.mark.ffmpeg
+def test_motion_is_judged_by_the_busiest_stretch(tmp_path):
+    """An action among long holds is motion; a still picture, with or without one blink, is not."""
+    import numpy as np
+
+    from story_shorts import media
+    from story_shorts.check_clip import local_checks
+
+    def clip(name, x_of):
+        def frames():
+            for k in range(72):
+                f = np.full((320, 180, 3), 90, np.uint8)
+                if (x := x_of(k)) is not None:
+                    f[120:180, x:x + 40] = 220
+                yield f
+
+        out = tmp_path / name
+        media.write_frames(frames(), out, (180, 320), "24", media.BT709)
+        return local_checks(out, 3.0, audio_wanted=False)
+
+    flags, metrics = clip("acts.mp4", lambda k: 8 * min(max(k - 25, 0), 16))  # 16 of 71 steps move
+    assert metrics["motion_mid"] < 0.6 < metrics["motion_busiest"]
+    assert "motion" not in [f.category for f in flags]
+    for name, x_of in (("still.mp4", lambda k: 20), ("blink.mp4", lambda k: 20 if k < 71 else None)):
+        flags, _ = clip(name, x_of)
+        assert "almost no motion in the whole clip" in [f.text for f in flags], name

@@ -517,7 +517,7 @@ MEASURES = {
 # `audio` is raised only for a shot that wants sound (`audio_wanted`), and `fps` against the film's frame rate.
 FILE_FLAGS = {"length": "the clip's duration against the plan", "shape": "the frame's aspect",
               "fps": "the frame rate the file reports", "audio": "the sound track's presence and level",
-              "motion": "the median frame difference of the whole clip", "frozen": "a run of unchanged frames at the head or tail"}
+              "motion": "the frame difference of the clip's busiest half second", "frozen": "a run of unchanged frames at the head or tail"}
 
 
 def find_jumps(d, fps: float, *, floor: float = JUMP_FLOOR, ratio: float = JUMP_RATIO,
@@ -1085,6 +1085,16 @@ def held_seconds(d, fps: float) -> tuple:
     return round(moving[0] / fps, 2), round((len(d) - 1 - moving[-1]) / fps, 2)
 
 
+def busiest_motion(d, fps: float) -> float:
+    """The mean change per frame of the busiest half second of `d`, each half second's largest step left out, so that
+    one keyframe or one sudden change of a still picture does not pass for movement. A clear action among long holds
+    keeps the median of the clip under STILL, and this over it."""
+    import numpy as np
+
+    d = np.sort(np.lib.stride_tricks.sliding_window_view(d, min(max(2, round(fps / 2)), len(d))), axis=1)
+    return float(d[:, :max(1, d.shape[1] - 1)].mean(axis=1).max())
+
+
 def frozen_flags(d, fps: float, dur: float, *, hold_head: bool = False, hold_tail: bool = False,
                  video_s: "float | None" = None) -> list:
     """Flags for a frozen first or last half second of `d`. A hold the plan expects (`hold_head`, `hold_tail`: the
@@ -1329,6 +1339,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
                                         aligned=aligned_steps)
     q = max(1, round(fps / 2))  # half a second
     median = float(np.median(d)) if len(d) else 0.0
+    busiest = busiest_motion(d, fps) if len(d) else 0.0
     jumps = find_jumps(d, fps)
     dissolves = find_dissolves(small, fps)
     pop_regions = find_pop_regions(block_steps, fps) if block_steps else []
@@ -1381,7 +1392,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     elif audio_wanted and float(mean.group(1)) < -55:
         flags.append(Flag("audio", "medium", f"audio nearly silent ({mean.group(1)} dB)"))
     flags += frozen_flags(d, fps, dur, hold_head=hold_head, hold_tail=hold_tail, video_s=video_s)
-    if len(d) and median < STILL:
+    if len(d) and median < STILL and busiest < STILL:
         flags.append(Flag("motion", "medium", "almost no motion in the whole clip"))
     flags += jump_flags(jumps)
     for t in dissolves[:MAX_DISSOLVE_FLAGS]:
@@ -1404,7 +1415,7 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         "duration_s": round(dur, 2), "video_s": round(video_s, 2), "size": f"{v['width']}x{v['height']}",
         "mean_volume_db": float(mean.group(1)) if mean else None,
         "motion_head": round(float(d[:q].mean()), 2) if len(d) else None,
-        "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
+        "motion_busiest": round(busiest, 2), "motion_mid": round(median, 2), "motion_tail": round(float(d[-q:].mean()), 2) if len(d) else None,
         "held_head_s": held[0], "held_tail_s": held[1],
         "jumps_s": jumps, "dissolves_s": dissolves, "pops_s": pops, "pop_regions": [{**r, "box": list(r["box"])} for r in pop_regions],
         "aligned_pops_s": [r["t"] for r in aligned_pops],
