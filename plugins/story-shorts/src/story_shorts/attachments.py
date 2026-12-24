@@ -162,10 +162,12 @@ def _planned(root: Path, spec: dict, shot: dict) -> tuple:
     return [_ref(n) for n in names], frames if starts else [], True
 
 
-def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | None" = None, prompt: str = "") -> list:
+def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | None" = None, prompt: str = "",
+               action: "str | None" = None) -> list:
     """The rows of shot `sid`. `spec` is shots.json as read. `sent` are the image paths a call really sends (frames and
     references); without it they are worked out from the shot's row. `takes_refs` False says the call cannot send
-    references at all (frames only). `prompt` stands in for the action when shots.json gives none."""
+    references at all (frames only). The names are read from `action` when given, else from the shot's action in
+    shots.json, else from `prompt`."""
     from story_shorts import clay  # lazily: clay's imports reach this module
 
     root = Path(root)
@@ -181,7 +183,7 @@ def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | Non
         frames = [r for r in rels if r.startswith(f"{folders.FRAMES}/")]
         sent_names = [_ref(r) for r in rels if not r.startswith(f"{folders.FRAMES}/")]
     can = can if takes_refs is None else takes_refs
-    action = shot_action(root, sid) or prompt
+    action = action or shot_action(root, sid) or prompt
     try:
         with contextlib.redirect_stdout(io.StringIO()):  # it prints its own notes
             cast = clay._shot_character_names(root, sid)

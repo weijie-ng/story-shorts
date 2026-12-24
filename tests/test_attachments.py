@@ -329,3 +329,14 @@ def test_a_broken_shots_json_still_checks_the_words_that_are_sent(film):
     (film / "05_prompts" / "shots.json").write_text("{", encoding="utf-8")
     with pytest.raises(ProjectError, match="names compass"):
         take_gate.before_take(film, "S01", ["S01"], [])
+
+
+def test_a_prop_still_in_the_prompt_file_is_asked_for(film, capsys):
+    """The prop was taken out of shots.json and `prompts` not run again, and the file is what is sent."""
+    _film(film, [_act(attach=[COMPASS])])
+    _shots(film, [_act(action="mira waits.", attach=[COMPASS])])
+    capsys.readouterr()
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="S01 names compass"):
+        _run(film, fake)
+    assert fake.calls == [] and spend_lines(film) == []

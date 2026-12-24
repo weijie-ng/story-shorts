@@ -9,9 +9,9 @@ that is behind shots.json is warned about first, and the words it holds are chec
 
 1. A blocking prompt finding (a negative or an over-long Omni prompt, see prompt_checks) refuses the call, unless
    --allow-prompt-warnings.
-2. What the shot names is set against what is sent (attachments): every missing picture is warned about, and a locked
-   prop with a hero image sent without one refuses the call, unless --allow-missing-refs (or --no-refs, which says
-   itself that no reference goes).
+2. What the shot names, in shots.json or in the file, is set against what is sent (attachments): every missing
+   picture is warned about, and a locked prop with a hero image sent without one refuses the call, unless
+   --allow-missing-refs (or --no-refs, which says itself that no reference goes).
 3. While the animatic gate is not approved, or the film has changed since, it says so.
 
 A dry run refuses nothing here: it prints the table and says what a real run would refuse."""
@@ -50,6 +50,17 @@ def _sent_prompt(root: Path, sid: str) -> str:
         return ""
 
 
+def _sent_fields(root: Path, sid: str) -> dict:
+    """{field: text} of the labelled lines in the prompt of 05_prompts/<sid>.md."""
+    keys = {label: key for key, label in prompts.PROMPT_FIELDS}
+    out = {}
+    for line in _sent_prompt(root, sid).split("\n"):
+        label, found, text = line.partition(": ")
+        if found and label in keys:
+            out[keys[label]] = text
+    return out
+
+
 def _shot_now(spec: dict, sid: str) -> "dict | None":
     """Shot `sid` of `spec` with the defaults, or None."""
     raw = next((s for s in spec["shots"] if s["id"] == sid), None)
@@ -86,21 +97,16 @@ def _sent_blocks(root: Path, spec: dict, sid: str) -> list:
     """The "block" lines of shot `sid` read with the words of 05_prompts/<sid>.md in place of shots.json's, less the
     ones shots.json's own words earn too (so a negative that the checks leave alone there is left alone here)."""
     shot = _shot_now(spec, sid)
-    fields = {label: key for key, label in prompts.PROMPT_FIELDS}
-    sent = {}
-    for line in _sent_prompt(root, sid).split("\n"):
-        label, found, text = line.partition(": ")
-        if found and label in fields:
-            sent[fields[label]] = text
-    now = {key: _field_text(spec, shot, key) for key in fields.values() if key in shot}
-    rest = {key: value for key, value in shot.items() if key not in fields.values()}
+    keys = [key for key, _label in prompts.PROMPT_FIELDS]
+    now = {key: _field_text(spec, shot, key) for key in keys if key in shot}
+    rest = {key: value for key, value in shot.items() if key not in keys}
 
     def lines(words: dict) -> list:
         one = {**spec, "defaults": {}, "shots": [{**rest, **words}]}
         return prompt_checks.blocking(root, one, [sid])
 
     known = lines(now)
-    return [line for line in lines(sent) if line not in known]
+    return [line for line in lines(_sent_fields(root, sid)) if line not in known]
 
 
 def _check_prompts(root: Path, sids: list, prompts_by_gid: dict, dry_run: bool, allow: bool) -> None:
@@ -134,10 +140,12 @@ def _check_refs(root: Path, label: str, sids: list, sent: list, takes_refs: bool
     spec = look_light.read_spec(root)
     rows = {}
     for sid in sids:
-        for row in attachments.shot_table(root, spec, sid, sent=sent, takes_refs=takes_refs,
-                                          prompt=_sent_prompt(root, sid)):
-            if row.refuses or (row.kind, row.name) not in rows:  # one member's refusal stands for the group
-                rows[row.kind, row.name] = row
+        # the action as shots.json has it (None) and as the prompt file sends it, which may be behind
+        for action in (None, _sent_fields(root, sid).get("action")):
+            for row in attachments.shot_table(root, spec, sid, sent=sent, takes_refs=takes_refs, action=action,
+                                              prompt=_sent_prompt(root, sid)):
+                if row.refuses or (row.kind, row.name) not in rows:  # one refusal stands for the whole call
+                    rows[row.kind, row.name] = row
     rows = list(rows.values())
     out = attachments.lines(label, rows) if dry_run else []
     out += attachments.warnings(root, label, rows) + attachments.people_warnings(root, label, sent_refs(root, sent))
