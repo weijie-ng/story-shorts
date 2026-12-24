@@ -102,12 +102,28 @@ def parse_boxes(texts) -> dict:
 
 # ---------------------------------------------------------------- the plan's masks
 
+def _route(root, sid: str) -> str:
+    return shot_fields.shot_entry(root, sid).get("route", "blender")
+
+
+def plan_driver(root, sid: str) -> "driver_files.DriverPaths | None":
+    """The driver files the shot's plan is read from: for a driver take the driver it was sent (None when the film
+    holds it no longer: a later render is another plan), else the render on disk."""
+    take = _take(Path(root), sid)
+    if take and _route(root, sid) == "driver":
+        from story_shorts.check_clip import driver_behind
+
+        return driver_behind(root, sid, take[1], take[0])
+    return driver_files.driver_paths(root, sid)
+
+
 def driver_masks(root, sid: str, props) -> dict:
-    """{prop: [(local frame, mask)]} from the driver render's mask folders named like the props."""
+    """{prop: [(local frame, mask)]} from the mask folders, named like the props, of the shot's plan_driver."""
     from story_shorts.review import imread
 
-    base = driver_files.driver_paths(root, sid).masks
-    if not base.is_dir():
+    paths = plan_driver(root, sid)
+    base = paths.masks if paths else None
+    if base is None or not base.is_dir():
         return {}
     wanted = {_norm(p): p for p in props}
     out = {}
@@ -160,7 +176,7 @@ def plan_masks(root: Path, sid: str, props, blender: bool = True) -> dict:
     """{prop: [(local frame, mask)]} of the plan the shot's take is made from: a driver shot's driver render, a
     blender shot's .blend (its driver masks when it has none). A frames shot has no plan, whatever an earlier route
     left behind. With `blender` False no .blend is rendered."""
-    route = shot_fields.shot_entry(root, sid).get("route", "blender")
+    route = _route(root, sid)
     if route == "frames":
         return {}
     if route != "driver" and clay.clay_paths(root, sid).blend.is_file():
@@ -206,13 +222,17 @@ def _picture(clip: Path, at: float):
 
 
 def _planned_picture(root: Path, sid: str, frame: int, fps: float) -> tuple:
-    """(picture, what it is) for a shot with no take yet: the driver or clay frame, else the start frame."""
+    """(picture, what it is) for a shot with no take yet: the frame of its route's driver or clay, else the start
+    frame."""
     from story_shorts.review import imread
     from story_shorts.shotfile import parse_shot
 
-    for path, what in ((driver_files.driver_paths(root, sid).mp4, "driver"), (clay.clay_paths(root, sid).mp4, "clay")):
+    route = _route(root, sid)
+    if route != "frames":  # which has no plan, whatever an earlier route left behind
+        driver = route == "driver"
+        path = driver_files.driver_paths(root, sid).mp4 if driver else clay.clay_paths(root, sid).mp4
         if path.is_file():
-            return _picture(path, (frame - 1) / fps), f"{what}, no take yet"
+            return _picture(path, (frame - 1) / fps), f"{'driver' if driver else 'clay'}, no take yet"
     try:
         frames = parse_shot(root, sid).frames
     except ProjectError:
@@ -241,7 +261,8 @@ def measure_shot(root: Path, sid: str, masks: "list | None", box: "dict | None" 
     if best is not None and not best[1].any():
         best = None
     frame_no, mask = best if best else (1, None)
-    fps = float((driver_files.load(root, sid) or {}).get("fps") or media.FPS)
+    paths = plan_driver(root, sid)
+    fps = float((paths and driver_files.read(root, paths) or {}).get("fps") or media.FPS)
     take = _take(root, sid)
     if take:
         clip, row["take"] = take
@@ -260,8 +281,9 @@ def measure_shot(root: Path, sid: str, masks: "list | None", box: "dict | None" 
     if picture is None:
         return unmeasured("", None)
     if mask is None:
-        return unmeasured("hidden in the plan: not measured" if masks else "no clay or driver mask: not measured",
-                          picture)
+        why = ("hidden in the plan" if masks else "the film does not hold the driver the take was made from"
+               if paths is None else "no clay or driver mask")
+        return unmeasured(f"{why}: not measured", picture)
     h, w = picture.shape[:2]
     if abs((w / h) / (mask.shape[1] / mask.shape[0]) - 1) > SHAPE_TOLERANCE:
         return unmeasured(f"its shape ({w} x {h}) is not the plan's: not measured", picture)

@@ -1,6 +1,7 @@
 """`story-shorts check-props`: a row per key prop over every shot it appears in, the reference first, and its size
 against the clay or driver mask. Pictures are synthetic: a red block on a mottled grey wall."""
 import json
+import shutil
 import subprocess
 
 import numpy as np
@@ -291,3 +292,30 @@ def test_blender_renders_where_the_prop_shows(film):
     assert abs((left + right) / 2 - w / 2) <= 2 and abs((top + bottom) / 2 - h / 2) <= 2
     assert abs((right - left) - (bottom - top)) <= 2  # the cube alone, not the wall beside it
     assert blend.read_bytes() == before
+
+
+@pytest.mark.ffmpeg
+def test_a_driver_take_is_measured_against_the_driver_it_was_sent(film):
+    _prop(film, "cup")
+    spec = {"shots": [{"id": "S01", "action": "The cup stands.", "route": "driver"}]}
+    (film / "05_prompts").mkdir(parents=True, exist_ok=True)
+    (film / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+    paths = driver_files.driver_paths(film, "S01")
+    _driver_mask(film, "S01", "cup")
+    paths.mp4.write_bytes(b"the driver that was sent")
+    paths.json.write_text(json.dumps({"fps": 24}), encoding="utf-8")
+    sent = driver_files.keep_sent(film, "S01", paths.mp4.read_bytes())
+    _take(film, "S01", _scene(PLAN))
+    (film / "05_prompts" / "S01.md").write_text(f"| T01 | 360p |  | {driver_files.sent_note(sent)} |\n", encoding="utf-8")
+    wider = (PLAN[0] - 40, PLAN[1], PLAN[2] + 40, PLAN[3])
+    _driver_mask(film, "S01", "cup", wider)  # rendered again since: twice as wide
+    paths.mp4.write_bytes(b"a later render")
+
+    check_props.check_props(film, ["cup"])
+    row, = _report(film)["props"]["cup"]["shots"]
+    assert row["width_ratio"] == pytest.approx(1.0, abs=0.08)
+
+    shutil.rmtree(paths.dir / "sent")  # the driver it was made from is gone: no plan, not the later one
+    check_props.check_props(film, ["cup"])
+    row, = _report(film)["props"]["cup"]["shots"]
+    assert row["width_ratio"] is None and "does not hold the driver" in row["note"]
