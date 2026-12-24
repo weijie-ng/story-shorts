@@ -105,6 +105,16 @@ def take_source(root, sid: str) -> tuple:
     return sid, None
 
 
+def refuse_edit_only(root, sid: str) -> None:
+    """Refuse a command that works on a shot's own take, prompt or clay for a shot made from another shot's take, and
+    name that shot."""
+    source, take = take_source(root, sid)
+    if source != sid:
+        shown = f"{source}'s {take or 'kept'} take"
+        raise ProjectError(f'{sid} is made from {shown} (its "edit" has "from"), so it has no take, prompt file or clay '
+                           f"of its own: run this on {source}")
+
+
 def to_camera_ids(raw_shot: dict) -> "bool | set":
     """Who is meant to look into the lens: True (anyone), a set of character ids, or False when the key is unset.
     A list item that is no id (`prompts` refuses it) is left out, so a command that skips that check still runs."""

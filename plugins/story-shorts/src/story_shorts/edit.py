@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (conformance, edit_compare, folders, media, model_table, prompt_checks, spend, take_gate,
-                          video_inputs, video_models)
+                          shot_fields, video_inputs, video_models)
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -111,6 +111,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     root = Path(root)
     cfg = load_config(root)
     check_retry(retry_shape, "edit")
+    shot_fields.refuse_edit_only(root, sid)  # before --src pays for a take no row could hold
     if (instruction is None) == (named is None):
         raise ProjectError("give either an instruction or --named NAME")
     rec = video_models.restyle_record(cfg)

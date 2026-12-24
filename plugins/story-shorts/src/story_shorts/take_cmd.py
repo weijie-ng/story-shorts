@@ -10,7 +10,8 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from story_shorts import conformance, edit_compare, folders, media, outcomes, paid_results, records, shotfile, spend
+from story_shorts import (conformance, edit_compare, folders, media, outcomes, paid_results, records, shot_fields,
+                          shotfile, spend)
 from story_shorts.check_clip import planned_length
 from story_shorts.known_flaws import take_report
 from story_shorts.project import ProjectError, find_root, load_config
@@ -100,6 +101,7 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
     source file is never changed. Returns the take id."""
     root = Path(root)
     _ids(sid)
+    shot_fields.refuse_edit_only(root, sid)
     cfg = load_config(root)
     shot = shotfile.parse_shot(root, sid)
     src = Path(clip) if Path(clip).is_file() else root / clip
@@ -160,6 +162,7 @@ def keep_take(root, sid: str, tid: str) -> None:
     answered."""
     root = Path(root)
     _ids(sid, tid)
+    shot_fields.refuse_edit_only(root, sid)
     with records.locked(shotfile.shot_path(root, sid)):  # one run at a time reads the ticks and records what changed
         _keep(root, sid, tid)
 
