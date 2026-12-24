@@ -348,7 +348,9 @@ def test_a_spend_log_from_before_outcomes_reads_as_open_and_refuses_nothing(shot
     out = capsys.readouterr().out
     assert "3 paid attempts so far, US$0.60" in out and "warn  S01" not in out
     assert main(["status"]) == 0
-    assert "Paid results: used US$0.00, rejected US$0.00, open US$1.60" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Paid results: used US$0.00, rejected US$0.00, open US$1.60" in out
+    assert "open US$1.60; nothing judged yet" in out
     assert paid(shots).startswith("T")
 
 
