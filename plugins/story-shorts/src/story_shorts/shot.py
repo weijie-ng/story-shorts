@@ -64,7 +64,8 @@ def _plan(root: Path, shot, caps):
     if shot.mode == "i2v" and not chain and not files:
         raise ProjectError(f"{sid}: no input frames; refusing a call that would ignore the chain")
     if shot.mode == "r2v" and not files:
-        raise ProjectError(f"{sid}: no reference images to send; check the **Attach:** line in {folders.PROMPTS}/{sid}.md")
+        raise ProjectError(f"{sid}: no reference images to send: name them in the shot's \"attach\" list in "
+                           f"{folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
     paths = [Path(root) / f for f in files]
     for p, name in zip(paths, files):
         if not p.is_file():
@@ -561,10 +562,16 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     cfg = load_config(root)
     if backend:
         cfg = dataclasses.replace(cfg, backend=backend)
-    if shot_fields.is_edit_only(shot_fields.shot_entry(root, sid)):
+    entry = shot_fields.shot_entry(root, sid)
+    if shot_fields.is_edit_only(entry):
         raise ProjectError(f'{sid} is an edit-only shot (its "edit" has "from"): it is made from another shot\'s take, '
                            "so there is nothing to generate")
     shot = parse_shot(root, sid)
+    planned = entry.get("route", "blender")  # what `prompts` would build the file for now
+    if entry and shot.route != planned:  # everything below would answer for the route the shot has left
+        raise ProjectError(f"{sid}: {folders.PROMPTS}/{sid}.md was built for the {shot.route} route, but "
+                           f"{folders.PROMPTS}/shots.json now has the shot on the {planned} route: run "
+                           "`story-shorts prompts` first")
     if (tunnel or source_url) and shot.route != "driver":
         raise ProjectError(f"{sid} is not a driver shot: --tunnel and --source-url host a driver video only")
     take_gate.first_checks(root, [sid], dry_run)
