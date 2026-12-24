@@ -423,6 +423,21 @@ def test_a_driver_without_facts_is_approved_with_a_warning(film, capsys):
     assert mc.refusal(film, "S01") is None
 
 
+def test_a_listed_character_that_was_not_measured_is_said_at_every_step(film, monkeypatch, capsys):
+    measure = facts(24, chars={"ana": lambda f: person(hull=False)})
+    rendered(film, {**measure, "cast": {"ana": "person", "zed": "animal"}})
+    said = "zed: not found in the .blend, so it has no motion checks"
+    assert mc.report(film, "S01")["notes"][0] == said
+    monkeypatch.chdir(film)
+    monkeypatch.setattr(driver, "measure_is_current", lambda *a: True)
+    capsys.readouterr()
+    assert main(["check-motion", "S01"]) == 0
+    assert f"note: {said}" in capsys.readouterr().out
+    assert mc.gate(film, "S01").warnings == [f"S01: {said}"]
+    assert main(["approve", "S01:driver"]) == 0
+    assert said in capsys.readouterr().out
+
+
 def test_check_motion_reports_and_exits_one(film, monkeypatch, capsys):
     rendered(film, BAD)
     monkeypatch.chdir(film)
