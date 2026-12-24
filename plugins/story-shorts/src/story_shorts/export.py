@@ -20,6 +20,8 @@ from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DB = -18.0
+SEAM_S = 2.0  # a short music track repeats with a crossfade this long ...
+SILENT_END = 10 ** (-50 / 20)  # ... from which its silent head and tail are taken off (both provisional)
 EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
 
@@ -126,18 +128,47 @@ def _duck_envelope(n: int, spans):
     return duck_envelope(n, [(at, at + dur) for at, dur in spans])
 
 
+def loop_bed(bed, n: int) -> tuple:
+    """(n samples of the music `bed`, the seconds at which it starts over). A track shorter than n samples loses its
+    silent ends and repeats, each repeat crossfaded into the one before at equal power."""
+    import numpy as np
+
+    if len(bed) >= n:
+        return bed[:n], []
+    loud = np.nonzero(np.abs(bed).max(axis=1) >= SILENT_END)[0]
+    if len(loud) and loud[-1] - loud[0] >= SR:  # less than a second of sound is left as it is
+        bed = bed[loud[0]:loud[-1] + 1]
+    x = min(round(SEAM_S * SR), len(bed) // 4)
+    turn = np.linspace(0, np.pi / 2, x, dtype=np.float32)[:, None]
+    head = bed[:x] * np.sin(turn)
+    out = np.zeros((n + len(bed), 2), np.float32)
+    out[:len(bed)] = bed
+    seams, at = [], len(bed) - x
+    while at + x < n:
+        out[at:at + x] = out[at:at + x] * np.cos(turn) + head
+        out[at + x:at + len(bed)] = bed[x:]
+        seams.append(at / SR)
+        at += len(bed) - x
+    return out[:n], seams
+
+
 def mix_music(cut: Path, music: Path, spans, out_raw: Path) -> None:
     """The cut's own sound plus the music (looped or cut to length, faded out over the last second) at MUSIC_DB,
-    ducked by DUCK_DB under each narration span; written as raw stereo f32 at SR."""
+    ducked by DUCK_DB under each narration span; written as raw stereo f32 at SR. Says where a repeated track starts
+    over."""
     import numpy as np
     base = read_audio(cut)
     n = max(len(base), round(clip_duration(cut) * SR))
     mix = np.zeros((n, 2), np.float32)
     mix[:len(base)] = base[:n]
-    bed = read_audio(music)
-    if not len(bed):
+    track = read_audio(music)
+    if not len(track):
         raise ProjectError(f"{music} has no audio")
-    bed = np.tile(bed, (-(-n // len(bed)), 1))[:n]
+    bed, seams = loop_bed(track, n)
+    if seams:
+        times = ", ".join(f"{t:.1f}s" for t in seams[:6]) + (f" and {len(seams) - 6} more" if len(seams) > 6 else "")
+        print(f"music: {len(track) / SR:.1f}s of music for a {n / SR:.1f}s film: repeated with a crossfade at {times}; "
+              "listen there")
     fade = min(n, SR)
     bed[n - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
     mix += bed * np.float32(10 ** (MUSIC_DB / 20)) * _duck_envelope(n, spans)[:, None]
@@ -233,8 +264,8 @@ def light_step_warnings(root, cut) -> list:
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
     p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
-    p.add_argument("--music", help=f"a music file, looped to the film's length at {MUSIC_DB:g} dB, "
-                                   "ducked under the narration")
+    p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration; a short one "
+                                   "repeats with a crossfade")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
 
 

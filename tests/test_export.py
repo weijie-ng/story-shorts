@@ -291,3 +291,21 @@ def test_a_caption_ends_where_the_next_lines_caption_starts(film, capsys):
         {"N02": {"phrases": [{"i": 0, "dy": -0.5}]}}), encoding="utf-8")
     assert [c.end for c in caption_cues(film, cut) if c.text.startswith("six")] == [2.0]
     assert "at once" not in capsys.readouterr().out
+
+
+def test_a_short_track_loses_its_silent_ends_and_repeats_with_a_crossfade():
+    from story_shorts.export import SEAM_S, loop_bed
+
+    sr = 48000
+    tone = 0.5 * np.sin(2 * np.pi * 220 * np.arange(10 * sr) / sr).astype(np.float32)
+    quiet = np.zeros(3 * sr, np.float32)
+    bed = np.stack([np.concatenate([quiet, tone, quiet])] * 2, axis=1)
+    out, seams = loop_bed(bed, 30 * sr)
+    assert len(out) == 30 * sr
+    turn = len(tone) / sr - SEAM_S  # a repeat starts where the one before has SEAM_S left
+    assert seams == pytest.approx([turn, 2 * turn, 3 * turn], abs=0.01)
+    blocks = np.abs(out[: len(out) // 480 * 480, 0]).reshape(-1, 480).max(axis=1)
+    assert blocks.min() > 0.3  # no hole at a seam, and none of the silent ends
+    assert np.abs(np.diff(out[:, 0])).max() < 0.05  # no click: the tone's own steps are under 0.015
+    same, none = loop_bed(bed, 5 * sr)
+    assert none == [] and (same == bed[: 5 * sr]).all()
