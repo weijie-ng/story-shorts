@@ -11,7 +11,7 @@ import pytest
 from PIL import Image
 
 from helpers_driver import COMMON, MEANT, make_film, run_in_blender
-from story_shorts import clay, driver, driver_files, media, progress
+from story_shorts import clay, driver, driver_files, media, motion_check, progress
 from story_shorts.approvals import approve
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
@@ -509,3 +509,25 @@ def test_things_named_in_another_script_stay_apart(copy, tmp_path):
     driver.run_measure(copy, "S01")
     entities = _measure(copy)["entities"]
     assert entities["\u676f"]["parts"] == ["\u676f"] and entities["\u706f"]["parts"] == ["\u706f"]
+
+
+# a sheet of paper, a mesh with no thickness, that drops through the air
+PAPER = COMMON + """
+me = bpy.data.meshes.new("paper")
+me.from_pydata([(-0.1, -0.1, 0), (0.1, -0.1, 0), (0.1, 0.1, 0), (-0.1, 0.1, 0)], [], [(0, 1, 2, 3)])
+paper = bpy.data.objects.new("paper", me)
+bpy.context.scene.collection.objects.link(paper)
+for frame, z in ((1, 1.6), (3, 1.4), (5, 1.0), (6, 0.8)):
+    paper.location = (0.2, -0.4, z)
+    paper.keyframe_insert("location", frame=frame)
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_thing_with_no_thickness_is_weighed_at_its_middle(copy, tmp_path):
+    run_in_blender(tmp_path, PAPER, copy, clay.clay_paths(copy, "S01").blend)
+    driver.run_measure(copy, "S01")
+    assert _measure(copy)["frames"][0]["props"]["paper"]["com"] == pytest.approx([0.2, -0.4, 1.6], abs=1e-3)
+    checks = motion_check.report(copy, "S01")
+    assert [f["check"] for f in checks["flags"] if f["id"].endswith(":paper")] == ["gravity"]

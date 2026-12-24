@@ -107,7 +107,7 @@ class Body:
         signed = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6
         total = signed.sum()
         box = float(np.prod(self.hi - self.lo))
-        if abs(total) < 0.05 * box or abs(total) > box:
+        if not 0 < abs(total) <= box or abs(total) < 0.05 * box:  # a sheet has no volume and, lying flat, no box
             return box, mid
         return float(abs(total)), mid + ((a + b + c) / 4 * signed[:, None]).sum(axis=0) / total
 
@@ -313,7 +313,9 @@ class Facts:
 
     def _common(self, group: list, others: list) -> dict:
         volumes = [b.volume() for b in group]
-        total = sum(v for v, _c in volumes) or 1.0
+        if not sum(v for v, _c in volumes):
+            volumes = [(1.0, c) for _v, c in volumes]  # nothing but sheets: their middles count alike
+        total = sum(v for v, _c in volumes)
         low = np.vstack([_band(b.verts, LOW_BAND_M) for b in group])
         low = _band(low, LOW_BAND_M)
         return {"com": _vec(sum(v * c for v, c in volumes) / total), "low_z": _r(low[:, 2].min()),
