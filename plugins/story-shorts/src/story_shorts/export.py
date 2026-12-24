@@ -3,8 +3,8 @@
 Captions burned in (phrases of at most five words, each from the moment its words are spoken in the line's recording;
 01_story/captions.json hides, moves or retimes them), an optional music bed at
 MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The sound is brought to
---loudness (loudness.py). The picture stays in the cut's own colour, and an unplanned light step at or above [checks]
-light_step_high is warned about."""
+--loudness (loudness.py). The picture stays in the cut's own colour. After the export, warnings name an unplanned light
+step at or above [checks] light_step_high and black, still or silent stretches (dead_stretches.py)."""
 import argparse
 import json
 import os
@@ -17,6 +17,7 @@ from pathlib import Path
 from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
 from story_shorts.cut import _tail, duck_envelope, read_audio
+from story_shorts.dead_stretches import dead_stretches
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
 from story_shorts.loudness import LUFS, set_loudness
 from story_shorts.media import FPS, SR, clip_duration, clip_size, has_audio, require_ffmpeg
@@ -311,6 +312,6 @@ def run(args) -> int:
     out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions,
                      loudness=args.loudness)
     print(f"saved {_shown(root, out)} (from {_shown(root, cut)})")
-    for line in light_step_warnings(root, cut) + cut_flaw_lines(root, cut):
+    for line in light_step_warnings(root, cut) + dead_stretches(cut, out) + cut_flaw_lines(root, cut):
         print(line)
     return 0
