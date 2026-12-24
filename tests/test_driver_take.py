@@ -312,11 +312,11 @@ def test_the_host_flags(driver):
         take(driver, backend())
 
 
-def test_a_driver_model_that_takes_no_url_is_refused(driver, monkeypatch):
+def test_a_driver_model_without_the_role_is_refused(driver, monkeypatch):
     cfg = load_config(driver)
     omni = dataclasses.replace(cfg, models={**cfg.models, "driver": "gemini-omni-1.2-flash"})
     monkeypatch.setattr(shot_mod, "load_config", lambda root: omni)
-    with pytest.raises(ProjectError, match="edits a video from a URL only; use one of 'alibaba/happywan'"):
+    with pytest.raises(ProjectError, match="cannot edit a driver video; use one of 'alibaba/happywan'"):
         run_shot(driver, "S01", dry_run=True)
 
 

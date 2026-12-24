@@ -61,13 +61,17 @@ def test_the_driver_model(film):
     assert vm.driver_model(cfg) == "alibaba/happywan" and vm.driver_record(cfg) is vm.video_model("alibaba/happywan")
     assert vm.video_model_for(cfg, "driver") is vm.driver_record(cfg)
     assert vm.driver_model(dataclasses.replace(cfg, models={"video": cfg.models["video"]})) == "alibaba/happywan"
-    omni = dataclasses.replace(cfg, models={**cfg.models, "driver": "gemini-omni-1.2-flash"})
-    assert vm.driver_record(omni) is model_table.OMNI
+    prime = dataclasses.replace(cfg, models={**cfg.models, "driver": "alibaba/happywan-prime"})
+    assert vm.driver_record(prime) is vm.video_model("alibaba/happywan-prime")
+    with pytest.raises(ProjectError, match=r"cannot edit a driver video; use one of 'alibaba/happywan'"):
+        vm.driver_model(dataclasses.replace(cfg, models={**cfg.models, "driver": "gemini-omni-1.2-flash"}))
+    # the role is the one gate, so every record that has it can be sent a driver take: the video goes by URL
+    assert all(r.edit_needs_url for r in model_table.VIDEO_MODELS.values() if "driver" in r.roles)
     with pytest.raises(ProjectError, match=r"\[models\] driver = 'acme/x'"):
         vm.driver_model(dataclasses.replace(cfg, models={**cfg.models, "driver": "acme/x"}))
     with pytest.raises(ProjectError, match=r'\[models\] driver is "alibaba/happywan"') as refused:
         vm.video_model_for(dataclasses.replace(cfg, backend="gflow"), "driver")
-    assert "Omni model" not in str(refused.value)  # an Omni driver is refused too: only the backend can change
+    assert "Omni model" not in str(refused.value)  # no Omni model can drive: only the backend can change
 
 
 def test_a_model_without_the_role_cannot_drive(film, monkeypatch):

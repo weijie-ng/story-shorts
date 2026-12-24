@@ -23,16 +23,6 @@ from story_shorts.shotfile import append_take, takes, wants_audio
 FACE_IMAGE = re.compile(r"face|portrait|headshot|three[-_ ]?quarter", re.I)
 
 
-def _record(cfg):
-    """The driver model's record. story-shorts sends a driver take only to a model that edits a video from a URL."""
-    rec = video_models.video_model_for(cfg, "driver")  # also refuses gflow and an unknown name
-    if not rec.edit_needs_url:
-        able = ", ".join(repr(n) for n, r in model_table.VIDEO_MODELS.items() if r.edit_needs_url)
-        raise ProjectError(f"[models] driver = {video_models.driver_model(cfg)!r}: story-shorts sends a driver take to "
-                           f"a model that edits a video from a URL only; use one of {able}. Nothing was sent.")
-    return rec
-
-
 def _backend(root, cfg):
     own = dataclasses.replace(cfg, backend="api", models={**cfg.models, "video": video_models.driver_model(cfg)})
     return video_backend_for(own, root)
@@ -167,7 +157,7 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
                            "own")
     if tunnel and source_url:
         raise ProjectError("give --tunnel or --source-url, not both")
-    rec = _record(cfg)
+    rec = video_models.video_model_for(cfg, "driver")  # also refuses gflow and a model without the role
     estimate = shot_cmd.retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
     per_take = estimate.lines[0][1] / count
     seconds = estimate.seconds  # the driver render's length, else the shot's
@@ -286,7 +276,7 @@ def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, vid
     its take id (None when there is nothing to fetch, or for a dry run). With no `job_id` the claim says which job.
     A job that is still running is waited for. Its cost is logged only when the log does not hold it yet."""
     cfg = dataclasses.replace(cfg, backend="api")  # an id comes from the model's own provider, whatever the toml names
-    rec = _record(cfg)
+    rec = video_models.video_model_for(cfg, "driver")
     spend._check_res(res, rec)
     with claims.working(root, f"{shot.id}_{res}"):  # two recoveries at once would save and count the job twice
         return _recover(root, shot, cfg, rec, job_id, res, check, dry_run, video)
