@@ -1,7 +1,8 @@
 """`story-shorts export`: the rough cut to the finished film in 08_exports/.
 
 Captions burned in (phrases of at most five words timed over each narration line), an optional music bed at
-MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it."""
+MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The picture stays in
+the cut's own colour, and an unplanned light step at or above [checks] light_step_high is warned about."""
 import json
 import os
 import shutil
@@ -9,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import folders, look_light, media
 from story_shorts.captions import phrases, render_caption, timed
 from story_shorts.cut import _tail, duck_envelope, read_audio
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut
@@ -103,13 +104,15 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
     tmp = Path(tempfile.mkdtemp(prefix="export_", dir=out.parent))
     try:
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(cut)]
+        tags = media.colour_tags(cut)
         for i, (_, _, text) in enumerate(cues):
             png = tmp / f"cap{i:04d}.png"
             render_caption(text, w, h, cfg.aspect, cfg.letterbox).save(png)
             cmd += ["-i", str(png)]
         steps, last = [], "[0:v]"
         for i, (a, b, _) in enumerate(cues):
-            steps.append(f"{last}[{i + 1}:v]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[v{i}]")
+            steps.append(f"[{i + 1}:v]{media.encode_filter(tags, 'yuva420p')}[c{i}]")  # RGB -> the film's own matrix
+            steps.append(f"{last}[c{i}]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[v{i}]")
             last = f"[v{i}]"
         if letter:
             bar = (h - band_height(w)) // 2
@@ -123,7 +126,7 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
             cmd += ["-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw)]
             audio = ["-map", f"{len(cues) + 1}:a", "-c:a", "aac", "-b:a", "192k"]
         if steps:
-            cmd += ["-filter_complex", ";".join(steps), "-map", last,
+            cmd += ["-filter_complex", ";".join(steps), "-map", last, "-sws_flags", media.EXACT,
                     "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]
         else:
             cmd += ["-map", "0:v", "-c:v", "copy"]
@@ -136,6 +139,27 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return out
+
+
+def light_step_warnings(root, cut) -> list:
+    """A warning for each cut inside one scene, with no planned change, whose light step is at or above [checks]
+    light_step_high. The cut's edit list says where the cuts are; without one there is nothing to say."""
+    edl = Path(cut).with_suffix(".edl.json")
+    if not edl.is_file():
+        return []
+    try:
+        rows = json.loads(edl.read_text(encoding="utf-8"))["shots"]
+        if not any(a.get("scene") == b.get("scene") for a, b in zip(rows, rows[1:])):
+            return []  # nothing to compare, so the cut is not decoded
+        checks = load_config(root).checks
+        high, medium = checks["light_step_high"], checks["light_step_medium"]
+        steps = look_light.cut_steps(root, look_light.read_spec(root), rows,
+                                     look_light.frame_stats(look_light.read_small(cut)))
+        return [f"warn  unplanned light step of {s['dL']:+.1f} L* at {s['cut']} ({s['frame'] / FPS:.2f}s), at or above "
+                f"{high:g}: {look_light.tone_fix(steps, k, medium)}, or plan the change" for k, s in enumerate(steps)
+                if s["same_scene"] and s["planned"] is None and abs(s["dL"]) >= high]
+    except (ValueError, KeyError, TypeError, AttributeError, ProjectError) as e:
+        return [f"note: the light steps of the cut were not measured: {e}"]
 
 
 def register(sub) -> None:
@@ -161,5 +185,7 @@ def run(args) -> int:
     except ValueError:
         shown = str(out)
     print(f"saved {shown}")
+    for line in light_step_warnings(root, Path(args.cut) if args.cut else latest_cut(root)):
+        print(line)
     _print_known_flaws(root, Path(args.cut) if args.cut else None)
     return 0

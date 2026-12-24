@@ -144,3 +144,20 @@ def test_export_prints_known_flaws(film, monkeypatch, capsys):
     cut.with_suffix(".edl.json").unlink()
     assert main(["export", "--no-captions"]) == 0
     assert "Known flaws" not in capsys.readouterr().out
+
+
+def test_captions_are_burned_without_changing_the_films_colour(film):
+    from story_shorts import media
+
+    out = _cut(film, (360, 640), narration=True)
+    part = out.with_name("src.mp4")
+    out.rename(part)  # a smooth mid-grey-to-colour film tagged as a cut is
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(part), "-vf",
+                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1:range=tv", "-c:v",
+                    "libx264", "-crf", "12", "-c:a", "copy", str(out)], check=True)
+    done = run_export(film)
+    top = np.zeros((640, 360), np.uint8)
+    top[:320] = 1  # captions sit in the lower part
+    assert media.mean_luma(done, mask=top) == pytest.approx(media.mean_luma(out, mask=top), abs=0.3)
+    assert media.colour_tags(done) == media.colour_tags(out)
+    assert media.mean_luma(done, frames=[24]) != pytest.approx(media.mean_luma(out, frames=[24]), abs=0.3)
