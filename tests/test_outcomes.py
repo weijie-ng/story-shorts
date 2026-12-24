@@ -565,6 +565,33 @@ def test_status_of_a_film_that_paid_for_nothing_adds_no_lines(shots):
     assert outcomes.status_lines(shots) == []
 
 
+# ---------------------------------------------------------------- a paid trial that was never meant to be kept
+
+def test_a_test_take_counts_neither_against_the_shot_nor_in_the_hit_rate(shots, capsys):
+    reject("S01", paid(shots))
+    trial = paid(shots)
+    assert main(["take", "keep", "S01", trial]) == 0
+    capsys.readouterr()
+    assert main(["take", "reject", "S01", trial, "--test", "--reason", "trying the look"]) == 0
+    assert f"test S01_{trial}_360p: trying the look" in capsys.readouterr().out
+    assert ticked(shots, "S01") == [] and len(outcomes.Book(shots).open_rejections("S01")) == 1
+    paid(shots)  # one rejection and one test: not a patch loop
+    text = "\n".join(outcomes.status_lines(shots))
+    assert "rejected US$0.14, open US$0.14, test US$0.14" in text and "hit rate 0 of 1 judged" in text
+
+
+def test_a_rejected_take_cannot_be_made_a_test_to_get_past_the_stop(shots, capsys):
+    reject("S01", paid(shots))
+    second = paid(shots)
+    reject("S01", second)
+    capsys.readouterr()
+    assert main(["take", "reject", "S01", second, "--test", "--reason", "was only a test"]) == 2
+    assert "take cause S01" in capsys.readouterr().err
+    assert len(outcomes.Book(shots).open_rejections("S01")) == 2
+    assert main(["take", "reject", "S02", paid(shots, "S02"), "--test", "--reason", " "]) == 2
+    assert main(["take", "reject", "S02", "T01", "--reason", "no kind"]) == 2
+
+
 # ---------------------------------------------------------------- one take id, one run
 
 class Meanwhile(FakeVideo):

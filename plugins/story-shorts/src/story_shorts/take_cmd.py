@@ -156,22 +156,29 @@ def _keep(root: Path, sid: str, tid: str) -> None:
     print(f"{sid} {tid} is kept" + (f" (was {', '.join(t.take for t in others)})" if others else ""))
 
 
-def reject_take(root, sid: str, tid: str, kind: str, reason: str) -> None:
-    """Record a take as rejected, with the kind of flaw and what was wrong; a kept row is unticked."""
+def reject_take(root, sid: str, tid: str, kind: str, reason: str, *, test: bool = False) -> None:
+    """Record a take as rejected, with the kind of flaw and what was wrong; a kept row is unticked. With `test` it is
+    recorded as a trial that was never meant to be kept: it needs no kind, and counts neither against the shot nor in
+    the hit rate. A rejected take cannot be made a test afterwards: `take cause` is what closes a rejection."""
     root = Path(root)
     _ids(sid, tid)
     kind = outcomes.normal_kind(kind)
-    if not kind or not reason.strip():
+    if test and not reason.strip():
+        raise ProjectError("say what the test was for: --reason \"...\"")
+    if not test and not (kind and reason.strip()):
         raise ProjectError("say what kind of flaw it is and what is wrong: --kind KIND --reason \"...\"")
     with records.locked(shotfile.shot_path(root, sid)):
-        _reject(root, sid, tid, kind, reason)
+        _reject(root, sid, tid, "test" if test else "rejected", kind, reason.strip())
 
 
-def _reject(root: Path, sid: str, tid: str, kind: str, reason: str) -> None:
+def _reject(root: Path, sid: str, tid: str, outcome: str, kind: str, reason: str) -> None:
     book = outcomes.Book(root)
     item = book.resolve(sid, tid)
-    outcomes.record_outcome(root, item, "rejected", kind, reason.strip())
-    print(f"rejected {item} ({kind}): {reason.strip()}")
+    if outcome == "test" and book.latest.get(item, {}).get("outcome") == "rejected":
+        raise ProjectError(f"{item} is recorded as a rejected attempt, and stays one. It stops counting against {sid} "
+                           f'once the cause is recorded: story-shorts take cause {sid} --cause "<why>" --change ...')
+    outcomes.record_outcome(root, item, outcome, kind, reason)
+    print(f"{outcome} {item}{f' ({kind})' if kind else ''}: {reason}")
     row = book.takes(sid).get(tid)
     if row is not None and row.kept:
         shotfile.tick_take(root, sid, tid, kept=False)
@@ -221,12 +228,15 @@ def register(sub) -> None:
     k = t.add_parser("keep", help="Tick a take's row and untick the others.")
     k.add_argument("shot")
     k.add_argument("take")
-    r = t.add_parser("reject", help="Record a paid take as rejected, with the flaw.")
+    r = t.add_parser("reject", help="Record a paid take as rejected, with the flaw, or as a test.")
     r.add_argument("shot")
     r.add_argument("take")
-    r.add_argument("--kind", required=True, help="the kind of flaw, one short word the same for every shot with it "
-                                                 "(e.g. identity, anatomy, object_permanence, lens_look, motion)")
-    r.add_argument("--reason", required=True, help="what is wrong, with its time")
+    r.add_argument("--kind", default="", help="the kind of flaw, one short word the same for every shot with it "
+                                              "(e.g. identity, anatomy, object_permanence, lens_look, motion); "
+                                              "needed without --test")
+    r.add_argument("--reason", required=True, help="what is wrong, with its time; with --test, what was tried")
+    r.add_argument("--test", action="store_true", help="a paid trial that was never meant to be kept: it counts "
+                                                       "neither against the shot nor in the hit rate")
     n = t.add_parser("answer", help="Confirm or dismiss a high check-clip flag of a take; without --flag, list them.")
     n.add_argument("shot")
     n.add_argument("take")
@@ -253,7 +263,7 @@ def run(args) -> int:
     elif args.take_command == "keep":
         keep_take(root, args.shot, args.take)
     elif args.take_command == "reject":
-        reject_take(root, args.shot, args.take, args.kind, args.reason)
+        reject_take(root, args.shot, args.take, args.kind, args.reason, test=args.test)
     elif args.take_command == "cause":
         add_cause(root, args.shot, args.cause, args.change)
     elif args.take_command == "table":
