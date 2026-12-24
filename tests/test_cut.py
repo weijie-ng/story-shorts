@@ -588,3 +588,13 @@ def test_a_pipe_read_is_never_offered_the_whole_take(monkeypatch):
     out = np.zeros(len(frames), np.uint8)
     assert cut._read_into(["ffmpeg"], out) == len(frames) and out.tobytes() == frames
     assert max(offered) <= cut.READ_BYTES
+
+
+def test_cut_says_when_two_lines_speak_at_once(film, capsys):
+    from story_shorts.cut import build_cut
+
+    _setup(film, [("S01", "A", None, None), ("S02", "B", None, None)])
+    _narrate(film, [("N01", "S01", 0.0), ("N02", "S01", 0.5), ("N03", "S02", 0.0)])  # N03 starts after both
+    build_cut(film, film / "07_edit" / "t.mp4")
+    said = capsys.readouterr().out
+    assert "warn  narration N01 and N02 speak at once for 0.50s" in said and said.count("speak at once") == 1

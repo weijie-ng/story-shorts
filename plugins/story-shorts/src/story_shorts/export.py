@@ -60,6 +60,32 @@ def _spoken(root: Path, line: str, phrase_list: list, dur_s: float) -> "list | N
         return None
 
 
+def _one_at_a_time(lines: list) -> list:
+    """The Cues of `lines`, (line id, its Cues) in the order the lines are placed, with no two lines on top of each
+    other: from where a later line's first caption starts in the same place, an earlier line's is over."""
+    out = []
+    for i, (line, shown) in enumerate(lines):
+        ends, lost = {}, []  # {the later line: where it starts}, the phrases it leaves no time for
+        for cue in shown:
+            start, later = min(((c.start, other) for other, theirs in lines[i + 1:] for c in theirs
+                                if (c.dx, c.dy) == (cue.dx, cue.dy)), default=(cue.end, None))
+            if start >= cue.end - 0.001:
+                out.append(cue)
+                continue
+            ends.setdefault(later, start)
+            if start > cue.start + 0.001:
+                out.append(cue._replace(end=start))
+            else:
+                lost.append(cue.text)
+        for later, start in ends.items():
+            print(f"warn  captions {line} and {later} would be on screen at once: {line}'s end at {start:.2f}s, where "
+                  f"{later}'s start")
+        if lost:
+            print(f"warn  captions {line}: {', '.join(map(repr, lost))} would start after that and are not shown "
+                  "(move one of the lines, then cut again)")
+    return out
+
+
 def caption_cues(root: Path, cut: Path) -> list:
     """The Cues of every narration line of the cut, from its EDL, 01_story/narration.json and captions.json."""
     from story_shorts.narrate import NARRATION_FILE, _load_narration, line_hash
@@ -72,7 +98,7 @@ def caption_cues(root: Path, cut: Path) -> list:
         if line not in lines:
             print(f"warn  {OVERRIDES}: {line} is not a line of {NARRATION_FILE}")
     out = []
-    for p in placed:
+    for p in sorted(placed, key=lambda p: p["at_s"]):
         if p["id"] not in lines:
             continue
         over = changed.get(p["id"], {})
@@ -80,9 +106,10 @@ def caption_cues(root: Path, cut: Path) -> list:
             print(f"warn  {OVERRIDES}: {p['id']} was written for other words (its text_sha1 is stale; the line's is "
                   f"now {now}): the overrides are still applied, so check them")
         phrase_list = phrases(lines[p["id"]]["text"])
-        out += line_cues(phrase_list, p["at_s"], p["dur_s"],
-                         None if over.get("hide") else _spoken(root, p["id"], phrase_list, p["dur_s"]), over, p["id"])
-    return out
+        out.append((p["id"], line_cues(phrase_list, p["at_s"], p["dur_s"],
+                                       None if over.get("hide") else _spoken(root, p["id"], phrase_list, p["dur_s"]),
+                                       over, p["id"])))
+    return _one_at_a_time(out)
 
 
 def _off_picture(image, cue, w: int, h: int, bar: int) -> bool:

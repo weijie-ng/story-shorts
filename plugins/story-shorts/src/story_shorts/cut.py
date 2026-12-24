@@ -546,6 +546,13 @@ def narration_lines(root, rows) -> list:
             continue
         placed.append({"id": x["id"], "at_s": round(at, 3), "dur_s": round(len(mono) / SR, 3), "wav": wav,
                        "speech": (at + lead, at + lead + speech)})
+    by_voice = sorted(placed, key=lambda p: p["speech"][0])
+    for i, a in enumerate(by_voice):
+        for b in by_voice[i + 1:]:
+            both = min(a["speech"][1], b["speech"][1]) - b["speech"][0]
+            if both >= 0.05:
+                print(f"warn  narration {a['id']} and {b['id']} speak at once for {both:.2f}s: move one (its "
+                      "offset_s) or make room for it, then cut again")
     return placed
 
 

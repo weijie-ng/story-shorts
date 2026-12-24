@@ -269,3 +269,25 @@ def test_a_new_cut_and_export_are_numbered_above_the_highest(film, monkeypatch, 
     monkeypatch.chdir(film)
     assert main(["export", "--no-captions"]) == 0
     assert "saved 08_exports/test-film_v8.mp4 (from 07_edit/roughcut_v5.mp4)" in capsys.readouterr().out
+
+
+def test_a_caption_ends_where_the_next_lines_caption_starts(film, capsys):
+    """Two lines that overlap in time are never drawn on top of each other; one moved aside is left alone."""
+    from story_shorts.export import caption_cues
+
+    cut = _cut(film, (180, 320))
+    texts = {"N01": "One two three four five, six seven eight nine ten.", "N02": "A later line."}
+    (film / "01_story").mkdir(exist_ok=True)
+    (film / "01_story" / "narration.json").write_text(json.dumps(
+        {"voice": "", "lines": [{"id": i, "shot": "S01", "text": t} for i, t in texts.items()]}), encoding="utf-8")
+    cut.with_suffix(".edl.json").write_text(json.dumps({"shots": [], "narration": [
+        {"id": "N02", "at_s": 0.5, "dur_s": 2.0}, {"id": "N01", "at_s": 0.0, "dur_s": 2.0}]}), encoding="utf-8")
+    first, later = caption_cues(film, cut)
+    assert (first.start, first.end, later.start) == (0.0, 0.5, 0.5)
+    said = capsys.readouterr().out
+    assert "captions N01 and N02 would be on screen at once: N01's end at 0.50s" in said
+    assert "captions N01: 'six seven eight nine ten.' would start after that and are not shown" in said
+    (film / "01_story" / "captions.json").write_text(json.dumps(
+        {"N02": {"phrases": [{"i": 0, "dy": -0.5}]}}), encoding="utf-8")
+    assert [c.end for c in caption_cues(film, cut) if c.text.startswith("six")] == [2.0]
+    assert "at once" not in capsys.readouterr().out
