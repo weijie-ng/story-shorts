@@ -4,7 +4,8 @@ Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S0
 Output 07_edit/vo/<id>.wav and 07_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
 The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
 A line may give an "anchor" instead of "offset_s" (see narration_place); a line that will not fit its slot is
-reported before it is recorded, in the dry run too.
+reported before it is recorded, in the dry run too. `--draft` writes no audio: it asks the review model for
+alternative wordings (see narration_draft).
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
 text changed. A line recorded again (--force, or its words changed) first moves its WAV to vo/_old/<id>-<stamp>.wav
 and notes it under `old` in its takes.json entry. Auditions go to vo/audition/<voice>_<id>.wav (a repeated one moves the earlier to audition/_old/) and never touch
@@ -369,9 +370,26 @@ def register(sub) -> None:
     p.add_argument("--take", help="with --restore: which earlier take, by the stamp in its _old file name "
                    "(default: the newest)")
     p.add_argument("--voices", help='voices for --audition, e.g. "Sulafat,Achird,Kore"')
+    p.add_argument("--draft", action="store_true", help="ask the review model for complete alternative versions of "
+                   "the whole narration (paid); narration.json is never changed")
+    p.add_argument("--style", help="with --draft: the narration register to write in, e.g. rhyme (default: the "
+                   "brief's Narration register line)")
+    p.add_argument("--sets", type=int, help="with --draft: how many complete versions (default 3)")
 
 
 def run(args) -> int:
+    if args.draft:
+        clash = [f"--{name}" for name in ("only", "force", "audition", "voices", "restore", "take")
+                 if getattr(args, name)]
+        if clash:
+            raise ProjectError(f"--draft cannot go with {', '.join(clash)}")
+        from story_shorts import narration_draft
+
+        narration_draft.run_draft(find_root(), style=args.style, dry_run=args.dry_run,
+                                  sets=narration_draft.DEFAULT_SETS if args.sets is None else args.sets)
+        return 0
+    if args.style is not None or args.sets is not None:
+        raise ProjectError("--style and --sets need --draft")
     run_narrate(find_root(), only=split_ids(args.only), force=args.force, dry_run=args.dry_run,
                 audition=split_ids(args.audition), voices=split_ids(args.voices), restore=args.restore, take=args.take)
     return 0
