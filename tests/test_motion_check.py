@@ -6,7 +6,7 @@ import json
 import pytest
 
 from helpers import _clay_shot, _shots
-from helpers_driver import MEANT, make_film
+from helpers_driver import COMMON, MEANT, make_film, run_in_blender
 from story_shorts import clay, clay_check as cc, clip_review, driver, driver_files, motion_check as mc
 from story_shorts.approvals import approve
 from story_shorts.cli import main
@@ -646,3 +646,34 @@ def test_a_thing_scaled_to_nothing_stops_no_clay_measurement(tmp_path):
     clay.run_clay(root, "S01")
     drawing = cc.load_report(root, "S01")["drawings"][0]
     assert drawing["chars"]["mira"]["head"]["hidden_by"] is None and drawing["chars"]["mira"]["feet"]
+
+
+@pytest.mark.blender
+def test_what_has_not_changed_is_built_once_and_a_shape_that_changes_is_seen(tmp_path):
+    """A shape key moves no matrix, so the place alone does not say that a thing is as it was."""
+    out = tmp_path / "built.json"
+    script = COMMON + """
+from story_shorts.blender_lib import motion_facts as mf
+clear()
+sc = bpy.context.scene
+rests, grows, walks = box("rests", 1, 1, 1), box("grows", 1, 1, 1, x=3), box("walks", 1, 1, 1, x=-3)
+grows.shape_key_add(name="Basis")
+tall = grows.shape_key_add(name="tall")
+for v in tall.data[4:]:
+    v.co.z += 1.0
+for frame, value, x in ((1, 0.0, -3), (3, 1.0, -4)):
+    tall.value, walks.location.x = value, x
+    tall.keyframe_insert("value", frame=frame)
+    walks.keyframe_insert("location", frame=frame)
+built, frames = {}, []
+for frame in (1, 2, 3):
+    sc.frame_set(frame)
+    frames.append(mf.bodies([rests, grows, walks], bpy.context.evaluated_depsgraph_get(), 1.0, built))
+names = ("rests", "grows", "walks")
+got = {name: [len({id(bodies[i]) for bodies in frames}), float(frames[-1][i].hi[2]), float(frames[-1][i].lo[0])]
+       for i, name in enumerate(names)}
+open(OUT, "w").write(json.dumps(got))
+"""
+    run_in_blender(tmp_path, script, out)
+    got = json.loads(out.read_text(encoding="utf-8"))
+    assert got == {"rests": [1, 1.0, -0.5], "grows": [3, 2.0, 2.5], "walks": [3, 1.0, -4.5]}
