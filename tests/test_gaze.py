@@ -113,3 +113,12 @@ def test_a_deliberate_look_is_not_flagged():
     other, = faces.lens_flags(looks, {"ben"})
     assert other.who == "ann" and other.severity == "high" and '"to_camera"' in other.text
     assert sorted(f.severity for f in faces.lens_flags(looks)) == ["high", "medium"]
+
+
+@pytest.mark.parametrize("spread,size", [(0, (1280, 720)), (4, (1280, 720)), (15, (3840, 2160)), (20, (3840, 2160))])
+def test_a_face_too_small_to_read_has_no_reading_and_raises_nothing(spread, size):
+    """A false detection a few pixels across: OpenCV asserts on points so bunched."""
+    points = np.array([(0, 0), (1, 0), (0.5, 0.5), (0.1, 1), (0.9, 1)], dtype=float) * spread + 300
+    face = faces.Face((300, 300, 300 + spread, 300 + spread), 0.9, points, None)
+    look = gaze.Reader(why="a test").look(np.zeros((size[1], size[0], 3), np.uint8), face)
+    assert look["severity"] is None and look["head_deg"] == 90
