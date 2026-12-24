@@ -52,6 +52,13 @@ def _words(name: str) -> str:
     return r"[\s_-]+".join(re.escape(w) for w in re.split(r"[\s_-]+", name.strip()) if w)
 
 
+def meant_to_look(wanted, who: str) -> bool:
+    """Whether `to_camera` (as shot_fields.to_camera_ids reads it) covers `who`: a character's id, or a reply's words
+    for one. Case, spaces, hyphens and underscores do not count. The one reading of it: off_lens on a clay or a driver
+    and lens_look on a take both ask here."""
+    return wanted is True or any(re.search(rf"\b{_words(n)}\b", who, re.I) for n in wanted or ())
+
+
 def _display_name(folder: Path) -> str:
     """The name in `# Character: <Name> (...)` of the folder's character.md, "" when absent or still the placeholder."""
     md = folder / "character.md"

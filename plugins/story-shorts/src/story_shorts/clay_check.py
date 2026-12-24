@@ -23,6 +23,7 @@ from story_shorts import clay_geometry as geo
 from story_shorts import clay_values
 from story_shorts import folders
 from story_shorts import shot_fields
+from story_shorts.characters import meant_to_look
 from story_shorts.project import DEFAULT_CHECKS, ProjectError, find_root, load_config
 
 # share of a character's box inside the frame below which a drawing is not judged: a figure mostly off-screen
@@ -1429,7 +1430,6 @@ def check_off_lens(m: dict, intents: dict, ctx: dict):
     meant = ctx.get("to_camera", False)
     if meant is True:
         return [], [], []
-    meant = {n.lower() for n in meant or ()}
     drawings = m.get("drawings", [])
     cast = {n: v for n, v in _lower(m.get("characters")).items() if isinstance(v, dict) and not v.get("unmeasured")}
     if m.get("measured") and cast and not any("head" in v for v in cast.values()):  # a report from an older clay
@@ -1441,7 +1441,7 @@ def check_off_lens(m: dict, intents: dict, ctx: dict):
     flags: list = []
     notes: list = []
     for name in names:
-        if name in meant:
+        if meant_to_look(meant, name):
             continue
         heads = [(_lower(d.get("chars")).get(name) or {}).get("head") for d in drawings]
         if not any(heads):

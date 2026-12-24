@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from story_shorts import clay_check, clay_geometry as geo, driver_files, folders, shot_fields
+from story_shorts.characters import meant_to_look
 from story_shorts.clay_check import HIGH, MEDIUM, Flag, GateResult
 from story_shorts.media import FPS
 from story_shorts.project import ProjectError, find_root
@@ -488,9 +489,8 @@ def _gap_facts(f: _Facts) -> list:
 
 def _off_lens(f: _Facts, sid: str, limits: dict, to_camera):
     flags, notes = [], []
-    meant = set() if to_camera is True else {n.lower() for n in to_camera or ()}
     for name in (n for n, g in f.bodies.items() if g == "chars"):
-        if to_camera is True or name.lower() in meant:
+        if meant_to_look(to_camera, name):
             continue
         heads = [r.get("head") if r else None for r in f.series("chars", name)]
         if not any(heads):

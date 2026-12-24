@@ -7,7 +7,7 @@ import pytest
 
 from helpers import _clay_shot, _shots
 from helpers_driver import MEANT, make_film
-from story_shorts import clay, clay_check as cc, driver, driver_files, motion_check as mc
+from story_shorts import clay, clay_check as cc, clip_review, driver, driver_files, motion_check as mc
 from story_shorts.approvals import approve
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
@@ -363,6 +363,20 @@ def test_prompts_refuses_a_bad_motion_checks_and_names_the_shot(film):
     with pytest.raises(ProjectError, match='S02: motion_checks has an unknown key "slide"'):
         build_prompts(film)
     assert not (film / "05_prompts" / "S01.md").exists()
+
+
+@pytest.mark.parametrize("meant", ["old_man", "Old Man", "old-man"])
+def test_to_camera_is_read_the_same_way_by_off_lens_and_the_take_review(meant):
+    measure = facts(72, chars={"old_man": lambda f: person(x=0.01 * f, deg=10, hull=False)})
+    lens = {**LIMITS, "slide_mm": 10000}
+    assert mc.evaluate(measure, "S01", lens, to_camera={meant})["flags"] == []
+    report = clay_report([10] * 48)
+    for d in report["drawings"]:
+        d["chars"] = {"old_man": d["chars"]["ana"]}
+    report["characters"] = {"old_man": report["characters"]["ana"]}
+    assert clay_flags(report, to_camera={meant})[0] == []
+    look = {"category": "lens_look", "severity": "high", "who": "old_man", "t": 0.0, "what": "x"}
+    assert clip_review.drop_wanted_looks({"shots": [{"id": "S01", "to_camera": [meant]}]}, "S01", [look], []) == []
 
 
 # ---------------------------------------------------------------- the approval, the paid take and the command
