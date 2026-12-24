@@ -9,7 +9,7 @@ from story_shorts import (conformance, folders, media, model_table, outcomes, pr
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
-from story_shorts.shot import Attempt, RETRY_MAX, check_retry, retry_shape_loop, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note
+from story_shorts.shot import Attempt, RETRY_MAX, check_retry, retry_shape_loop, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note
 from story_shorts.shotfile import SHOT_ID, append_take, parse_shot, takes, wants_audio, without_cut_points
 
 KEEP = "Keep everything else the same."
@@ -172,21 +172,21 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     audio = wants_audio(root, sid)
 
     def call(n):
-        tid = next_free_take(root, sid)  # a kept wrong-shape video is counted, so a rerun gets a new id
-        target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
-        print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
-        item = f"{sid}_{tid}_{res}"
-        with spend.reserve(root, cfg, est, item):
-            video_inputs.guard(root, ref_paths)
-            cost = video.edit(src, text, res, target, ref_paths, audio=audio)
-            if cost is None:
-                record_billed_failure(root, "edit", item, video)
-                return None
-            result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit",
-                                             model=rec, res=res)
-            spend.record(root, "edit", item, cost,  # money before the row
-                         result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
-                         extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n})
+        with held_take(root, sid) as tid:  # a kept wrong-shape video is counted, so a rerun gets a new id
+            target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
+            print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
+            item = f"{sid}_{tid}_{res}"
+            with spend.reserve(root, cfg, est, item):
+                video_inputs.guard(root, ref_paths)
+                cost = video.edit(src, text, res, target, ref_paths, audio=audio)
+                if cost is None:
+                    record_billed_failure(root, "edit", item, video)
+                    return None
+                result = conformance.check_video(target, cfg.aspect, seconds, audio=audio, task="edit",
+                                                 model=rec, res=res)
+                spend.record(root, "edit", item, cost,  # money before the row
+                             result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
+                             extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n})
         if result.refused:
             keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
         return Attempt(tid, cost, result.refused)

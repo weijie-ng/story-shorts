@@ -5,6 +5,7 @@ at planned times. The video is kept as paid for in 06_generations/_groups/. It i
 into one take per shot (`<shot>_T##_<res>.mp4`, a row in that shot's Takes table), so `cut`, `check-clip`, `flaw`,
 `restore`, `edit` and chaining work on each piece as on any take. Behaviour comes from the model record, never from a
 model name."""
+import contextlib
 import dataclasses
 import json
 import re
@@ -17,7 +18,7 @@ from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shot import (RAW, _alone_has_own_start, _alone_sends_group_refs, _check_frames_approved, _check_take, _chain_start, _plan,
-                               _ref_name, _rel, id_note, keep_wrong_shape, next_free_take, record_billed_failure, shape_note)
+                               _ref_name, _rel, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note)
 
 # provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md)
 PROVISIONAL_CUT_MIN_STEP = 8.0  # grey levels: the smallest frame-to-frame change that counts as a cut
@@ -111,12 +112,13 @@ def split_group(root, g, caps, cfg, raw: Path, rid: str, res: str, *, cost: floa
                                f"logged. The group is kept at {_rel(root, raw)}")
     gen = root / folders.GENERATIONS
     pieces = []
-    for i, m in enumerate(members):
-        pieces.append({"shot": m.id, "take": next_free_take(root, m.id), "from_s": bounds[i], "to_s": bounds[i + 1],
-                       "planned_s": m.dur, "length_s": bounds[i + 1] - bounds[i], "trim_s": None,
-                       "planned_from": m.start, "planned_to": m.end})
-    for p in pieces:
-        media.cut_segment(raw, gen / f"{p['shot']}_{p['take']}_{res}.mp4", p["from_s"], p["to_s"])
+    with contextlib.ExitStack() as held:  # each piece's id is this run's until its file is cut
+        for i, m in enumerate(members):
+            pieces.append({"shot": m.id, "take": held.enter_context(held_take(root, m.id)), "from_s": bounds[i],
+                           "to_s": bounds[i + 1], "planned_s": m.dur, "length_s": bounds[i + 1] - bounds[i],
+                           "trim_s": None, "planned_from": m.start, "planned_to": m.end})
+        for p in pieces:
+            media.cut_segment(raw, gen / f"{p['shot']}_{p['take']}_{res}.mp4", p["from_s"], p["to_s"])
 
     tol = caps.cut_tol_s
     total = float(g.total)

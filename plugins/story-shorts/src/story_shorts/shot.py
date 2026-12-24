@@ -5,15 +5,17 @@ A Frames shot is generated from its start frames or its ingredients. A Blender s
 approved clay to the restyle model (an edit) with its character and prop references; each result is trimmed back to the clay's
 real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/. A driver shot's paid step is not
 available yet: it is priced (retake_estimate) and nothing is sent."""
+import contextlib
 import dataclasses
 import json
+import os
 import re
 import shutil
 from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (approvals, check_clip, clay, conformance, driver_files, film_facts, folders, frame_sentence,
-                          media, outcomes, shot_fields, spend, video_inputs, video_models)
+                          media, outcomes, progress, records, shot_fields, shotfile, spend, video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -136,16 +138,42 @@ def _chain_start(root: Path, sid: str, prev: str, clip: Path, take) -> Path:
     return media.last_frame(clip, frames / f"{stem}.png")
 
 
+HELD_TAKES = Path(folders.STATE) / "held_takes"  # <shot>_<take> files, holding the pid of the run that will write it
+
+
 def next_free_take(root: Path, sid: str) -> str:
     """The next take id, past every row in the table and every clip file on disk, untrimmed restyles in _raw/
-    included (a paid clip is never overwritten)."""
+    included, and every id a running command holds (a paid clip is never overwritten)."""
     n = int(next_take_id(root, sid)[1:])
     gen = Path(root) / folders.GENERATIONS
     for p in [*gen.glob(f"{sid}_T*_*.mp4"), *(gen / RAW).glob(f"{sid}_T*_*.mp4")]:
         m = re.match(rf"{re.escape(sid)}_T(\d+)_", p.name)
         if m:
             n = max(n, int(m.group(1)) + 1)
+    for p in (Path(root) / HELD_TAKES).glob(f"{sid}_T*"):
+        try:
+            pid = int(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        m = re.fullmatch(rf"{re.escape(sid)}_T(\d+)", p.name)
+        if m and progress._alive(pid):  # a run that died holds nothing
+            n = max(n, int(m.group(1)) + 1)
     return f"T{n:02d}"
+
+
+@contextlib.contextmanager
+def held_take(root: Path, sid: str):
+    """The next free take id of `sid`, this run's until the block ends. Keep the block open until the video is on
+    disk: before that nothing else says the id is taken, and a second run would write over it."""
+    with records.locked(shotfile.shot_path(root, sid)):
+        tid = next_free_take(root, sid)
+        mark = Path(root) / HELD_TAKES / f"{sid}_{tid}"
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        yield tid
+    finally:
+        mark.unlink(missing_ok=True)
 
 
 def record_billed_failure(root, command: str, item: str, video, recover_hint: bool = True) -> None:
@@ -405,25 +433,25 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     audio = wants_audio(root, sid)
     for i in range(count):
         def call(n, i=i):
-            tid = next_free_take(root, sid)  # a kept wrong-shape raw is counted, so a rerun gets a new id
-            item = f"{sid}_{tid}_{res}"
-            raw = dest / RAW / f"{item}.mp4"
-            print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
-                  flush=True)
-            with spend.reserve(root, cfg, est / count, item):  # one call's share of the estimate
-                video_inputs.guard(root, ref_paths)
-                cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, audio=audio)
-                if cost is None:
-                    record_billed_failure(root, "shot", item, video)
-                    return None
-                result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
-                                                 model=rec, res=res)  # the raw restyle, before the trim
-                # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
-                spend.record(root, "shot", item, cost,
-                             result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
-                             extra={**result.fields("restyle", video_models.restyle_model(cfg), res),
-                                    "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
-                                    "prompt_words": len(shot.prompt.split()), "retry": n})
+            with held_take(root, sid) as tid:  # a kept wrong-shape raw is counted, so a rerun gets a new id
+                item = f"{sid}_{tid}_{res}"
+                raw = dest / RAW / f"{item}.mp4"
+                print(f"{sid} take {i + 1}: sending the clay to the {cfg.backend} backend (this can take a few minutes)",
+                      flush=True)
+                with spend.reserve(root, cfg, est / count, item):  # one call's share of the estimate
+                    video_inputs.guard(root, ref_paths)
+                    cost = video.edit(p.mp4, shot.prompt, res, raw, refs=ref_paths, audio=audio)
+                    if cost is None:
+                        record_billed_failure(root, "shot", item, video)
+                        return None
+                    result = conformance.check_video(raw, cfg.aspect, padded_s, audio=audio, task="restyle",
+                                                     model=rec, res=res)  # the raw restyle, before the trim
+                    # money first: the spend line is written before the trim and the take row, so nothing after the call loses it
+                    spend.record(root, "shot", item, cost,
+                                 result.detail(f"{cfg.backend}, clay restyle {padded_s}s{shape_note(video)}"),
+                                 extra={**result.fields("restyle", video_models.restyle_model(cfg), res),
+                                        "frame_sentence": frame_sentence.PORTRAIT in shot.prompt,
+                                        "prompt_words": len(shot.prompt.split()), "retry": n})
             if result.refused:
                 keep_wrong_shape(root, f"{sid} {tid}", raw, result.refused, cfg.aspect)
             return Attempt(tid, cost, result.refused)
@@ -631,27 +659,27 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     made = []
     audio = wants_audio(root, sid)
     for i in range(count):
-        tid = next_free_take(root, sid)
-        target = dest / f"{sid}_{tid}_{res}.mp4"
-        wait = (f"a {caps.family} take can take up to {openrouter.poll_timeout_s(shot.duration) // 60} minutes; "
-                "run it in the background" if caps.long_wait else "this can take a few minutes")
-        print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
-        # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
-        with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
-            video_inputs.guard(root, images)
-            cost = video.generate(shot.prompt, images, roles, res, shot.duration, target, audio=audio)
-            if cost is None:
-                record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
-                print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
-                break
-            result = conformance.check_video(target, cfg.aspect, shot.duration, audio=audio, task="frames", model=caps, res=res)
-            size = result.refused
-            # money first: the spend line is written before the take row, so a failure after the call never loses it
-            cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
-            spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
-                         result.detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}"
-                                       + (f"; {cost_note}" if cost_note else "")),
-                         extra=result.fields("frames", cfg.models["video"], res))
+        with held_take(root, sid) as tid:
+            target = dest / f"{sid}_{tid}_{res}.mp4"
+            wait = (f"a {caps.family} take can take up to {openrouter.poll_timeout_s(shot.duration) // 60} minutes; "
+                    "run it in the background" if caps.long_wait else "this can take a few minutes")
+            print(f"{sid} take {i + 1}: sending to the {cfg.backend} backend ({wait})", flush=True)
+            # one take's share of the estimate; Flow credits are logged as US$0, so they are outside the cap
+            with spend.reserve(root, cfg, 0 if cfg.backend == "gflow" else est / count, f"{sid}_{tid}_{res}"):
+                video_inputs.guard(root, images)
+                cost = video.generate(shot.prompt, images, roles, res, shot.duration, target, audio=audio)
+                if cost is None:
+                    record_billed_failure(root, "shot", f"{sid}_{tid}_{res}", video)
+                    print(f"{sid} take {i + 1}: no video; stopping ({len(made)} of {count} take(s) made)")
+                    break
+                result = conformance.check_video(target, cfg.aspect, shot.duration, audio=audio, task="frames", model=caps, res=res)
+                size = result.refused
+                # money first: the spend line is written before the take row, so a failure after the call never loses it
+                cost_note = getattr(video, "cost_note", "")  # set when the cost is an estimate
+                spend.record(root, "shot", f"{sid}_{tid}_{res}", cost,
+                             result.detail("flow credits" if cfg.backend == "gflow" else f"{cfg.backend}, {shot.duration}s{shape_note(video)}"
+                                           + (f"; {cost_note}" if cost_note else "")),
+                             extra=result.fields("frames", cfg.models["video"], res))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
@@ -678,24 +706,25 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     caps = video_models.video_model_for(cfg, shot.route)
     spend._check_res(res, caps)  # rejects an unsupported res
     real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None
-    tid = next_free_take(root, sid)
-    target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
-    out = target.parent / RAW / target.name if real_s else target
-    print(f"{sid}: recovering interaction {interaction_id} as {target.relative_to(root).as_posix()} "
-          + (f"(trimmed to the clay's {real_s:g}s) " if real_s else "") + "(already billed: no new spend)")
-    if dry_run:
-        print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])], root, cfg) if check
-              else "nothing paid is sent")
-        print("dry run: nothing sent")
-        return None
-    if real_s:
-        media.require_ffmpeg()  # for the trim
-    if video is None:  # an id comes from the model's own provider, whatever backend the toml names
-        own = video_models.restyle_cfg(cfg) if shot.route == "blender" else cfg
-        video = video_backend_for(dataclasses.replace(own, backend="api"), root)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if not video.recover(interaction_id, out):
-        raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
+    with contextlib.ExitStack() as run:  # the id is this run's until its video is on disk
+        tid = next_free_take(root, sid) if dry_run else run.enter_context(held_take(root, sid))
+        target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
+        out = target.parent / RAW / target.name if real_s else target
+        print(f"{sid}: recovering interaction {interaction_id} as {target.relative_to(root).as_posix()} "
+              + (f"(trimmed to the clay's {real_s:g}s) " if real_s else "") + "(already billed: no new spend)")
+        if dry_run:
+            print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])], root, cfg)
+                  if check else "nothing paid is sent")
+            print("dry run: nothing sent")
+            return None
+        if real_s:
+            media.require_ffmpeg()  # for the trim
+        if video is None:  # an id comes from the model's own provider, whatever backend the toml names
+            own = video_models.restyle_cfg(cfg) if shot.route == "blender" else cfg
+            video = video_backend_for(dataclasses.replace(own, backend="api"), root)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not video.recover(interaction_id, out):
+            raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
     size = conformance.check_video(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused  # already billed: no spend line, but the shape is checked all the same
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)

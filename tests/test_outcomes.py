@@ -22,7 +22,7 @@ from story_shorts.cli import main
 from story_shorts.edit import run_edit
 from story_shorts.project import ProjectError, load_config
 from story_shorts.review import Flag, write_report
-from story_shorts.shot import run_shot
+from story_shorts.shot import held_take, next_free_take, recover_take, run_shot
 from story_shorts.shotfile import append_take, takes
 
 
@@ -563,3 +563,83 @@ def test_status_tells_a_job_a_process_is_on_from_one_left_behind(shots):
 
 def test_status_of_a_film_that_paid_for_nothing_adds_no_lines(shots):
     assert outcomes.status_lines(shots) == []
+
+
+# ---------------------------------------------------------------- one take id, one run
+
+class Meanwhile(FakeVideo):
+    """A video model during whose first call another command runs, before this call's video is on disk."""
+
+    def __init__(self, other, **kw):
+        super().__init__(seconds=4.0, **kw)
+        self.other = other
+
+    def _run_other(self):
+        other, self.other = self.other, None
+        if other:
+            other()
+
+    def generate(self, *a, **k):
+        self._run_other()
+        return super().generate(*a, **k)
+
+    def edit(self, *a, **k):
+        self._run_other()
+        return super().edit(*a, **k)
+
+    def recover(self, *a, **k):
+        self._run_other()
+        return super().recover(*a, **k)
+
+
+def held(root) -> list:
+    return list((root / ".story-shorts" / "held_takes").glob("*"))
+
+
+def paid_files(root) -> list:
+    return sorted(p.name for p in (root / "06_generations").glob("S01_T*.mp4"))
+
+
+@pytest.mark.ffmpeg
+def test_a_second_shot_run_during_a_call_gets_its_own_take(shots):
+    other = []
+    model = Meanwhile(lambda: other.append(paid(shots)))
+    [first] = run_shot(shots, "S01", video=model, check=False)
+    assert (first, other) == ("T01", ["T02"])
+    assert paid_files(shots) == ["S01_T01_360p.mp4", "S01_T02_360p.mp4"] and held(shots) == []
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("call", ["edit", "recover"])
+def test_take_add_during_a_paid_call_does_not_take_its_id(shots, call):
+    clip = make_clip(shots / "fix.mp4", seconds=2.0)
+    paid(shots)
+    model = Meanwhile(lambda: take_cmd.add_take(shots, "S01", clip, note="local fix", cost=0, res="360p"))
+    if call == "edit":
+        tid = run_edit(shots, "S01", "T01", instruction="Make the sky blue.", video=model)
+    else:
+        tid = recover_take(shots, "S01", "job-1", res="360p", check=False, video=model)
+    assert tid == "T02"
+    assert sorted(t.take for t in takes(shots, "S01")) == ["T01", "T02", "T03"]
+    assert sha(shots / "06_generations" / "S01_T03_360p.mp4") == sha(clip)  # the free take, not written over
+    assert held(shots) == []
+
+
+def test_an_id_is_held_only_while_its_run_lives_and_frees_after_a_failed_call(shots):
+    with held_take(shots, "S01") as tid:
+        assert tid == "T01" and next_free_take(shots, "S01") == "T02" and next_free_take(shots, "S02") == "T01"
+    assert next_free_take(shots, "S01") == "T01"  # a call that gave no video leaves the id to the next run
+    mark = shots / ".story-shorts" / "held_takes" / "S01_T01"
+    mark.write_text(str(dead_pid()), encoding="utf-8")
+    assert next_free_take(shots, "S01") == "T01"
+
+
+@pytest.mark.ffmpeg
+def test_a_group_split_leaves_a_held_take_id_alone(film, monkeypatch):
+    from story_shorts import group_take
+
+    build_group_film(film)
+    monkeypatch.chdir(film)
+    with held_take(film, "S02"):
+        group_take.run_group(film, "G01", video=FakeVideo(seconds=17.0), check=False)
+    assert [t.take for sid in ("S01", "S02", "S03") for t in takes(film, sid)] == ["T01", "T02", "T01"]
