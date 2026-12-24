@@ -99,7 +99,8 @@ def test_a_colour_jump_at_a_cut_adds_the_look_and_light_flags_of_look_light(film
     _group(film_with_shots, colors=("red", "blue", "blue"))
     cg.check_group(film_with_shots, "G01", local_only=True)
     flags = [f for f in _report(film_with_shots)["flags"] if f["category"] in ("look", "light")]
-    assert flags and all(f["severity"] == "medium" and "at the cut between S01 and S02" in f["text"] for f in flags)
+    assert flags and all("at the cut between S01 and S02" in f["text"] for f in flags)
+    assert {f["category"]: f["severity"] for f in flags} == {"light": "high", "look": "medium"}  # a 20 L* jump
     from story_shorts.review import imread
     from story_shorts import media
     a = imread(media.last_frame(film_with_shots / "06_generations" / "S01_T01_360p.mp4", film_with_shots / "a.png"))

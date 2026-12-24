@@ -98,8 +98,8 @@ def main(argv: list) -> int:
                                ("look_chroma", "colour, sqrt(da^2 + db^2)", "look")):
         r = result[name]
         print(f"\n{title}\n  ok:    {r['ok']}\n  {label + ':':<6} {r['mistake']}\n  {r['text']}")
-    print("\nNext: put the limits in look_light.py, drop 'provisional', and read the mistakes that no limit finds "
-          "(see tests/live/README.md).")
+    print("\nNext: put the brightness limit in project.DEFAULT_CHECKS (light_step_medium) and the colour limit in "
+          "look_light.py, drop 'provisional', and read the mistakes that no limit finds (see tests/live/README.md).")
     return 0
 
 
