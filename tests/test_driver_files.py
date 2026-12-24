@@ -79,8 +79,10 @@ def test_face_free_holds_only_for_the_confirmed_file(film):
     assert df.approve_driver(film, "S04", face_free=True).endswith("(face-free)")
     assert df.is_face_free(film, "S04")
     assert df.load(film, "S04")["face_free"]["by"] == "user"
-    approve(film, "S04:driver")  # approving again without the flag keeps the word given for this file
-    assert df.is_face_free(film, "S04")
+    assert "face-free confirmation is dropped" in approve(film, "S04:driver")  # the user can take the word back
+    assert not df.is_face_free(film, "S04") and "face_free" not in df.load(film, "S04")
+    assert "dropped" not in approve(film, "S04:driver")  # nothing left to drop
+    approve(film, "S04:driver", face_free=True)
     render(film, b"driver-2")
     assert not df.is_face_free(film, "S04")
 

@@ -76,6 +76,17 @@ def test_a_prop_that_does_not_stand_out_cannot_be_judged():
     assert check_props.take_box(_scene(), _mask((10, 10, 18, 18)))[1] == "too small to measure"
 
 
+@pytest.mark.filterwarnings("error")
+def test_a_prop_too_thin_to_measure_says_so():
+    """A ring, a thin diagonal stick and a prop cut in two fill a fair box and have no middle to read."""
+    yy, xx = np.mgrid[:SIZE[1], :SIZE[0]]
+    ring = np.abs(np.hypot(xx - 180, yy - 320) - 40) < 4
+    stick = _mask() & (np.abs((xx - 140) - (yy - 280)) < 4)
+    halves = _mask((140, 280, 154, 360)) | _mask((206, 280, 220, 360))
+    for mask in (ring, stick, halves):
+        assert check_props.take_box(_scene()[..., ::-1], mask) == (None, "too thin to measure: use --box")
+
+
 def test_a_size_off_by_the_limit_is_flagged():
     assert check_props.off(1.1, 10) and check_props.off(0.9, 10)
     assert not check_props.off(1.09, 10) and not check_props.off(None, 10)
