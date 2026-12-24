@@ -295,6 +295,17 @@ def test_decode_args_scales_after_the_callers_filters(tmp_path):
     assert len(out) == 3 * 160 * 90 * 3
 
 
+def test_a_matrix_is_given_to_scale_by_a_name_every_ffmpeg_knows_and_tagged_as_it_was(tmp_path):
+    for matrix, known in (("bt470bg", "smpte170m"), ("bt2020nc", "bt2020")):
+        tags = {**media.BT709, "matrix": matrix}
+        source = _yuv_clip(tmp_path / f"{matrix}.mp4", tags)
+        assert f"in_color_matrix={known}:" in " ".join(media.decode_args(source))
+        chain = media.encode_filter(tags)
+        assert f"out_color_matrix={known}:" in chain and f"setparams=colorspace={matrix}:" in chain
+        out = _round_trip(media.decode_args(source), media.encode_args(SIZE, 24, tags), tmp_path / "out.mp4")
+        assert media.colour_tags(out) == tags and abs(media.mean_luma(out) - media.mean_luma(source)) < 0.3
+
+
 def test_colour_tags_of_no_video_is_project_error(tmp_path):
     sound = tmp_path / "a.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(sound)], check=True)

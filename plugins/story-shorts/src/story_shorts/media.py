@@ -17,6 +17,8 @@ BT709 = {"matrix": "bt709", "range": "tv", "primaries": "bt709", "transfer": "bt
 _TAG_FIELDS = {"matrix": "color_space", "range": "color_range", "primaries": "color_primaries",
                "transfer": "color_transfer"}
 _MATRICES = ("bt709", "smpte170m", "bt470bg", "fcc", "smpte240m", "bt2020nc")  # what `scale` can convert with
+# The same coefficients under the names every ffmpeg's `scale` knows.
+_SCALE_NAMES = {"bt470bg": "smpte170m", "bt2020nc": "bt2020"}
 
 
 def require_ffmpeg() -> None:
@@ -123,7 +125,7 @@ def colour_tags(clip) -> dict:
 
 
 def _scale_matrix(matrix: str) -> str:
-    return "bt2020" if matrix == "bt2020nc" else matrix  # the name every ffmpeg's `scale` knows
+    return _SCALE_NAMES.get(matrix, matrix)
 
 
 def decode_args(clip, size=None, pix_fmt: str = "bgr24", *, filters: str = "") -> list:
