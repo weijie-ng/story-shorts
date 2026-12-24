@@ -19,7 +19,7 @@ from PIL import Image
 from conftest import spend_lines
 from fakes import TUNNEL_HOST, fake_cloudflared
 from helpers import _clay_shot, _shot, _shots, make_clip
-from story_shorts import (claims, clay_check, driver_files, motion_check, outcomes, paid_results, progress,
+from story_shorts import (claims, clay_check, driver_files, driver_take, motion_check, outcomes, paid_results, progress,
                           prompt_checks, shot as shot_mod, source_host, spend, take_cmd)
 from story_shorts import status as status_mod
 from story_shorts.approvals import approve
@@ -504,7 +504,36 @@ def test_a_job_given_up_on_is_counted_once(driver, clips, monkeypatch, capsys):
     assert line["usd"] == pytest.approx(0.5) and line["no_video"]
     assert f"--recover {JOB} --res 480p" in capsys.readouterr().out
     assert recover_take(driver, "S01", JOB, res="480p", video=backend(done(), (200, clips[1]))) == "T01"
-    assert len(spend_lines(driver)) == 1 and claim_of(driver)["state"] == "done"
+    assert claim_of(driver)["state"] == "done"
+    assert spend.total(driver) == pytest.approx(0.98)  # the job's real cost, not the estimate on top of it
+    assert len(outcomes.Book(driver).calls()) == 1
+
+
+def test_a_recovery_records_the_real_cost_of_a_job_given_up_on_once(driver, clips, monkeypatch):
+    monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
+    assert take(driver, backend(accepted(), _json({"status": "pending"}))) == []
+    assert spend.total(driver) == pytest.approx(0.5)  # the estimate, unconfirmed
+    again = lambda: recover_take(driver, "S01", JOB, res="480p", video=backend(done(0.73), (200, clips[1])))
+    with monkeypatch.context() as m:  # stopped after the fetch, before the take row
+        m.setattr(driver_take, "append_take", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            again()
+    assert again() == "T01"
+    assert spend.total(driver) == pytest.approx(0.73)
+    (call,) = outcomes.Book(driver).calls()  # still one paid call, at what it cost
+    assert (call.usd, call.outcome) == (pytest.approx(0.73), "open")
+    assert paid_results.ledger(driver).usd == pytest.approx(0.73)
+
+
+@pytest.mark.parametrize("real", [0.2, None], ids=["cheaper", "no-figure"])
+def test_a_recovered_job_cheaper_than_estimated_or_with_no_figure(driver, clips, monkeypatch, real):
+    monkeypatch.setattr(orv, "poll_timeout_s", lambda s: 0)
+    assert take(driver, backend(accepted(), _json({"status": "pending"}))) == []
+    reply = done(real) if real else _json({"status": "completed"})
+    assert recover_take(driver, "S01", "", res="480p", video=backend(reply, (200, clips[1]))) == "T01"
+    spent = real or 0.5  # with no figure the estimate is all there is
+    assert spend.total(driver) == pytest.approx(spent) == pytest.approx(paid_results.ledger(driver).usd)
+    assert sum(c.usd for c in outcomes.Book(driver).calls()) == pytest.approx(spent)
 
 
 @pytest.mark.parametrize("later", [

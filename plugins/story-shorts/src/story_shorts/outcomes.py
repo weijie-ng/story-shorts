@@ -97,7 +97,7 @@ class Book:
         self.lines = records.read_jsonl(self.root / LOG)
         self.latest = {x["item"]: x for x in self.lines
                        if isinstance(x.get("item"), str) and x.get("outcome") in OUTCOMES}
-        log = spend.entries(self.root)
+        log = paid_results.settled(spend.entries(self.root))
         self.over = paid_results.over_jobs(log)  # calls with nothing left to recover
         self.entries = [e for e in log if _is_video(e)]
         self._takes: dict = {}
