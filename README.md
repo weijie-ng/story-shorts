@@ -135,7 +135,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
 | `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json`; `gates.json` (what the pilot and animatic approvals cover, written by `approve` and `animatic`) | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve`, `status` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for; `_edits/` records what each `edit` was asked to change | `check-clip`, `cut` |
-| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export`, `approve` |
+| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), rough cuts (`roughcut_v1.mp4`), captions, music (`music/music_vN`, with its notes) | `cut`, `check-cuts`, `export`, `approve`, `music` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2 to 4, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/` (with `fix/`, the `fix-frame` candidates), `locations/`, `references/`, `clay/`, `motion/`, `faces/`, `props/`, `patch/`, `narration/` (narration drafts), `flaws.json`, `flag-answers.jsonl` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
 | `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
@@ -147,8 +147,8 @@ style or voice). A test image or review render goes under `qc/`, never beside th
 
 ## What it costs
 
-Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
-`check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
+Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `music`,
+`check-clip`, `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
 `story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
 and make the keeper at 720p. A `driver` shot is edited by the `[models] driver` model (HappyWan or HappyWan Prime) whatever
@@ -172,6 +172,8 @@ Every model story-shorts has a record for, with its limits and estimated prices 
 | `gemini-nano-banana-3` | gemini-images | 14 | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K US$0.0532, 2K US$0.07, 4K US$0.1326, 8K US$0.3598 | 2K 9:16 1530x2720 (unverified) |
 | `gemini-nano-banana-2.1` | gemini-images | not known | not known | the flat [prices] image | 2K 9:16 1536x2752, 2K 16:9 2752x1536, 2K 1:1 2048x2048 (measured on 228 images) |
 <!-- models:end image-models-table -->
+
+`story-shorts music` asks Google's Lyria (`[models] music`) for an instrumental bed for the export, <!-- models:begin music-price -->US$0.10 a track<!-- models:end music-price --> whatever its length, on the Gemini key (there is no free tier). You may bring your own track instead.
 
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
@@ -212,6 +214,9 @@ what a provider keeps.
   `check-clip` sends stills of the take, with character, prop and look pictures, to the review model (`--no-check`
   leaves that out).
 - **`narrate --draft`:** the brief, the script, the narration lines and each shot's action go to the review model.
+- **`music`:** only the mood (the brief's `Music / sound mood` line, or `--mood`) and the length, in a fixed sentence, go to
+  Google; nothing else of the film. The request asks Google not to store it; Google still logs paid requests for a
+  limited time to detect policy violations.
 - **`check-clip` of an edited take:** stills of the source and of the edit go to the review model.
 - **ComfyUI:** frames go to the address in `[local] comfy_url`, by default your own machine.
 - **`check-faces --setup`** downloads two model files from GitHub and sends nothing about your film.
