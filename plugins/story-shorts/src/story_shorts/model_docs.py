@@ -151,6 +151,10 @@ def tts_rate(_: str) -> str:
     return f"{_usd(model_table.OTHER_PRICES['tts_per_s'][0])} per second of speech"
 
 
+def music_price(_: str) -> str:
+    return f"{_usd(model_table.OTHER_PRICES['music_call'][0])} a track"
+
+
 def review_call(_: str) -> str:
     return _usd(model_table.OTHER_PRICES["review_call"][0])
 
@@ -293,6 +297,7 @@ BLOCKS = {
     "image-max-refs": image_max_refs,
     "image-pixel-sizes": image_pixel_sizes,
     "tts-rate": tts_rate,
+    "music-price": music_price,
     "review-call": review_call,
     "film-length": film_length,
     "film-sums": film_sums,
