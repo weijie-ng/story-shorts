@@ -339,7 +339,8 @@ def _parents(o):
 
 def smooth_inbetweens(scene) -> None:
     """Blocking drawn on twos, as linear motion for 24 fps: every segment of two frames or less becomes linear.
-    Longer segments are holds or eased moves and stay. The camera and visibility keys are left alone."""
+    Longer segments are holds or eased moves and stay. The camera is left alone, and so are switches, which a frame
+    halfway would break: visibility, a constraint's influence (who holds a thing) and a scale to or from nothing."""
     actions = set()
     for o in scene.objects:
         if o.type == "CAMERA":
@@ -351,11 +352,12 @@ def smooth_inbetweens(scene) -> None:
     for action in actions:
         for bag in _channelbags(action):
             for fc in bag.fcurves:
-                if fc.data_path.endswith(("hide_render", "hide_viewport")):
+                if fc.data_path.endswith(("hide_render", "hide_viewport", "influence")):
                     continue
                 keys = fc.keyframe_points
                 for a, b in zip(keys, keys[1:]):
-                    if b.co.x - a.co.x <= TWOS:
+                    appears = fc.data_path.endswith("scale") and 0 in (a.co.y, b.co.y)
+                    if b.co.x - a.co.x <= TWOS and not appears:
                         a.interpolation = "LINEAR"
                 fc.update()
 

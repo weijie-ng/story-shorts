@@ -511,6 +511,40 @@ def test_things_named_in_another_script_stay_apart(copy, tmp_path):
     assert entities["\u676f"]["parts"] == ["\u676f"] and entities["\u706f"]["parts"] == ["\u706f"]
 
 
+# switches drawn on twos: a cup taken up by a child-of turned on at frame 3, and a block that appears by its scale
+SWITCHES = COMMON + """
+from mathutils import Matrix
+cup = bpy.data.objects["cup"]
+held = cup.constraints.new("CHILD_OF")
+held.target = bpy.data.objects["mira_root"]
+held.inverse_matrix = Matrix.Translation((0, 0, 0.3))
+dot = box("dot", 0.1, 0.1, 0.4, x=-0.2, y=-0.4)
+for frame, on in ((1, 0.0), (3, 1.0)):
+    held.influence = on
+    held.keyframe_insert("influence", frame=frame)
+    dot.scale = (on, on, on)
+    dot.keyframe_insert("scale", frame=frame)
+for o in (cup, dot):
+    for layer in o.animation_data.action.layers:
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                for fc in bag.fcurves:
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = "CONSTANT"
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_switch_drawn_on_twos_stays_a_switch(copy, tmp_path):
+    run_in_blender(tmp_path, SWITCHES, copy, clay.clay_paths(copy, "S01").blend)
+    driver.run_measure(copy, "S01")
+    rows = _measure(copy)["frames"][:3]
+    cup, dot = ([r["props"][name]["com"] for r in rows] for name in ("cup", "dot"))
+    assert cup[1] == cup[0] and cup[2] != cup[0]  # not half taken on the frame between
+    assert dot[1] == dot[0] and dot[2][2] == pytest.approx(0.2, abs=1e-3)  # nor half grown
+
+
 # a sheet of paper, a mesh with no thickness, that drops through the air
 PAPER = COMMON + """
 me = bpy.data.meshes.new("paper")
