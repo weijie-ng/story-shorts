@@ -490,16 +490,21 @@ def reframe(frames, spec):
 def tail_sound(a, length):
     """What a shot's sound does after its cut: its own audio past the trim, if there is enough
     and nothing in it is louder than the half second before the cut; else the quietest stretch
-    of its last 1.5 s, so no tap, crack or growl is repeated."""
+    of its last 1.5 s, so no tap, crack or growl is repeated; silence where the take's sound has ended by then."""
+    import numpy as np
+
     x = round(TAIL_S * SR)
-    before = rms_db(a[max(0, length - SR // 2):length])
     if len(a) >= length + x:
+        before = rms_db(a[max(0, length - SR // 2):length])
         handle = a[length:length + x]
         loudest = max(rms_db(handle[k:k + SR // 8]) for k in range(0, x - SR // 16, SR // 8))
         if loudest <= before + 4:
             return handle.copy(), "its own sound past the trim"
     best = quietest_stretch(a, length, x)
-    return a[best:best + x].copy(), f"the quietest stretch of its tail, from {best / SR:.2f}s"
+    tail = a[best:best + x].copy()
+    if len(tail) < round(XF_S * SR):  # too little for the crossfade: the take's sound stops before the stretch looked at
+        return np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
+    return tail, f"the quietest stretch of its tail, from {best / SR:.2f}s"
 
 
 def fade(n, rising):
