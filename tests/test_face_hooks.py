@@ -153,6 +153,24 @@ def test_check_clip_spends_no_time_on_faces_when_no_one_is_real(film, monkeypatc
     assert face_hooks.clip_hook(film, "S01", film / "no.mp4") == ([], [], None)
 
 
+def test_a_driver_take_warns_of_a_face_before_it_is_paid_for_and_of_a_missing_one_once(film_ann, capsys):
+    portrait = "02_references/characters/ann/portrait.png"
+    missing = "shows ann, a real person, and no face image of them is attached"
+    for attach, expected in (([portrait], f"warn  S01: {portrait} scores"), ([], missing)):
+        picture(film_ann / portrait, (CENTRE, 120, FAIL))
+        names = [a.removeprefix("02_references/").removesuffix(".png") for a in attach]
+        _shots(film_ann, route="driver", mode=None, frames=None, dur="5s", attach=names)
+        spec = json.loads((film_ann / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+        spec["shots"][0] = {k: v for k, v in spec["shots"][0].items() if v is not None}
+        (film_ann / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+        build_prompts(film_ann)
+        capsys.readouterr()
+        assert run_shot(film_ann, "S01", dry_run=True) == []
+        out = capsys.readouterr().out
+        assert out.count(expected) == 1 and "dry run: nothing sent" in out
+        assert "nothing sent shows ann's face" not in out
+
+
 # ---------------------------------------------------------------- approving a reference
 
 def _sheet(root, colour=PASS, px=120):

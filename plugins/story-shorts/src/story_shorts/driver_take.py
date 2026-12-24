@@ -10,9 +10,9 @@ import dataclasses
 import re
 from pathlib import Path
 
-from story_shorts import (characters, claims, conformance, driver_files, film_facts, folders, look_light, media,
-                          model_table, motion_check, shot_fields, source_host, spend, take_gate, video_inputs,
-                          video_models)
+from story_shorts import (characters, claims, conformance, driver_files, face_hooks, film_facts, folders,
+                          look_light, media, model_table, motion_check, shot_fields, source_host, spend, take_gate,
+                          video_inputs, video_models)
 from story_shorts import shot as shot_cmd  # shot imports this module only when it meets a driver shot
 from story_shorts.backends import video_backend_for
 from story_shorts.model_docs import money
@@ -78,8 +78,8 @@ def _driver_refusals(root: Path, shot, cfg, rec, allow_unapproved: bool) -> list
 
 
 def _face_images_first(root: Path, shot, data: dict, paths: list) -> tuple:
-    """(the references with the face images of the real people shown first, those people). Warns for each of them of
-    whom no face image is attached: without one the model draws someone else."""
+    """(the references with the face images of the real people shown first, those people, those of them of whom no
+    face image is attached). Warns for each of the last: without one the model draws someone else."""
     spec = look_light.read_spec(root)
     real = film_facts.real_people(root)
     listed = shot_fields.shot_entry(root, shot.id).get("characters")
@@ -100,11 +100,12 @@ def _face_images_first(root: Path, shot, data: dict, paths: list) -> tuple:
         return parts[0] if len(parts) > 1 and parts[0] in people and FACE_IMAGE.search(Path(path).stem) else None
 
     faces = [p for p in paths if face_of(p)]
-    for name in [n for n in people if n not in {face_of(p) for p in faces}]:
+    lacking = [n for n in people if n not in {face_of(p) for p in faces}]
+    for name in lacking:
         print(f"warn  {shot.id} shows {name}, a real person, and no face image of them is attached: add one (such as "
               f"{folders.CHARACTERS}/{name}/portrait.png, or a photo crop with \"face\" in its name) to the shot's "
               f"\"attach\" in {folders.PROMPTS}/shots.json, then run `story-shorts prompts`")
-    return faces + [p for p in paths if p not in faces], people
+    return faces + [p for p in paths if p not in faces], people, lacking
 
 
 def _print_leaving(root, shot, rec, data_len: int, seconds: float, refs: list, people: list,
@@ -178,7 +179,7 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     mp4 = driver_files.driver_paths(root, sid).mp4
     blob = mp4.read_bytes() if data and mp4.is_file() else None
     ref_paths, dropped = shot_cmd._frame_refs(root, shot, 0, rec) if refs else ([], [])
-    ref_paths, people = _face_images_first(root, shot, data, ref_paths)
+    ref_paths, people, lacking = _face_images_first(root, shot, data, ref_paths)
     if dropped:
         print(f"note: {sid} sends at most {rec.max_images} reference images, so these are left out: "
               + ", ".join(dropped))
@@ -193,6 +194,7 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
         take_gate.refuse(text, dry_run)
     take_gate.before_take(root, sid, [sid], ref_paths, dry_run=dry_run, refs=refs,
                           allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
+    face_hooks.shot_warnings(root, [sid], refs=ref_paths, said=lacking)  # the driver itself the user cleared of faces
     if blob is not None:
         _print_leaving(root, shot, rec, len(blob), seconds, ref_paths, people, source_url, tunnel,
                        cfg.models["review"] if check else None)

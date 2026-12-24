@@ -121,10 +121,11 @@ def clip_hook(root, sid: str, clip) -> tuple:
         return [], [f"faces: not checked: {e}"], None
 
 
-def shot_warnings(root, sids, frames=(), refs=(), chain=None) -> None:
+def shot_warnings(root, sids, frames=(), refs=(), chain=None, said=()) -> None:
     """Print what the pictures of a paid shot say before it is paid for: a face under a person's line, a look into the
     lens in a frame, and a person whose face no picture sent shows large enough. `frames` are the start and end frames,
-    `refs` the reference images, `chain` (clip, take) a chained start frame."""
+    `refs` the reference images, `chain` (clip, take) a chained start frame, `said` the people the command has already
+    warned that no picture of theirs is sent."""
     root = Path(root)
     label = "+".join(sids)
     try:
@@ -142,12 +143,12 @@ def shot_warnings(root, sids, frames=(), refs=(), chain=None) -> None:
 
                 clip, take = chain
                 pictures.insert(0, (_last_frame_of(clip, take, Path(tmp)), f"the last frame of {clip.name}"))
-            _warn_pictures(root, label, judge, expect, pictures, [Path(p) for p in refs], to_camera(root, sids))
+            _warn_pictures(root, label, judge, expect, pictures, [Path(p) for p in refs], to_camera(root, sids), said)
     except Exception as e:  # a warning that cannot be worked out never stops a shot
         print(f"note: {label}: faces not checked before this shot: {e}")
 
 
-def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, deliberate) -> None:
+def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, deliberate, said) -> None:
     from story_shorts.review import imread
 
     shown = set()  # the people whose face some picture sent shows large enough to be carried over
@@ -169,7 +170,7 @@ def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, delibe
         if got["verdict"] in faces.BELOW:
             print(f"warn  {label}: {rel} scores {got['score']:.2f} against {person}'s photos, under their line")
     for n in expect:
-        if n not in shown and not judge.missing(n):
+        if n not in shown and n not in said and not judge.missing(n):
             print(f"warn  {label}: nothing sent shows {n}'s face at {faces.MIN_PX} px or more: attach a face reference "
                   "first, or frame them tighter")
 
