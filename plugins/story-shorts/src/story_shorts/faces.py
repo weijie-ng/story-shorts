@@ -58,6 +58,7 @@ UNKNOWN = 0.25  # the closest stranger assumed while there is no one else's phot
 DUPLICATE = 0.95  # two photos this alike are one picture (two crops): neither vouches for the other
 SLACK = 0.005  # reading one face again moves its score this much: a score that close to a line reaches it
 TURNED_DEG = 45  # a head turned further than this from the camera cannot be compared
+TILTS = (-45, 45)  # the turns, in degrees, a crop is read at again before a tilted head is called unlike
 DETECT_MIN = 0.6  # YuNet's confidence for a face; a source photo with none is tried again at RETRY_MIN
 RETRY_MIN = 0.3
 STEP_S = 0.25  # a clip is sampled this often
@@ -408,27 +409,60 @@ class Judge:
         likely a drawing, a toy or a stranger, and calling it theirs flags someone who may not even be in the picture."""
         return score >= self.lines[name].check - SLACK
 
-    def faces(self, img) -> list:
-        """Every face found, as (dict of what is reported, embedding)."""
+    def _turned(self, img, face) -> list:
+        """The embeddings of one face with its crop turned each way in TILTS. The detector places the five points badly
+        on a head tilted far over, and a face aligned by them is not like itself."""
+        import cv2
+
+        left, top, right, bottom = face.box
+        side = int(round(max(right - left, bottom - top) * 2))
+        out = []
+        for angle in TILTS:
+            matrix = cv2.getRotationMatrix2D(((left + right) / 2, (top + bottom) / 2), angle, 1.0)
+            matrix[:, 2] += (side / 2 - (left + right) / 2, side / 2 - (top + bottom) / 2)
+            crop = cv2.warpAffine(img, matrix, (side, side), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            off = lambda f: (abs((f.box[0] + f.box[2] - side) / 2), abs((f.box[1] + f.box[3] - side) / 2))
+            here = [f for f in self.engine.detect(crop)
+                    if off(f)[0] < (right - left) * 0.35 and off(f)[1] < (bottom - top) * 0.35]
+            if here:
+                out.append(self.engine.embed(crop, min(here, key=lambda f: sum(off(f)))))
+        return out
+
+    def _scores(self, img, face, exclude=()) -> dict:
+        """{name: score} of one face. A face that would fail against someone is read again with its crop turned, and a
+        turn counts only when it lifts the face to that person's check line. Not tried on a face that reaches another
+        person's pass line: whose it is is not in doubt."""
+        emb = self.engine.embed(img, face)
+        scores = {n: s for n in self.lines if (s := self._score(emb, n, exclude)) is not None}
+        low = [n for n, s in scores.items() if not self.theirs(s, n)]
+        if not low or face.px < MIN_PX or any(s >= self.lines[n].pass_ - SLACK for n, s in scores.items()):
+            return scores
+        for again in self._turned(img, face):
+            for n in low:
+                if self.theirs(score := self._score(again, n, exclude), n):
+                    scores[n] = max(scores[n], score)
+        return scores
+
+    def faces(self, img, exclude=()) -> list:
+        """Every face found, as (dict of what is reported, its score against each person)."""
         out = []
         for f in self.engine.detect(img):
-            emb = self.engine.embed(img, f)
-            scores = {n: s for n in self.lines if (s := self._score(emb, n)) is not None}
+            scores = self._scores(img, f, exclude)
             name = max((n for n, s in scores.items() if self.theirs(s, n)), key=scores.get, default=None)
             score = scores[name] if name else max(scores.values(), default=None)
             look = self.reader.look(img, f)
             if not name and scores and look["severity"]:  # there was someone to match, and it is none of them
                 look = {**look, "severity": "low", "unmatched": True}
             out.append(({"box": [round(v, 1) for v in f.box], "px": f.px, "det": round(f.det, 3), "name": name,
-                         "score": None if score is None else round(score, 3), "look": look}, emb))
+                         "score": None if score is None else round(score, 3), "look": look}, scores))
         return out
 
-    def _anothers(self, emb, name: str) -> bool:
+    def _anothers(self, scores: dict, name: str) -> bool:
         """The face is clearly someone else's: under `name`'s check line and at another person's pass line. So a person
         who has left the picture is not scored on whoever is still in it."""
-        if self.theirs(self._score(emb, name), name):
+        if self.theirs(scores[name], name):
             return False
-        return any(self._score(emb, n) >= line.pass_ - SLACK for n, line in self.lines.items() if n != name)
+        return any(scores[n] >= line.pass_ - SLACK for n, line in self.lines.items() if n != name)
 
     def picture(self, img, expect=()) -> dict:
         """{"faces": [...], "people": {expected id: {"verdict", "score", "px"}}}. Each expected person takes the face
@@ -438,8 +472,8 @@ class Judge:
         found = self.faces(img)
         people = {n: {"verdict": "not found" if n in self.lines else "no photos", "score": None, "px": None}
                   for n in expect}
-        pairs = sorted(((self._score(emb, n), n, i) for n in people if n in self.lines
-                        for i, (_, emb) in enumerate(found) if not self._anothers(emb, n)), key=lambda x: -x[0])
+        pairs = sorted(((scores[n], n, i) for n in people if n in self.lines
+                        for i, (_, scores) in enumerate(found) if not self._anothers(scores, n)), key=lambda x: -x[0])
         taken, done = set(), set()
         for score, name, i in pairs:
             if i in taken or name in done:
@@ -461,8 +495,8 @@ class Judge:
         import statistics
 
         judged, small, turned = [], [], 0
-        for face, emb in self.faces(img):
-            score = self._score(emb, name, exclude)
+        for face, scores in self.faces(img, exclude):
+            score = scores.get(name)
             if face["px"] < MIN_PX:
                 small.append(face["px"])
             elif face["look"]["head_deg"] > TURNED_DEG:

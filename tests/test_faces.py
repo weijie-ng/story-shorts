@@ -9,6 +9,7 @@ import urllib.request
 
 import numpy as np
 import pytest
+from PIL import Image, ImageDraw
 
 import facekit
 from facekit import A1, A2, B1, B2, CHECK, FAIL, PASS, person, picture
@@ -341,3 +342,35 @@ def test_a_larger_false_detection_does_not_stand_in_for_the_person(cast):
     assert judge.lines["ann"].strays == () and judge.lines["ann"].notes == []
     picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, (0, 60, 200)))  # no face of hers: still said
     assert faces.Judge(root).lines["ann"].strays
+
+
+def _tilted(path, colour, size=120, at=(320, 180), angle=45):
+    """One face square turned `angle` degrees in the plane of the picture."""
+    img = Image.new("RGB", (size, size), colour)
+    ImageDraw.Draw(img).rectangle([size // 2 - 3, size // 2 - 3, size // 2 + 3, size // 2 + 3], fill=(255, 255, 255))
+    out = Image.new("RGB", (640, 360))
+    turned = img.rotate(angle, expand=True, fillcolor=(0, 0, 0))
+    out.paste(turned, (at[0] - turned.width // 2, at[1] - turned.height // 2))
+    out.save(path)
+    return path
+
+
+@pytest.mark.parametrize("angle", [45, -45])
+def test_a_tilted_face_is_read_again_level_before_it_fails(cast, angle):
+    root, _ = cast
+    _tilted(root / "F1.png", PASS, angle=angle)
+    faces.check_faces(root, "F1.png", ["ann"])
+    data = _report(root, "F1")
+    assert data["result"]["people"]["ann"]["verdict"] == "pass" and data["result"]["faces"][0]["name"] == "ann"
+    assert [f for f in data["flags"] if f["category"] == "likeness"] == []
+    judge = faces.Judge(root, ["ann"])
+    from story_shorts.review import imread
+
+    assert judge.reference(imread(root / "F1.png"), "ann")["verdict"] == "pass"
+
+
+def test_turning_the_crop_does_not_help_a_face_that_is_not_theirs(cast):
+    root, _ = cast
+    _tilted(root / "F1.png", (0, 60, 200))
+    faces.check_faces(root, "F1.png", ["ann"])
+    assert _report(root, "F1")["result"]["people"]["ann"]["verdict"] == "fail"
