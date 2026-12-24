@@ -217,7 +217,8 @@ def test_a_restyle_model_that_needs_whole_seconds_names_itself_and_one_that_does
     assert video_models.input_seconds(model_table.OMNI, make_clip(tmp_path / "w.mp4", seconds=3.0, size=(64, 64))) == 3
 
 
-# Exact colour: a smooth mid-gamut picture, so nothing clips and every level lost is the conversion's own.
+# Exact colour: a smooth mid-gamut picture, so nothing clips and every level lost is the conversion's own. Its chroma
+# sits off grey, so converting it with another matrix moves the luma too.
 SIZE = (320, 180)
 
 
@@ -230,7 +231,7 @@ def _yuv_clip(path, tags=None, lumas=None, frames=8, size=SIZE):
     if lumas is None:
         x, y = np.linspace(0, 1, w), np.linspace(0, 1, h)
         planes = [(70 + 110 * (x[None, :] + y[:, None]) / 2),
-                  np.tile(112 + 32 * x[::2], (h // 2, 1)), np.tile(112 + 32 * y[::2, None], (1, w // 2))]
+                  np.tile(100 + 32 * x[::2], (h // 2, 1)), np.tile(100 + 32 * y[::2, None], (1, w // 2))]
         raw = b"".join(np.rint(p).astype(np.uint8).tobytes() for p in planes) * frames
     else:
         pictures = []
@@ -265,6 +266,8 @@ def test_the_exact_round_trip_keeps_the_luma_that_default_flags_lose(tmp_path, n
     source = _yuv_clip(tmp_path / "in.mp4", CLIPS[name])
     tags = media.colour_tags(source)
     assert tags == (CLIPS[name] or media.BT709)
+    # the range is checked on the command: a newer ffmpeg's `scale` also reads it off the frame
+    assert f":in_range={tags['range']}:" in " ".join(media.decode_args(source))
     w, h = SIZE
     plain = _round_trip(
         ["ffmpeg", "-v", "error", "-i", str(source), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
