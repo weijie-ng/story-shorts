@@ -411,7 +411,9 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         prompt = expand(job["prompt"], variables) if not local else ""
         edit = not local and is_edit_job(job, prompt)
         refusal = _refusal(root, job, variables, character_refs, job_model, size)
-        if command == "frames" and not local:  # before a FAIL too: the dry run shows every job's table
+        # before a FAIL too: the dry run shows every job's table, except of a hero portrait that is never made (what it
+        # attaches is no matter)
+        if command == "frames" and not local and not face_refs.hero_refusal(root, job):
             why = attachments.check_job(root, job, prompt, spec.get("jobs") or jobs, dry_run, allow_missing_refs)
             refusal = refusal or why
         if refusal:

@@ -160,6 +160,11 @@ def _warn_pictures(root: Path, label: str, judge, expect, pictures, refs, delibe
             print(f"warn  {label}: {name}: {f.text}")
     for path in refs:
         rel = path.resolve().relative_to(root.resolve()).as_posix()
+        own = next((n for n in expect if any(p.resolve() == path.resolve() for p in faces.photos(root, n))), None)
+        if own and not judge.missing(own):  # their photo itself is the identity reference: only its size matters
+            if judge.reference(imread(path), own)["faces"]:
+                shown.add(own)
+            continue
         person = face_refs.person_of(root, rel)
         if person is None or judge.missing(person):
             continue

@@ -171,6 +171,56 @@ def test_a_driver_take_warns_of_a_face_before_it_is_paid_for_and_of_a_missing_on
         assert "nothing sent shows ann's face" not in out
 
 
+def test_a_persons_own_photo_counts_as_their_face_for_every_check(film_ann, capsys):
+    _cup(film_ann)
+    name = PHOTO.removeprefix("02_references/").removesuffix(".png")
+    for route in ("frames", "driver"):
+        extra = {"route": "driver", "mode": None, "frames": None, "dur": "5s"} if route == "driver" else {
+            "mode": "ING", "frames": None}
+        _shots(film_ann, attach=[name], **extra)
+        spec = json.loads((film_ann / "05_prompts" / "shots.json").read_text(encoding="utf-8"))
+        spec["shots"][0] = {k: v for k, v in spec["shots"][0].items() if v is not None}
+        (film_ann / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
+        build_prompts(film_ann)
+        capsys.readouterr()
+        assert run_shot(film_ann, "S01", dry_run=True) == []
+        out = capsys.readouterr().out
+        assert "nothing sent shows ann's face" not in out and "no face image of them" not in out
+        assert "character ann is named but none" not in out
+
+
+def test_a_frames_job_is_refused_in_one_order_and_their_photo_contradicts_nothing(film_ann, capsys):
+    _cup(film_ann)
+    picture(film_ann / SHEET, (CENTRE, 120, PASS))
+    hero = {"id": "ann_hero", "out": "02_references/characters/ann/portrait.png", "prompt": "ann holds the cup"}
+    photo = {"id": "S01_start", "out": "04_frames/S01_start.png", "prompt": "ann in a room", "refs": [PHOTO]}
+    holding = {"id": "S01_end", "out": "04_frames/S01_end.png", "prompt": "ann holds the cup", "refs": [PHOTO]}
+    spec = {"jobs": [hero, photo, holding]}
+    results = {r.id: r for r in run_jobs(film_ann, _jobs_file(film_ann, spec), dry_run=True, backend=FakeImages(),
+                                         command="frames", character_refs=True)}
+    out = capsys.readouterr().out
+    assert results["ann_hero"].status == "fail" and "is a real person" in results["ann_hero"].note
+    assert "refs  ann_hero" not in out and "ann_hero: prop" not in out  # nothing to attach to a job never made
+    assert results["S01_start"].status == "planned" and "warn  S01_start" not in out  # their photo is a reference
+    assert results["S01_end"].status == "fail" and "cup, which has a locked description" in results["S01_end"].note
+    assert "ann" not in results["S01_end"].note.split("which has")[0].replace("S01_end", "")
+
+
+def _cup(root):
+    """A prop with a locked description and a hero image."""
+    folder = root / "02_references" / "props" / "cup"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "prop.md").write_text("# Prop: Cup\n\n## Locked description\n\n> A blue cup.\n", encoding="utf-8")
+    picture(folder / "hero.png", (CENTRE, 40, PASS))
+
+
+def _jobs_file(root, spec):
+    path = root / "04_frames" / "frames.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return "04_frames/frames.json"
+
+
 # ---------------------------------------------------------------- approving a reference
 
 def _sheet(root, colour=PASS, px=120):
