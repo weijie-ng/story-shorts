@@ -268,7 +268,8 @@ Made before 0.19:
 - `export` now levels the sound to -14 LUFS with a true-peak limiter, so the same cut usually exports louder than
   before. For the old file, run `story-shorts export --loudness off`: the sound keeps its own level, and music is only
   turned down when it would clip. A `--music` track far shorter than the film repeats with a crossfade either way, and in
-  a film with no narration and little sound of its own it is no longer lowered 18 dB, at any `--loudness`. Earlier
+  a film with no narration and silent takes it is no longer lowered 18 dB (10 dB under laid effects), at any
+  `--loudness`. Earlier
   exports stay in `08_exports/`.
 - Sound effects mixed onto an export by hand now go in the cut, or they come out much quieter against the film than
   they were. Give each an `edit.sfx` entry in `shots.json`: the sound as `file`, the same dB as `gain_db` (the cut is at

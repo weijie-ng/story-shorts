@@ -470,21 +470,32 @@ def test_music_that_is_the_only_sound_is_not_lowered(tmp_path):
     assert under[48000] < 0.12  # 18 dB down, plus the cut's own tone
 
 
+HIT = "0.5*sin(2*PI*440*t)*between(t,3,3.5)"
+TALK = "0.05*sin(2*PI*440*t)*between(t,20,22)"
+
+
 @pytest.mark.ffmpeg
-@pytest.mark.parametrize("sound, spans, lowered", [
-    ("0.5*sin(2*PI*440*t)*between(t,3,3.5)", [], False),  # a laid effect
-    ("0.003*sin(2*PI*440*t)", [], False),  # faint room tone
-    ("0.05*sin(2*PI*440*t)*between(t,2,5)", [], True),  # takes that talk for half the film
-    ("0.5*sin(2*PI*440*t)*between(t,3,3.5)", [(3.0, 0.5)], True),  # a narration line
+@pytest.mark.parametrize("sound, laid, spans, db", [
+    (TALK, None, [], -18),  # takes that speak for 2 s of a long film
+    (f"{HIT}+{TALK}", 3.0, [], -18),  # the same beside a laid effect
+    (HIT, 3.0, [], -10),  # only a laid effect
+    (HIT, None, [], 0),  # under 1 s of sound, none of it laid
+    ("0.003*sin(2*PI*440*t)", None, [], 0),  # faint room tone
+    (HIT, 3.0, [(3.0, 0.5)], -18),  # a narration line
 ])
-def test_without_narration_the_music_is_lowered_only_under_a_film_that_mostly_sounds(tmp_path, sound, spans, lowered):
+def test_the_music_is_lowered_as_far_as_what_is_under_it_needs(tmp_path, sound, laid, spans, db):
     from story_shorts.export import mix_music
 
     track = tmp_path / "music.wav"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=6", str(track)],
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=30", str(track)],
                    check=True)
-    bed = np.abs(mix_music(_sound_cut(tmp_path, sound), track, spans)[48000, 0])  # where the cut is silent or faint
-    assert bed == pytest.approx(0.354 * (10 ** (-18 / 20) if lowered else 1), abs=0.02)
+    cut = _sound_cut(tmp_path, sound, seconds=30.0)
+    if laid is not None:
+        op = {"op": "sfx", "at_s": laid, "in_s": 0, "out_s": 0.5}
+        cut.with_suffix(".edl.json").write_text(json.dumps({"shots": [{"start_frame": 0, "ops": [op]}]}),
+                                                encoding="utf-8")
+    bed = np.abs(mix_music(cut, track, spans)[48000, 0])  # where the cut itself is silent or faint
+    assert bed == pytest.approx(0.354 * 10 ** (db / 20), abs=0.01)
 
 
 @pytest.mark.ffmpeg
