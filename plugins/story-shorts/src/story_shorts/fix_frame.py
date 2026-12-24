@@ -190,9 +190,11 @@ def fix_frame(root: Path, frame: str, *, boxes=(), mask_png: str = None, prompt:
     for i, (_, ref_rel) in enumerate(ref_paths):
         if f"<image{i + 2}>" not in text:
             print(f"warning: the prompt does not mention <image{i + 2}> ({ref_rel}), so the model may ignore it")
-    print(f"{rel}: mask {100 * mask.mean():.1f} % of the frame; sends the area {x0},{y0},{x1},{y1} at "
-          f"{sent[0]}x{sent[1]}, {seeds} seed(s)")
     client, graph, why = comfy.ready(root, "qwen_edit")
+    whole = "".join(f" and {ref_rel} whole" for _, ref_rel in ref_paths)
+    to = f", to {comfy.destination(client.url)}" if client else ""
+    print(f"{rel}: mask {100 * mask.mean():.1f} % of the frame; sends the area {x0},{y0},{x1},{y1} at "
+          f"{sent[0]}x{sent[1]}{whole}, {seeds} seed(s){to}")
     if dry_run:
         print(f"prompt: {text}")
         print("local ComfyUI: ready" if client else f"local ComfyUI: not usable ({why or 'turned off'})")

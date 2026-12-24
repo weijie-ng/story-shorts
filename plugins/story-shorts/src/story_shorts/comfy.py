@@ -8,6 +8,7 @@ and model files a graph names are what detection looks for, so a graph and its c
 enough: a ComfyUI with no models listens there too."""
 import hashlib
 import http.client
+import ipaddress
 import json
 import time
 import urllib.error
@@ -54,6 +55,17 @@ def url_for(root=None) -> "str | None":
 def graph(name: str) -> dict:
     """A fresh copy of the graph `name`, for the caller to fill in."""
     return json.loads((GRAPHS / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def destination(url: str) -> str:
+    """The ComfyUI at `url` as the user is told of it before pictures are sent there: it may be another machine."""
+    host = urllib.parse.urlparse(url).hostname or ""
+    try:
+        here = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        here = host == "localhost"
+    return f"ComfyUI at {url}" + ("" if here else " (not this machine: what is sent leaves this one and stays in that "
+                                                  "ComfyUI's input/story-shorts folder)")
 
 
 class Comfy:

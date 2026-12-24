@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 
 from fakes_comfy import QWEN, FakeComfy, use
-from story_shorts import approvals
+from story_shorts import approvals, comfy
 from story_shorts.cli import main
 from story_shorts.fix_frame import OUT_DIR, soft_alpha
 from story_shorts.project import ProjectError
@@ -237,3 +237,23 @@ def test_a_file_outside_the_film_is_refused(film, fake, tmp_path):
     outside = _picture(tmp_path / "x.png")
     with pytest.raises(ProjectError, match="not inside the film"):
         fix_frame(film, str(outside), boxes=[BOX], prompt="x")
+
+
+def test_the_run_says_where_the_pictures_go_and_when_that_is_another_machine(film, fake, monkeypatch, capsys):
+    _frame(film)
+    _picture(film / "ref.png", size=(64, 64), seed=2)
+    assert _run("--ref", "ref.png") == 0
+    out = capsys.readouterr().out
+    assert f"and ref.png whole, 2 seed(s), to ComfyUI at {fake.url}" in out and "leaves this one" not in out
+    away = "http://192.0.2.1:8188"  # never dialled: a dry run with the check of it stubbed
+    monkeypatch.setattr(comfy, "ready", lambda root, name: (comfy.Comfy(away), {}, ""))
+    assert _run("--dry-run") == 0
+    out = capsys.readouterr().out
+    assert f"ComfyUI at {away} (not this machine: what is sent leaves this one" in out and "input/story-shorts" in out
+
+
+@pytest.mark.parametrize("url,here", [("http://127.0.0.1:8188", True), ("http://localhost:8188", True),
+                                      ("http://[::1]:8188", True), ("http://10.0.0.5:8188", False),
+                                      ("https://gpu.example.com", False), ("http://127.0.0.1.example.com", False)])
+def test_only_a_loopback_address_is_this_machine(url, here):
+    assert ("leaves this one" not in comfy.destination(url)) is here
