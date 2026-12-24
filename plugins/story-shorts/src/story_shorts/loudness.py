@@ -80,9 +80,14 @@ def set_loudness(sound, target: float, tmp: Path) -> tuple:
         lines.append(f"warn  sound: the limiter takes a lot off ({limited:.1f} dB): listen at {at:.2f}s, or ask for a "
                      "lower --loudness")
     if target - after > TOLERANCE_LU:
-        why = (f"the largest boost is +{MAX_BOOST_DB:g} dB, so the film is very quiet: add narration or music, or use "
-               "--loudness off" if gain >= MAX_BOOST_DB else
-               f"its peaks leave no more room (the limiter takes at most {MAX_LIMIT_DB:g} dB off them)")
+        if gain >= MAX_BOOST_DB:
+            why = (f"the largest boost is +{MAX_BOOST_DB:g} dB, so the film is very quiet: add narration or music, or "
+                   "use --loudness off")
+        elif limited > MAX_LIMIT_DB - 0.05:  # the gain was capped by what the limiter may be asked to take
+            why = f"its peaks leave no more room (the limiter takes at most {MAX_LIMIT_DB:g} dB off them)"
+        else:
+            why = (f"its peaks leave no more room: the limiter already takes {limited:.1f} dB off them, and more gain "
+                   "would only be taken off again")
         lines.append(f"warn  sound: {after:.1f} LUFS, short of {target:g}: {why}")
     if true_peak > TRUE_PEAK_DB:
         lines.append(f"warn  sound: true peak {true_peak:.1f} dBTP is over {TRUE_PEAK_DB:g}: listen for distortion")

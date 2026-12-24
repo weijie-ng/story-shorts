@@ -432,6 +432,20 @@ def test_a_few_loud_moments_do_not_drive_the_limiter_without_end(tmp_path, monke
     assert any("short of -14: its peaks leave no more room" in line for line in said)
 
 
+@pytest.mark.parametrize("before, peak, why", [
+    (-24.0, -3.0, "the limiter already takes 8.5 dB off them"),  # no retry adds gain past 6 dB taken
+    (-30.0, 0.0, "the limiter takes at most 10 dB off them"),  # the first gain asked for all it may
+])
+def test_a_film_left_short_says_what_held_it(tmp_path, monkeypatch, before, peak, why):
+    from story_shorts import loudness
+
+    monkeypatch.setattr(loudness, "_encode", lambda raw, gain, ceiling, out: None)
+    heard = iter([(before, peak), *[(-15.3, -1.2)] * 3])
+    monkeypatch.setattr(loudness, "measure", lambda source: next(heard))
+    said = loudness.set_loudness(np.zeros((48000, 2), np.float32), -14.0, tmp_path)[1]
+    assert any("short of -14" in line and why in line for line in said)
+
+
 @pytest.mark.ffmpeg
 def test_music_that_is_the_only_sound_is_not_lowered(tmp_path):
     from story_shorts.export import mix_music
