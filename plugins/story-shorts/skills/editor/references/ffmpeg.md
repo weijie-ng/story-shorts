@@ -68,7 +68,7 @@ ffmpeg -v error -y -i 07_edit/sfx/knock_v1.wav -filter_complex "color=white:s=10
 ffmpeg -v error -i 07_edit/sfx/rain_v1.wav -af "atrim=end=6,afade=t=in:d=0.5,afade=t=out:st=4.5:d=1.5" 07_edit/sfx/rain_v1_faded.wav
 ```
 
-- The action under an effect: a still of the rough cut at the effect's hit minus 0.2 s, at it, and plus 0.2 s (here 7.05, 7.25, 7.45). The hit's time in the cut is the shot's `start` plus `hit_at_s`, both in the `.edl.json`. The action must show in one of them:
+- The action under an effect: a still of the rough cut at the effect's hit minus 0.2 s, at it, and plus 0.2 s (here 7.05, 7.25, 7.45). The hit's time in the cut is the shot's `start` plus the entry's `hit_at_s`, both in the `.edl.json`. Only a `file` entry has one: a range of a take has no `hit_at_s`, so take the time as `start` plus its `at_s`, where the range starts to play, and the stills from there. The action must show in one of them:
 
 ```
 ffmpeg -v error -y -ss 7.05 -i 07_edit/roughcut_v3.mp4 -frames:v 1 qc/cuts/sfx_7.05.png

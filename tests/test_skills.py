@@ -1014,6 +1014,10 @@ def test_sound_effects_are_made_and_laid_the_way_the_command_does_it():
                  "`at_s` is the second of the shot at which the entry's range starts to play"):
         assert need in sound, need
     assert "mixed by hand on the export" not in skill_md("editor")
+    ffmpeg = (PLUGIN / "skills" / "editor" / "references" / "ffmpeg.md").read_text(encoding="utf-8")
+    for text in (_bullet(ffmpeg, "- The action under an effect"),
+                 _bullet(skill_md("reviewer"), "**Hand effects (stage 13 export)")):
+        assert "a range of a take has no `hit_at_s`" in text and "its `at_s`" in text  # the edit list has it for files
     for text in (skill_md("director"), (PLUGIN / "agents" / "editor.md").read_text(encoding="utf-8")):
         assert "`story-shorts sfx`" in text
     readme = _flat((PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8"))
