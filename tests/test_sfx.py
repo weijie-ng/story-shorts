@@ -328,3 +328,21 @@ def test_a_bed_longer_than_the_cut_ends_quietly(film, monkeypatch, capsys, smoot
     assert "runs past the cut's end: 4.00 s" in capsys.readouterr().out
     mixed = cut.read_audio(film / "07_edit" / "roughcut_v1.mp4")[:2 * SR]
     assert np.abs(mixed[-SR // 10:-SR // 20]).max() > 0.2 and np.abs(mixed[-SR // 200:]).max() < 0.08
+
+
+# ---- a mono file
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("channels, rate", [(1, SR), (1, 44100), (2, SR), (6, SR)])
+def test_a_mono_file_is_laid_at_its_own_level_in_both_channels(film, channels, rate):
+    path = film / "07_edit" / "sfx" / "tone.wav"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wave = "0.5*sin(2*PI*440*t)"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    f"aevalsrc={'|'.join([wave] * channels)}:s={rate}:d=1", str(path)], check=True)
+    op = {"op": "sfx", "file": "07_edit/sfx/tone.wav", "in_s": 0, "out_s": 1.0, "at_s": 0, "gain_db": 0,
+          "under_narration": False}
+    mix = cut.add_sfx(np.zeros((SR, 2), np.float32), film, [{"id": "S01", "start_frame": 0, "ops": [op]}], False)
+    want = np.abs(cut.read_audio(path)[SR // 4:SR // 2]).max() if channels > 2 else 0.5  # ffmpeg's mix of more
+    assert np.abs(mix[SR // 4:SR // 2]).max() == pytest.approx(want, abs=0.005)
+    assert np.array_equal(mix[:, 0], mix[:, 1])

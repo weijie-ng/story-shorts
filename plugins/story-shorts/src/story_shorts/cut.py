@@ -53,7 +53,7 @@ from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_joi
 from story_shorts.edit_take import quietest_stretch
 from story_shorts.known_flaws import format_known_flaws, known_flaws, next_numbered, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
-from story_shorts.media import FPS, SR, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
+from story_shorts.media import FPS, SR, audio_channels, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
 from story_shorts.media import capture as _capture, stderr_tail as _tail
 from story_shorts.outcomes import open_flag_lines
 from story_shorts.project import ProjectError, find_root, load_config
@@ -405,11 +405,14 @@ def _match_size(im, aspect="9:16"):
     return cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA)
 
 
-def read_audio(clip):
+def read_audio(clip, own_level: bool = False):
+    """`clip`'s sound as (n, 2) floats at SR. ffmpeg's -ac 2 lays a mono sound 3 dB lower in each channel; with
+    `own_level` it goes into both as it is."""
     import numpy as np
     if not has_audio(clip):
         return np.zeros((0, 2), np.float32)
-    raw = _capture(["ffmpeg", "-v", "error", "-i", str(clip), "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"])
+    mix = ["-af", "pan=stereo|c0=c0|c1=c0"] if own_level and audio_channels(clip) == 1 else ["-ac", "2"]
+    raw = _capture(["ffmpeg", "-v", "error", "-i", str(clip), *mix, "-ar", str(SR), "-f", "f32le", "-"])
     return np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
 
 
@@ -615,7 +618,8 @@ def add_sfx(mix, root, rows, under: bool):
         for x in r.get("ops", []):
             if x["op"] != "sfx" or x["under_narration"] != under:
                 continue
-            a = read_audio(Path(root) / (x.get("file") or x["clip"]))[round(x["in_s"] * SR):round(x["out_s"] * SR)]
+            sound = read_audio(Path(root) / (x.get("file") or x["clip"]), own_level=bool(x.get("file")))
+            a = sound[round(x["in_s"] * SR):round(x["out_s"] * SR)]
             a = a * np.float32(10 ** (x["gain_db"] / 20))
             at = r["start_frame"] * SR // FPS + round(x["at_s"] * SR)
             lo, hi = max(0, at), min(len(mix), at + len(a))
