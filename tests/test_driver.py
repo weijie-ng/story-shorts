@@ -528,6 +528,35 @@ def test_a_move_shifts_a_whole_character_once_and_in_world_metres(copy, tmp_path
     assert measured() - before == pytest.approx(np.array([[0.2, 0, 0], [0.2, 0, 0]]), abs=1e-3)
 
 
+# a second character's parts, loose in the blocking until the shot's row lists it, when they become one mask group
+SECOND = COMMON + """
+box("bo_body", 0.3, 0.2, 0.5, x=0.35, y=-0.3)
+box("bo_head", 0.2, 0.2, 0.2, x=0.35, y=-0.3, z=0.5)
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_changed_cast_draws_the_id_colours_again(copy, tmp_path):
+    run_in_blender(tmp_path, SECOND, copy, clay.clay_paths(copy, "S01").blend)
+    driver.run_driver(copy, "S01")
+    mira = _mask(copy, "mira")
+    folder = copy / "02_references" / "characters" / "bo"
+    folder.mkdir(parents=True)
+    (folder / "character.md").write_text("# Character: Bo\n\n- **Type:** animal\n", encoding="utf-8")
+    Image.new("RGB", (8, 8), (20, 40, 200)).save(folder / "character-sheet.png")
+    shots = copy / "05_prompts" / "shots.json"
+    spec = json.loads(shots.read_text(encoding="utf-8"))
+    spec["shots"][0]["characters"] = ["mira", "bo"]
+    shots.write_text(json.dumps(spec), encoding="utf-8")
+
+    result = driver.run_driver(copy, "S01")
+
+    assert result["rendered"] == {"beauty": [], "ids": [1, 2, 3, 4, 5, 6]}
+    assert "bo" in result["masks"] and "mira" in result["masks"] and "bo_head" not in result["masks"]
+    assert np.array_equal(_mask(copy, "mira"), mira)  # not read with the colours of the old numbering
+
+
 TWO_NAMES = COMMON + """
 box("\u676f", 0.1, 0.1, 0.1, x=-0.2, y=-0.4)
 box("\u706f", 0.1, 0.1, 0.1, x=0.2, y=-0.4)
