@@ -50,7 +50,7 @@ Each is a starting point (provisional), to be replaced as the data comes in.
 - **Lower it** when two of three groups show a late identity flag that the alone takes did not.
 - **Set `group_max_s`** to the longest group, in seconds, whose last piece held its characters as well as the same shot made alone. Leave it 0 while no group has been tested past a few shots: the model's `max_s` (or `max_two_frames_s`) then bounds a group, and `story-shorts prompts` warns past `group_max_s` once it is set. Lower it when the last piece of a long group drifts and the alone take did not.
 - **Set `cut_tol_s`, `cut_search_s` and `PROVISIONAL_CUT_MIN_STEP`** from the measured cut errors and from the false finds: cuts found where none was planned.
-- **Check the light and colour limits** (`look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`, which belong to the look and light checks) against the group check's `light` and `look` flags and what the reviewer judged real. Report the result to the look and light calibration in `tests/live/README.md`, which owns those numbers. This test sets none of them.
+- **Check the light and colour limits** (`[checks] light_step_medium` and `light_step_high` of `story-shorts.toml`, and `look_light.PROVISIONAL_LOOK_CHROMA`, which belong to the look and light checks) against the group check's `light` and `look` flags and what the reviewer judged real. Report the result to the look and light calibration in `tests/live/README.md`, which owns those numbers. This test sets none of them.
 - **Cost.** Count the retakes. A group is cheaper only when its retakes are fewer than the one-by-one retakes by about the cost of its longer redo. Quote both costs from `story-shorts shot S03 --dry-run`.
 
 ## Where the results go

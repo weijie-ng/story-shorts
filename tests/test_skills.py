@@ -1941,7 +1941,7 @@ def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
     for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
         assert "Three shipped negatives" in text, where
         assert "has no materials yet" in text, where
-        assert "`story-shorts prompts` warns at each negative outside VOICE and SOUND" in text, where
+        assert "`story-shorts prompts` prints a `block` line at each negative outside VOICE and SOUND" in text, where
         assert "1,000 words" in text, where
     assert "1,000 words" in edits and re.search(r"is \d+ words", edits)
 
@@ -2272,7 +2272,7 @@ def test_camera_retake_and_recovery_say_what_a_lone_group_call_sends_and_how_to_
 def test_the_facts_list_every_provisional_value_and_name_light_and_colour_as_78s():
     facts = section(_happywan_facts(), "Grouped takes")
     for need in ("PROVISIONAL_GROUP_SHOTS", "PROVISIONAL_GROUP_MIN_SHOT_S", "PROVISIONAL_CUT_MIN_STEP",
-                 "PROVISIONAL_CUT_RATIO", "look_light.PROVISIONAL_LIGHT_DL", "look_light.PROVISIONAL_LOOK_CHROMA", "look and light checks",
+                 "PROVISIONAL_CUT_RATIO", "light_step_medium", "look_light.PROVISIONAL_LOOK_CHROMA", "look and light checks",
                  "cuts_in_take", "group_max_shots", "group_min_shot_s", "cut_tol_s", "cut_search_s", "US$4.50", "US$6.30",
                  "10 to 12 minutes", "new draw", "never both", "only the first shot", "only the last"):
         assert need in facts, need
@@ -2292,7 +2292,7 @@ def test_the_group_test_procedure_is_written_with_its_decision_rules():
     text = GROUP_TEST.read_text(encoding="utf-8")
     for need in ("STORY_SHORTS_LIVE", "STORY_SHORTS_LIVE_FILM", "STORY_SHORTS_LIVE_MAX_USD", "story-shorts shot G01 --dry-run",
                  "story-shorts shot S02 --alone", "story-shorts check-clip S01", "group_compare.py", "G01_comparison.md",
-                 "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "look_light.PROVISIONAL_LIGHT_DL",
+                 "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "light_step_medium",
                  "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "model_table.py",
                  "identity", "cost", "at least 3 groups", "cut_search_s", "Who reads what"):
         assert need in text, need

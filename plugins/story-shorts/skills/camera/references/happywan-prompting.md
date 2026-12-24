@@ -1,6 +1,6 @@
 # HappyWan prompting
 
-How to write a HappyWan prompt, item by item, and what story-shorts does about each. It applies to `frames` shots when `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibaba/happywan-prime"`; a `blender` shot on such a film restyles on Omni and keeps [omni-prompting.md](omni-prompting.md). Omni's rules (the eight fields, positive wording, no tags, [omni-prompting.md](omni-prompting.md)) do not carry over wholesale; HappyWan's limits and API are in [happywan-facts.md](happywan-facts.md). None of this has been tried on our clay or frames yet, so treat every row as a starting point.
+How to write a HappyWan prompt, item by item, and what story-shorts does about each. It applies to `frames` shots when `[models] video` in `story-shorts.toml` is `"alibaba/happywan"` or `"alibaba/happywan-prime"`; a `blender` shot on such a film restyles on Omni and keeps [omni-prompting.md](omni-prompting.md). A `driver` shot's prompt goes to HappyWan's video edit on any film and follows the skeleton in [video-edit-routes.md](video-edit-routes.md#prompt-skeleton-for-a-driver-shot). Omni's rules (the eight fields, positive wording, no tags, [omni-prompting.md](omni-prompting.md)) do not carry over wholesale; HappyWan's limits and API are in [happywan-facts.md](happywan-facts.md). None of this has been tried on our clay or frames yet, so treat every row as a starting point.
 
 ## Contents
 
@@ -99,7 +99,7 @@ The form of a group's prompt is the same on every model that can cut within a ta
 | A long take with one beat | The clip reads slow. | Use three beats. | Morphic | **described** |
 | "No cuts" at the top, a cut below | The two lines fight. | Keep clip-wide bans in the setup and write the cuts as times. | eachlabs | **second-hand** |
 | Filler words ("8K", "hyper-realistic") | They fight stylized work. | Let the locked style paragraph carry the look. | eachlabs | **second-hand** |
-| Real people by name | Rejected or inconsistent. | Our characters are invented; use their variables. | Alibaba page | **described** |
+| Real people by name | Rejected or inconsistent. | Write no full or public name; use the character's variable and bind it to its reference images. | Alibaba page | **described** |
 | Sound off for dialogue | The lines are never spoken. | Send audio on; the backend always does. | Morphic | **described** |
 | Long reference clips repeat frames | 24.6% and 24.9% of frames repeated in 2 of 3 reference-image clips, 0% for text only. | Re-run or interpolate. | varg | **measured** |
 | Overacting | Faces and gestures go broad. | Say the exact gesture, with "slight" or "gradually". | eachlabs | **second-hand** |
