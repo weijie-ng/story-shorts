@@ -1083,11 +1083,16 @@ def test_a_one_shot_cut_has_no_join_sheet(film):
 
 
 @pytest.mark.parametrize("count", [1, 101, 400])
-def test_join_stills_of_a_long_film_are_all_read(film, tmp_path, count):
+def test_join_stills_of_a_long_film_are_all_read(film, tmp_path, monkeypatch, count):
     """ffmpeg refuses a filter expression of more than 100 summed terms, and the join stills are up to 8 a cut."""
+    from story_shorts import check_cuts
     from story_shorts.join_sheets import _frames
 
     clip = make_clip(film / "long.mp4", seconds=34.0, size=(90, 160), audio=False)
     numbers = [2 * i for i in range(count)]
+    ran, run = [], check_cuts._run
+    monkeypatch.setattr(check_cuts, "_run", lambda cmd: ran.append(cmd) or run(cmd))
     found = _frames(clip, numbers, tmp_path)
     assert sorted(found) == numbers and all(img is not None for img in found.values())
+    assert len(list(tmp_path.glob("join_*.png"))) == count  # no copies written for the frames left out
+    assert not {"-fps_mode", "-vsync"} & set(ran[0])  # older ffmpeg lacks the first, newer the second

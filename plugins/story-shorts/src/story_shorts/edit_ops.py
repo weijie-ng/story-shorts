@@ -171,6 +171,8 @@ def shot_s(row: dict, take_s: float) -> "float | None":
     starts at row["start_frame"] / 24 in the cut."""
     if "range" in row:
         p = plan(*row["range"], row.get("edit") or {})
+        if not p.length:  # "drop" leaves no frame of the range, such as of a shot's planned length
+            return None
         positions, step = p.positions(), max(1.0, len(p.frames) / p.length)
     else:
         first = row.get("first_frame", 0)

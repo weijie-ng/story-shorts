@@ -4,7 +4,7 @@ A name in the words with no picture beside it is drawn from the words alone, so 
 lettering from shot to shot. `table` gives one row per name; `prompts`, `frames --dry-run` and `shot --dry-run` print
 it (`lines`), every run warns for what is missing (`warnings`), and a paid call that names a prop which has a locked
 description and a hero image, and is sent without any image of it, is refused (`refusal`; --allow-missing-refs goes
-on). A picture made from another counts what that one was made with: a start frame carries the prop it was built with.
+on; a name matched only in its plural warns). A picture made from another counts what that one was made with: a start frame carries the prop it was built with.
 
 A location's reference is never sent with a clay or a start frame (a set reference makes the take drift), so it is
 only reported there. A location reference that was made with people in it is warned about (`people_warnings`), read
@@ -19,7 +19,8 @@ from typing import NamedTuple
 from story_shorts import folders, look_light, video_inputs, video_models
 from story_shorts.characters import _words, named_characters
 from story_shorts.project import ProjectError, load_config
-from story_shorts.props import HERO, name_pattern, named_props, prop_locked, prop_names, shot_action
+from story_shorts.props import (HERO, described_in, is_named, name_pattern, named_props, prop_locked, prop_names,
+                                shot_action)
 from story_shorts.variables import expand, read_md_section
 
 _KINDS = {"character": folders.CHARACTERS, "prop": folders.PROPS, "location": folders.LOCATIONS}
@@ -36,7 +37,7 @@ class Row(NamedTuple):
     name: str      # its folder under 02_references/
     images: list   # the reference names sent ("characters/mira/pose-sheet")
     state: str     # "sent", "carried" (by a picture it is made from), "missing", "frames only" or "set"
-    refuses: bool  # a locked prop with a hero image, left out of a call that could carry it
+    refuses: bool  # a locked prop with a hero image, named as written, left out of a call that could carry it
 
 
 def _ref(name) -> str:
@@ -104,7 +105,7 @@ def _place_named(root: Path, folder: Path, text: str) -> bool:
     return " ".join(locked.split())[:40] in " ".join(text.split()) if locked.strip() else False
 
 
-def _rows(root: Path, characters: list, props: list, location: "Path | None", sent: list, carried: list,
+def _rows(root: Path, text: str, characters: list, props: list, location: "Path | None", sent: list, carried: list,
           takes_refs: bool, set_ref: bool) -> list:
     rows = []
     for kind, dirs in (("character", characters), ("prop", props), ("location", [location] if location else [])):
@@ -119,7 +120,8 @@ def _rows(root: Path, characters: list, props: list, location: "Path | None", se
             else:
                 state = "missing" if takes_refs else "frames only"
             refuses = (kind == "prop" and state == "missing" and bool(prop_locked(root, folder))
-                       and (folder / HERO).is_file())
+                       and (folder / HERO).is_file()
+                       and (is_named(folder, text, plural=False) or described_in(root, folder, text)))
             rows.append(Row(kind, folder.name, images, state, refuses))
     return rows
 
@@ -160,10 +162,12 @@ def _planned(root: Path, spec: dict, shot: dict) -> tuple:
     return [_ref(n) for n in names], frames if starts else [], True
 
 
-def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | None" = None, prompt: str = "") -> list:
+def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | None" = None, prompt: str = "",
+               action: "str | None" = None) -> list:
     """The rows of shot `sid`. `spec` is shots.json as read. `sent` are the image paths a call really sends (frames and
     references); without it they are worked out from the shot's row. `takes_refs` False says the call cannot send
-    references at all (frames only). `prompt` stands in for the action when shots.json gives none."""
+    references at all (frames only). The names are read from `action` when given, else from the shot's action in
+    shots.json, else from `prompt`."""
     from story_shorts import clay  # lazily: clay's imports reach this module
 
     root = Path(root)
@@ -179,7 +183,7 @@ def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | Non
         frames = [r for r in rels if r.startswith(f"{folders.FRAMES}/")]
         sent_names = [_ref(r) for r in rels if not r.startswith(f"{folders.FRAMES}/")]
     can = can if takes_refs is None else takes_refs
-    action = shot_action(root, sid) or prompt
+    action = action or shot_action(root, sid) or prompt
     try:
         with contextlib.redirect_stdout(io.StringIO()):  # it prints its own notes
             cast = clay._shot_character_names(root, sid)
@@ -190,7 +194,7 @@ def shot_table(root, spec: dict, sid: str, *, sent=None, takes_refs: "bool | Non
     location = look_light.location_dir(root, shot.get("scene"))
     carried = _carried(root, frames, _jobs(root, f"{folders.FRAMES}/frames.json"))
     set_ref = shot.get("route", "blender") != "frames" or bool(frames)
-    return _rows(root, characters, props, location, sent_names, carried, can, set_ref)
+    return _rows(root, action, characters, props, location, sent_names, carried, can, set_ref)
 
 
 def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene=None) -> list:
@@ -216,8 +220,8 @@ def job_table(root, job: dict, prompt: str, *, jobs: "list | None" = None, scene
         location = named[0] if len(named) == 1 else None
     if location is not None and out.startswith(location.relative_to(root).as_posix() + "/"):
         location = None
-    rows = _rows(root, wanted(named_characters(root, prompt)), wanted(named_props(root, prompt)), location, sent,
-                 _carried(root, sources, jobs or []), True, False)
+    rows = _rows(root, prompt, wanted(named_characters(root, prompt)), wanted(named_props(root, prompt)), location,
+                 sent, _carried(root, sources, jobs or []), True, False)
     if is_edit_job(job, prompt):
         rows = [r._replace(state="carried", refuses=False) if r.state == "missing" else r for r in rows]
     return rows
@@ -260,16 +264,19 @@ def warnings(root, label: str, rows: list) -> list:
     return out
 
 
-def refusal(label: str, rows: list) -> "str | None":
-    """Why a paid call for `label` is refused, or None."""
+def refusal(label: str, rows: list, job: bool = False) -> "str | None":
+    """Why a paid call for `label` is refused, or None. `job` says it is an image job, whose "refs" are paths in the
+    film, where a shot's "attach" takes the name under 02_references/."""
     names = [r.name for r in rows if r.refuses]
     if not names:
         return None
-    wanted = ", ".join(f'"{_ref(f"{folders.PROPS}/{n}/{HERO}")}"' for n in names)
+    paths = [f"{folders.PROPS}/{n}/{HERO}" for n in names]
+    wanted = ", ".join(f'"{p if job else _ref(p)}"' for p in paths)
+    fix = (f"Add {wanted} to the job's \"refs\"" if job else
+           f"Attach {wanted} (\"attach\" in {folders.PROMPTS}/shots.json, then `story-shorts prompts`; when it is "
+           "listed already, the model's image cap left it out, so attach fewer images)")
     return (f"{label} names {', '.join(names)}, which has a locked description and a hero image, but no image of it "
-            f"is sent, so the model would draw it from words. Attach {wanted} (\"attach\" in "
-            f"{folders.PROMPTS}/shots.json, then `story-shorts prompts`; an image job's \"refs\"; when it is listed "
-            "already, the model's image cap left it out, so attach fewer images), or pass --allow-missing-refs")
+            f"is sent, so the model would draw it from words. {fix}, or pass --allow-missing-refs")
 
 
 def _frame_job_rows(root: Path, job: dict, prompt: str, jobs: list) -> list:
@@ -281,7 +288,7 @@ def _frame_job_rows(root: Path, job: dict, prompt: str, jobs: list) -> list:
 
 def job_refusal(root, job: dict, prompt: str, jobs: list) -> "str | None":
     """Why `frames` will not make this job, or None. Prints nothing."""
-    return refusal(job["id"], _frame_job_rows(Path(root), job, prompt, jobs))
+    return refusal(job["id"], _frame_job_rows(Path(root), job, prompt, jobs), job=True)
 
 
 def check_job(root, job: dict, prompt: str, jobs: list, dry_run: bool, allow: bool) -> "str | None":
@@ -290,7 +297,7 @@ def check_job(root, job: dict, prompt: str, jobs: list, dry_run: bool, allow: bo
     root = Path(root)
     jid = job["id"]
     rows = _frame_job_rows(root, job, prompt, jobs)
-    why = refusal(jid, rows)
+    why = refusal(jid, rows, job=True)
     out = lines(jid, rows) if dry_run else []
     quiet = [r for r in rows if not (r.refuses and not allow) and r.kind != "character"]  # FAIL lines say those
     out += warnings(root, jid, quiet) + people_warnings(root, jid, job.get("refs") or [])

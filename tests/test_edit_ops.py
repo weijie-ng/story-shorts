@@ -331,6 +331,17 @@ def test_a_dissolve_blends_into_the_shot_and_shortens_the_cut(film, smooth):
 
 
 @pytest.mark.ffmpeg
+@pytest.mark.parametrize("smooth", [True, False])
+def test_one_frame_dissolves_lose_no_frame_and_no_sound(film, smooth):
+    _film(film, [_shot("S01"), *[_shot(s, {"dissolve_s": 0.05}) for s in ("S02", "S03", "S04")]])
+    out, edl = _cut(film, smooth=smooth, narration=False)
+    assert edl["frames"] == 189 and media.clip_frames(out) == 189
+    assert len(_sound(out)) == 189 * media.SR // media.FPS
+    got = _frames(out)
+    assert [got[48], got[95], got[142], got[188]] == [1, 1, 1, 47]  # what follows a dissolve sits in its own slot
+
+
+@pytest.mark.ffmpeg
 def test_the_two_dissolves_of_a_shot_must_fit_in_it(film):
     short = {"from": {"shot": "S01", "start_s": 0, "end_s": 0.5}, "dissolve_s": 0.25}
     _film(film, [_shot("S01"), _shot("S02", short), _shot("S03", {"dissolve_s": 0.25})])

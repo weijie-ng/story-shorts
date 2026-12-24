@@ -53,8 +53,11 @@ def prop_names(folder: Path) -> list:
     return [n for n in (folder.name, prop_display_name(folder)) if n and re.search(r"\w", n)]
 
 
-def is_named(folder: Path, text: str) -> bool:
-    return any(re.search(rf"\b{name_pattern(n)}\b", text, re.I) for n in prop_names(folder))
+def is_named(folder: Path, text: str, plural: bool = True) -> bool:
+    """True when `text` holds one of the prop's names. `plural` False takes the name only as it is written: with -s or
+    -es it is also how a verb reads ("she watches" for a prop called watch)."""
+    form = name_pattern if plural else _words
+    return any(re.search(rf"\b{form(n)}\b", text, re.I) for n in prop_names(folder))
 
 
 def named_props(root: Path, text: str) -> list:

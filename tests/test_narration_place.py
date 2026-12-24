@@ -386,6 +386,14 @@ def test_a_beat_the_edit_leaves_out_is_refused_by_name(film):
         narration_place.offset_s(film, line("N01", "S01", "Hi.", anchor={"beat": "lid"}))
 
 
+def test_a_beat_of_a_shot_whose_drop_leaves_no_planned_frame_is_refused_the_same_way(film):
+    write_shots(film, {**BEATS, "edit": {"drop": [[0.0, 6.0]]}})
+    x = line("N01", "S01", "Hi.", anchor={"beat": "lid"})
+    with pytest.raises(ProjectError, match='beat "lid" .*"edit" of S01 leaves out'):
+        narration_place.offset_s(film, x)
+    assert "leaves out" in narration_place.report(film, [x], {})[0]
+
+
 def test_a_beat_at_the_very_end_of_a_retimed_take_is_its_last_frame(film):
     write_shots(film, {"id": "S01", "dur": "4s", "beats": {"shut": 4.0}, "edit": {"speed": 2}})
     at = narration_place.offset_s(film, line("N01", "S01", "Hi.", anchor={"beat": "shut"}))
