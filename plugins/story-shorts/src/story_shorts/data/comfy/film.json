@@ -1,0 +1,10 @@
+{
+  "1": {"class_type": "LoadVideo", "_meta": {"title": "Load the frames to slow down"}, "inputs": {"file": ""}},
+  "2": {"class_type": "GetVideoComponents", "_meta": {"title": "Split the video into frames"},
+        "inputs": {"video": ["1", 0]}},
+  "3": {"class_type": "FrameInterpolationModelLoader", "_meta": {"title": "Load the FILM model"},
+        "inputs": {"model_name": "film_net_fp16.safetensors"}},
+  "4": {"class_type": "FrameInterpolate", "_meta": {"title": "Make the in-between frames"},
+        "inputs": {"interp_model": ["3", 0], "images": ["2", 0], "multiplier": 8}},
+  "5": {"class_type": "PreviewImage", "_meta": {"title": "Hand the frames back"}, "inputs": {"images": ["4", 0]}}
+}

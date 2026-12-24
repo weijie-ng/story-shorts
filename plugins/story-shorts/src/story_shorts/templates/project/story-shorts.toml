@@ -79,6 +79,11 @@ tts_per_s = 0.00025
 # How far a prop's size may be off its clay or driver render, in percent.
 # prop_size_pct = 10
 
+[local]
+# A ComfyUI you run yourself, for the free local fixes (fix-frame, and slow motion in the cut). story-shorts only
+# talks to it, and only doctor and those commands do. "off" never asks. Remove the "#" to change the address.
+# comfy_url = "http://127.0.0.1:8188"
+
 [budget]
 # An optional spend cap in US$. Every paid call is refused before it is made when it would take the film
 # past it. Remove the "#" to set one; with none, nothing is capped.

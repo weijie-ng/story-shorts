@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import __version__, model_table, shot_fields, spend, video_inputs, video_models
+from story_shorts import __version__, comfy, model_table, shot_fields, spend, video_inputs, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -114,6 +114,7 @@ def run_checks(root: Path | None) -> list[Check]:
                 checks.append(Check(key_env, ok, f"add {key_env}=... to the project's .env file"))
         checks.append(_stage_table_check(root))
         checks.append(_layout_check(root))
+    checks += [Check(line, True, "") for line in comfy.doctor_lines(root)]  # optional: never a failure
     return checks
 
 
