@@ -85,8 +85,8 @@ SOUND: wind gusting, surf on rock far below, a hinge groan, a slam.
 - Record the narration first. Its timing sets the shot's length, clamped to
   <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> clips (about 2 to 3 spoken words per second as an estimate). A line
   that runs past <!-- models:begin restyle-max-length -->15 s<!-- models:end restyle-max-length --> means splitting the shot, not cramming the line.
-- Keep every line in one register, the one named in the narration voice
-  decision.
+- Keep every line in one register, the brief's `Narration register` line, and
+  read the whole set aloud in order before locking it.
 - Leave air: a shot with no line gives the next line its weight.
 - A wordless film replaces this section with sound: say what is heard.
 
