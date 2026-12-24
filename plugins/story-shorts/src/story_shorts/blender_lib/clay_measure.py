@@ -362,7 +362,9 @@ def _support(ctx, point, own, top_z=None, also=()):
             continue
         ev = o.evaluated_get(ctx.dg)
         matrix = placed if placed is not None else ev.matrix_world
-        inv = matrix.inverted()
+        inv = matrix.inverted(False)  # without a fallback a singular matrix raises
+        if inv is False:  # scaled to nothing: there is nothing to stand on
+            continue
         hit, loc, _n, _i = ev.ray_cast(inv @ origin, (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
         if not hit:
             continue
@@ -488,7 +490,9 @@ def _in_the_way(ctx, origin, point, own) -> "str | None":
             continue
         ev = o.evaluated_get(ctx.dg)
         matrix = placed if placed is not None else ev.matrix_world
-        inv = matrix.inverted()
+        inv = matrix.inverted(False)  # without a fallback a singular matrix raises
+        if inv is False:  # scaled to nothing: it hides nothing
+            continue
         hit, loc, _n, _i = ev.ray_cast(inv @ origin, (inv.to_3x3() @ (point - origin)).normalized())
         if hit and (matrix @ loc - origin).length < nearest:
             nearest, who = (matrix @ loc - origin).length, o.name

@@ -495,3 +495,22 @@ def test_a_clay_with_a_head_on_the_lens_fails_check_clay(faulty, monkeypatch, ca
     heads = [d["chars"]["mira"]["head"] for d in cc.load_report(faulty, "S01")["drawings"]]
     assert all(h["source"] == "eyes" and h["on_screen"] and h["hidden_by"] is None for h in heads)
     assert max(h["lens_deg"] for h in heads) < 35
+
+
+# a block put away by a scale of nothing, as a mouth that is not speaking is
+PUT_AWAY = """
+box("away", 0.2, 0.2, 0.2, x=0.6, y=-0.3).scale = (0.0, 0.0, 0.0)
+"""
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+def test_a_thing_scaled_to_nothing_stops_no_clay_measurement(tmp_path):
+    root = make_film(tmp_path, PUT_AWAY)
+    (root / "03_blender" / "clay-values.json").write_text(json.dumps(
+        {"background": 0.85, "rules": [{"match": "mira*", "role": "hero", "grey": 0.3},
+                                       {"match": "set_*", "role": "set", "grey": 0.6},
+                                       {"match": "*", "role": "prop", "grey": 0.45}]}), encoding="utf-8")
+    clay.run_clay(root, "S01")
+    drawing = cc.load_report(root, "S01")["drawings"][0]
+    assert drawing["chars"]["mira"]["head"]["hidden_by"] is None and drawing["chars"]["mira"]["feet"]
