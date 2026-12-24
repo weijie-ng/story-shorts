@@ -109,7 +109,7 @@ def test_a_deliberate_look_is_not_flagged():
     looks = [{"t": 0.0, "name": "ann", "severity": "high", "off_deg": 3, "basis": "iris"},
              {"t": 0.0, "name": None, "severity": "medium", "off_deg": 15, "basis": "iris"}]
     assert faces.lens_flags(looks, True) == []
-    flags = faces.lens_flags(looks, {"ann"})
-    assert [f.text.split(" looks")[0] for f in flags] == ["a face"]
-    both = faces.lens_flags(looks, {"ben"})
-    assert sorted(f.severity for f in both) == ["high", "medium"] and any('"to_camera"' in f.text for f in both)
+    assert faces.lens_flags(looks, {"ann"}) == []  # a face that cannot be named may be any of those meant to look
+    other, = faces.lens_flags(looks, {"ben"})
+    assert other.who == "ann" and other.severity == "high" and '"to_camera"' in other.text
+    assert sorted(f.severity for f in faces.lens_flags(looks)) == ["high", "medium"]

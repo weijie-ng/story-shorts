@@ -86,6 +86,17 @@ def test_check_frame_says_what_is_missing_without_the_models(film_ann, monkeypat
     assert "faces" not in data
 
 
+def test_check_frame_does_not_flag_an_unnamed_face_of_a_shot_with_a_deliberate_look(film, monkeypatch):
+    facekit.use(monkeypatch)
+    (film / "01_story").mkdir(exist_ok=True)
+    (film / "01_story" / "brief.md").write_text("- **Film kind:** photoreal\n", encoding="utf-8")
+    person(film, "hero", real=False)  # an invented character: no photos, so the check cannot name them
+    _frame(film, _face(PASS, 0))
+    for to_camera, flagged in ((None, True), (["hero"], False)):
+        _shots(film, characters=["hero"], to_camera=to_camera)
+        assert any(f["category"] == "lens_look" for f in _frame_report(film)["flags"]) is flagged
+
+
 def test_a_film_with_no_one_real_is_checked_as_before(film, monkeypatch):
     facekit.use(monkeypatch)
     person(film, "ann", A1, real=False)

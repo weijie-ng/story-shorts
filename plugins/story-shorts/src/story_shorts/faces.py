@@ -548,12 +548,13 @@ def _likeness_flag(name: str, what: str, score, at=None):
 
 def lens_flags(looks: list, to_camera=False, step: float = STEP_S, timed: bool = True) -> list:
     """A flag for each stretch in which a face looks into the lens, from `at` to `until` when `timed`. `to_camera`
-    (True or character ids) is the shot's deliberate look: those faces are not judged."""
+    (True or character ids) is the shot's deliberate look: those faces are not judged, and nor is a face that cannot be
+    named (an invented character, an animal, a poor likeness), which may be any of them."""
     from story_shorts.review import Flag
 
     by_name = {}
     for look in looks:
-        if not meant_to_look(to_camera, look["name"] or ""):
+        if not (meant_to_look(to_camera, look["name"]) if look["name"] else to_camera):
             by_name.setdefault(look["name"], []).append(look)
     out = []
     for name, mine in by_name.items():
