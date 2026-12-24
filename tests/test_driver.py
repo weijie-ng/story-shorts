@@ -275,8 +275,9 @@ def test_a_rerun_renders_only_what_is_missing(rendered, tmp_path):
                                               p.dir / "ids" / "f_0002.png")}
     (p.beauty / "f_0002.png").unlink()
     (p.beauty / "f_0004.png").write_bytes(b"")  # empty
-    cut = p.dir / "ids" / "f_0005.png"
+    cut = p.dir / "ids" / "f_0001.png"  # the last frame drawn then has the character somewhere else
     cut.write_bytes(cut.read_bytes()[:200])  # cut off
+    views = [np.asarray(Image.open(v)) for v in (p.preview_top, p.preview_side)]
     damaged = bytearray((p.beauty / "f_0006.png").read_bytes())
     damaged[100:200] = b"\x00" * 100  # unreadable
     (p.beauty / "f_0006.png").write_bytes(bytes(damaged))
@@ -284,7 +285,9 @@ def test_a_rerun_renders_only_what_is_missing(rendered, tmp_path):
 
     result = driver.run_driver(root, "S01")
 
-    assert result["complete"] and result["rendered"] == {"beauty": [2, 4, 6], "ids": [5]}
+    assert result["complete"] and result["rendered"] == {"beauty": [2, 4, 6], "ids": [1]}
+    for view, path in zip(views, (p.preview_top, p.preview_side)):  # the same views, whatever was drawn last
+        assert np.array_equal(view, np.asarray(Image.open(path))), path.name
     assert {f: f.stat().st_mtime_ns for f in kept} == kept
     assert len(list((p.masks / "cup").glob("f_*.png"))) == 6
     assert p.mp4.read_bytes() == mp4 and driver_files.driver_state(root, "S01") == "approved"
@@ -455,3 +458,29 @@ def test_measure_alone_records_penetration_and_self_righting(built, tmp_path):
     assert [r["props"]["cup"]["parent"] for r in rows] == [None] * 3 + ["mira_body"] * 3
     tilts = [round(r["props"]["topple"]["tilt_deg"]) for r in rows]
     assert tilts == [0, 30, 60, 30, 0, 0]
+
+
+# the character's root under an empty that was turned a quarter when it was parented, keeping the transform
+TURNED_PARENT = COMMON + """
+rig = bpy.data.objects.new("rig", None)
+bpy.context.scene.collection.objects.link(rig)
+rig.rotation_euler.z = math.radians(90)
+bpy.context.view_layer.update()
+root = bpy.data.objects["mira_root"]
+root.parent, root.matrix_parent_inverse = rig, rig.matrix_world.inverted()
+bpy.ops.wm.save_mainfile()
+"""
+
+
+@blender_test
+def test_a_move_shifts_a_whole_character_once_and_in_world_metres(copy, tmp_path):
+    run_in_blender(tmp_path, TURNED_PARENT, copy, clay.clay_paths(copy, "S01").blend)
+
+    def measured():
+        driver.run_measure(copy, "S01")
+        mira = _measure(copy)["frames"][0]["chars"]["mira"]
+        return np.array([mira["com"], mira["head"]["centre"]])
+
+    before = measured()
+    _override(copy, move={"mira*": {"offset": [0.2, 0, 0]}})  # the root, its parts and the parts' parts all match
+    assert measured() - before == pytest.approx(np.array([[0.2, 0, 0], [0.2, 0, 0]]), abs=1e-3)

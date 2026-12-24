@@ -220,7 +220,8 @@ def render(spec: dict) -> dict:
         yellow = (1.0, 0.85, 0.1)
         colours = {**ds.view_colours(sorted(shown)), "camera": yellow, "lens": yellow}
         lines = {n: p for n, p in everything.items() if n in ("camera", "lens") or n in moving}
-        views = {"paths": ds.views(scene, spec["views"], colours, shown, lines), "colours": colours}
+        shot.set_frame(1)  # everything where it starts, not wherever the last frame drawn left it
+        views ={"paths": ds.views(scene, spec["views"], colours, shown, lines), "colours": colours}
 
     return {"frames": frames, "frame_start": shot.start, "light_state": shot.light_state, "camera": camera,
             "libraries": shot.libraries, "files": shot.files, "scene_fingerprint": scene_fp,

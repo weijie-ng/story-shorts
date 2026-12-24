@@ -331,6 +331,12 @@ def dress(objects, library: str, clay_spec: dict) -> None:
 
 # ---------------------------------------------------------------- motion
 
+def _parents(o):
+    while o.parent is not None:
+        o = o.parent
+        yield o
+
+
 def smooth_inbetweens(scene) -> None:
     """Blocking drawn on twos, as linear motion for 24 fps: every segment of two frames or less becomes linear.
     Longer segments are holds or eased moves and stay. The camera and visibility keys are left alone."""
@@ -386,7 +392,7 @@ def camera_override(scene, spec: dict) -> None:
                         kp.handle_left_type = kp.handle_right_type = "AUTO_CLAMPED"
                     fc.update()
         return
-    cam.delta_location = Vector(spec.get("offset", (0, 0, 0)))
+    cam.delta_location = _local(cam, Vector(spec.get("offset", (0, 0, 0))))
     turn = Euler([math.radians(v) for v in spec.get("rotate_deg", (0, 0, 0))], "XYZ")
     if cam.rotation_mode == "QUATERNION":
         cam.delta_rotation_quaternion = turn.to_quaternion()
@@ -397,9 +403,18 @@ def camera_override(scene, spec: dict) -> None:
         cam.data.lens = spec["lens"]
 
 
+def _local(o, offset: Vector) -> Vector:
+    """A world offset as `o`'s own delta_location, which a parent (and the inverse kept at parenting) turns and
+    scales."""
+    if o.parent is None:
+        return offset
+    return (o.parent.matrix_world @ o.matrix_parent_inverse).to_3x3().inverted() @ offset
+
+
 class Moves:
     """The override's "move": objects matching a pattern shifted (world metres) and turned about their own origin,
-    eased in over `ramp` local frames. Delta transforms, so the keyed motion stays."""
+    eased in over `ramp` local frames. A match that hangs under another match goes with it and is not moved again.
+    Delta transforms, so the keyed motion stays."""
 
     def __init__(self, scene, spec: dict):
         self.items = []
@@ -407,7 +422,8 @@ class Moves:
             found = [o for o in scene.objects if fnmatch.fnmatchcase(base(o.name).lower(), pattern.lower())]
             if not found:
                 raise DriverError(f'driver_overrides.json: "move" {pattern!r} matches no object of the shot')
-            self.items += [(o, move) for o in found]
+            matched = set(found)
+            self.items += [(o, move) for o in found if not matched & set(_parents(o))]
 
     def apply(self, local: int) -> None:
         for o, move in self.items:
@@ -416,10 +432,7 @@ class Moves:
                 a, b = move["ramp"]
                 t = min(max((local - a) / max(b - a, 1), 0.0), 1.0)
                 w = t * t * (3 - 2 * t)
-            offset = Vector(move.get("offset", (0, 0, 0))) * w
-            if o.parent is not None:
-                offset = o.parent.matrix_world.to_3x3().inverted() @ offset
-            o.delta_location = offset
+            o.delta_location = _local(o, Vector(move.get("offset", (0, 0, 0))) * w)
             turn = Euler((0, 0, math.radians(move.get("yaw_deg", 0.0)) * w), "XYZ")
             if o.rotation_mode == "QUATERNION":
                 o.delta_rotation_quaternion = turn.to_quaternion()
