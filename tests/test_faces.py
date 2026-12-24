@@ -330,3 +330,14 @@ def test_with_no_one_to_match_a_look_is_ranked_as_before(film, monkeypatch):
     faces.check_faces(film, "F1.png")
     flag, = _report(film, "F1")["flags"]
     assert flag["severity"] == "medium" and "drawing" not in flag["text"]
+
+
+def test_a_larger_false_detection_does_not_stand_in_for_the_person(cast):
+    root, _ = cast
+    ann = root / "02_references" / "characters" / "ann" / "source"
+    picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, PASS))  # not her, but the larger
+    judge = faces.Judge(root)
+    assert [p.px for p in judge.galleries["ann"]] == [120, 120, 120]
+    assert judge.lines["ann"].strays == () and judge.lines["ann"].notes == []
+    picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, (0, 60, 200)))  # no face of hers: still said
+    assert faces.Judge(root).lines["ann"].strays

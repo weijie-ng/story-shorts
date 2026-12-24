@@ -240,9 +240,24 @@ class Line:
     strays: tuple = ()  # those of their photos that do not match the others: until that is settled the line is in doubt
 
 
+def _their_face(found: list, others: list) -> dict:
+    """The face of one photo that is the person's, of the {"px", "emb"} found in it, largest and surest first: the first,
+    unless it matches none of the `others` (the first face of each of their other photos) and another one does. So a
+    large false detection, or someone else in front, does not stand in for them."""
+    def best(face) -> float:
+        return max((cosine(face["emb"], o["emb"]) for o in others), default=0.0)
+
+    if not found:
+        return {"px": 0, "emb": None}
+    if best(found[0]) >= SAME_PERSON:
+        return found[0]
+    theirs = max((f for f in found if f["px"] >= MIN_PX), key=best, default=found[0])
+    return theirs if best(theirs) >= SAME_PERSON else found[0]
+
+
 def gallery(root: Path, name: str, engine) -> list:
-    """The largest face of each photo of `name`, its embedding taken from the cache when the photo and the models
-    are unchanged. The cache keeps only the photos that are there now."""
+    """The person's face in each photo of `name`, the faces of each photo taken from the cache when the photo and the
+    models are unchanged. The cache keeps only the photos that are there now."""
     import numpy as np
 
     from story_shorts.review import imread
@@ -254,19 +269,17 @@ def gallery(root: Path, name: str, engine) -> list:
         known = dict(cache["people"].get(name, {})) if cache["engine"] == engine.id else {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         known = {}
-    out, now = [], {}
+    paths, now = [], {}
     for path in photos(root, name):
         digest = _sha256(path)
+        paths.append((path, digest))
         entry = known.get(digest)
-        if entry is None:
+        if not (isinstance(entry, dict) and "faces" in entry):
             img = imread(path)
-            faces = [] if img is None else engine.detect(img) or engine.detect(img, RETRY_MIN)
-            best = max(faces, key=lambda f: f.px * f.px * f.det, default=None)
-            entry = {"px": 0, "emb": None} if best is None else {
-                "px": best.px, "emb": [round(float(v), 6) for v in engine.embed(img, best)]}
+            found = [] if img is None else engine.detect(img) or engine.detect(img, RETRY_MIN)
+            entry = {"faces": [{"px": f.px, "emb": [round(float(v), 6) for v in engine.embed(img, f)]}
+                               for f in sorted(found, key=lambda f: -f.px * f.px * f.det)]}
         now[digest] = entry
-        emb = None if entry["emb"] is None else np.array(entry["emb"], dtype=np.float64)
-        out.append(Photo(path.relative_to(root).as_posix(), digest, entry["px"], emb))
     if now != known:
         def keep(data):
             if data.get("engine") != engine.id:
@@ -277,6 +290,13 @@ def gallery(root: Path, name: str, engine) -> list:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         (cache_file.parent / ".gitignore").write_text("*\n", encoding="utf-8")
         records.update_json(cache_file, keep, default={}, kind=dict)
+
+    found = [[{"px": f["px"], "emb": np.array(f["emb"], dtype=np.float64)} for f in now[d]["faces"]] for _, d in paths]
+    out = []
+    for i, (path, digest) in enumerate(paths):
+        others = [f[0] for j, f in enumerate(found) if j != i and f and f[0]["px"] >= MIN_PX]
+        face = _their_face(found[i], others)
+        out.append(Photo(path.relative_to(root).as_posix(), digest, face["px"], face["emb"]))
     return out
 
 
