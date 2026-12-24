@@ -24,7 +24,7 @@ from pathlib import Path
 
 from story_shorts import conformance, folders, paid_results, progress, records, shotfile, spend
 from story_shorts.flaw_fixes import FREE_FIXES
-from story_shorts.known_flaws import CLIP_NAME, group_reject, take_report
+from story_shorts.known_flaws import CLIP_NAME, _group_reject, take_report
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import SHOT_ID
 
@@ -303,15 +303,16 @@ def high_flags(root, sid: str, take: str) -> list:
 
     flags = [f for f in report.get("flags") or [] if isinstance(f, dict)]
     confirmation = report.get("confirmation") if isinstance(report.get("confirmation"), dict) else {}
-    withdrawn = [(i.get("category"), i.get("t"), i.get("what")) for i in confirmation.get("issues") or []
-                 if isinstance(i, dict) and i.get("confirmed") is False]
+    taken_back = [i for i in confirmation.get("issues") or [] if isinstance(i, dict) and i.get("confirmed") is False]
+    # worded as kept_issue_flags words them, so that the two compare
+    withdrawn = [(f.category, f.at, f.text) for f in kept_issue_flags({"review": {"issues": taken_back}})]
     listed = {(f.get("category"), f.get("at")) for f in flags}
     flags += [{"category": f.category, "severity": f.severity, "at": f.at, "text": f.text}
               for f in kept_issue_flags(report)
               if (f.category, f.at) not in listed and (f.category, f.at, f.text) not in withdrawn]
     out = [{"category": f.get("category"), "at": f.get("at"), "text": f.get("text")}
            for f in flags if f.get("severity") == "high"]
-    if group := group_reject(root, sid, take, {}):
+    if group := _group_reject(root, sid, take, {}):
         out += [{"category": f.get("category"), "at": f.get("at"), "text": f.get("text"),
                  "of": f"{group['group']} {group['run']}"}
                 for _, shots, f in group["flaws"] if f is not None and (shots is None or sid in shots)]
