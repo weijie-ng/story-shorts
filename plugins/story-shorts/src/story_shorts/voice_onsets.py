@@ -69,8 +69,19 @@ def phrase_times(wav, phrases) -> "list[tuple[float, float]]":
     return out
 
 
-def _bare(word: str) -> str:
+def bare(word: str) -> str:
+    """`word` as it is compared: no punctuation, no case."""
     return re.sub(r"[^\w']", "", word.replace("’", "'")).strip("'").casefold()
+
+
+def word_index(text: str, word: str) -> int:
+    """Where `word` (its first occurrence, case and punctuation ignored) is among the words of the line `text`;
+    ProjectError when the line does not have it."""
+    said = [bare(w) for w in text.split()]
+    want = bare(word)
+    if not want or want not in said:
+        raise ProjectError(f"{word!r} is not a word of the line {text!r}")
+    return said.index(want)
 
 
 def word_onset(wav, text: str, word: str) -> float:
@@ -78,11 +89,7 @@ def word_onset(wav, text: str, word: str) -> float:
     ignored) begins: its clause is found as in phrase_times, the word by character share within the clause.
     ProjectError when the line does not have the word."""
     words = text.split()
-    bare = [_bare(w) for w in words]
-    want = _bare(word)
-    if not want or want not in bare:
-        raise ProjectError(f"{word!r} is not a word of the line {text!r}")
-    at = bare.index(want)
+    at = word_index(text, word)
     clauses = [[]]
     for w in words:  # pauses fall at punctuation, so the clauses are what the envelope can find
         clauses[-1].append(w)
