@@ -13,7 +13,8 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import alignment, clay, conformance, driver_files, folders, look_light, media, spend
+from story_shorts import (alignment, clay, clip_review, conformance, driver_files, folders, look_light, media,
+                          spend)
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -26,7 +27,8 @@ from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, pars
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "look", "light",
-              "logic_physics", "anatomy", "prompt", "rules", "prop_design", "other"]
+              "logic_physics", "anatomy", "prompt", "rules", "motion", "eyeline", "lens_look",
+              "prop_design", "other"]
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -40,6 +42,8 @@ SCHEMA = {
                 "category": {"type": "string", "enum": CATEGORIES},
                 "severity": {"type": "string", "enum": ["high", "medium", "low"]},
                 "what": {"type": "string"},
+                "who": {"type": "string"},  # lens_look: the character, from "t" to "t_end"
+                "t_end": {"type": "number"},
             },
             "required": ["t", "category", "severity", "what"],
         }},
@@ -1493,7 +1497,8 @@ def look_light_text(look: "look_light.ShotLook | None") -> str:
 
 def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str = "a", have_sheets: bool = False,
                  prev_kind: str = PREV_KEPT, prev_take: str = "", props: list | None = None,
-                 look: "look_light.ShotLook | None" = None, group_note: str = "") -> str:
+                 look: "look_light.ShotLook | None" = None, group_note: str = "",
+                 names: tuple = ()) -> str:
     entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == shot.id), {})
     prev_entry = next((s for s in spec["shots"] if isinstance(s, dict) and s.get("id") == prev_id), {})
     same_scene = bool(prev_id) and prev_entry.get("scene") == entry.get("scene")
@@ -1517,6 +1522,8 @@ def build_prompt(shot, spec, prev_id, have_prev, layout: list, resolution: str =
                      "evidence that the prop appears in the clip: report only what the CLIP stills show.\n"
                      + "\n".join(f"- {name}: {text}" for name, text in props))
     legend = "\n".join(f"{i}. {label}" for i, label in enumerate(layout, 1))
+    asked = "".join(f"\n\n{text}" for text in (clip_review.plan_text(spec, shot.id),
+                                                clip_review.watch_text(spec, shot.id, names)) if text)
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
@@ -1539,7 +1546,7 @@ Check: object permanence (anything appearing, vanishing, duplicating or changing
 
 The images labelled REFERENCES are what this shot was generated from (its start and end frames, or its ingredient images): they show the intended look, set and sizes. They are made by the same pipeline as the clip and can be wrong themselves, so a pose, proportion or action that breaks a character's model sheet or one of the film's rules is a flaw even when a reference shows it. Judge only the clip stills; never report something seen only in a reference.{sheets}{prop_text}
 
-{look_light_text(look)}
+{look_light_text(look)}{asked}
 
 This is {resolution} take watched on a phone. Ignore details too small to read at that size unless they are clearly wrong. Severity: "high" = a viewer notices it on the first watch and it breaks the story or the world (a character or object vanishes, appears or changes, the place changes, a wrong size that is obvious, a broken rule); "medium" = noticeable on a second look; "low" = a nitpick.
 
@@ -1651,7 +1658,7 @@ def previous_label(previous: Previous) -> str:
             PREV_END: "PREVIOUS SHOT, its designed end frame"}[previous.kind]
 
 
-def confirm_prompt(shot_id: str, issues: list, layout: list, have_prev: bool = False) -> str:
+def confirm_prompt(shot_id: str, issues: list, layout: list, have_prev: bool = False, plan: str = "") -> str:
     slow = (" A set_continuity problem can be a slow change to the set: a floor, wall, doorway or set piece wider, shifted "
             "or bent in the last frame than in the first. It does not show between neighbouring frames: judge it on the "
             "CLIP first and last frames, and confirm it when they differ in that way. Set pieces at different depths "
@@ -1666,6 +1673,7 @@ def confirm_prompt(shot_id: str, issues: list, layout: list, have_prev: bool = F
             "difference from the previous shot (the place, a prop, a colour or a costume that does not follow on) "
             "cannot be seen between neighbouring frames of this clip: judge it against that image, and answer "
             "confirmed = true when the clip's close-ups differ from it in the way described." if have_prev else "")
+    planned = f"\n\n{plan}\n\n" if plan else ""
     return f"""You are the script supervisor of a short film. The images attached before this text are, in order:
 {legend}
 
@@ -1673,12 +1681,12 @@ A first review of the generated clip for shot {shot_id} used stills half a secon
 
 {listed}
 
-For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason.{prev}{slow} Answer as JSON only:
+For each problem, answer confirmed = true only when the close-up stills clearly show it (a thing really appears, vanishes, changes or breaks the physics between neighbouring frames, or is missing from them). Answer confirmed = false when the close-ups show ordinary continuous motion, or the thing is there all along, or you cannot see the problem. Give a short reason.{prev}{slow}{planned} Answer as JSON only:
 {{"results": [{{"index": 1, "confirmed": true | false, "reason": "what the close-ups show"}}]}}"""
 
 
 def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, duration: float,
-                        previous: "Previous | None" = None) -> "dict | None":
+                        previous: "Previous | None" = None, plan: str = "") -> "dict | None":
     """One more review call, on close-up stills, for the high issues in `parsed` that sparse stills get wrong.
 
     Returns None when there is nothing to confirm; else {"status": "done" | "failed", "note", ...}.
@@ -1710,7 +1718,7 @@ def confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed: list, dura
         # a refusal by the budget cap lands in the except below too: the first review stands, nothing is paid
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} confirmation"):
             try:
-                out = reviewer.review(images, confirm_prompt(sid, issues, layout, bool(previous)), CONFIRM_SCHEMA)
+                out = reviewer.review(images, confirm_prompt(sid, issues, layout, bool(previous), plan), CONFIRM_SCHEMA)
                 billed = True
                 tokens = getattr(reviewer, "last_usage", None)
                 results = out.get("results")
@@ -2145,7 +2153,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         res = row.res if row else clip.stem.split("_")[-1]
         prompt = build_prompt(shot, spec, prev_id, bool(prev_last), layout, resolution_text(res, metrics["size"]),
                               bool(sheets), previous.kind if previous else PREV_KEPT, previous.take if previous else "",
-                              prop_texts, look, group_note_text(piece, piece.group, inputs) if piece else "")
+                              prop_texts, look, group_note_text(piece, piece.group, inputs) if piece else "", names=tuple(r.parent.name for r in sheets))
         billed = review_ok = False
         with spend.reserve(root, cfg, cfg.prices["review_call"], f"{sid}_{take} review"):  # held to the spend line
             try:
@@ -2157,8 +2165,9 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
                 issues = review.get("issues", [])
                 if not isinstance(issues, list):
                     raise ValueError("issues is not a list")
-                parsed = [Flag(str(i.get("category", "other")), str(i.get("severity", "low")), str(i.get("what", "")),
-                               i.get("t") if isinstance(i.get("t"), (int, float)) else None) for i in issues]
+                issues = review["issues"] = clip_review.drop_wanted_looks(spec, sid, issues, extra["notes"])
+                parsed = [clip_review.issue_flag(i) for i in issues]
+                extra["lens_looks"] = clip_review.lens_looks(issues)
             except Exception as e:  # network, quota, or a reply that is not what was asked for
                 billed = billed or (isinstance(e, ReviewFailed) and e.billed)
                 reason = str(e)[:200] or type(e).__name__
@@ -2172,7 +2181,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         if review_ok:
             extra["review"] = review
             confirmation = confirm_high_issues(root, reviewer, cfg, clip, sid, take, parsed, metrics["video_s"],
-                                                previous if prev_last else None)
+                                                previous if prev_last else None, clip_review.plan_text(spec, sid))
             if confirmation:
                 extra["confirmation"] = confirmation
                 if confirmation.get("tokens") is not None:
@@ -2192,7 +2201,7 @@ def _check_one(root, clip, sid, take, spec, reviewer, cfg, local_only) -> Path:
         except (OSError, ValueError):
             old = None
         if isinstance(old, dict) and isinstance(old.get("review"), dict):
-            for key in ("review", "adjusted_verdict", "verdict_change_reason", "confirmation", "summary"):
+            for key in ("review", "adjusted_verdict", "verdict_change_reason", "confirmation", "summary", "lens_looks"):
                 if key in old:
                     extra[key] = old[key]
             kept = kept_issue_flags(old)

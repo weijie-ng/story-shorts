@@ -1,0 +1,192 @@
+"""The take review's lens looks, declared states and the fixes they suggest (clip_review, flaw_fixes). Fakes only:
+nothing is sent."""
+import json
+
+import pytest
+
+from conftest import spend_lines
+from fakes import FakeReviewer
+from helpers import make_clip
+from story_shorts import clip_review
+from story_shorts.check_clip import check_clip
+from story_shorts.cli import main
+from story_shorts.flaw_fixes import cost_of_fix, suggest_fix, suggest_for_flags
+from story_shorts.known_flaws import cut_flaw_lines
+from story_shorts.review import Flag, write_report
+from test_shot import _shot, build_film, keep
+
+LOOKS = {"verdict": "keep", "score": 7, "summary": "two looks", "issues": [
+    {"t": 0.0, "t_end": 1.5, "who": "fox", "category": "lens_look", "severity": "high", "what": "eyes on the viewer"},
+    {"t": 3.0, "t_end": 3.0, "who": "the girl", "category": "lens_look", "severity": "medium", "what": "a glance"}]}
+STATES = {"state_in": {"room": "kitchen", "doors": {"back": "closed"},
+                       "entities": {"fox": {"at": "in", "screen": "left"}, "cup": {"at": "table", "motion": "rest"}}},
+          "state_out": {"room": "kitchen", "doors": {"back": "open"},
+                        "entities": {"fox": {"at": "out"}, "cup": {"at": "held:girl"}, "girl": {"at": "in"}}},
+          "state_reason": {"cup": "filled off screen"}}
+
+
+def _spec(root, **first):
+    build_film(root, [_shot("S01", attach=["hero"], **first), _shot("S02", mode="F2V", frames=["S02_start", "S02_end"])])
+    return root
+
+
+def _take(root, sid="S01", take="T01", seconds=4.0):
+    clip = make_clip(root / "06_generations" / f"{sid}_{take}_360p.mp4", seconds=seconds)
+    f = root / "05_prompts" / f"{sid}.md"
+    f.write_text(f.read_text(encoding="utf-8").rstrip("\n") + f"\n| {take} | 360p |  | api |\n", encoding="utf-8")
+    return clip
+
+
+def _report(root, item="S01_T01"):
+    return json.loads((root / "qc" / "clips" / f"{item}.json").read_text(encoding="utf-8"))
+
+
+def _on_route(root, sid, mode):
+    f = root / "05_prompts" / f"{sid}.md"
+    lines = f.read_text(encoding="utf-8").split("\n")
+    lines[0] = f"# {sid} · 4s · {mode}"
+    f.write_text("\n".join(lines), encoding="utf-8")
+
+
+# --- lens looks ---
+
+@pytest.mark.ffmpeg
+def test_check_clip_reports_a_lens_look_time_range_per_character_animals_included(film):
+    _spec(film)
+    _take(film)
+    rev = FakeReviewer(LOOKS)
+    (md,) = check_clip(film, "S01", reviewer=rev)
+    report = _report(film)
+    assert report["lens_looks"] == [{"who": "fox", "from_s": 0.0, "to_s": 1.5, "severity": "high"},
+                                    {"who": "the girl", "from_s": 3.0, "to_s": 3.0, "severity": "medium"}]
+    looks = [f for f in report["flags"] if f["category"] == "lens_look"]
+    assert [(f["at"], f["until"]) for f in looks] == [(0.0, 1.5), (3.0, 3.0)]
+    assert all("until" not in f for f in report["flags"] if f["category"] != "lens_look")
+    text = md.read_text(encoding="utf-8")
+    assert "from 0s to 1.5s: fox looks into the lens from 0s to 1.5s" in text and "the girl looks into the lens at 3s" in text
+    assert report["adjusted_verdict"] == "fix"  # a high look is not a keep
+    prompt = rev.calls[0][1]
+    assert "lens_look" in prompt and "people and animals alike" in prompt and "first and the last seconds" in prompt
+    check_clip(film, "S01", local_only=True)  # a free re-measure keeps the paid review's ranges
+    assert _report(film)["lens_looks"][0]["to_s"] == 1.5
+
+
+@pytest.mark.ffmpeg
+def test_to_camera_shot_is_not_judged_for_lens_looks(film):
+    _spec(film, to_camera=True)
+    _take(film)
+    rev = FakeReviewer(LOOKS)
+    check_clip(film, "S01", reviewer=rev)
+    report = _report(film)
+    assert "report no lens_look" in rev.calls[0][1]
+    assert not [f for f in report["flags"] if f["category"] == "lens_look"] and report["lens_looks"] == []
+    assert any("to_camera" in n for n in report["notes"]) and report["adjusted_verdict"] == "keep"
+
+
+def test_to_camera_by_id_leaves_the_others_judged():
+    spec = {"shots": [{"id": "S01", "to_camera": ["girl"]}]}
+    notes = []
+    kept = clip_review.drop_wanted_looks(spec, "S01", LOOKS["issues"], notes)
+    assert [i["who"] for i in kept] == ["fox"] and notes
+    assert "girl: meant to look at the camera" in clip_review.watch_text(spec, "S01")
+
+
+def test_an_untimed_or_backwards_range_is_still_a_flag():
+    flag = clip_review.issue_flag({"category": "lens_look", "severity": "high", "what": "x", "t": 2.0, "t_end": 1.0})
+    assert (flag.at, flag.until) == (2.0, 2.0) and flag.text == "a character looks into the lens at 2s: x"
+    assert clip_review.issue_flag({"category": "lens_look", "what": "x"}).at is None
+
+
+# --- declared states in the review prompt ---
+
+@pytest.mark.ffmpeg
+def test_a_planned_exit_is_told_to_the_review_and_an_unplanned_vanishing_still_flags(film):
+    _spec(film, **STATES)
+    _take(film)
+    reply = {"verdict": "keep", "score": 5, "summary": "a jar goes", "issues": [
+        {"t": 2.0, "category": "object_permanence", "severity": "high", "what": "the jar vanishes in place"}]}
+    rev = FakeReviewer(reply)
+    check_clip(film, "S01", reviewer=rev)
+    prompt = rev.calls[0][1]
+    for needle in ("DECLARED STATES", "planned exit: fox leaves the frame during the shot", "door back goes from closed to open",
+                   "cup: held by girl", "cup: at: table, at rest", "fox: in the frame, screen left",
+                   "Planned difference from the previous shot: cup: filled off screen", "out of sight",
+                   "Report as object_permanence every other thing that appears or vanishes"):
+        assert needle in prompt, needle
+    assert any(f["category"] == "object_permanence" and f["severity"] == "high" for f in _report(film)["flags"])
+    assert "planned exit: fox" in rev.calls[1][1]  # the confirmation call knows the plan too
+
+
+def test_entries_and_shots_without_states():
+    spec = {"shots": [{"id": "S01", "state_in": {"entities": {"dog": {"at": "out"}}},
+                       "state_out": {"entities": {"dog": {"screen": "right"}}}}, {"id": "S02"}]}
+    assert "planned entry: dog comes into the frame" in clip_review.plan_text(spec, "S01")
+    assert clip_review.plan_text(spec, "S02") == ""
+    assert clip_review.plan_text({"shots": [{"id": "S01", "state_in": {"doors": {"a": "wide"}}}]}, "S01") == ""
+
+
+def test_the_eyeline_is_judged_only_when_declared():
+    spec = {"shots": [{"id": "S01", "eyeline": "the girl watches the cup"}, {"id": "S02"}]}
+    assert "the girl watches the cup" in clip_review.watch_text(spec, "S01")
+    assert "EYELINES." not in clip_review.watch_text(spec, "S02")
+
+
+# --- route-aware suggestions ---
+
+@pytest.mark.parametrize("kind", ["motion", "eyeline", "layout", "lens_look"])
+def test_a_blocked_route_suggests_blocking_and_frames_a_retake(kind):
+    flag = Flag(kind, "high", "x", 2.0)
+    for route in ("blender", "driver"):
+        assert suggest_fix(flag, 5.0, route) == "blocking"
+    assert suggest_fix(flag, 5.0, "frames") == suggest_fix(flag, 5.0) == "retake"
+    assert suggest_fix(Flag("identity", "high", "x"), 5.0, "blender") == "edit"
+
+
+def test_a_lens_look_at_one_end_is_a_trim():
+    def fix(at, until, video_s=8.0, route="blender"):
+        return suggest_fix({"category": "lens_look", "severity": "high", "at": at, "until": until}, video_s, route)
+
+    assert fix(0.0, 3.0) == "trim"  # the head
+    assert fix(6.5, 7.95) == "trim"  # the tail
+    assert fix(3.0, 4.0) == "blocking" and fix(3.0, 4.0, route="frames") == "retake"
+    assert fix(0.0, 7.95) == "blocking"  # from end to end: nothing is left
+    assert fix(0.0, 5.0) == "blocking"  # more than half the take
+    assert suggest_fix(Flag("lens_look", "medium", "x", 4.8), 5.0, "frames") == "trim"  # no range: the time decides
+
+
+def test_the_most_demanding_fix_is_the_blocking_change():
+    flags = [Flag("object_permanence", "high", "x", 2.0), Flag("motion", "high", "y", 2.0)]
+    assert suggest_for_flags(flags, 5.0, "blender") == "blocking"
+    assert suggest_for_flags(flags, 5.0, "frames") == "retake"
+
+
+@pytest.mark.parametrize("mode,fix", [("Clay→Video", "blocking"), ("Driver→Video", "blocking"), ("Frames→Video", "retake")])
+def test_a_report_and_the_known_flaws_line_follow_the_shots_route(film, mode, fix):
+    _spec(film)
+    _on_route(film, "S01", mode)
+    keep(film, "S01", "T01")
+    flags = [Flag("motion", "high", "hops instead of walking", 1.5)]
+    write_report(film, "clips", "S01_T01", flags, {"review": {"verdict": "reject", "score": 3}, "metrics": {"video_s": 3.0}})
+    assert _report(film)["suggested_fix"] == fix and _report(film)["flags"][0]["fix"] == fix
+    cut = film / "07_edit" / "roughcut_v1.mp4"
+    cut.parent.mkdir(exist_ok=True)
+    rows = [{"id": "S01", "clip": "06_generations/S01_T01_360p.mp4", "start": 0.0}]
+    cut.with_suffix(".edl.json").write_text(json.dumps({"shots": rows}), encoding="utf-8")
+    (line,) = [ln for ln in cut_flaw_lines(film, cut) if ln.startswith("  S01")]
+    assert f"(fix: {fix}, suggested, " in line
+    if fix == "blocking":
+        assert "free in Blender; the take made from it is a paid retake" in line
+
+
+@pytest.mark.ffmpeg
+def test_flaw_takes_blocking_and_says_what_follows(film, monkeypatch, capsys):
+    _spec(film)
+    keep(film, "S01", "T01")
+    monkeypatch.chdir(film)
+    capsys.readouterr()
+    assert main(["flaw", "S01", "T01", "looks into the lens at 2 s", "--fix", "blocking"]) == 0
+    out = capsys.readouterr().out
+    assert "cost of a blocking: free in Blender" in out and "cost of a retake US$" in out
+    assert "next: change where each character and prop stands" in out
+    assert cost_of_fix(film, None, "blocking", "S01", "T01").startswith("free in Blender")
+    assert spend_lines(film) == []
