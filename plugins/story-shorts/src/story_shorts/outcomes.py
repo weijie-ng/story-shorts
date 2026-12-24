@@ -483,8 +483,9 @@ def render_lines(root) -> list:
             out.append(f"Rendering: {sid} {kind}, {frames}, {left}")
         else:
             what = "Failed" if data.get("state") == "failed" else "Interrupted"
-            out.append(f"{what} render: {sid} {kind}, {frames}; story-shorts {kind} {sid} takes it up again, keeping "
-                       "the finished frames while their inputs are unchanged")
+            flag = " --preview" if str(data.get("job")).endswith(" preview") else ""  # the driver's other render
+            out.append(f"{what} render: {sid} {kind}, {frames}; story-shorts {kind} {sid}{flag} takes it up again, "
+                       "keeping the finished frames while their inputs are unchanged")
     return out
 
 

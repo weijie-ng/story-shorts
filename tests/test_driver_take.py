@@ -810,3 +810,28 @@ def test_the_driver_that_was_sent_is_kept_and_named_on_the_take(driver, clips, t
     kept = driver_files.sent_paths(driver, "S01", sha)
     assert kept.mp4.read_bytes() == clips[0] and (kept.masks / "box" / "f_0001.png").read_bytes() == b"mask"
     assert driver_files.read(driver, kept)["duration_s"] == 5.0
+
+
+def test_status_names_a_driver_render_cut_off_and_a_job_to_fetch_and_not_a_done_one(driver, clips, monkeypatch,
+                                                                                    capsys):
+    assert take(driver, backend(*ok_replies(clips))) == ["T01"]
+    monkeypatch.chdir(driver)
+
+    def status():
+        capsys.readouterr()
+        assert main(["status"]) == 0
+        return capsys.readouterr().out
+
+    assert "Paid job" not in status()  # a done claim stays on disk and is not listed
+    with pytest.raises(KeyboardInterrupt):
+        take(driver, backend(accepted("gen-lost"), KeyboardInterrupt()))
+    path = driver_files.driver_paths(driver, "S01").progress
+    for job, flag in (("driver S01", ""), ("driver S01 preview", " --preview")):
+        record = {"job": job, "pid": 0, "state": "running", "frames_done": 12, "frames_total": 96,
+                  "updated": "2020-01-01T00:00:00Z"}
+        path.write_text(json.dumps(record), encoding="utf-8")
+        out = status()
+        assert f"Interrupted render: S01 driver, 12 of 96 frames done; story-shorts driver S01{flag} takes it" in out
+    claim = claims.path(driver, "S01_480p")
+    _edit(claim, pid=0)  # the run that was stopped is gone
+    assert "story-shorts shot S01 --recover gen-lost --res 480p" in status()
