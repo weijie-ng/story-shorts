@@ -165,14 +165,17 @@ def _clean_alpha(path: Path) -> None:
 
 def _write_masks(ids_dir: Path, masks: Path, ids: dict, frames: int) -> tuple:
     """masks/<name>/f_0001.png (white = that group's visible pixels) from the id frames; (names written, names left
-    out because they show on no frame)."""
+    out because they show on no frame). They are written beside the old ones and swapped in at the end."""
     import numpy as np
     from PIL import Image
 
-    shutil.rmtree(masks, ignore_errors=True)
+    new, old = (masks.with_name(f"{masks.name}_{x}") for x in ("new", "old"))
+    for left in (new, old):
+        shutil.rmtree(left, ignore_errors=True)
     seen: set = set()
+    new.mkdir(parents=True)
     for name in ids:
-        (masks / name).mkdir(parents=True, exist_ok=True)
+        (new / name).mkdir()
     for n in range(1, frames + 1):
         with Image.open(_frame(ids_dir, n)) as im:
             found = clay_ids.id_map(np.asarray(im.convert("RGB")))
@@ -180,9 +183,17 @@ def _write_masks(ids_dir: Path, masks: Path, ids: dict, frames: int) -> tuple:
             mask = found == number
             if mask.any():
                 seen.add(name)
-            Image.fromarray(mask.astype(np.uint8) * 255).save(_frame(masks / name, n))
+            Image.fromarray(mask.astype(np.uint8) * 255).save(_frame(new / name, n))
     for name in set(ids) - seen:
-        shutil.rmtree(masks / name)
+        shutil.rmtree(new / name)
+    try:
+        if masks.exists():
+            os.replace(masks, old)
+        os.replace(new, masks)
+    except OSError as e:  # Windows: a mask is open in a viewer
+        raise ProjectError(f"could not replace {masks.name}/ ({e}); close anything that has a mask open and run the "
+                           "driver command again") from None
+    shutil.rmtree(old, ignore_errors=True)
     return sorted(seen), sorted(set(ids) - seen)
 
 
