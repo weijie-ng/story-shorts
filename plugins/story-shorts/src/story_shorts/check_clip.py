@@ -13,8 +13,8 @@ import warnings
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (alignment, clay, clip_review, conformance, driver_files, edit_compare, folders, look_light,
-                          media, spend)
+from story_shorts import (alignment, clay, clip_review, conformance, driver_files, edit_compare, edit_ops, folders,
+                          look_light, media, shot_fields, spend)
 from story_shorts.characters import shot_model_sheets
 from story_shorts.check_cuts import label
 from story_shorts.clay_compare import clay_drift
@@ -23,7 +23,7 @@ from story_shorts.props import HERO, prop_locked, shot_props
 from story_shorts.review import (Flag, GeminiReviewer, ReviewFailed, dense_times, imread, imwrite, jpeg, needs_review,
                                  kept_issue_flags, print_dry_run, stills, stills_at, video_seconds, write_report)
 from story_shorts import records, shotfile
-from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, kept_take, parse_shot, takes, takes_on_disk, wants_audio
+from story_shorts.shotfile import GROUP_ID, SHOT_ID, TRIMMED_TO, parse_shot, takes, takes_on_disk, wants_audio
 
 KIND = "clips"
 CATEGORIES = ["object_permanence", "identity", "scale", "set_continuity", "look", "light",
@@ -135,23 +135,57 @@ def _take_number(take: str) -> int:
     return int(digits) if digits else 0
 
 
+def _retimed_edit(root: Path, sid: str, notes: "list | None") -> "dict | None":
+    """The "edit" of shot `sid` when it picks or reorders the frames of a take, so that the cut does not end on the
+    take's own last picture; else None."""
+    edit = shot_fields.shot_entry(root, sid).get("edit")
+    if not isinstance(edit, dict):
+        return None
+    try:
+        edit_ops.check_edit(edit, sid)
+    except ProjectError as e:  # `cut` refuses it; the take's own end is the best that can be shown
+        if notes is not None:
+            notes.append(f"previous shot: {_one_line(e)}")
+        return None
+    return edit if edit_ops.retimes(edit) else None
+
+
+def _last_shown(clip: Path, take, edit: dict, sid: str, qc: Path) -> Path:
+    """The last picture the cut shows of shot `sid`, made from `clip` by its `edit`."""
+    source = edit.get("from")
+    first, end = (edit_ops.frame_range(source["start_s"], source["end_s"]) if source
+                  else edit_ops.take_range(media.clip_frames(clip), take.trim, take.head))
+    positions = edit_ops.plan(first, end, edit).positions()
+    if not positions:
+        raise ProjectError(f'{sid}: its "edit" leaves no frames')
+    qc.mkdir(parents=True, exist_ok=True)
+    at = max(int(positions[-1] + 0.5) - 0.5, 0) / media.FPS  # half a frame early: ffmpeg takes the next one from there
+    return media.frame_at(clip, qc / f"{sid}_{clip.stem}_last.png", at)
+
+
 def previous_picture(root: Path, prev_id: str, qc: Path, notes: "list | None" = None) -> "Previous | None":
     """The last picture of shot `prev_id`, best first: its kept take (at its trim); else its newest take that is on
     disk (at that row's trim when it has one); else its designed end frame (a frames-route shot with an end frame
     that exists); else None. The kept take alone is not enough: while takes are being tested none is kept yet.
     A take whose frame cannot be read (a file `story-shorts shot` could not probe) is skipped, with a line in
     `notes`, and the next candidate is tried. A take used because a newer one could not be read is an older take
-    (PREV_OLDER), not the newest; so is one used because the kept take, which is newer, could not be read."""
+    (PREV_OLDER), not the newest; so is one used because the kept take, which is newer, could not be read.
+    An edit-only shot has no take of its own: the take its "from" names stands for it, else its source shot's takes as
+    above. Where a shot's "edit" picks or reorders frames, the picture is the last one the cut shows."""
+    source, named = shot_fields.take_source(root, prev_id)
+    edit = _retimed_edit(root, prev_id, notes)
     candidates = []
-    clip, take = kept_take(root, prev_id)
+    clip, take = shotfile.named_take(root, source, named)
     if clip:
         candidates.append((clip, take, PREV_KEPT))
-    candidates += [(c, t, PREV_NEWEST) for c, t in takes_on_disk(root, prev_id) if not (clip and c == clip)]
+    if named is None:
+        candidates += [(c, t, PREV_NEWEST) for c, t in takes_on_disk(root, source) if not (clip and c == clip)]
     newer_unreadable, failed_kept = False, 0
     for clip, take, kind in candidates:
         try:
             older = kind == PREV_NEWEST and (newer_unreadable or failed_kept > _take_number(take.take))
-            return Previous(_last_frame_of(clip, take, qc), clip.name, PREV_OLDER if older else kind, take.take)
+            image = _last_shown(clip, take, edit, prev_id, qc) if edit else _last_frame_of(clip, take, qc)
+            return Previous(image, clip.name, PREV_OLDER if older else kind, take.take)
         except ProjectError as e:
             newer_unreadable = newer_unreadable or kind == PREV_NEWEST
             if kind == PREV_KEPT:  # a kept take newer than the fallback makes the fallback an older one

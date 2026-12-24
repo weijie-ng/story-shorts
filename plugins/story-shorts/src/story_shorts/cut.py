@@ -144,16 +144,11 @@ def shot_range(arg, ids):
 
 def _take_of(root: Path, shot: str, take: "str | None", user: str) -> tuple:
     """(clip, Take) of shot `shot` for the "from" or "sfx" of shot `user`: the take named, else the kept one."""
-    if take is None:
-        clip, found = kept_take(root, shot)
-        if clip is None:
-            raise ProjectError(f"{user}: its edit uses {shot}, which has no kept take")
-        return clip, found
-    for found in shotfile.takes(root, shot):
-        clip = root / folders.GENERATIONS / f"{shot}_{found.take}_{found.res}.mp4"
-        if found.take == take and clip.is_file():
-            return clip, found
-    raise ProjectError(f"{user}: its edit uses {shot} {take}, which is not a take on disk")
+    clip, found = shotfile.named_take(root, shot, take)
+    if clip is None:
+        what = f"{shot}, which has no kept take" if take is None else f"{shot} {take}, which is not a take on disk"
+        raise ProjectError(f"{user}: its edit uses {what}")
+    return clip, found
 
 
 def _within(user: str, what: str, end_s: float, total: int, name: str) -> None:
@@ -237,10 +232,8 @@ def edit_list(root, only=None) -> list:
             source = {"shot": source["shot"], "take": take.take,
                       "start_s": source["start_s"], "end_s": source["end_s"]}
         else:
-            trim = take.trim
-            end = min(math.ceil(trim * FPS - 1e-6), total) if trim else total
-            head = take.head or 0.0  # this take's own head, not another kept row's
-            first = math.ceil(head * FPS - 1e-6) if head else 0  # the first frame at or after the head time
+            trim, head = take.trim, take.head or 0.0  # this take's own head, not another kept row's
+            first, end = edit_ops.take_range(total, trim, head)
         frames = end - first
         if frames <= 0:
             what = f'"from" {source["start_s"]:g}-{source["end_s"]:g}s' if source else f"trim {trim}s / head {head}s"

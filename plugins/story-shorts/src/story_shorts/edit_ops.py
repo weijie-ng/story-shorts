@@ -92,6 +92,12 @@ def frame_range(start_s: float, end_s: float) -> tuple:
     return math.ceil(start_s * FPS - 1e-6), math.ceil(end_s * FPS - 1e-6)
 
 
+def take_range(total: int, trim: "float | None", head: "float | None") -> tuple:
+    """(first, end): the frames a take of `total` frames shows as its own shot, from its row's "head" to its "trim"."""
+    first = frame_range(0, head)[1] if head else 0  # the first frame at or after the head time
+    return first, min(frame_range(0, trim)[1], total) if trim else total
+
+
 class Plan(NamedTuple):
     """Which frames of a take a shot shows (`plan`)."""
     frames: list   # the take's frames (0-based) after "drop" and "reverse"
