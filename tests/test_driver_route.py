@@ -166,3 +166,31 @@ def test_a_group_says_it_cannot_hold_a_driver_shot():
                                       {"id": "S02", "route": "frames", "group": "G01", "dur": "5s"}]}
     with pytest.raises(ProjectError, match="S01 is a driver shot"):
         grouping.check_structure(spec, vm.video_model("alibaba/happywan"))
+
+
+def test_eyelines_are_part_of_a_group_prompt_and_of_the_prompt_checks(project, capsys):
+    from story_shorts import grouping
+
+    _refs(project)
+    look = "Hero does not look at the camera."
+    spec = {"defaults": {"style": "STY", "voice": "No dialogue.", "text": "none"}, "variables": {"PLACE": "glade"},
+            "shots": [_shot("S01", group="G01", eyeline="Hero looks left."), _shot("S02", group="G01")]}
+    prompt = grouping.build_prompt(project, spec, "G01")
+    assert "EYELINES: Hero looks left." in prompt and prompt.count("EYELINES") == 1
+    _shots(project, [_shot("S01", eyeline=look), _shot("S02", eyeline=" ".join(["left"] * 1100))])
+    build_prompts(project)
+    out = capsys.readouterr().out
+    assert "S01: eyeline has a negative" in out and "S02: the prompt is 1,1" in out
+
+
+def test_a_driver_shot_is_held_to_the_driver_models_lengths(film, capsys):
+    build(film, driver_shot(dur="20s"))  # longer than Omni makes, within what HappyWan edits
+    assert "outside" not in capsys.readouterr().out
+    build(film, driver_shot(dur="50s"))
+    assert "dur 50s is outside HappyWan's 2-45 s" in capsys.readouterr().out
+
+
+def test_a_mistyped_driver_model_is_refused_not_read_as_omni(film):
+    cfg = load_config(film)
+    with pytest.raises(ProjectError, match=r"\[models\] driver = 'happywan' cannot edit"):
+        vm.driver_model(dataclasses.replace(cfg, models={**cfg.models, "driver": "happywan"}))

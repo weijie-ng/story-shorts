@@ -43,14 +43,12 @@ def restyle_record(cfg) -> VideoModel:
 
 
 def driver_model(cfg) -> str:
-    """The model that edits a driver shot's render: [models] driver (HappyWan when unset). A model that cannot is a
-    ProjectError that names the known ones that can."""
+    """The model that edits a driver shot's render: [models] driver (HappyWan when unset). A model that cannot, or a
+    name with no record (a typo must not send a paid take to another model), is a ProjectError that names the known
+    ones that can."""
     name = cfg.models.get("driver") or model_table.DEFAULT_DRIVER_MODEL
-    try:
-        record = model_table.video_model(name)
-    except model_table.UnknownModel as e:
-        raise ProjectError(f"[models] driver = {e}") from None
-    if "driver" not in record.roles:
+    record = model_table.VIDEO_MODELS.get(name)
+    if record is None or "driver" not in record.roles:
         able = ", ".join(repr(n) for n, r in model_table.VIDEO_MODELS.items() if "driver" in r.roles)
         raise ProjectError(f"[models] driver = {name!r} cannot edit a driver video; use one of {able}")
     return name

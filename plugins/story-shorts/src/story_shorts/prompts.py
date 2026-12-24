@@ -39,6 +39,9 @@ FIELDS = [
     ("sound", "SOUND"),
     ("text", "ON-SCREEN TEXT"),
 ]
+# Every field a prompt may hold, in prompt order: FIELDS, which each shot needs, and the optional "eyeline". Whatever
+# reads a shot's prompt (the build, a group's prompt, the prompt checks) goes through this, not FIELDS.
+PROMPT_FIELDS = FIELDS + [("eyeline", "EYELINES")]
 MODES = {
     "T2V": "Text→Video",
     "F2V": "Frames→Video",
@@ -347,7 +350,7 @@ def _unpasted_prop_warnings(root: Path, spec: dict) -> list[str]:
         action = shot.get("action")
         if not isinstance(action, str):
             continue
-        whole = " ".join(expand(shot[k], variables) for k, _l in FIELDS if isinstance(shot.get(k), str))
+        whole = " ".join(expand(shot[k], variables) for k, _l in PROMPT_FIELDS if isinstance(shot.get(k), str))
         for folder in named_props(root, expand(action, variables)):
             if described_in(root, folder, whole):
                 continue
@@ -460,8 +463,9 @@ def _build(root: Path, shots_path: Path | None, only: str | None) -> tuple[list[
                 print(f"warn  {sid}: missing {f}")
 
         lines = [DRIVER_EDIT + (DRIVER_REFS if shot.get("attach") else "")] if driver else []
-        # every field is there (_check saw to it); "eyeline" is optional and comes last
-        for key, label in FIELDS + ([("eyeline", "EYELINES")] if "eyeline" in shot else []):
+        for key, label in PROMPT_FIELDS:
+            if key not in shot:  # only "eyeline": _check saw to the others
+                continue
             text = re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
             if key == "camera" and blender:  # a 9:16 restyle: the output frame, in words (#40)
                 text = frame_sentence.add_to_camera(text, aspect)

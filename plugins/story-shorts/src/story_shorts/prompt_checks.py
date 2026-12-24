@@ -94,7 +94,7 @@ def edit_rules(root: Path, spec: dict):
 def warnings(root: Path, spec: dict) -> list[str]:
     """The `warn  <SID>: <message>` lines for every shot in file order, each shot read by its model's rule set.
     `spec` is as prompts._load returns it. A field that is not text is skipped, never an error."""
-    from story_shorts.prompts import DEFAULT_ROUTE, FIELDS  # lazily: prompts imports this module
+    from story_shorts.prompts import DEFAULT_ROUTE, PROMPT_FIELDS  # lazily: prompts imports this module
 
     defaults, variables = spec.get("defaults", {}), spec["variables"]
     rules, out, common = {}, [], COMMON(root, spec)
@@ -107,7 +107,7 @@ def warnings(root: Path, spec: dict) -> list[str]:
         if name in RULE_SETS and name not in rules:
             rules[name] = RULE_SETS[name](root, spec)
         texts = {key: re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
-                 for key, _label in FIELDS if isinstance(shot.get(key), str)}
+                 for key, _label in PROMPT_FIELDS if isinstance(shot.get(key), str)}
         messages = rules[name].shot(raw, shot, texts, route) if name in RULE_SETS else []
         out += [f"warn  {raw['id']}: {message}" for message in _declared(messages + common.shot(raw, shot, texts, route))]
     return out

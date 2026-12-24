@@ -219,7 +219,7 @@ def unrecorded_notes(models: dict) -> list:
     video_model(models["video"])  # raises for a "/" name with no record
     reads = {"image": (has_image_record, "read as a model with no size or reference table"),
              "video": (has_video_record, "read as Omni"),
-             "driver": (has_video_record, "a driver shot reads a name without \"/\" as Omni and refuses any other")}
+             "driver": (has_video_record, "a driver shot is refused until it names a known model")}
     return [f"[models] {kind} = {models[kind]!r}: no record: {read_as}"
             for kind, (has, read_as) in reads.items() if kind in models and not has(models[kind])]
 
