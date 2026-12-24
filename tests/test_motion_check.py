@@ -96,7 +96,7 @@ def test_the_gravity_tolerance_is_the_shots():
 
 
 def test_a_prop_that_floats_for_part_of_the_shot_fails_with_its_frames_and_its_min_and_max():
-    """The case that got through: a prop 31 to 55 mm above the floor for 1.5 s, its lowest over all frames 0."""
+    """A prop off the floor for part of the shot and on it for the rest: its lowest over all frames is 0."""
     measure = facts(48, props={"cup": lambda f: prop() if f <= 12 else prop(z=0.031 + 0.001 * (f % 25))})
     flags = judged(measure)[0]
     assert set(flags) == {("hover", "cup"), ("rest", "cup")}  # it also rose with nothing touching it

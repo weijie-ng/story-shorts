@@ -4,8 +4,8 @@ With the optional `mediapipe` package and its face_landmarker.task file (Apache-
 says where the eyes point ("iris"). Without them only the head's turn to the left or right is estimated from the
 detector's five landmarks ("head"): coarser, and said so wherever it is reported.
 
-The limits are from one film (two looks found, one false one behind glasses): a lead, never a verdict. Printed or
-drawn faces and animals are not read reliably."""
+The limits are provisional and come from few tries: a lead, never a verdict. Printed or drawn faces and animals are
+not read reliably."""
 import math
 
 LANDMARKER = "face_landmarker.task"
@@ -24,8 +24,8 @@ _HEAD_3D = ((-31.5, 0, 0), (31.5, 0, 0), (0, 35, -30), (-25, 68, -6), (25, 68, -
 def head_off(landmarks, size) -> float:
     """How many degrees to the left or right of the line to the camera the head faces (its yaw; 0 is straight into the
     lens), from the five landmarks of a face in a picture of `size` (w, h). 90 when it cannot be fitted. The tilt up or
-    down is left out: five points and one plain head do not fix it (one frontal portrait read 2 to 50 degrees of tilt
-    at different sizes), so a bowed head facing forward reads as facing the lens."""
+    down is left out: five points and one plain head do not fix it (the same face reads a very different tilt at another
+    size), so a bowed head facing forward reads as facing the lens."""
     import cv2
     import numpy as np
 

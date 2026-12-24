@@ -25,7 +25,7 @@ from story_shorts.variables import expand, read_md_section
 
 _KINDS = {"character": folders.CHARACTERS, "prop": folders.PROPS, "location": folders.LOCATIONS}
 _NOT_PICTURES = ("floor-plan",)  # a location's plan has no people to copy
-_POSSESSIVE = re.compile(r"\b[\w-]+['\u2019]s\b")  # "at her chest height": a size, not a person in the picture
+_POSSESSIVE = re.compile(r"\b[\w-]+['\u2019]s\b")  # "a child's height": a size, not a person in the picture
 _NO_PEOPLE = re.compile(r"\b(?:no|without|empty of|free of|zero)\s+(?:\w+\s+)?(?:people|persons?|characters?|figures?|"
                         r"one|humans?|crowds?|m[ae]n|wom[ae]n|child(?:ren)?)\b|\bnobody\b", re.I)
 _PEOPLE = re.compile(r"\b(?:people|persons?|man|men|woman|women|child|children|boys?|girls?|figures?|crowds?|someone|"
