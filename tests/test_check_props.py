@@ -330,3 +330,26 @@ def test_a_driver_take_is_measured_against_the_driver_it_was_sent(film):
     check_props.check_props(film, ["cup"])
     row, = _report(film)["props"]["cup"]["shots"]
     assert row["width_ratio"] is None and "does not hold the driver" in row["note"]
+
+
+@pytest.mark.ffmpeg
+def test_a_prop_drawn_away_from_its_place_in_the_plan_is_not_compared(film):
+    _prop(film, "lamp")
+    _shots(film, S01="The lamp glows.")
+    _driver_mask(film, "S01", "lamp")
+    _take(film, "S01", _scene())
+    check_props.check_props(film, ["lamp"], check_props.parse_boxes(["S01:lamp=70,70,90,85"]))
+    report = _report(film)
+    (row,) = report["props"]["lamp"]["shots"]
+    assert row["width_ratio"] is None and row["height_ratio"] is None and report["flags"] == []
+    assert row["note"] == "box given by eye; the plan does not fit this take: not compared"
+
+
+def test_blenders_log_is_shown_only_when_it_fails(capfd):
+    import sys
+
+    say = [sys.executable, "-c", "import sys; print('Read blend: a file'); sys.exit(int(sys.argv[1]))"]
+    assert check_props._quiet([*say, "0"]).returncode == 0
+    assert capfd.readouterr() == ("", "")
+    assert check_props._quiet([*say, "1"]).returncode == 1
+    assert "Read blend: a file" in capfd.readouterr().err

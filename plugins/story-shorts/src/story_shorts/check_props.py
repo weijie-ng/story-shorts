@@ -11,6 +11,8 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -140,6 +142,14 @@ def driver_masks(root, sid: str, props) -> dict:
     return out
 
 
+def _quiet(argv):
+    """Run Blender with its log kept back (a line for every file it reads and writes), shown only when it fails."""
+    done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if done.returncode != 0:
+        print(done.stdout.decode("utf-8", errors="replace"), end="", file=sys.stderr)
+    return done
+
+
 def blender_masks(root, sid: str, props) -> dict:
     """{prop: [(local frame, mask)]} rendered from the shot's .blend, kept in qc/props/_masks/<shot>/ until the
     .blend, the clay values, the props or the script change."""
@@ -159,7 +169,7 @@ def blender_masks(root, sid: str, props) -> dict:
     if not (stamp_file.is_file() and stamp_file.read_text(encoding="utf-8") == stamp):
         shutil.rmtree(out, ignore_errors=True)
         args = ["--out", out.resolve(), "--aspect", aspect, "--values", values.resolve(), "--props", ",".join(props)]
-        code = blender.run_blender(root, SCRIPT, blend.resolve(), args)
+        code = blender.run_blender(root, SCRIPT, blend.resolve(), args, runner=_quiet)
         if code != 0:
             raise ProjectError(f"Blender exit code {code}")
         stamp_file.write_text(stamp, encoding="utf-8")
@@ -298,13 +308,20 @@ def measure_shot(root: Path, sid: str, masks: "list | None", box: "dict | None" 
         return unmeasured("", picture[_around(plan)])
     drawn, row["note"] = (_pixels(box, picture.shape), "box given by eye") if box is not None else \
         take_box(picture, mask)
-    if drawn:
+    if drawn and not _overlap(drawn, plan):  # two places: the .blend or driver is not the one this take came from
+        row["note"] = "; ".join(x for x in (row["note"], "the plan does not fit this take: not compared") if x)
+    elif drawn:
         row["width_ratio"] = round((drawn[2] - drawn[0]) / (plan[2] - plan[0]), 3)
         row["height_ratio"] = round((drawn[3] - drawn[1]) / (plan[3] - plan[1]), 3)
     both = drawn or plan
     row["crop"] = picture[_around((min(plan[0], both[0]), min(plan[1], both[1]), max(plan[2], both[2]),
                                    max(plan[3], both[3])))]
     return row
+
+
+def _overlap(a: tuple, b: tuple) -> bool:
+    """Whether two (left, top, right, bottom) boxes share any area."""
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
 def _around(box: tuple) -> tuple:
