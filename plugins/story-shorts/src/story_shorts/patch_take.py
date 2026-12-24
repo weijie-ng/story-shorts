@@ -83,37 +83,59 @@ class _Camera:
         return float(np.median(parts if len(parts) >= 2 else moved))
 
 
-def _moving(frame, background):
-    """Where `frame` shows something the still background does not, as a bool array."""
+def _level(image) -> tuple:
+    """(the image lightly blurred, its median level): what `_moving` compares."""
     import cv2
     import numpy as np
 
-    f = cv2.GaussianBlur(frame.astype(np.float32), (0, 0), 1.5)
-    b = cv2.GaussianBlur(background.astype(np.float32), (0, 0), 1.5)
-    light = np.median(f[::8, ::8]) / max(float(np.median(b[::8, ::8])), 1.0)  # a fade or a flicker is not a mover
-    changed = (np.abs(f - b * light).max(axis=2) > MOVING).astype(np.uint8)
+    soft = cv2.GaussianBlur(image.astype(np.float32), (0, 0), 1.5)
+    return soft, np.median(soft[::8, ::8])
+
+
+def _moving(frame, still):
+    """Where `frame` shows something the still background does not, as a bool array. `still` is the background's
+    `_level`, worked out once for a whole take."""
+    import cv2
+    import numpy as np
+
+    f, level = _level(frame)
+    b, of_still = still
+    light = level / max(float(of_still), 1.0)  # a fade or a flicker is not a mover
+    blue, green, red = cv2.split(cv2.absdiff(f, b * light))  # cv2's maximum: numpy's over the channels is slow
+    changed = (cv2.max(cv2.max(blue, green), red) > MOVING).astype(np.uint8)
     changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     size = 2 * MOVING_GROW + 1
     return cv2.dilate(changed, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))) > 0
 
 
-def _relit(plate, frame, use):
-    """The plate in the frame's light: scaled per pixel and channel by how much brighter `frame` is than the plate
-    nearby, judged on the pixels of `use` (the whole frame's figure where there are none near), so the patch follows
-    the take's light drift, flicker and soft shadows."""
+def _around(mask) -> tuple:
+    """The slices of the frame a patch of `mask` has to work on: its bounding box, and as far around it as the
+    relight's blur reaches, so what is worked out inside the box is what the whole frame would give."""
     import cv2
     import numpy as np
 
-    weight = use.astype(np.float32)
-    total = max(float(weight.sum()), 1.0)
+    x, y, w, h = cv2.boundingRect(mask.astype(np.uint8))
+    reach = 4 * RELIGHT_SIGMA  # half the width of OpenCV's kernel for a float image
+    return np.s_[max(0, y - reach):y + h + reach, max(0, x - reach):x + w + reach]
+
+
+def _relit(plate, frame, use, area):
+    """The `area` (slices) of the plate in the frame's light: scaled per pixel and channel by how much brighter
+    `frame` is than the plate nearby, judged on the pixels of `use` (the whole frame's figure where there are none
+    near), so the patch follows the take's light drift, flicker and soft shadows."""
+    import cv2
+    import numpy as np
+
+    seen_all = use.astype(np.uint8)
+    weight = use[area].astype(np.float32)
     near = cv2.GaussianBlur(weight, (0, 0), RELIGHT_SIGMA)[..., None]
     means = []
     for img in (frame, plate):
-        seen = img.astype(np.float32) * weight[..., None]
-        overall = seen.reshape(-1, 3).sum(axis=0) / total
+        overall = np.float32(cv2.mean(img, seen_all)[:3])  # 0 where nothing is seen
+        seen = img[area].astype(np.float32) * weight[..., None]
         means.append((cv2.GaussianBlur(seen, (0, 0), RELIGHT_SIGMA) + 0.01 * overall) / (near + 0.01) + LIFT)
     gain = np.clip(means[0] / means[1], *RELIGHT_RANGE)
-    return np.clip((plate + float(LIFT)) * gain - LIFT, 0, 255)
+    return np.clip((plate[area] + float(LIFT)) * gain - LIFT, 0, 255)
 
 
 def _still_plate(root: Path, name: str, size):
@@ -235,8 +257,10 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
             print(f"warning: the plate {how} the take's background; look for a doubled edge")
 
     soft = soft_alpha(mask, feather)
-    core = soft >= 0.5
-    steady = ~mask & ~_moving(still, background)  # plate and take show the same set there: the light is read from it
+    area = _around(soft > 0)  # only here is the frame changed, so only here is the plate relit and blended
+    soft, core = soft[area], soft[area] >= 0.5
+    level = _level(background)
+    steady = ~mask & ~_moving(still, level)  # plate and take show the same set there: the light is read from it
     coverage, rows = [], []
     shown = {start, (start + end - 1) // 2, end - 1}
 
@@ -247,15 +271,16 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
             if not start <= i < end:
                 yield frame
                 continue
-            moving = _moving(frame, background)
+            moving = _moving(frame, level)
             alpha = soft
             if not solid:
-                alpha = soft * (1 - cv2.GaussianBlur(moving.astype(np.float32), (0, 0), 1.5))
+                alpha = soft * (1 - cv2.GaussianBlur(moving[area].astype(np.float32), (0, 0), 1.5))
                 coverage.append((float((alpha[core] >= 0.5).mean()), i))
             ramp = min(1.0, (i - start + 1) / RAMP if start else 1.0, (end - i) / RAMP if end < total else 1.0)
             a = (alpha * ramp)[..., None]
-            new = _relit(still, frame, steady & ~moving)
-            out = np.rint(frame * (1 - a) + new * a).astype(np.uint8)
+            new = _relit(still, frame, steady & ~moving, area)
+            out = frame.copy()
+            out[area] = np.rint(frame[area] * (1 - a) + new * a).astype(np.uint8)
             if i in shown:
                 rows.append((i, frame, out))
             yield out

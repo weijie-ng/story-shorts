@@ -22,6 +22,7 @@ class Check:
     name: str
     ok: bool
     fix: str
+    warn: bool = False  # optional, but this film needs it and does not have it: a mark, never a failure
 
 
 def _has_module(name: str) -> bool:
@@ -67,6 +68,20 @@ def _blender_check(root: Path | None) -> Check:
     except Exception:
         pass
     return Check("blender >= 5.2", ok, fix)
+
+
+def _face_checks(root: Path) -> list[Check]:
+    """face_hooks' lines, the ones about something missing marked: the face models, and what a real person lacks."""
+    from story_shorts import face_hooks  # lazy: nothing for a film with no face to check
+
+    lines = face_hooks.doctor_checks(root)
+    if not lines:
+        return []
+    from story_shorts import faces, film_facts
+
+    missing, people = faces.model_problems(), film_facts.real_people(root)
+    return [Check(name, ok, fix, warn=bool(missing) if name.startswith("face models") else name.split(":")[0] in people)
+            for name, ok, fix in lines]
 
 
 def run_checks(root: Path | None) -> list[Check]:
@@ -119,9 +134,7 @@ def run_checks(root: Path | None) -> list[Check]:
                 checks.append(Check(key_env, ok, f"add {key_env}=... to the project's .env file"))
         checks.append(_stage_table_check(root))
         checks.append(_layout_check(root))
-        from story_shorts import face_hooks  # lazy: nothing for a film with no face to check
-
-        checks += [Check(*line) for line in face_hooks.doctor_checks(root)]
+        checks += _face_checks(root)
     checks += [Check(line, True, "") for line in comfy.doctor_lines(root)]  # optional: never a failure
     return checks
 
@@ -516,5 +529,5 @@ def run(args) -> int:
         else:
             checks += live_probes(root, route=route)
     for c in checks:
-        print(f"✓ {c.name}" if c.ok else f"✗ {c.name}: {c.fix}")
+        print(f"{'!' if c.warn else '✓'} {c.name}" if c.ok else f"✗ {c.name}: {c.fix}")
     return 0 if not skipped and all(c.ok for c in checks) else 1

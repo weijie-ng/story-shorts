@@ -85,8 +85,11 @@ class Rules:
             return out
         out += [m for key, text in texts.items() if key not in UNSCANNED and (m := _lens_message(key, text))]
         if "eyeline" not in shot and (names := self._characters(raw["id"])):
-            out.append(Finding(f'no "eyeline", and the shot has {", ".join(names)}: say in positive words where each one '
-                               'looks ("eyes on the door, side profile facing left") in shots.json', "W5"))
+            listed = ", ".join(names)
+            fix = ('say in positive words where each one looks ("eyes on the door, side profile facing left") in '
+                   "shots.json")
+            out.append(Finding(f'no "eyeline", and the shot has {listed}: {fix}', "W5",
+                               shared=f'no "eyeline" (each shot\'s characters are in brackets): {fix}', own=listed))
         return out
 
     def _characters(self, sid: str) -> list:

@@ -25,6 +25,69 @@ def blender_test(f):
     return f
 
 
+@pytest.mark.blender
+def test_a_render_on_the_gpu_denoises_there_too(tmp_path):
+    out = tmp_path / "devices.json"
+    script = ("import json, sys, bpy\n"
+              "from story_shorts.blender_lib import driver_scene as ds\n"
+              "got = []\n"
+              "for cpu in (False, True):\n"
+              "    device = ds.setup_cycles(bpy.context.scene, 4, cpu)\n"
+              "    got.append([device, bpy.context.scene.cycles.denoising_use_gpu])\n"
+              "open(sys.argv[sys.argv.index('--') + 1], 'w').write(json.dumps(got))\n")
+    run_in_blender(tmp_path, script, out)
+    (device, on_gpu), on_cpu = json.loads(out.read_text(encoding="utf-8"))
+    assert on_gpu == (device != "CPU") and on_cpu == ["CPU", False]
+
+
+@pytest.mark.blender
+def test_a_light_nobody_chose_is_warned_with_the_key_to_set(tmp_path):
+    out = tmp_path / "lights.json"
+    script = COMMON + """
+from story_shorts.blender_lib import driver_scene as ds
+clear()
+for state in ("day", "night"):
+    collection("LIGHTS_" + state)
+    bpy.data.worlds.new("world_" + state).use_fake_user = True
+bpy.ops.wm.save_as_mainfile(filepath=OUT + ".blend", copy=True)  # a library cannot be the open file
+got = []
+for override, hint in ((None, None), (None, "dusk"), (None, "night"), ("day", None)):
+    warnings = []
+    got.append([ds.light_state(OUT + ".blend", override, hint, warnings), warnings])
+open(OUT, "w").write(json.dumps(got))
+"""
+    run_in_blender(tmp_path, script, out)
+    unset, unknown, hinted, named = json.loads(out.read_text(encoding="utf-8"))
+    assert unset[0] == unknown[0] == named[0] == "day" and hinted == ["night", []] and named[1] == []
+    for (_state, (warning,)), why in ((unset, "no light is set"), (unknown, "'dusk' is not a state of")):
+        assert why in warning and "rendered as day" in warning and "day, night" in warning
+        assert '"state_in": {"light": "<state>"}' in warning and "driver_overrides.json" in warning
+
+
+@pytest.mark.blender
+def test_the_top_view_tells_furniture_from_the_floor_and_from_other_furniture(tmp_path):
+    out = tmp_path / "top.png"
+    script = COMMON + """
+from story_shorts.blender_lib import driver_scene as ds
+clear()
+sc = bpy.context.scene
+box("floor", 4.0, 4.0, 0.1, z=-0.1)
+box("table", 1.0, 1.0, 0.5)
+box("tray", 0.4, 0.4, 0.1, z=0.5)  # one piece on another, drawn in the same grey
+sc.camera = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+sc.collection.objects.link(sc.camera)
+sc.camera.location, sc.camera.rotation_euler = (0, -5, 1), (math.radians(90), 0, 0)
+bpy.context.view_layer.update()
+ds.views(sc, {"top": OUT}, {}, {}, {"walk": [(1.5, 1.5, 1.0)]})  # the view is cut just above the action
+"""
+    run_in_blender(tmp_path, script, out)
+    with Image.open(out) as im:
+        row = np.asarray(im.convert("L"), dtype=int)[360]  # across the middle of the 720 px view
+    floor, table, tray = row[90], row[300], row[360]
+    assert floor - table > 20 and tray == pytest.approx(table, abs=8)
+    assert row[310:345].min() < table - 8  # the edge of the tray is drawn
+
+
 # ---------------------------------------------------------------- without Blender
 
 def blocked(film, sid="S01"):
@@ -76,6 +139,49 @@ def test_a_shot_without_blocking_or_library_says_what_to_do(film):
         driver.run_driver(film, "S01")
     with pytest.raises(ProjectError, match="no location blockout"):
         driver.init_library(film)
+
+
+def test_a_second_run_while_one_renders_the_shot_is_refused(film, monkeypatch):
+    """It would delete the frames the first is still writing."""
+    blocked(film)
+    library = film / "03_blender" / "library" / "library.blend"
+    library.parent.mkdir(parents=True)
+    library.write_bytes(b"never opened")
+    p = driver_files.driver_paths(film, "S01")
+    half = p.beauty / "f_0001.png"
+    half.parent.mkdir(parents=True)
+    half.write_bytes(b"being written")
+    monkeypatch.setattr(driver.blender, "run_blender", lambda *a, **k: pytest.fail("Blender must not start"))
+    with progress.Progress(p.progress, "driver S01", 6):
+        for preview in (False, True):
+            with pytest.raises(ProjectError, match="the driver render of S01 is still running"):
+                driver.run_driver(film, "S01", preview=preview)
+    assert half.read_bytes() == b"being written"
+
+
+def test_masks_of_a_run_cut_off_while_writing_them_stay_as_they_were(tmp_path, monkeypatch):
+    ids, masks = tmp_path / "ids", tmp_path / "masks"
+    ids.mkdir()
+    for n in (1, 2):
+        Image.new("RGB", (8, 8)).save(ids / f"f_{n:04d}.png")
+        (masks / "box").mkdir(parents=True, exist_ok=True)
+        (masks / "box" / f"f_{n:04d}.png").write_bytes(b"of the approved driver")
+    seen = []
+
+    def cut_off(image):
+        if seen:
+            raise KeyboardInterrupt
+        seen.append(1)
+        return np.ones(image.shape[:2], int)
+
+    monkeypatch.setattr(driver.clay_ids, "id_map", cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        driver._write_masks(ids, masks, {"box": 1}, 2)
+    assert [p.read_bytes() for p in sorted(masks.glob("box/*.png"))] == [b"of the approved driver"] * 2
+    monkeypatch.setattr(driver.clay_ids, "id_map", lambda image: np.ones(image.shape[:2], int))
+    assert driver._write_masks(ids, masks, {"box": 1, "cup": 2}, 2) == (["box"], ["cup"])
+    assert [p.name for p in sorted(masks.iterdir())] == ["box"] and Image.open(masks / "box" / "f_0002.png").size == (8, 8)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ids", "masks"]  # nothing left beside them
 
 
 def test_an_existing_library_is_never_saved_over(film):

@@ -166,11 +166,13 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
     per_take = estimate.lines[0][1] / count
     seconds = estimate.seconds  # the driver render's length, else the shot's
     refusals = _driver_refusals(root, shot, cfg, rec, allow_unapproved)
-    if refusals and not dry_run:
-        raise ProjectError(refusals[0])
-    data = driver_files.load(root, sid) or {}  # {} only in a dry run of a shot with no render yet
+    data = driver_files.load(root, sid) or {}  # {} only for a shot with no render yet
     mp4 = driver_files.driver_paths(root, sid).mp4
     blob = mp4.read_bytes() if data and mp4.is_file() else None
+    if not refusals and not driver_files.cleared(data, blob or b""):  # judge the very bytes that are sent
+        refusals = [f"{sid}'s driver changed while it was being read; run the command again"]
+    if refusals and not dry_run:
+        raise ProjectError(refusals[0])
     ref_paths, dropped = shot_cmd._frame_refs(root, shot, 0, rec) if refs else ([], [])
     ref_paths, people, lacking = _face_images_first(root, shot, data, ref_paths)
     if dropped:
@@ -276,10 +278,26 @@ def _sent_seconds(root, sid: str, sent: "str | None") -> "float | None":
     return (data or {}).get("duration_s")
 
 
+def _log_real_cost(root: Path, log: list, job_id: str, cost: float) -> None:
+    """The log holds job `job_id`, perhaps at the estimate of a wait that gave up; the provider now says it cost `cost`.
+    A correction line brings the job's lines to that (paid_results.settled reads them as one), and there is none when
+    they are there already, so the job is counted once however often it is fetched."""
+    lines = [e for e in log if claims.logged([e], job_id)]
+    over = round(cost - sum(e["usd"] for e in lines), 6)
+    if not over:
+        print("its cost is already in the spend log")
+        return
+    spend.record(root, "recover", str(lines[0].get("item")), over,
+                 f"the job cost US${cost:.3f}, not the US${cost - over:.3f} logged; interaction {job_id}",
+                 extra={"job_id": job_id, "corrects": job_id})
+    print(f"the provider charged US${cost:.3f}; the spend log now says so")
+
+
 def recover_take(root: Path, shot, cfg, job_id: str, *, res, check, dry_run, video=None) -> "str | None":
     """Fetch a driver take's job that was sent earlier, without sending anything new, and save it as a take; returns
     its take id (None when there is nothing to fetch, or for a dry run). With no `job_id` the claim says which job.
-    A job that is still running is waited for. Its cost is logged only when the log does not hold it yet."""
+    A job that is still running is waited for. It is counted once in the spend log, at what the provider says it
+    cost."""
     cfg = dataclasses.replace(cfg, backend="api")  # an id comes from the model's own provider, whatever the toml names
     rec = video_models.video_model_for(cfg, "driver")
     spend._check_res(res, rec)
@@ -367,7 +385,10 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
     audio = wants_audio(root, sid)
     result = conformance.check_video(out, cfg.aspect, seconds, audio=audio, task="edit", model=rec, res=res)
     if logged:
-        print("its cost is already in the spend log")
+        if video.cost_note:  # no figure from the provider: the line in the log stands
+            print("its cost is already in the spend log")
+        else:
+            _log_real_cost(root, log, job_id, cost)
     else:
         cost_note = f"; {video.cost_note}" if video.cost_note else ""
         spend.record(root, "shot", out.stem, cost,

@@ -4,8 +4,8 @@ With the optional `mediapipe` package and its face_landmarker.task file (Apache-
 says where the eyes point ("iris"). Without them only the head's turn to the left or right is estimated from the
 detector's five landmarks ("head"): coarser, and said so wherever it is reported.
 
-The limits are from one film (two looks found, one false one behind glasses): a lead, never a verdict. Printed or
-drawn faces and animals are not read reliably."""
+The limits are provisional and come from few tries: a lead, never a verdict. Printed or drawn faces and animals are
+not read reliably."""
 import math
 
 LANDMARKER = "face_landmarker.task"
@@ -16,6 +16,7 @@ NEAR_LENS_DEG = 20  # and this close is near it (medium)
 EYES_BLIND_DEG = 55  # a head turned further cannot put its eyes on the lens
 HEAD_LOOK_DEG = 15  # by the head alone, only a nearly full front is said to face the lens (medium)
 EYEBALL = 0.42  # the eyeball's radius over the eye's width
+MIN_SPREAD_PX = 12  # five landmarks closer together than this: a pixel of noise turns the head by many degrees
 _EYES = ((33, 133, 159, 145, 468), (362, 263, 386, 374, 473))  # left corner, right corner, upper lid, lower lid, iris
 # a plain head in mm, in the camera's axes (x right, y down, z away): the detector's five points in its order
 _HEAD_3D = ((-31.5, 0, 0), (31.5, 0, 0), (0, 35, -30), (-25, 68, -6), (25, 68, -6))
@@ -23,22 +24,29 @@ _HEAD_3D = ((-31.5, 0, 0), (31.5, 0, 0), (0, 35, -30), (-25, 68, -6), (25, 68, -
 
 def head_off(landmarks, size) -> float:
     """How many degrees to the left or right of the line to the camera the head faces (its yaw; 0 is straight into the
-    lens), from the five landmarks of a face in a picture of `size` (w, h). 90 when it cannot be fitted. The tilt up or
-    down is left out: five points and one plain head do not fix it (one frontal portrait read 2 to 50 degrees of tilt
-    at different sizes), so a bowed head facing forward reads as facing the lens."""
+    lens), from the five landmarks of a face in a picture of `size` (w, h). 90 when there is no reading: the face is too
+    small to read a direction from, or no head fits the points. The tilt up or down is left out: five points and one
+    plain head do not fix it (the same face reads a very different tilt at another size), so a bowed head facing forward
+    reads as facing the lens."""
     import cv2
     import numpy as np
 
+    points = np.array(landmarks, dtype=np.float64)
+    if np.ptp(points, axis=0).max() < MIN_SPREAD_PX:
+        return 90.0
     f = float(max(size))
     camera = np.array([[f, 0, size[0] / 2], [0, f, size[1] / 2], [0, 0, 1]], dtype=np.float64)
-    ok, rvec, tvec = cv2.solvePnP(np.array(_HEAD_3D, dtype=np.float64), np.array(landmarks, dtype=np.float64),
-                                  camera, None, flags=cv2.SOLVEPNP_SQPNP)
-    if not ok:
+    try:
+        ok, rvec, tvec = cv2.solvePnP(np.array(_HEAD_3D, dtype=np.float64), points, camera, None,
+                                      flags=cv2.SOLVEPNP_SQPNP)
+        if not ok:
+            return 90.0
+        rotation, _ = cv2.Rodrigues(rvec)
+    except cv2.error:  # SQPNP asserts on points too bunched for the picture's size, as a false detection's can be
         return 90.0
-    rotation, _ = cv2.Rodrigues(rvec)
     facing, to_camera = rotation @ np.array([0.0, 0.0, -1.0]), -tvec.ravel()
     turn = math.atan2(facing[0], facing[2]) - math.atan2(to_camera[0], to_camera[2])
-    return abs(math.degrees(math.remainder(turn, math.tau)))
+    return abs(math.degrees(math.remainder(turn, math.tau))) if math.isfinite(turn) else 90.0
 
 
 def iris_off(points, rotation) -> "float | None":

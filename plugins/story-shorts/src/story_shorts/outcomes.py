@@ -16,7 +16,6 @@ check-clip is calibrated against.
 
 `status_lines` is what `status` says of all this, and of the renders and paid jobs that did not finish."""
 import json
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -97,7 +96,7 @@ class Book:
         self.lines = records.read_jsonl(self.root / LOG)
         self.latest = {x["item"]: x for x in self.lines
                        if isinstance(x.get("item"), str) and x.get("outcome") in OUTCOMES}
-        log = spend.entries(self.root)
+        log = paid_results.settled(spend.entries(self.root))
         self.over = paid_results.over_jobs(log)  # calls with nothing left to recover
         self.entries = [e for e in log if _is_video(e)]
         self._takes: dict = {}
@@ -465,8 +464,8 @@ def _money_lines(book: Book) -> list:
     for (command, model), mine in sorted(groups.items()):
         judged = sum(c.outcome in ("used", "rejected", "superseded") for c in mine)
         used = sum(c.outcome == "used" for c in mine)
-        rate = f"{used} of {judged} judged ({round(100 * used / judged)}%)" if judged else "nothing judged yet"
-        out.append(f"  {command} on {model}: {_money(mine)}; hit rate {rate}")
+        rate = f"hit rate {used} of {judged} judged ({round(100 * used / judged)}%)" if judged else "nothing judged yet"
+        out.append(f"  {command} on {model}: {_money(mine)}; {rate}")
     return out
 
 
@@ -526,10 +525,9 @@ def job_lines(root) -> list:
         if isinstance(ts, (int, float)):
             ts = datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
         since = f", since {ts}" if ts else ""
-        pid = job.get("pid")
-        if pid != os.getpid() and progress._alive(pid):
-            out.append(f"Paid job running: {label} (job {iid or 'id not known yet'}{since}); process {pid} is still on "
-                       "it. Do not submit it again")
+        if claims.busy(root, label):
+            out.append(f"Paid job running: {label} (job {iid or 'id not known yet'}{since}); a story-shorts command is "
+                       "still on it. Do not submit it again")
             continue
         sid, _, res = label.rpartition("_")
         how = f"story-shorts shot {sid} --recover {iid or '<job id>'} --res {res}"

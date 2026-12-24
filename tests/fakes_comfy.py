@@ -7,6 +7,7 @@ import json
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,11 +39,13 @@ def use(film, url):
 
 class FakeComfy:
     """`lacks` names node classes and model files this server does not have; `error` makes every run fail with it;
-    `paint(picture, seed)` returns the edited picture; `tint` is added to every interpolated frame."""
+    `paint(picture, seed)` returns the edited picture; `tint` is added to every interpolated frame; `stall` is how long
+    the answer to what a node is takes, after the server has answered what it runs on."""
 
-    def __init__(self, *, lacks=(), error=None, paint=None, tint=0, combo_form=False, subfolder=""):
+    def __init__(self, *, lacks=(), error=None, paint=None, tint=0, combo_form=False, subfolder="", stall=0):
         self.lacks, self.error, self.tint, self.combo_form = set(lacks), error, tint, combo_form
         self.paint = paint or (lambda picture, seed: np.full_like(picture, (40 * seed % 256, 200, 80)))
+        self.stall = stall
         self.subfolder = subfolder  # the folder models are listed under, as a user may keep them
         self.files, self.graphs, self.requests, self.history = {}, [], [], {}
 
@@ -66,6 +69,7 @@ class FakeComfy:
                 if url.path == "/system_stats":
                     self._send({"devices": [{"name": "Test GPU", "type": "cuda", "vram_total": 16 * 2 ** 30}]})
                 elif url.path.startswith("/object_info/"):
+                    time.sleep(fake.stall)
                     self._send(fake.node_info(urllib.parse.unquote(url.path.rsplit("/", 1)[1])))
                 elif url.path.startswith("/history/"):
                     pid = url.path.rsplit("/", 1)[1]

@@ -62,6 +62,20 @@ def test_a_shot_with_characters_and_no_eyeline_warns(project, capsys):
     assert _lines(project, capsys, [_shot("S01", action="A leaf falls.")], text='no "eyeline"') == []
 
 
+def test_a_repeated_warning_is_said_once_with_its_shots_and_what_blocks_comes_last(project, capsys, monkeypatch):
+    write_character(project, "mira")
+    write_character(project, "tom")
+    _film(project, [_shot("S01", action="mira walks."), _shot("S02", action="She never smiles."),
+                    _shot("S03", action="tom walks.")])
+    monkeypatch.chdir(project)
+    assert main(["prompts"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    (line,) = [x for x in out if 'no "eyeline"' in x]
+    assert line.startswith('warn  S01 (mira), S03 (tom): no "eyeline"')
+    assert out[-3].startswith("built  05_prompts/S03.md") and out[-2].startswith("block S02: action has a negative")
+    assert out[-1].startswith("1 blocking finding(s) above")
+
+
 def test_prompts_writes_the_files_and_exits_1_on_a_negative(project, capsys, monkeypatch):
     _film(project, [_shot("S01", action="She never smiles.")])
     monkeypatch.chdir(project)
