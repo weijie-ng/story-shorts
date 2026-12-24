@@ -4,6 +4,7 @@ without any model. The result is a new take; the source take is never changed.
 The plate is one frame of the take (`--plate frame:N`) or a still, for example a repainted frame. Per frame: what
 differs from the take's still background (someone passing in front) stays on top, the plate takes on the light of the
 frame, and the change fades in inside the mask. A camera that moves is refused, since the plate would slide on it."""
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -19,6 +20,7 @@ FEATHER = 4  # px the patch fades over, inside the mask
 MOVING = 14
 MOVING_GROW = 5  # px the moving area grows, to keep its soft edge and contact shadow
 STILL_PX = 1.0  # the camera counts as still while the background shifts less than this; chosen, not calibrated
+MIN_POINTS = 8  # points of the set that must be followed to say anything about the camera
 CHECK_EVERY = 6  # frames between camera checks
 SAMPLES = 32  # frames the background is the median of
 RELIGHT_SIGMA, RELIGHT_RANGE = 10, (0.75, 1.35)
@@ -26,6 +28,7 @@ LIFT = 8  # added to both sides of the light ratio, so dark areas do not swing i
 RAMP = 4  # frames the patch fades in after --from and out before --to
 LUMA_SHIFT = 0.3  # the most the mean luma outside the mask may move
 CODEC_LEVELS = 4  # 99.9 % of the pixels outside the mask should stay within this; more is reported
+HELD_NOTE = 0.9  # less of the mask than this replaced on some frame is said, since a fault can be held back too
 
 
 def _take(root: Path, name: str) -> tuple:
@@ -39,49 +42,45 @@ def _take(root: Path, name: str) -> tuple:
     return (path, *found.groups())
 
 
-def _cells(mask) -> list:
-    """(y, x, h, w) of the static parts of a 4x4 grid: the cells the mask does not touch."""
-    h, w = mask.shape
-    ch, cw = h // 4, w // 4
-    return [(y, x, ch, cw) for y in range(0, ch * 4, ch) for x in range(0, cw * 4, cw)
-            if not mask[y:y + ch, x:x + cw].any()]
-
-
 class _Camera:
-    """How far the background of each frame has shifted from the first one given: the median over the textured cells,
-    so something passing through a few of them does not count."""
+    """How far the background of a frame has shifted from the first one given. Points of the set outside the mask are
+    followed, and the median is taken within each sixteenth of the frame and then over those, so something passing
+    does not count. Grain and a change of light are taken out first: both would read as movement."""
 
-    def __init__(self, first, cells):
+    def __init__(self, first, mask):
         import cv2
         import numpy as np
 
-        gray = self._gray(first)
-        self.cells = []
-        for y, x, h, w in cells:
-            ref = gray[y:y + h, x:x + w]
-            if ref.std() < 6:  # a flat area gives no position to compare
-                continue
-            window = cv2.createHanningWindow((w, h), cv2.CV_32F)
-            bias = np.array(cv2.phaseCorrelate(ref, ref.copy(), window)[0])  # an even window reads half a pixel off
-            self.cells.append((y, x, h, w, ref.copy(), window, bias))
-        if len(self.cells) < 2:
-            self.cells = []
+        self.ref = self._flat(first)
+        away = cv2.dilate(mask.astype(np.uint8), np.ones((15, 15), np.uint8)) == 0  # clear of the mask's edge
+        points = cv2.goodFeaturesToTrack(self.ref, maxCorners=400, qualityLevel=0.05,
+                                         minDistance=max(5, mask.shape[1] // 80), mask=away.astype(np.uint8))
+        self.points = points if points is not None and len(points) >= MIN_POINTS else None  # None: cannot judge
 
     @staticmethod
-    def _gray(frame):
+    def _flat(frame):
         import cv2
         import numpy as np
 
-        return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 2.5)
+        return np.clip((gray - cv2.GaussianBlur(gray, (0, 0), 12)) * 2 + 128, 0, 255).astype(np.uint8)
 
     def shift(self, frame) -> float:
+        """The shift in px; inf when too little of the set can be found again."""
         import cv2
         import numpy as np
 
-        gray = self._gray(frame)
-        moved = [np.hypot(*(np.array(cv2.phaseCorrelate(ref, gray[y:y + h, x:x + w].copy(), window)[0]) - bias))
-                 for y, x, h, w, ref, window, bias in self.cells]
-        return float(np.median(moved))
+        now = self._flat(frame)
+        there, found, _ = cv2.calcOpticalFlowPyrLK(self.ref, now, self.points, None)
+        back, again, _ = cv2.calcOpticalFlowPyrLK(now, self.ref, there, None)
+        ok = (found[:, 0] == 1) & (again[:, 0] == 1) & (np.linalg.norm(back - self.points, axis=2)[:, 0] < 0.5)
+        if ok.sum() < MIN_POINTS:
+            return math.inf
+        moved = np.linalg.norm(there - self.points, axis=2)[:, 0][ok]
+        x, y = self.points[ok][:, 0].T
+        cell = (y * 4 // self.ref.shape[0]).astype(int) * 4 + (x * 4 // self.ref.shape[1]).astype(int)
+        parts = [np.median(moved[cell == c]) for c in np.unique(cell) if (cell == c).sum() >= 3]
+        return float(np.median(parts if len(parts) >= 2 else moved))
 
 
 def _moving(frame, background):
@@ -201,7 +200,6 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
         still = _still_plate(root, plate, size)
 
     # first pass: the plate frame, samples of the background, and whether the camera holds still
-    cells = _cells(mask)
     wanted = {int(i) for i in np.linspace(start, end - 1, min(SAMPLES, end - start))}
     samples, camera, moved, plate_frame = [], None, 0.0, None
     for i, frame in enumerate(media.read_frames(clip)):
@@ -211,28 +209,30 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
             samples.append(frame)
         in_range = start <= i < end
         if in_range and camera is None:
-            camera = _Camera(frame, cells)
-        if camera and camera.cells and (in_range and ((i - start) % CHECK_EVERY == 0 or i == end - 1)):
+            camera = _Camera(frame, mask)
+        if in_range and camera.points is not None and ((i - start) % CHECK_EVERY == 0 or i == end - 1):
             moved = max(moved, camera.shift(frame))
-    if plate_n is not None and camera.cells:
+    if plate_n is not None and camera.points is not None:
         moved = max(moved, camera.shift(plate_frame))
-    if not camera.cells and not allow_camera_move:
+    if camera.points is None and not allow_camera_move:
         raise ProjectError("cannot tell whether the camera holds still: there is too little textured area outside the "
                            "mask; if it is locked, pass --allow-camera-move")
     if moved >= STILL_PX:
+        how = f"shifts {moved:.1f} px" if math.isfinite(moved) else "can no longer be followed"
         if not allow_camera_move:
-            raise ProjectError(f"the camera moves (the background shifts {moved:.1f} px), so a plate would slide "
-                               "on it; patch needs a still camera. --from/--to can keep to a still part, or "
-                               "--allow-camera-move patches anyway")
-        print(f"warning: the background shifts {moved:.1f} px; look at the patched area for sliding")
+            raise ProjectError(f"the camera moves (the background {how}), so a plate would slide on it; patch needs "
+                               "a still camera. --from/--to can keep to a still part, or --allow-camera-move patches "
+                               "anyway")
+        print(f"warning: the background {how}; look at the patched area for sliding")
     background = np.median(np.stack(samples), axis=0).astype(np.uint8)
     if still is None:
         still = plate_frame
-    elif camera.cells:
-        off = _Camera(background, cells)
-        if off.cells and off.shift(still) >= STILL_PX:
-            print(f"warning: the plate sits {off.shift(still):.1f} px off the take's background; look for a "
-                  "doubled edge")
+    elif camera.points is not None:
+        set_of_take = _Camera(background, mask)
+        off = set_of_take.shift(still) if set_of_take.points is not None else 0.0
+        if off >= STILL_PX:
+            how = f"sits {off:.1f} px off" if math.isfinite(off) else "does not match"
+            print(f"warning: the plate {how} the take's background; look for a doubled edge")
 
     soft = soft_alpha(mask, feather)
     core = soft >= 0.5
@@ -281,18 +281,20 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
     report = root / OUT_DIR / f"{target.stem}.png"
     _sheet(report, sorted(rows, key=lambda r: r[0]), mask)
     least = min(coverage, default=(1.0, start))
+    shift_px = round(moved, 2) if camera.points is not None and math.isfinite(moved) else None  # None: not measured
     records.write_json(report.with_suffix(".json"), {
         "source": f"{folders.GENERATIONS}/{clip.name}", "plate": plate, "boxes": list(boxes or []), "mask": mask_png,
-        "frames": [start, end], "solid": solid, "camera_shift_px": round(moved, 2) if camera.cells else None,
+        "frames": [start, end], "solid": solid, "camera_shift_px": shift_px,
         "outside_luma_shift": round(shift, 3), "outside_p999": spread,
         "least_replaced": round(least[0], 2)})
     print(f"saved {folders.GENERATIONS}/{target.name}  (free; {source} is unchanged)")
     print(f"outside the mask: mean luma shift {shift:+.2f}, 99.9 % of pixels within {spread} of 255")
     if spread > CODEC_LEVELS:
         print(f"warning: more than the usual codec noise ({CODEC_LEVELS}) outside the mask; compare the two takes")
-    if least[0] < 0.5:
-        print(f"note: on frame {least[1]} {100 * least[0]:.0f} % of the masked area was replaced: the rest differs "
-              "from the take's still background, so it was left as something passing in front. If nothing passes "
+    if least[0] < HELD_NOTE:
+        print(f"note: on frame {least[1]} only {100 * least[0]:.0f} % of the masked area was replaced: the rest "
+              "differs from the take's still background, so it was left as something passing in front. If it is the "
+              "fault itself, there for only part of the take, patch that part with --from/--to; if nothing passes "
               "there, --solid replaces it all")
     print(f"before/after: {OUT_DIR}/{report.name}. Look at it and play the take; to keep it, tick its row in "
           f"{folders.PROMPTS}/{sid}.md")
@@ -308,8 +310,8 @@ def _notes(root: Path, sid: str, source: str, plate: str, start_s: float, end_s:
         carried += f", head {row.head:g}s" if row.head is not None else ""
         length = shotfile.recorded_seconds(row.notes)
         carried += f", trim to {length:g}s" if length is not None else ""
-    what = plate if plate.startswith("frame:") else Path(plate).name.replace("|", "/")
-    what = re.sub(r"\b(trim|head)\b(?=\s+(?:at\s+)?\d)", r"\1:", what, flags=re.I)  # a file name is not a cut point
+    # without spaces a file's name cannot read as a cut point ("trim 3s") or end the table's cell
+    what = plate if plate.startswith("frame:") else re.sub(r"[\s|]+", "_", Path(plate).name)
     return f"patch of {source}{carried}: plate {what}, {start_s:g}s to {end_s:g}s, US$0"
 
 

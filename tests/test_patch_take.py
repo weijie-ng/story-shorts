@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from story_shorts import media, shotfile
+from story_shorts import media, patch_take, shotfile
 from story_shorts.cli import main
 
 pytestmark = pytest.mark.ffmpeg
@@ -23,8 +23,11 @@ def _background(seed=3):
     return np.clip(cv2.GaussianBlur(noise, (0, 0), 2.0) * 1.6 - 76, 20, 235).astype(np.uint8)
 
 
-def _frames(fault_from=0, mover=True, drift=0.10, pan=0):
-    """A still set with a fault, a light that brightens by `drift` over the take and a bar passing through the box."""
+def _frames(fault_from=0, mover=True, drift=0.10, pan=0, push=0.0):
+    """A still set with a fault, a light that brightens by `drift` over the take and a bar passing through the box.
+    `push` zooms in by that fraction over the take."""
+    import cv2
+
     bg = _background()
     for i in range(N):
         frame = bg.copy()
@@ -36,6 +39,9 @@ def _frames(fault_from=0, mover=True, drift=0.10, pan=0):
             frame[20:160, x:x + 14] = (240, 240, 240)
         if pan:
             frame = np.roll(frame, i * pan, axis=1)
+        if push:
+            zoom = cv2.getRotationMatrix2D((W / 2, H / 2), 0, 1 + push * i / (N - 1))
+            frame = cv2.warpAffine(frame, zoom, (W, H), borderMode=cv2.BORDER_REFLECT)
         yield frame
 
 
@@ -134,6 +140,17 @@ def test_a_frame_of_the_take_can_be_the_plate(take, film):
     assert _region_error(patched[20], 20) < 5 and _region_error(patched[N - 1], N - 1) < 5
 
 
+def test_a_fault_there_for_only_part_of_the_take_is_said_to_be_held_back(take, film, capsys):
+    """Most of the take is clean, so the fault reads as something passing: the run says so and names the way out."""
+    take(fault_from=24, mover=False, drift=0)
+    assert _patch() == 0
+    out = capsys.readouterr().out
+    assert "was replaced" in out and "--from/--to" in out
+    assert _region_error(_read(_out(film))[30], 30, drift=0) > 40
+    assert _patch("--from", "1.0") == 0
+    assert _region_error(_read(film / "06_generations" / "S01_T03_360p.mp4")[30], 30, drift=0) < 5
+
+
 def test_solid_replaces_what_moved_inside_the_mask(take, film, capsys):
     take(drift=0)
     assert _patch() == 0
@@ -143,13 +160,64 @@ def test_solid_replaces_what_moved_inside_the_mask(take, film, capsys):
     assert _region_error(patched[18], 18, drift=0) < 5  # the bar is gone from the mask
 
 
-def test_a_moving_camera_is_refused(take, film, capsys):
-    take(pan=2, mover=False)
+@pytest.mark.parametrize("move, how", [({"pan": 2}, "can no longer be followed"), ({"push": 0.05}, "shifts ")])
+def test_a_moving_camera_is_refused(take, film, capsys, move, how):
+    take(mover=False, **move)
     assert _patch() == 2
-    assert "the camera moves" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "the camera moves" in err and how in err
     assert not _out(film).exists() and len(shotfile.takes(film, "S01")) == 1
     assert _patch("--allow-camera-move") == 0
-    assert "warning: the background shifts" in capsys.readouterr().out and _out(film).is_file()
+    assert f"warning: the background {how}" in capsys.readouterr().out and _out(film).is_file()
+
+
+@pytest.mark.parametrize("softness", [4, 12])
+def test_grain_on_a_still_set_does_not_read_as_a_moving_camera(softness):
+    """A 720p set of soft shading with film grain, the camera still."""
+    import cv2
+
+    rng = np.random.default_rng(3)
+    noise = cv2.GaussianBlur(rng.integers(40, 215, (720, 1280, 3)).astype(np.float32), (0, 0), softness)
+    base = 125 + (noise - noise.mean()) / noise.std() * 25
+    frames = [np.clip(base + rng.normal(0, 4, (720, 1280, 1)), 0, 255).astype(np.uint8) for _ in range(4)]
+    mask = np.zeros((720, 1280), bool)
+    mask[270:450, 500:780] = True
+    camera = patch_take._Camera(frames[0], mask)
+    assert max(camera.shift(f) for f in frames[1:]) < 0.6
+    moved = np.roll(frames[1], 2, axis=1)
+    assert 1.7 < camera.shift(moved) < 2.3
+
+
+def test_a_mask_across_the_middle_of_the_frame_still_leaves_a_camera_to_judge(take, film):
+    take(mover=False)
+    assert main(["patch", "S01_T01_360p.mp4", "--box", "50,30,270,150", "--plate", "clean.png"]) == 0
+    assert _region_error(_read(_out(film))[10], 10) < 8
+
+
+def test_a_take_without_sound_is_patched_without_sound(take, film):
+    clip = take(mover=False)
+    silent = film / "silent.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-an", "-c:v", "copy", str(silent)], check=True)
+    silent.replace(clip)
+    assert _patch() == 0
+    assert media.has_audio(_out(film)) is False and len(_read(_out(film))) == N
+
+
+def test_a_plates_file_name_is_not_read_as_a_cut_point(take, film):
+    take(mover=False)
+    md = film / "05_prompts" / "S01.md"
+    md.write_text(md.read_text(encoding="utf-8").replace(", trim 1.4s, trim to 1.5s", ""), encoding="utf-8")
+    Image.open(film / "clean.png").save(film / "retrim 2s head 1s.png")
+    assert _patch(plate="retrim 2s head 1s.png") == 0
+    row = shotfile.takes(film, "S01")[-1]
+    assert (row.trim, row.head, shotfile.recorded_seconds(row.notes)) == (None, None, None)
+
+
+def test_a_still_plate_that_sits_off_the_takes_background_is_said(take, film, capsys):
+    take(mover=False)
+    Image.fromarray(np.roll(_background(), 3, axis=1)[..., ::-1]).save(film / "off.png")
+    assert _patch(plate="off.png") == 0
+    assert "the plate sits 3.0 px off" in capsys.readouterr().out
 
 
 def test_something_passing_does_not_read_as_a_moving_camera(take, film):
