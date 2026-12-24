@@ -1,8 +1,11 @@
-"""What a paid video call passes before any key is read or money is spent: `shot` (one shot, or a group's members)
-calls `before_take` once, and so should any other command that pays for a take of a shot.
+"""What a paid video call passes before any key is read or money is spent. The refusals come in one order, so the one
+said first is the one to settle first: `first_checks` (route reasons, then the stop after rejected results), then the
+command's own approvals (frames, clay), then `before_take`. `shot` (one shot, or a group's members) calls all three,
+and so should any other command that pays for a take of a shot; `edit`, which sends a take and its own instruction,
+has the first only.
 
-The prompt findings are read from shots.json while the call sends the built 05_prompts file, so a file that is behind
-shots.json is warned about first. Then:
+`before_take` reads the prompt findings from shots.json while the call sends the built 05_prompts file, so a file
+that is behind shots.json is warned about first. Then:
 
 1. A blocking prompt finding (a negative or an over-long Omni prompt, see prompt_checks) refuses the call, unless
    --allow-prompt-warnings.
@@ -11,13 +14,14 @@ shots.json is warned about first. Then:
    itself that no reference goes).
 3. While the animatic gate is not approved, or the film has changed since, it says so.
 
-A dry run refuses nothing: it prints the table and says what a real run would refuse."""
+A dry run refuses nothing here: it prints the table and says what a real run would refuse."""
 import contextlib
 import io
 import re
 from pathlib import Path
 
-from story_shorts import attachments, folders, gates, look_light, prompt_checks, prompts, shotfile
+from story_shorts import (attachments, film_facts, folders, gates, look_light, outcomes, prompt_checks, prompts,
+                          shotfile)
 from story_shorts.project import ProjectError
 from story_shorts.variables import expand
 
@@ -26,6 +30,16 @@ def _refuse(text: str, dry_run: bool) -> None:
     if not dry_run:
         raise ProjectError(text)
     print(f"warn  a real run would be refused: {text}")
+
+
+def first_checks(root, sids, dry_run: bool) -> None:
+    """Refuse (ProjectError; a dry run only warns) a film that needs route reasons and lacks one, then a shot of
+    `sids` rejected too often with no cause recorded (outcomes.guard, which also prints what it has cost so far)."""
+    if refusal := film_facts.route_refusal(Path(root)):
+        if not dry_run:
+            raise ProjectError(refusal)
+        print(f"warn  {refusal}")
+    outcomes.guard(root, list(sids), dry_run)
 
 
 def _sent_prompt(root: Path, sid: str) -> str:

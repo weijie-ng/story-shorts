@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (conformance, edit_compare, folders, media, model_table, outcomes, prompt_checks, spend,
+from story_shorts import (conformance, edit_compare, folders, media, model_table, prompt_checks, spend, take_gate,
                           video_inputs, video_models)
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -153,7 +153,7 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     res, est = plan.res, plan.usd
     if plan.note:
         print(plan.note)
-    outcomes.guard(root, [sid], dry_run)  # attempts and spend so far; refuses a patch loop
+    take_gate.first_checks(root, [sid], dry_run)
     for line in prompt_checks.edit_text_warnings(root, sid, text, named or ""):  # advice, before the estimate and the call
         print(line)
     print(f"{sid} {take}: editing {src.name} ({seconds:.2f}s, {res}) with {video_models.restyle_model(cfg)}: {text}")

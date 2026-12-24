@@ -14,8 +14,8 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (approvals, check_clip, clay, conformance, driver_files, film_facts, folders, frame_sentence,
-                          media, outcomes, progress, records, shot_fields, shotfile, spend, take_gate, video_inputs,
+from story_shorts import (approvals, check_clip, clay, conformance, driver_files, folders, frame_sentence,
+                          media, progress, records, shot_fields, shotfile, spend, take_gate, video_inputs,
                           video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
@@ -90,6 +90,18 @@ def _check_frames_approved(root: Path, sid: str, files, allow_unapproved: bool) 
     raise ProjectError(f"{sid} would send frames that are not approved: {what}. Look at each one and, after the "
                        f"user's yes, run `story-shorts approve <id>`{review} (--allow-unapproved goes on anyway, for "
                        "a film whose frames were made before this check)")
+
+
+def approval_refusal(dry_run: bool, check, *args) -> "ProjectError | None":
+    """`check(*args)`, an approval check. A real run is refused at once. A dry run gets the refusal back, to raise it
+    once the gate after it has said what else a real run would refuse."""
+    try:
+        check(*args)
+    except ProjectError as e:
+        if not dry_run:
+            raise
+        return e
+    return None
 
 
 def _check_clay_review(root: Path, sid: str, allow_unapproved: bool) -> None:
@@ -388,12 +400,20 @@ def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, re
 
 
 def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0,
-                  allow=None) -> list:
+                  allow_unapproved=False, allow=None) -> list:
     """Make `count` takes of a Blender shot: its approved clay restyled by the restyle model with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
-    p, real_s, padded_s = _approved_clay(root, shot, cfg)
     rec = video_models.restyle_record(cfg)
+    try:
+        _check_clay_review(root, sid, allow_unapproved)
+        p, real_s, padded_s = _approved_clay(root, shot, cfg)
+    except ProjectError:
+        if dry_run:  # the clay's refusal ends the quote, so what the gate would refuse is said first
+            with contextlib.suppress(ProjectError):  # a missing reference must not hide the clay's refusal
+                ref_paths = _frame_refs(root, shot, 0, rec)[0] if refs else []
+                take_gate.before_take(root, sid, [sid], ref_paths, dry_run=True, refs=refs, **(allow or {}))
+        raise
     if video_models.restyle_model(cfg) != cfg.models["video"]:  # the film's video model cannot restyle; a restyle runs on the model that can
         print(f"note: {sid} is a Blender shot: its clay restyle runs on {rec.family} ({video_models.restyle_model(cfg)}), "
               f"not on {cfg.models['video']}")
@@ -561,11 +581,7 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
                            "so there is nothing to generate")
     shot = parse_shot(root, sid)
     _no_driver_step(shot)
-    outcomes.guard(root, [sid], dry_run)  # attempts and spend so far; refuses a patch loop
-    if refusal := film_facts.route_refusal(root):
-        if not dry_run:
-            raise ProjectError(refusal)
-        print(f"warn  {refusal}")
+    take_gate.first_checks(root, [sid], dry_run)
     caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is a restyle; also refuses gflow with a model that is not Omni
     res = res or caps.test_res
     if shot.route == "blender" and res not in caps.resolutions:
@@ -590,15 +606,14 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
         raise ProjectError(f"{sid}'s prompt still holds {' '.join(left)}, which would reach {caps.family} as written: add the "
                            f"variable to {folders.REFERENCES}/refs.json (the art designer's), then run `story-shorts prompts`")
     if shot.route == "blender":
-        _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
-                             refs=refs, retry_shape=retry_shape,
+                             refs=refs, retry_shape=retry_shape, allow_unapproved=allow_unapproved,
                              allow=dict(allow_prompt_warnings=allow_prompt_warnings,
                                         allow_missing_refs=allow_missing_refs))
     estimate = retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
     est = estimate.lines[0][1]
     chain, files = _plan(root, shot, caps)
-    _check_frames_approved(root, sid, files, allow_unapproved)
+    unapproved = approval_refusal(dry_run, _check_frames_approved, root, sid, files, allow_unapproved)
 
     n_frames = len(files) + (1 if chain else 0)
     top = caps.max_two_frames_s if shot.mode == "i2v" and n_frames == 2 else caps.max_s
@@ -645,6 +660,8 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     take_gate.before_take(root, sid, [sid], files + ref_paths, dry_run=dry_run, refs=refs,
                           takes_refs=shot.mode == "r2v" or (cfg.backend != "gflow" and caps.frames_with_refs),
                           allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
+    if unapproved:
+        raise unapproved
     if dry_run:
         print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
