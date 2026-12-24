@@ -96,7 +96,7 @@ def _render_stills(scene, spec, out: str, prefix: str, start: int, end: int) -> 
 
 def _fingerprint(values: str, settings: dict) -> str:
     """What the drawings are made from: the .blend and the files it reads, the values file, the clay code, `settings`."""
-    used = (*bpy.data.libraries, *bpy.data.cache_files, *bpy.data.images, *bpy.data.volumes)
+    used = (*bpy.data.libraries, *bpy.data.cache_files, *bpy.data.images, *bpy.data.volumes, *bpy.data.fonts)
     linked = [bpy.path.abspath(x.filepath, library=getattr(x, "library", None)) for x in used if x.filepath]
     files = [bpy.data.filepath, values, __file__, clay_scene.__file__, clay_values.__file__,
              *filter(os.path.isfile, linked)]  # a tiled or missing path is no file to hash

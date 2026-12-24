@@ -47,6 +47,12 @@ class Ledger:
     usd: float  # everything the spend log paid for videos
 
 
+def is_no_video(entry: dict) -> bool:
+    """True for the spend line of a call that was billed and gave no video."""
+    detail = entry.get("detail")
+    return bool(entry.get("no_video") or (isinstance(detail, str) and _NO_VIDEO.search(detail)))
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -180,7 +186,7 @@ def ledger(root) -> Ledger:
         usd = _float(e.get("usd"))
         if usd <= 0:
             continue
-        if e.get("no_video") or (isinstance(detail, str) and _NO_VIDEO.search(detail)):
+        if is_no_video(e):
             m = INTERACTION.search(detail) if isinstance(detail, str) else None
             billed.append((item, usd, m.group(1) if m else "", e.get("recoverable") is not False))
         else:

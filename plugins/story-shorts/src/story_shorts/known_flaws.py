@@ -188,7 +188,7 @@ def suggested_for_entry(root, entry) -> "str | None":
     return _entry_fix(entry, report, _length(root, entry.get("shot"), entry.get("take"), report))
 
 
-def _group_reject(root, shot, take, cache: dict) -> "dict | None":
+def group_reject(root, shot, take, cache: dict) -> "dict | None":
     """The reject of the group run a take is a piece of (qc/groups/<group>_<run>.json), as
     {group, run, review, flaws, report}: `flaws` lists (text, shots, flag) for each high flag, where `shots` is the set of
     shots a flag across a cut names, or None when it touches every piece (no "between", or a "between" that names no shot).
@@ -274,7 +274,7 @@ def known_flaws(root, rows) -> list:
                               "fix_source": "typed" if normalize_fix(e.get("fix")) else "suggested",
                               "answer": e.get("answer") or None,
                               **_costs(root, normalize_fix(e.get("fix")) or default, m.group(1), m.group(2), report)})
-        g = _group_reject(root, m.group(1), m.group(2), cache)
+        g = group_reject(root, m.group(1), m.group(2), cache)
         if g:
             found.append({"id": r.get("id", m.group(1)), "take": m.group(2), "start": _seconds(r.get("start")),
                           "kind": "reject", "answer": None, "score": g["review"].get("score", "?"),

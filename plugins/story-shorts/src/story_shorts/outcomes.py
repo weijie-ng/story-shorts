@@ -6,7 +6,8 @@
     {"ts", "shot", "cause", "change"}
 
 `item` is the spend log's: <shot>_<take>_<res>, or <group>_<run>_<res> for a group's one call. The latest line of an
-item wins, and a kept take with no line is used. A cause line closes what was rejected before it: with STOP_AFTER
+item wins, and a kept take with no line is used. A call that was billed and gave no video has no line of its own (its
+take id can be given out again): it reads as the takes recovered from it, else open while it can be recovered. A cause line closes what was rejected before it: with STOP_AFTER
 rejected paid results on a shot and no cause recorded since, the next paid `shot` or `edit` of it is refused (`guard`).
 
 qc/flag-answers.jsonl holds the answers to check-clip's high flags: confirmed, or dismissed with the frame times or
@@ -15,6 +16,7 @@ check-clip is calibrated against.
 
 `status_lines` is what `status` says of all this, and of the renders and paid jobs that did not finish."""
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -22,7 +24,7 @@ from pathlib import Path
 
 from story_shorts import conformance, folders, paid_results, progress, records, shotfile, spend
 from story_shorts.flaw_fixes import FREE_FIXES
-from story_shorts.known_flaws import CLIP_NAME, take_report
+from story_shorts.known_flaws import CLIP_NAME, group_reject, take_report
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import SHOT_ID
 
@@ -70,6 +72,7 @@ class Call:
     usd: float
     model: str
     outcome: str  # one of OUTCOMES, or "open": nobody has said
+    lost: bool = False  # billed, and no video came of it
 
 
 def _is_video(entry: dict) -> bool:
@@ -109,8 +112,10 @@ class Book:
         return self._takes[sid]
 
     def row(self, item: str):
+        """The Takes row of an item; None when there is none, or the row of that number has another resolution."""
         m = paid_results.ITEM.match(item)
-        return self.takes(m.group(1)).get(m.group(2)) if m else None
+        row = self.takes(m.group(1)).get(m.group(2)) if m else None
+        return row if row is not None and row.res == m.group(3) else None
 
     def members(self, entry: dict) -> tuple:
         head = paid_results.ITEM.match(entry["item"]).group(1)
@@ -133,11 +138,12 @@ class Book:
 
     def of_call(self, entry: dict) -> str:
         item = entry["item"]
-        if item in self.latest:
+        lost = paid_results.is_no_video(entry)
+        if item in self.latest and not lost:
             return self.latest[item]["outcome"]
         head, number = paid_results.ITEM.match(item).group(1, 2)
         rows = [(sid, t) for sid in self.members(entry) for t in self.takes(sid).values()]
-        if entry.get("no_video"):
+        if lost:
             found = paid_results.INTERACTION.search(str(entry.get("detail", "")))
             iid = found.group(1) if found else None
             back = [self.of_item(f"{sid}_{t.take}_{t.res}") for sid, t in rows
@@ -157,11 +163,11 @@ class Book:
     def calls(self) -> list:
         return [Call(e["command"], e["item"], self.members(e), float(e["usd"]),
                      str(e.get("model") or ("external" if e["command"] == "take" else "unknown model")),
-                     self.of_call(e)) for e in self.entries]
+                     self.of_call(e), paid_results.is_no_video(e)) for e in self.entries]
 
     def paid(self, item: str) -> bool:
         """True for a take that money was spent on: its own spend line, a group's call, or a recovered video."""
-        if any(e["item"] == item for e in self.entries):
+        if any(e["item"] == item and not paid_results.is_no_video(e) for e in self.entries):
             return True
         row = self.row(item)
         return row is not None and (row.group is not None or bool(paid_results.RECOVERED.search(row.notes)))
@@ -184,13 +190,16 @@ class Book:
         return [line for item, (at, line) in since.items() if at > cause_at and self.paid(item)]
 
     def resolve(self, sid: str, take: str) -> str:
-        """The item of take `take` of shot `sid`: from its row, else from the spend log (a result with no row)."""
+        """The item of take `take` of shot `sid`: from its row, else from the spend log (a refused video has no row).
+        A call that gave no video is no take."""
         row = self.takes(sid).get(take)
         if row is not None:
             return f"{sid}_{take}_{row.res}"
-        item = next((e["item"] for e in self.entries if e["item"].startswith(f"{sid}_{take}_")), None)
+        item = next((e["item"] for e in self.entries
+                     if e["item"].startswith(f"{sid}_{take}_") and not paid_results.is_no_video(e)), None)
         if item is None:
-            raise ProjectError(f"{sid} has no take {take}: no row in {folders.PROMPTS}/{sid}.md and no spend line")
+            raise ProjectError(f"{sid} has no take {take}: no row in {folders.PROMPTS}/{sid}.md and no spend line for "
+                               "a video of it")
         return item
 
 
@@ -287,10 +296,9 @@ def guard(root, sids, dry_run: bool) -> None:
 def high_flags(root, sid: str, take: str) -> list:
     """The high flags of a take's check-clip report as {"category", "at", "text"}, in the report's order (flag N of
     `take answer` is the Nth of these). A free re-measure keeps a paid review's issues outside "flags", so those
-    count too, except the ones its close-up check withdrew."""
-    report = take_report(root, sid, take)
-    if not report:
-        return []
+    count too, except the ones its close-up check withdrew. A piece of a group take also has the high flags of the
+    run's review that touch its shot; their times are the group video's, which "of" names."""
+    report = take_report(root, sid, take) or {}
     from story_shorts.review import kept_issue_flags
 
     flags = [f for f in report.get("flags") or [] if isinstance(f, dict)]
@@ -301,8 +309,13 @@ def high_flags(root, sid: str, take: str) -> list:
     flags += [{"category": f.category, "severity": f.severity, "at": f.at, "text": f.text}
               for f in kept_issue_flags(report)
               if (f.category, f.at) not in listed and (f.category, f.at, f.text) not in withdrawn]
-    return [{"category": f.get("category"), "at": f.get("at"), "text": f.get("text")}
-            for f in flags if f.get("severity") == "high"]
+    out = [{"category": f.get("category"), "at": f.get("at"), "text": f.get("text")}
+           for f in flags if f.get("severity") == "high"]
+    if group := group_reject(root, sid, take, {}):
+        out += [{"category": f.get("category"), "at": f.get("at"), "text": f.get("text"),
+                 "of": f"{group['group']} {group['run']}"}
+                for _, shots, f in group["flaws"] if f is not None and (shots is None or sid in shots)]
+    return out
 
 
 def _flag_key(flag: dict) -> tuple:
@@ -324,6 +337,8 @@ def unanswered(root, sid: str, take: str) -> list:
 def flag_line(n: int, flag: dict) -> str:
     at = flag.get("at")
     when = f" at {at:g}s" if isinstance(at, (int, float)) else ""
+    if flag.get("of"):
+        when += f" of {flag['of']}"
     return f"#{n} [{flag.get('category')}]{when}: {' '.join(str(flag.get('text')).split())[:160]}"
 
 
@@ -342,6 +357,14 @@ def answer_flag(root, sid: str, take: str, n: int, verdict: str, seen=(), image:
         path = Path(image) if Path(image).is_file() else root / image
         if not path.is_file():
             raise ProjectError(f"no image {image}")
+        from PIL import Image
+
+        try:
+            with Image.open(path) as picture:
+                picture.verify()
+        except Exception:
+            raise ProjectError(f"{image} is not an image that can be opened; give the still or sheet you looked "
+                               "at") from None
         try:
             image = path.resolve().relative_to(root.resolve()).as_posix()
         except ValueError:
@@ -384,27 +407,28 @@ def _resolve_key(book: Book, key: str) -> str:
     return book.resolve(*m.group(1, 2))
 
 
+def _reason(line: "dict | None") -> str:
+    return ": ".join(x for x in (line.get("kind"), line.get("reason")) if x) if line else ""
+
+
 def batch_table(root, items=None) -> list:
-    """Print, and return, one row per paid result: item, cost, outcome, reason. `items` are spend-log items
-    (S01_T02_360p, G01_R01_360p) or takes (S01_T02, "S01 T02"); without them every paid result of the film."""
+    """Print, and return, one row per paid call: item, cost, outcome, reason. `items` are spend-log items
+    (S01_T02_360p, G01_R01_360p) or takes and runs (S01_T02, "S01 T02"); without them every paid call."""
     book = Book(root)
     calls = book.calls()
     rows = [("item", "cost", "outcome", "reason")]
     for raw in items or list(dict.fromkeys(c.item for c in calls)):
         key = "_".join(str(raw).split())
-        mine = [c for c in calls if c.item == key or c.item.startswith(key + "_")]
-        item = mine[0].item if mine else _resolve_key(book, key)
-        row = book.row(item)
+        numbered = re.fullmatch(rf"({SHOT_ID}|{shotfile.GROUP_ID})_[TR]\d+", key)  # a bare shot id is no result
+        mine = [c for c in calls if c.item == key or (numbered and c.item.startswith(key + "_"))]
         if mine:
-            cost = f"US${sum(c.usd for c in mine):.2f}"
-        elif row is not None and row.group:
-            cost = f"in {row.group.group} {row.group.run}"
-        else:
-            cost = "US$0.00"
-        line = book.latest.get(item)
-        outcome = line["outcome"] if line else mine[-1].outcome if mine else book.of_item(item) or "open"
-        reason = ": ".join(x for x in (line.get("kind"), line.get("reason")) if x) if line else ""
-        rows.append((item, cost, outcome, reason))
+            rows += [(c.item, f"US${c.usd:.2f}", c.outcome,
+                      "billed, no video" if c.lost else _reason(book.latest.get(c.item))) for c in mine]
+            continue
+        item = _resolve_key(book, key)
+        row = book.row(item)
+        cost = f"in {row.group.group} {row.group.run}" if row is not None and row.group else "US$0.00"
+        rows.append((item, cost, book.of_item(item) or "open", _reason(book.latest.get(item))))
     if len(rows) == 1:
         out = ["no paid result is logged"]
     else:
@@ -485,7 +509,8 @@ def job_records(root) -> list:
 
 
 def job_lines(root) -> list:
-    """The paid jobs that may have been billed and whose video was never fetched."""
+    """The paid jobs that may have been billed and whose video is not in the film: those a process is still on, and
+    those left behind. A label is <shot>_<res> or <shot>_<take>_<res>; any other is named with its job id only."""
     out = []
     for job in job_records(root):
         label, state, iid = job.get("label"), job.get("state"), job.get("job_id")
@@ -495,13 +520,18 @@ def job_lines(root) -> list:
         if isinstance(ts, (int, float)):
             ts = datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
         since = f", since {ts}" if ts else ""
+        pid = job.get("pid")
+        if pid != os.getpid() and progress._alive(pid):
+            out.append(f"Paid job running: {label} (job {iid or 'id not known yet'}{since}); process {pid} is still on "
+                       "it. Do not submit it again")
+            continue
+        m = re.fullmatch(rf"({SHOT_ID})_(?:T\d+_)?(\d+p)", str(label))
+        how = (f"story-shorts shot {m.group(1)} --recover {iid or '<job id>'} --res {m.group(2)}" if m
+               else "fetch it with its job id")
         if not iid:
             out.append(f"Paid job may have started: {label} (sent, no job id{since}). Check the provider's activity "
-                       "page before anything is submitted again")
+                       f"page before anything is submitted again; if the job is there: {how}")
             continue
-        m = paid_results.ITEM.match(str(label))
-        how = (f"story-shorts shot {m.group(1)} --recover {iid} --res {m.group(3)}" if m
-               else "fetch it with its job id")
         out.append(f"Paid job submitted and not fetched: {label} (job {iid}{since}). Do not submit it again; {how}")
     return out
 

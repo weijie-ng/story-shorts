@@ -1,13 +1,17 @@
 """`story-shorts take`: register a take made outside `shot`, say what became of each paid one, answer check-clip's high
 flags and write down why a shot keeps failing. Free: nothing is sent to any model (see outcomes.py)."""
+import hashlib
 import math
+import os
 import re
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 
-from story_shorts import conformance, folders, media, outcomes, shotfile, spend
+from story_shorts import conformance, folders, media, outcomes, paid_results, records, shotfile, spend
 from story_shorts.check_clip import planned_length
+from story_shorts.known_flaws import take_report
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shot import next_free_take
 from story_shorts.shotfile import SHOT_ID
@@ -40,6 +44,32 @@ def _write_take_file(src: Path, target: Path) -> str:
     return "" if sound else ", silent sound added"
 
 
+def _plain_note(text: str) -> str:
+    """Free text for a Takes row: nothing in it is read as a cut point, a recovered video or a group's piece."""
+    return re.sub(r"\b(recovered|group)\b(?= )", r"\1:", shotfile.without_cut_points(text), flags=re.I)
+
+
+def _refuse_logged(root: Path, sid: str, src: Path, digest: str) -> None:
+    """Refuse to log the money for one video twice: the same file added again, or a clip of 06_generations/ whose
+    own call is in the spend log."""
+    ours = src.resolve().is_relative_to((root / folders.GENERATIONS).resolve())
+    for e in spend.entries(root):
+        item = str(e.get("item"))
+        again = e.get("command") == "take" and item.startswith(f"{sid}_") and e.get("src_sha256") == digest
+        if again or (ours and item == src.stem and not paid_results.is_no_video(e)):
+            raise ProjectError(f"{src.name} is already in the spend log as {item} (US${e.get('usd')}); nothing was "
+                               "added. To add it as a take with no new spend, give --cost 0")
+
+
+def _free_id(root: Path, sid: str) -> str:
+    """The next take id that no row, file or spend line holds: a call that gave no video leaves only its line."""
+    used = {m.group(1) for e in spend.entries(root) if (m := re.match(rf"{sid}_(T\d+)_", str(e.get("item"))))}
+    tid = next_free_take(root, sid)
+    while tid in used:
+        tid = f"T{int(tid[1:]) + 1:02d}"
+    return tid
+
+
 def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False, res: "str | None" = None) -> str:
     """Register `clip`, made outside `shot` (a local fix, another tool, a paid call by hand), as the next take of
     `sid`: the checks `shot` makes on a result, the spend line when `cost` is over 0, and the Takes row. The source
@@ -63,15 +93,24 @@ def add_take(root, sid: str, clip, *, note: str, cost: float, keep: bool = False
         raise ProjectError(f"{sid}: {src.name} is {result.refused}, not the film's {cfg.aspect}; nothing was added "
                            "and nothing was logged")
     res = res or f"{min(media.clip_size(src))}p"
-    tid = next_free_take(root, sid)
-    item = f"{sid}_{tid}_{res}"
-    target = root / folders.GENERATIONS / f"{item}.mp4"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    sound = _write_take_file(src, target)
+    digest = hashlib.sha256(src.read_bytes()).hexdigest()
+    if cost > 0:
+        _refuse_logged(root, sid, src, digest)
+    gen = root / folders.GENERATIONS
+    gen.mkdir(parents=True, exist_ok=True)
+    draft = gen / f"_adding_{uuid.uuid4().hex[:8]}.mp4"  # no take's name, so no other run reads half of it
+    try:
+        sound = _write_take_file(src, draft)
+        with records.locked(shotfile.shot_path(root, sid)):  # two runs at once get two ids
+            tid = _free_id(root, sid)
+            item = f"{sid}_{tid}_{res}"
+            target = gen / f"{item}.mp4"
+            os.replace(draft, target)
+    finally:
+        draft.unlink(missing_ok=True)
     if cost > 0:  # money first: the spend line is written before the take row
-        spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"))
-    shotfile.append_take(root, sid, tid, res,
-                         shotfile.without_cut_points(f"added from {src.name}, US${cost:.3f}{sound}: {note}"))
+        spend.record(root, "take", item, cost, result.detail(f"added take, {src.name}"), extra={"src_sha256": digest})
+    shotfile.append_take(root, sid, tid, res, _plain_note(f"added from {src.name}, US${cost:.3f}{sound}: {note}"))
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f}{sound})")
     for name in result.off:
         label = conformance.PROPS[name].label if name in conformance.PROPS else name
@@ -87,6 +126,11 @@ def keep_take(root, sid: str, tid: str) -> None:
     answered."""
     root = Path(root)
     _ids(sid, tid)
+    with records.locked(shotfile.shot_path(root, sid)):  # one run at a time reads the ticks and records what changed
+        _keep(root, sid, tid)
+
+
+def _keep(root: Path, sid: str, tid: str) -> None:
     book = outcomes.Book(root)
     row = book.takes(sid).get(tid)
     if row is None:
@@ -107,7 +151,7 @@ def keep_take(root, sid: str, tid: str) -> None:
         outcomes.record_outcome(root, item, "used")
     for other in others:  # a take that was kept and is replaced was paid for and is not used
         old = f"{sid}_{other.take}_{other.res}"
-        if old not in book.latest and book.paid(old):
+        if book.latest.get(old, {}).get("outcome") in (None, "used") and book.paid(old):
             outcomes.record_outcome(root, old, "superseded", reason=f"replaced by {tid}")
     print(f"{sid} {tid} is kept" + (f" (was {', '.join(t.take for t in others)})" if others else ""))
 
@@ -119,6 +163,11 @@ def reject_take(root, sid: str, tid: str, kind: str, reason: str) -> None:
     kind = outcomes.normal_kind(kind)
     if not kind or not reason.strip():
         raise ProjectError("say what kind of flaw it is and what is wrong: --kind KIND --reason \"...\"")
+    with records.locked(shotfile.shot_path(root, sid)):
+        _reject(root, sid, tid, kind, reason)
+
+
+def _reject(root: Path, sid: str, tid: str, kind: str, reason: str) -> None:
     book = outcomes.Book(root)
     item = book.resolve(sid, tid)
     outcomes.record_outcome(root, item, "rejected", kind, reason.strip())
@@ -217,12 +266,18 @@ def run(args) -> int:
 def _answer(root, args) -> None:
     _ids(args.shot, args.take)
     if args.flag is None:
+        if args.confirmed or args.dismissed or args.seen is not None or args.image is not None:
+            raise ProjectError("say which flag with --flag N (without it, take answer only lists them); nothing was "
+                               "recorded")
         flags = outcomes.high_flags(root, args.shot, args.take)
         done = outcomes.answers(root, args.shot, args.take)
         for n, flag in enumerate(flags, 1):
             answer = done.get((flag["category"], flag["at"], flag["text"]))
             print(f"  {outcomes.flag_line(n, flag)} [{answer['verdict'] if answer else 'open'}]")
         if not flags:
+            if take_report(root, args.shot, args.take) is None:
+                raise ProjectError(f"{args.shot} {args.take} has no check-clip report: run story-shorts check-clip "
+                                   f"{args.shot} --take {args.take}")
             print(f"{args.shot} {args.take} has no high flag")
         return
     verdict = "confirmed" if args.confirmed else "dismissed" if args.dismissed else ""

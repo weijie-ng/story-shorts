@@ -5,8 +5,11 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
+from PIL import Image
 from conftest import spend_lines
 from fakes import FakeVideo
 from helpers import make_clip
@@ -14,7 +17,7 @@ from helpers_group import build_group_film
 from test_shot import _shot, build_film
 
 from story_shorts import check_clip as cc
-from story_shorts import outcomes, progress, spend
+from story_shorts import outcomes, progress, shotfile, spend, take_cmd
 from story_shorts.cli import main
 from story_shorts.edit import run_edit
 from story_shorts.project import ProjectError, load_config
@@ -191,7 +194,10 @@ def test_a_confirmed_flag_and_an_image_are_answers_too(shots, capsys):
     tid = paid(shots)
     report(shots, "S01", tid, HIGH, ("set_continuity", "high", "a second lamp", 2.0))
     (shots / "qc" / "still.png").parent.mkdir(exist_ok=True)
-    (shots / "qc" / "still.png").write_bytes(b"png")
+    Image.new("RGB", (9, 16)).save(shots / "qc" / "still.png")
+    # any other file is no picture of the frames
+    assert main(["take", "answer", "S01", tid, "--flag", "2", "--dismissed", "--image", "story-shorts.toml"]) == 2
+    assert "not an image" in capsys.readouterr().err
     assert main(["take", "answer", "S01", tid, "--flag", "1", "--confirmed"]) == 0
     assert main(["take", "answer", "S01", tid, "--flag", "2", "--dismissed", "--image", "qc/still.png"]) == 0
     capsys.readouterr()
@@ -202,6 +208,34 @@ def test_a_confirmed_flag_and_an_image_are_answers_too(shots, capsys):
     # a later check with another finding asks again
     report(shots, "S01", tid, ("identity", "high", "another face", 1.0))
     assert main(["take", "keep", "S01", tid]) == 2
+
+
+def test_an_answer_without_a_flag_number_records_nothing(shots, capsys):
+    tid = paid(shots)
+    report(shots, "S01", tid, HIGH)
+    assert main(["take", "answer", "S01", tid, "--dismissed", "--seen", "1.5"]) == 2
+    assert "--flag N" in capsys.readouterr().err and not (shots / outcomes.ANSWERS).exists()
+    # a take that was never checked is not said to have no flag
+    assert main(["take", "answer", "S02", "T01"]) == 2
+    assert "no check-clip report" in capsys.readouterr().err
+
+
+def test_a_group_reviews_high_flag_holds_the_piece_it_touches(shots, capsys):
+    """The review of a group's whole video flags one shot: that piece is not kept unanswered, the other one is."""
+    for sid, piece in (("S01", 1), ("S02", 2)):
+        append_take(shots, sid, "T01", "360p", f"group G01 R01 piece {piece} of 2, from 0s to 6s of the group take")
+        (shots / "06_generations").mkdir(exist_ok=True)
+        (shots / "06_generations" / f"{sid}_T01_360p.mp4").write_bytes(b"clip")
+    folder = shots / "qc" / "groups"
+    folder.mkdir(parents=True, exist_ok=True)
+    flag = {"category": "identity", "severity": "high", "text": "(between S02 and S02) another face", "at": 7.0}
+    (folder / "G01_R01.json").write_text(json.dumps({"review": {"verdict": "reject"}, "flags": [flag]}),
+                                         encoding="utf-8")
+    assert main(["take", "keep", "S01", "T01"]) == 0
+    assert main(["take", "keep", "S02", "T01"]) == 2
+    assert "#1 [identity] at 7s of G01 R01" in capsys.readouterr().err
+    assert main(["take", "answer", "S02", "T01", "--flag", "1", "--dismissed", "--seen", "7.0"]) == 0
+    assert main(["take", "keep", "S02", "T01"]) == 0
 
 
 def test_a_free_remeasure_keeps_the_paid_reviews_high_flags_open(shots):
@@ -241,6 +275,81 @@ def test_keep_unticks_the_other_take_and_records_it_as_superseded(shots):
 
 
 # ---------------------------------------------------------------- take add
+
+def test_every_replaced_take_stays_superseded_however_often_the_tick_moves(shots):
+    one, two = paid(shots), paid(shots)
+    for tid in (one, two, one, two):
+        assert main(["take", "keep", "S01", tid]) == 0
+    book = outcomes.Book(shots)
+    assert [c.outcome for c in book.calls()] == ["superseded", "used"]
+
+
+def test_runs_marking_takes_of_one_shot_at_once_leave_one_tick_and_a_true_ledger(shots, monkeypatch):
+    """Each run reads which take is ticked before it ticks its own: two at once must not both read the old tick."""
+    one, two, three = paid(shots), paid(shots), paid(shots)
+    take_cmd.keep_take(shots, "S01", one)
+    real = shotfile.tick_take
+
+    def slow(*a, **k):
+        time.sleep(0.3)  # both runs have read the table by now unless one holds the other back
+        real(*a, **k)
+
+    monkeypatch.setattr(shotfile, "tick_take", slow)
+    failed = []
+
+    def keep(tid):
+        try:
+            take_cmd.keep_take(shots, "S01", tid)
+        except Exception as e:  # pragma: no cover - reported below
+            failed.append(e)
+
+    runs = [threading.Thread(target=keep, args=(tid,)) for tid in (two, three)]
+    for t in runs:
+        t.start()
+    for t in runs:
+        t.join()
+    assert failed == []
+    [kept] = ticked(shots, "S01")
+    book = outcomes.Book(shots)
+    assert {c.item.split("_")[1]: c.outcome for c in book.calls()} == {
+        tid: "used" if tid == kept else "superseded" for tid in (one, two, three)}
+
+
+def test_a_call_that_gave_no_video_keeps_its_own_outcome(shots):
+    """Its take id is given out again, so the next take's outcome must not be read as its outcome."""
+    class Lost(FakeVideo):
+        def generate(self, *a, **k):
+            self.billed, self.last_id, self.recoverable = 0.5, "job-lost", True
+            return None
+
+    assert run_shot(shots, "S01", video=Lost(), check=False) == []
+    tid = paid(shots)
+    assert tid == "T01"
+    reject("S01", tid)
+    book = outcomes.Book(shots)
+    assert [(c.usd, c.outcome) for c in book.calls()][0] == (0.5, "open")
+    assert book.calls()[1].outcome == "rejected"
+    lines = outcomes.batch_table(shots, ["S01 T01"])
+    assert len(lines) == 3 and "billed, no video" in lines[1] and "US$0.50" in lines[1]
+    # recovered and kept, the money of the lost call reads used
+    append_take(shots, "S01", "T02", "360p", "recovered from job-lost")
+    (shots / "06_generations" / "S01_T02_360p.mp4").write_bytes(b"clip")
+    assert main(["take", "keep", "S01", "T02"]) == 0
+    assert [c.outcome for c in outcomes.Book(shots).calls()] == ["used", "rejected"]
+
+
+def test_a_spend_log_from_before_outcomes_reads_as_open_and_refuses_nothing(shots, capsys):
+    for n, detail in ((1, "api, 6s"), (2, "api, clay restyle 4s, wrong shape"), (3, "billed, no video; interaction x1")):
+        spend.record(shots, "shot", f"S01_T0{n}_360p", 0.2, detail)
+    spend.record(shots, "shot", "G01_R01_360p", 1.0, "api, group of 2")  # no "shots" list in an old line
+    assert [c.outcome for c in outcomes.Book(shots).calls()] == ["open"] * 4
+    assert run_shot(shots, "S01", dry_run=True, check=False) == []
+    out = capsys.readouterr().out
+    assert "3 paid attempts so far, US$0.60" in out and "warn  S01" not in out
+    assert main(["status"]) == 0
+    assert "Paid results: used US$0.00, rejected US$0.00, open US$1.60" in capsys.readouterr().out
+    assert paid(shots).startswith("T")
+
 
 def sha(path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -379,6 +488,77 @@ def test_status_lists_paid_jobs_that_were_never_fetched(shots, capsys):
     assert "S01_T01_720p (job job-1" in out and "story-shorts shot S01 --recover job-1 --res 720p" in out
     assert "may have started: S02_T01_720p" in out
     assert "S02_T02" not in out and "S02_T03" not in out
+
+
+@pytest.mark.ffmpeg
+def test_take_add_never_logs_the_money_for_one_video_twice(shots, capsys):
+    clip = make_clip(shots / "out é" / "a patched clip.mp4", seconds=2.0, audio=False)
+    add = ["take", "add", "S01", str(clip), "--note", "patched", "--cost", "0.5"]
+    assert main(add) == 0
+    capsys.readouterr()
+    assert main(add) == 2
+    assert "already in the spend log as S01_T01_180p" in capsys.readouterr().err
+    paid_tid = paid(shots)  # a take of `shot`, whose call is logged, added again with a cost
+    own = shots / "06_generations" / f"S01_{paid_tid}_360p.mp4"
+    make_clip(own, seconds=2.0)
+    assert main(["take", "add", "S01", str(own), "--note", "copy", "--cost", "0.1"]) == 2
+    assert len(spend_lines(shots)) == 2 and len(takes(shots, "S01")) == 2
+    assert main(["take", "add", "S01", str(own), "--note", "copy", "--cost", "0"]) == 0
+    assert not list((shots / "06_generations").glob("_adding_*"))
+
+
+@pytest.mark.ffmpeg
+def test_a_free_take_is_never_counted_as_paid(shots):
+    """Not by the words of its note, and not through the id of a call that gave no video."""
+    spend.record(shots, "shot", "S01_T01_180p", 0.5, "billed, no video; no interaction id", extra={"no_video": True})
+    clip = make_clip(shots / "fix.mp4", seconds=2.0)
+    tid = take_cmd.add_take(shots, "S01", clip, note="sky recovered from T01, group G01 R01 piece 1 of 2", cost=0)
+    assert tid == "T02"  # T01 is the lost call's
+    [row] = takes(shots, "S01")
+    assert row.group is None and "recovered from" not in row.notes
+    assert not outcomes.Book(shots).paid("S01_T02_180p")
+    assert main(["take", "reject", "S01", "T01", "--kind", "motion", "--reason", "x"]) == 2  # no video to reject
+
+
+@pytest.mark.ffmpeg
+def test_takes_added_at_once_get_their_own_ids(shots, monkeypatch):
+    clips = [make_clip(shots / f"{n}.mp4", seconds=n) for n in (1.0, 2.0)]
+    real = take_cmd.next_free_take
+
+    def slow(*a, **k):
+        tid = real(*a, **k)
+        time.sleep(0.3)
+        return tid
+
+    monkeypatch.setattr(take_cmd, "next_free_take", slow)
+    runs = [threading.Thread(target=take_cmd.add_take, args=(shots, "S01", c), kwargs={"note": "x", "cost": 0})
+            for c in clips]
+    for t in runs:
+        t.start()
+    for t in runs:
+        t.join()
+    assert sorted(t.take for t in takes(shots, "S01")) == ["T01", "T02"]
+    saved = sorted((shots / "06_generations").glob("S01_*.mp4"))
+    assert sorted(map(sha, saved)) == sorted(map(sha, clips))  # neither wrote over the other
+
+
+def test_status_tells_a_job_a_process_is_on_from_one_left_behind(shots):
+    claims = shots / ".story-shorts" / "claims"
+    claims.mkdir(parents=True)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        for label, state, job, pid in (("S01_720p", "submitted", "job-1", other.pid),
+                                       ("S02_720p", "submitted", "job-2", dead_pid()),
+                                       ("S03_480p", "sent", None, dead_pid())):
+            (claims / f"{label}.json").write_text(
+                json.dumps({"label": label, "state": state, "job_id": job, "pid": pid, "ts": 0}), encoding="utf-8")
+        running, left, sent = outcomes.job_lines(shots)
+    finally:
+        other.kill()
+        other.wait()
+    assert running.startswith("Paid job running: S01_720p (job job-1") and "--recover" not in running
+    assert "story-shorts shot S02 --recover job-2 --res 720p" in left
+    assert "may have started: S03_480p" in sent and "story-shorts shot S03 --recover <job id> --res 480p" in sent
 
 
 def test_status_of_a_film_that_paid_for_nothing_adds_no_lines(shots):
