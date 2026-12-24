@@ -9,15 +9,16 @@ and then it starts so that "word" is said on the beat (without "word", its first
 refits by itself. `offset_s` is the one reader of both forms: every command that places a line goes through it.
 
 A line's slot runs from its start to the next line's start, else to the shot's end less TAIL_S. The shot's length is
-its planned "dur"; a line that is not recorded yet may also count on the min_s of the last timing.json. With neither,
-the slot is not known and nothing is said about it."""
+its planned "dur"; before a shot is planned, a line that is not recorded yet counts on the min_s of the last
+timing.json. With neither, the slot is not known and nothing is said about it. Nothing is heard before the film
+starts, so a line of the first shot that would start there is said so."""
 import json
 import math
 from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import folders, grouping, shot_fields, voice_onsets
-from story_shorts.narrate import VO_DIR, WPS, line_hash
+from story_shorts.narrate import VO_DIR, WPS, _read_takes, line_hash
 from story_shorts.project import ProjectError
 
 TAIL_S = 0.5  # what a shot keeps after its last line
@@ -34,6 +35,8 @@ class Slot(NamedTuple):
     words: int
     dur_s: float  # the recorded length, or the words at WPS
     recorded: bool
+    next_id: "str | None" = None  # the line that starts at end_s, when a line is what ends the slot
+    early_s: float = 0.0  # how long before the film the line would start; start_s is then 0
 
     @property
     def max_words(self) -> "int | None":
@@ -41,6 +44,9 @@ class Slot(NamedTuple):
 
     def overrun(self) -> "str | None":
         """The warning for a line that does not fit its slot, else None."""
+        if self.early_s:
+            return (f"narration {self.id}: would start {self.early_s:.2f} s before the film does, so it starts with "
+                    "the film: give it a later beat, its anchor word earlier in the line or a larger offset_s")
         if self.end_s is None:
             return None
         room = self.end_s - self.start_s
@@ -52,8 +58,9 @@ class Slot(NamedTuple):
             if self.words <= self.max_words:
                 return None
             what = f"{self.words} words (~{self.dur_s:.1f} s at {WPS:g} words a second)"
+        cut = f"cut it to {self.max_words} word{'s' if self.max_words > 1 else ''}, " if self.max_words else ""
         return (f"narration {self.id}: {what} will not fit its slot of {max(room, 0):.1f} s, from {self.start_s:.2f} s "
-                f"to {self.until}: cut it to {self.max_words} words, move it or lengthen the shot")
+                f"to {self.until}: {cut}move it or lengthen the shot")
 
 
 def anchor_of(line: dict) -> "dict | None":
@@ -99,6 +106,21 @@ def offset_s(root: Path, line: dict, *, wav: "Path | None" = None, head_s: float
     return round(named[beat] - head_s - lead, 3)
 
 
+def takes_of(root: Path) -> dict:
+    """takes.json for a reader that only advises: {} when it cannot be read."""
+    try:
+        takes = _read_takes(Path(root) / VO_DIR)
+    except (OSError, ProjectError):
+        return {}
+    return takes if isinstance(takes, dict) else {}
+
+
+def reworded(line: dict, takes: dict) -> bool:
+    """True when the line's recording is of other words (or another delivery) than the line has now."""
+    said = (takes.get(line["id"]) or {}).get("text_sha1")
+    return said is not None and said != line_hash(line)
+
+
 def recording(root: Path, line: dict, takes: dict) -> "tuple[Path | None, float | None]":
     """(WAV, seconds) of the line's recording when it is of the words the line has now; else (None, None)."""
     take = takes.get(line["id"])
@@ -126,7 +148,8 @@ def _timed_minimums(root: Path) -> dict:
 
 def slots(root: Path, lines: list, takes: dict, rewrite=()) -> "tuple[list[Slot], dict]":
     """(a Slot for each line, {line id: why it could not be placed}). A line whose id is in `rewrite` is taken as
-    about to be written again, so the last timing.json counts for it as it does for an unrecorded line."""
+    about to be written again, so where its shot is not planned the last timing.json counts for it as it does for
+    an unrecorded line."""
     from story_shorts import look_light  # lazily: it pulls in the image libraries
 
     spec = look_light.read_spec(root)
@@ -142,33 +165,37 @@ def slots(root: Path, lines: list, takes: dict, rewrite=()) -> "tuple[list[Slot]
             errors[x["id"]] = str(e)
             continue
         words = len(x["text"].split())
+        early = max(0.0, -start) if order and x.get("shot") == order[0] else 0.0
         by_shot.setdefault(x.get("shot", ""), []).append(
-            (start, x["id"], words, words / WPS if dur is None else dur, dur is not None))
+            (start + early, x["id"], words, words / WPS if dur is None else dur, dur is not None, early))
     out = []
     for sid, rows in by_shot.items():
         rows.sort(key=lambda r: r[0])
-        for n, (start, i, words, dur, recorded) in enumerate(rows):
-            end, until = None, ""
+        for n, (start, i, words, dur, recorded, early_s) in enumerate(rows):
+            end, until, next_id = None, "", None
             if n + 1 < len(rows):
-                end, until = rows[n + 1][0], f"the next line {rows[n + 1][1]}"
+                end, next_id = rows[n + 1][0], rows[n + 1][1]
+                until = f"the next line {next_id}"
             else:
                 length = planned.get(sid, 0)
-                if not recorded or i in rewrite:
-                    length = max(length, timed_min.get(sid, 0))
+                if not length and (not recorded or i in rewrite):
+                    length = timed_min.get(sid, 0)
                 if length:
                     end, until = length - TAIL_S, f"the end of {sid} ({length:g} s)"
                     k = order.index(sid) + 1 if sid in order else len(order)
                     early = min(by_shot.get(order[k], []), key=lambda r: r[0], default=None) if k < len(order) else None
                     if early and length + early[0] < end:  # the next shot's line starts in this one (a J-cut)
-                        end, until = length + early[0], f"{early[1]}, which starts before {order[k]}"
-            out.append(Slot(i, sid, start, end, until, words, dur, recorded))
+                        end, next_id = length + early[0], early[1]
+                        until = f"{next_id}, which starts before {order[k]}"
+            out.append(Slot(i, sid, start, end, until, words, dur, recorded, next_id, early_s))
     return out, errors
 
 
 def report(root: Path, lines: list, takes: dict, only=None) -> list[str]:
-    """One "warn" line for each line (of `only`, when given) that will not fit its slot or cannot be placed."""
+    """One "warn" line for each line that will not fit its slot or cannot be placed. With `only`, those of its lines
+    and those of a line one of them now runs into: an anchored line that was rewritten starts elsewhere."""
     found, errors = slots(root, lines, takes)
-    problems = [*errors.items(), *((s.id, s.overrun()) for s in found)]
+    problems = [(i, None, text) for i, text in errors.items()] + [(s.id, s.next_id, s.overrun()) for s in found]
     ids = [x["id"] for x in lines]
-    return [f"warn  {text}" for i, text in sorted(problems, key=lambda p: ids.index(p[0]))
-            if text and (only is None or i in only)]
+    return [f"warn  {text}" for i, after, text in sorted(problems, key=lambda p: ids.index(p[0]))
+            if text and (only is None or i in only or after in only)]

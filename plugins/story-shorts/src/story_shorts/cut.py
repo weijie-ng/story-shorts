@@ -345,6 +345,7 @@ def narration_lines(root, rows) -> list:
     if not (root / NARRATION_FILE).is_file() or not (root / VO_DIR / "takes.json").is_file():
         return []
     data = _load_narration(root)
+    takes = narration_place.takes_of(root)
     starts = {r["id"]: r["start_frame"] / FPS for r in rows}
     heads = {r["id"]: r.get("first_frame", 0) / FPS for r in rows}  # the take time each shot begins at
     length = sum(r["frames"] for r in rows) / FPS
@@ -359,6 +360,9 @@ def narration_lines(root, rows) -> list:
         wav = root / VO_DIR / f"{x['id']}.wav"
         if not wav.is_file():
             raise ProjectError(f"narration {x['id']}: {VO_DIR}/{x['id']}.wav does not exist; run `story-shorts narrate`")
+        if narration_place.reworded(x, takes):
+            print(f"warn  narration {x['id']}: its words changed since it was recorded; the cut plays the old "
+                  "recording (run `story-shorts narrate --dry-run`)")
         mono = read_audio(wav)[:, 0]
         loud = (abs(mono) > 0.004).nonzero()[0]
         lead, speech = (loud[0] / SR, (loud[-1] - loud[0]) / SR) if len(loud) else (0.0, len(mono) / SR)

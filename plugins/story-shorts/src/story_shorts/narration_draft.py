@@ -128,11 +128,14 @@ def _versions(reply: dict) -> list:
 
 
 def _save(root: Path, record: dict) -> Path:
-    """Write the paid reply to the next free qc/narration/draft_vN.json, never over an earlier one."""
+    """Write the paid reply to the next free qc/narration/draft_vN.json. N is free only when neither that file nor
+    draft_vN.md, which the user may have marked up, is there."""
     folder = root / DRAFT_DIR
     folder.mkdir(parents=True, exist_ok=True)
     for n in count(1):
         path = folder / f"draft_v{n}.json"
+        if path.with_suffix(".md").exists():
+            continue
         try:
             with open(path, "x", encoding="utf-8", newline="\n") as f:
                 json.dump(record, f, indent=2, ensure_ascii=False)

@@ -198,3 +198,11 @@ def test_cli_flag_clashes(story, monkeypatch, capsys, argv, said):
     monkeypatch.chdir(story)
     assert main(["narrate", *argv]) == 2
     assert said in capsys.readouterr().err
+
+
+def test_a_draft_the_user_marked_up_is_not_written_over(story):
+    md = story / "qc" / "narration" / "draft_v1.md"
+    md.parent.mkdir(parents=True)
+    md.write_text("my marks", encoding="utf-8")  # its .json was tidied away
+    assert run_draft(story, reviewer=FakeReviewer(REPLY)).name == "draft_v2.md"
+    assert md.read_text(encoding="utf-8") == "my marks"

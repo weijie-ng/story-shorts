@@ -277,3 +277,86 @@ def test_a_wrong_anchor_is_a_warning_before_recording(film, capsys, monkeypatch)
     monkeypatch.chdir(film)
     assert main(["narrate", "--dry-run"]) == 0
     assert "warn  narration N01: its anchor names beat" in capsys.readouterr().out
+
+
+def test_an_older_timing_does_not_stretch_a_planned_shot(film, capsys):
+    """What is reported before recording must be what is reported after it: the planned length is the shot's."""
+    _voice(film)
+    x = line("N01", "S01", "A long old line.", offset_s=0.5)
+    write_lines(film, [x])
+    record(film, x, ((0.0, 5.0),))
+    run_timing(film)  # min_s 6
+    write_shots(film, {"id": "S01", "dur": "4s"})
+    write_lines(film, [{**x, "text": "one two three four five six seven eight nine"}])
+    capsys.readouterr()
+    run_narrate(film, dry_run=True)
+    assert "warn  narration N01: 9 words" in capsys.readouterr().out
+
+
+def test_a_new_recording_is_not_held_to_the_timing_it_is_about_to_replace(film, capsys):
+    x = line("N01", "S01", "Short.", offset_s=0.3)
+    write_lines(film, [x])
+    record(film, x, ((0.0, 1.0),))
+    run_timing(film)  # min_s 3, and no planned shot
+    record(film, x, ((0.0, 4.0),))
+    capsys.readouterr()
+    run_timing(film)
+    assert "will not fit" not in capsys.readouterr().out
+
+
+def test_narrate_reports_a_rewrite_that_moves_an_anchored_line_onto_another(film, capsys):
+    _voice(film)
+    write_shots(film, {"id": "S01", "dur": "8s", "beats": {"lid": 4.0}})
+    first = line("N01", "S01", "One two three four five.", offset_s=0.0)
+    x = line("N02", "S01", "Open it.", anchor={"beat": "lid", "word": "open"})
+    write_lines(film, [first, x])
+    record(film, first, ((0.0, 2.5),))
+    record(film, x)
+    write_lines(film, [first, {**x, "text": "And now at long last they could open."}])
+    run_narrate(film, dry_run=True)  # only N02 is to be recorded, and it now starts on top of N01
+    assert "warn  narration N01: 2.5 s recorded will not fit its slot of 0.5 s" in capsys.readouterr().out
+
+
+def test_narrate_reports_a_rewrite_that_reaches_back_into_the_shot_before(film, capsys):
+    _voice(film)
+    write_shots(film, {"id": "S01", "dur": "4s"}, {"id": "S02", "dur": "8s", "beats": {"lid": 1.0}})
+    first = line("N01", "S01", "One two three four five.", offset_s=0.0)
+    x = line("N02", "S02", "Open it.", anchor={"beat": "lid", "word": "open"})
+    write_lines(film, [first, x])
+    record(film, first, ((0.0, 2.5),))
+    write_lines(film, [first, {**x, "text": "And now at long last they could open."}])
+    run_narrate(film, dry_run=True)
+    assert "N02, which starts before S02" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("placed", [{"anchor": {"beat": "early", "word": "open"}}, {"offset_s": -3.4}])
+def test_a_line_that_would_start_before_the_film_is_reported(film, placed):
+    write_shots(film, {"id": "S01", "dur": "4s", "beats": {"early": 0.1}}, {"id": "S02", "dur": "4s"})
+    x = line("N01", "S01", "Now at long last, they open.", **placed)
+    found, _ = narration_place.slots(film, [x], {})
+    assert found[0].start_s == 0.0 and found[0].max_words == 7  # the room there is, from the film's start
+    said = narration_place.report(film, [x], {})
+    assert len(said) == 1 and "N01: would start" in said[0] and "before the film does" in said[0]
+    later = {**x, "shot": "S02", "anchor": None, "offset_s": -1.0}
+    assert narration_place.report(film, [later], {}) == []  # only the film's first shot has nothing before it
+
+
+def test_a_line_with_no_room_is_not_told_to_cut_to_nothing(film):
+    write_shots(film, {"id": "S01", "dur": "3s"})
+    said, = narration_place.report(film, [line("N01", "S01", "Late.", offset_s=2.8)], {})
+    assert "slot of 0.0 s" in said and "cut it" not in said and said.endswith("move it or lengthen the shot")
+
+
+@pytest.mark.ffmpeg
+def test_cut_says_that_a_reworded_line_still_plays_the_old_recording(film, capsys):
+    from story_shorts.cut import build_cut
+
+    _cut_film(film, {"id": "S01", "beats": {"lid": 1.5}})
+    x = line("N01", "S01", "Open it.", anchor={"beat": "lid"})
+    write_lines(film, [x])
+    record(film, x, ((0.0, 0.5),))
+    build_cut(film, film / "07_edit" / "a.mp4", smooth=False)
+    assert "words changed" not in capsys.readouterr().out
+    write_lines(film, [{**x, "text": "Now open it."}])
+    build_cut(film, film / "07_edit" / "b.mp4", smooth=False)
+    assert "warn  narration N01: its words changed since it was recorded" in capsys.readouterr().out
