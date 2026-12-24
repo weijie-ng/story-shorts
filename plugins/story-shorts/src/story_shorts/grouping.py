@@ -92,8 +92,10 @@ def check_structure(spec: dict, caps) -> None:
                                    "a group is a run of consecutive shots")
         for m in members:  # E3
             if m.get("route", "blender") != "frames":
-                raise ProjectError(f'{gid}: {m["id"]} is a Blender shot; only "frames" shots can share a call '
-                                   "(a Blender shot is a restyle of its clay)")
+                kind, why = (("driver", "an edit of its driver video") if m.get("route") == "driver"
+                             else ("Blender", "a restyle of its clay"))
+                raise ProjectError(f'{gid}: {m["id"]} is a {kind} shot; only "frames" shots can share a call '
+                                   f"(a {kind} shot is {why})")
         total = sum(_secs(m) for m in members)  # E4
         limit, both = _limit(members, caps)
         if total > limit:

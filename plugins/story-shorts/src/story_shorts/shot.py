@@ -3,7 +3,8 @@ A group of shots (G01) is one call, made by group_take.py and split back into ta
 
 A Frames shot is generated from its start frames or its ingredients. A Blender shot (the default route) sends its
 approved clay to the restyle model (an edit) with its character and prop references; each result is trimmed back to the clay's
-real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/."""
+real length, and the untrimmed result, as paid for, stays in 06_generations/_raw/. A driver shot's paid step is not
+available yet: it is priced (retake_estimate) and nothing is sent."""
 import dataclasses
 import json
 import re
@@ -11,8 +12,8 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (approvals, check_clip, clay, conformance, folders, frame_sentence, media, spend, video_inputs,
-                          video_models)
+from story_shorts import (approvals, check_clip, clay, conformance, driver_files, film_facts, folders, frame_sentence,
+                          media, shot_fields, spend, video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -319,10 +320,17 @@ class RetakeEstimate(NamedTuple):
     seconds: float              # the length that is priced
 
 
+def _no_driver_step(shot) -> None:
+    if shot.route == "driver":
+        raise ProjectError(f"{shot.id} is a driver shot, and the driver route's paid step is not available yet: nothing "
+                           "was sent")
+
+
 def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, retry_shape=0) -> RetakeEstimate:
     """What `count` takes of `shot` at `res` cost: the lines the dry run prints, which `story-shorts status` and the
     Known flaws block also quote, so no two numbers differ. A Blender shot is priced as a restyle-model edit of its approved
-    clay's padded length (`padded_s`, else read from its clay.json); any other shot as a generation of its own length.
+    clay's padded length (`padded_s`, else read from its clay.json), a driver shot as a driver-model edit of its driver
+    render's length (the shot's own length before there is one); any other shot as a generation of its own length.
     A shot of a group also gets the group's numbers, from the same function that prints the retake choice.
     Free: a file read at most. Raises ProjectError for an unsupported resolution or a clay with no usable length."""
     sid = shot.id
@@ -330,6 +338,10 @@ def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, re
         padded_s = padded_s if padded_s is not None else _clay_lengths(root, cfg, sid)[1]
         est, seconds = spend.estimate_edit(cfg, padded_s * count, res), padded_s
         lines = [(f"{sid} {res} clay restyle {padded_s}s x{count}", est)]
+    elif shot.route == "driver":
+        seconds = driver_files.seconds(root, sid) or shot.duration
+        est = spend.estimate_edit(cfg, seconds * count, res, model=video_models.driver_record(cfg))
+        lines = [(f"{sid} {res} driver take {seconds:g}s x{count}", est)]
     else:
         est, seconds = spend.estimate_video(cfg, shot.duration * count, res), shot.duration
         lines = [(f"{sid} {res} {shot.duration}s x{count}", est)]
@@ -513,7 +525,15 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     cfg = load_config(root)
     if backend:
         cfg = dataclasses.replace(cfg, backend=backend)
+    if shot_fields.is_edit_only(shot_fields.shot_entry(root, sid)):
+        raise ProjectError(f'{sid} is an edit-only shot (its "edit" has "from"): it is made from another shot\'s take, '
+                           "so there is nothing to generate")
     shot = parse_shot(root, sid)
+    _no_driver_step(shot)
+    if refusal := film_facts.route_refusal(root):
+        if not dry_run:
+            raise ProjectError(refusal)
+        print(f"warn  {refusal}")
     caps = video_models.video_model_for(cfg, shot.route)  # a Blender shot is a restyle; also refuses gflow with a model that is not Omni
     res = res or caps.test_res
     if shot.route == "blender" and res not in caps.resolutions:
@@ -653,6 +673,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     root = Path(root)
     cfg = load_config(root)
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
+    _no_driver_step(shot)
     caps = video_models.video_model_for(cfg, shot.route)
     spend._check_res(res, caps)  # rejects an unsupported res
     real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None

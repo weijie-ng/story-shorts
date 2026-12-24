@@ -22,7 +22,7 @@ writing its rule set and one line in RULE_SETS. Advice only: they never change t
 import re
 from pathlib import Path
 
-from story_shorts import (happywan_checks, image_checks, look_light, model_table, omni_checks, tts_checks,
+from story_shorts import (happywan_checks, image_checks, look_light, model_table, omni_checks, shot_fields, tts_checks,
                           video_inputs, video_models, wording_checks)
 from story_shorts.project import ProjectError, load_config
 from story_shorts.prompt_check_types import Check, Finding
@@ -99,6 +99,8 @@ def warnings(root: Path, spec: dict) -> list[str]:
     defaults, variables = spec.get("defaults", {}), spec["variables"]
     rules, out, common = {}, [], COMMON(root, spec)
     for raw in spec["shots"]:
+        if shot_fields.is_edit_only(raw):  # it has no prompt to read
+            continue
         shot = {**defaults, **raw}
         route = shot.get("route", DEFAULT_ROUTE)
         name = family(root, route)

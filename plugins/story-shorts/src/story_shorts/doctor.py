@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import __version__, model_table, spend, video_inputs, video_models
+from story_shorts import __version__, model_table, shot_fields, spend, video_inputs, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -97,6 +97,11 @@ def run_checks(root: Path | None) -> list[Check]:
             except model_table.UnknownModel as e:  # a "/" video model with no record
                 keys, notes = [], []
                 checks.append(Check("[models] video", False, str(e)))
+            if shot_fields.has_driver_shot(root):  # only then: a film with none needs no key for the driver model
+                try:
+                    keys += [k for k in [video_models.driver_record(cfg).key_env] if k not in keys]
+                except ProjectError as e:
+                    checks.append(Check("[models] driver", False, str(e)))
             checks += [Check(note, True, "") for note in notes]  # said, so a typo is visible
             for key_env in keys:
                 if key_env == "GEMINI_API_KEY":
@@ -418,6 +423,8 @@ def film_routes(root: Path) -> list:
         return list(PROBES)
     used = {r for r, probe in PROBES.items() if probe.always}
     for shot in shots:
+        if shot_fields.is_edit_only(shot):  # made in the cut: no model is called for it
+            continue
         route = "frames" if shot.get("group") else shot.get("route", "blender")
         if isinstance(route, str) and route in video_models.ROUTE_ROLE:  # a route no table names is the prompts check's to refuse
             used.add(video_models.ROUTE_ROLE[route])

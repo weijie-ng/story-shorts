@@ -3,7 +3,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from story_shorts import __version__, approvals, clay, conformance, migrate, model_table, paid_results, spend
+from story_shorts import (__version__, approvals, clay, conformance, film_facts, gates, migrate, model_table,
+                          paid_results, spend)
 from story_shorts.project import ProjectError, find_root, load_config
 
 STAGES: list[tuple[int, str]] = [
@@ -320,6 +321,10 @@ def run(args) -> int:
     for line in format_status(cfg.title, prod, clay.stale_clay(root), unapproved, changed, review,
                               spec_lines(root) + paid_results.lines(root)):
         print(line)
+    for line in gates.lines(root):
+        print(line)
+    if refusal := film_facts.route_refusal(root):
+        print(f"Routes missing: {refusal}")
     for line in model_lines(cfg):
         print(line)
     problem = migrate.layout_report(root)
