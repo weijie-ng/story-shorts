@@ -39,6 +39,7 @@ class PaidVideo:
     path: "str | None"  # relative to the film, "/" separated; None for a billed call with no video
     note: str = ""  # the interaction id of a billed call, or what is known about a missing file
     recoverable: bool = True  # a billed call the backend said no command can recover is False
+    driver: bool = False  # a driver take, which no flag reruns
 
 
 @dataclass
@@ -71,8 +72,10 @@ def _usd(v: PaidVideo) -> str:
 
 
 def _refused(v):
+    after = ("Look at it; a driver take is never sent again on its own." if v.driver else
+             "Look at it, and see story-shorts shot --help for a rerun.")
     return (f"{v.path}{_usd(v)}: a video the check refused (wrong shape, or unreadable), kept as paid for; no take "
-            "was logged for it. Do not delete it. Look at it, and see story-shorts shot --help for a rerun.")
+            f"was logged for it. Do not delete it. {after}")
 
 
 def _billed(v):
@@ -180,6 +183,7 @@ def ledger(root) -> Ledger:
     root = Path(root)
     spent: dict = {}  # item -> usd, for the calls that gave a video
     billed: list = []
+    drivers: set = set()  # items a driver take paid for (an edit of one of its takes is not one)
     for e in spend.entries(root):
         item, detail = e.get("item"), e.get("detail")
         if e.get("command") not in ITEM_COMMANDS or not isinstance(item, str) or not ITEM.match(item):
@@ -187,6 +191,8 @@ def ledger(root) -> Ledger:
         usd = _float(e.get("usd"))
         if usd <= 0:
             continue
+        if e.get("route") == "driver":
+            drivers.add(item)
         if is_no_video(e):
             m = INTERACTION.search(detail) if isinstance(detail, str) else None
             billed.append((item, usd, m.group(1) if m else "", e.get("recoverable") is not False))
@@ -215,7 +221,8 @@ def ledger(root) -> Ledger:
                 first = stem not in seen
                 seen.add(stem)
                 state = _classify(root, path, folder, row, stem in spent)
-                videos.append(PaidVideo(stem, state, spent.get(stem, 0.0) if first else 0.0, _rel(root, path)))
+                videos.append(PaidVideo(stem, state, spent.get(stem, 0.0) if first else 0.0, _rel(root, path),
+                                        driver=stem in drivers))
             except (OSError, ValueError):
                 continue
     for item, usd in spent.items():

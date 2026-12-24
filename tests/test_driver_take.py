@@ -835,3 +835,24 @@ def test_status_names_a_driver_render_cut_off_and_a_job_to_fetch_and_not_a_done_
     claim = claims.path(driver, "S01_480p")
     _edit(claim, pid=0)  # the run that was stopped is gone
     assert "story-shorts shot S01 --recover gen-lost --res 480p" in status()
+
+
+def test_a_wrong_shape_driver_take_is_not_advised_a_rerun_or_a_probe(driver, clips, tmp_path):
+    wide = make_clip(tmp_path / "wide.mp4", seconds=4.875, size=(320, 180)).read_bytes()
+    assert take(driver, backend(accepted(), done(), (200, wide))) == []
+    lines = status_mod.spec_lines(driver) + paid_results.lines(driver)
+    text = "\n".join(lines)
+    assert "Off spec, driver edit on alibaba/happywan at 480p: 1 of 1 call" in text and "refused" in text
+    for wrong in ("--retry-shape", "doctor --live", "for a rerun"):
+        assert wrong not in text, text
+    # an edit of a driver shot's take is an ordinary edit, which can be rerun
+    raw = next(driver.glob("06_generations/**/_raw/*.mp4"))
+    spend.record(driver, "edit", "S01_T09_360p", 0.1, "gemini")
+    (raw.parent / "S01_T09_360p.mp4").write_bytes(wide)
+    edited = [x for x in paid_results.lines(driver) if "S01_T09_360p" in x]
+    assert edited and "for a rerun" in edited[0], paid_results.lines(driver)
+    # a size off an unverified list, and one the record has no list for
+    entry = {"command": "shot", "item": "S01_T09_480p", "task": "edit", "route": "driver", "model": "m", "res": "480p",
+             "off": ["size"], "got": {"size_unverified": True}, "asked": {}}
+    text = "\n".join(status_mod.spec_report([entry]))
+    assert "doctor --live" not in text and "unverified size list" in text, text

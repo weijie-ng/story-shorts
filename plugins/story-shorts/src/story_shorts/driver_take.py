@@ -256,7 +256,7 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
                                  result.detail(f"{cfg.backend}, driver edit {seconds:g}s{shot_cmd.shape_note(video)}"
                                                f"{cost_note}"),
                                  extra={**result.fields("edit", model, res), "job_id": video.last_id,
-                                        "prompt_words": len(shot.prompt.split())})
+                                        "route": "driver", "prompt_words": len(shot.prompt.split())})
                 if result.refused:
                     shot_cmd.keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
                     claim.done()
@@ -367,7 +367,8 @@ def _fetch(root: Path, shot, cfg, rec, job_id: str, res: str, check: bool, dry_r
         cost_note = f"; {video.cost_note}" if video.cost_note else ""
         spend.record(root, "shot", out.stem, cost,
                      result.detail(f"{cfg.backend}, driver edit {seconds:g}s, recovered{cost_note}"),
-                     extra={**result.fields("edit", video_models.driver_model(cfg), res), "job_id": job_id})
+                     extra={**result.fields("edit", video_models.driver_model(cfg), res), "job_id": job_id,
+                            "route": "driver"})
     if result.refused:
         shot_cmd.keep_wrong_shape(root, f"{sid} {tid}", out, result.refused, cfg.aspect)
         if claim:
