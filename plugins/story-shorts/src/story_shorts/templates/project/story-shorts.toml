@@ -26,7 +26,8 @@ image_size = "2K"
 video = "gemini-omni-1.2-flash"
 # Model that reviews stills and clips.
 review = "gemini-4-hydrogen"
-# Model that edits a "driver" shot's render into footage. Remove the "#" to change it.
+# Model that edits a "driver" shot's render into footage: "alibaba/happywan" or "alibaba/happywan-prime", both on
+# OpenRouter (OPENROUTER_API_KEY in .env). Remove the "#" to change it.
 # driver = "alibaba/happywan"
 
 [prices]
@@ -70,11 +71,11 @@ tts_per_s = 0.00025
 # models:end toml-prices
 
 [checks]
-# The limits the free checks flag at; remove a "#" to change one.
+# The limits the free checks flag at (provisional); remove a "#" to change one.
 # A step in light at a cut inside one scene, in L*: flagged as medium and as high.
 # light_step_medium = 4
 # light_step_high = 8
-# A head turned within this many degrees of the lens counts as looking into it.
+# In the clay and driver checks, a head turned within this many degrees of the lens counts as looking into it.
 # lens_deg = 35
 # How far a prop's size may be off its clay or driver render, in percent.
 # prop_size_pct = 10

@@ -15,11 +15,13 @@ Copy this `_template` folder to `characters/<name>/` for each character. See `ST
 All of them use a plain light-grey background, flat even lighting, no ground or contact shadow, no props in hand and no text. They are rendered in the film's locked style (`02_references/style/style.md`), so lock the style first.
 
 ## Source art
-- **Existing drawings or photos** (in `raw/`):
+- **Existing drawings or photos** (in `raw/`; a real person's photos go in this folder's `source/`):
 - **Keep from them:** (e.g. shape of the ears, hat, colours)
 - **Change for the film's style:**
 
-If you have source art, attach it as a `ref` on the portrait job and say "Redesign this character in the rendering style below. Keep its shapes, proportions and colours."
+If you have source art of an invented character, attach it as a `ref` on the portrait job and say "Redesign this character in the rendering style below. Keep its shapes, proportions and colours."
+
+A real person (`**Type:** real person`) has no portrait job: put at least two photos of them, each cropped to that person, in `source/`, and make `portrait.png` as a crop of one (art-designer skill, stage 6).
 
 ## User notes
 Each note the user gives about this character's look, dated and quoted exactly as they wrote it. Never edit, shorten or re-word one. Copy a note in before any rule below is changed.

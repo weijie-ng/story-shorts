@@ -1,4 +1,5 @@
 """The crew skills: frontmatter, commands, links, length."""
+import argparse
 import json
 import re
 from pathlib import Path
@@ -104,6 +105,16 @@ def test_own_flags_stop_at_the_script_arguments():
     assert _own_flags("clay", "S01 --bogus") == ["--bogus"]
 
 
+def _flags_of(parser) -> set:
+    """The flags a parser and its own subcommands know (`take answer --flag`)."""
+    known = set(parser._option_string_actions)
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for p in action.choices.values():
+                known |= _flags_of(p)
+    return known
+
+
 def test_command_flags_exist():
     parser, _ = cli._build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
@@ -111,7 +122,7 @@ def test_command_flags_exist():
         for cmd, rest in commands(text):
             if cmd not in sub.choices:
                 continue
-            known = set(sub.choices[cmd]._option_string_actions)
+            known = _flags_of(sub.choices[cmd])
             for flag in _own_flags(cmd, rest):
                 assert flag in known, f"{path.name}: `story-shorts {cmd}` has no {flag}"
 
@@ -120,10 +131,7 @@ def test_bare_flags_exist():
     """A backticked span with no `story-shorts <cmd>` in it (`--plain`, `--only P5 --force`) may only name
     flags that some subcommand, or the top-level parser, really has."""
     parser, _ = cli._build_parser()
-    sub = next(a for a in parser._actions if a.dest == "command")
-    known = set(parser._option_string_actions)
-    for p in sub.choices.values():
-        known |= set(p._option_string_actions)
+    known = _flags_of(parser)
     for path, text in all_docs().items():
         for span in code_spans(text):
             if COMMAND.search(span):
@@ -1603,7 +1611,7 @@ def test_art_designer_restyle_step_points_to_the_reference():
 
 def test_reviewer_checks_the_prompt_before_blaming_the_take():
     text = skill_md("reviewer")
-    assert "check these six, each a must-fix" in text
+    assert "check these seven, each a must-fix" in text
     para = _paragraph(text, "**Check the prompt before the take.**")
     assert REFERENCE_LINK in para
     assert "05_prompts/<shot>.md" in para
@@ -1941,7 +1949,7 @@ def test_camera_skill_and_reference_name_the_negatives_and_length_checks():
     for where, text in (("camera SKILL.md", rule), ("omni-prompting.md", negatives)):
         assert "Three shipped negatives" in text, where
         assert "has no materials yet" in text, where
-        assert "`story-shorts prompts` warns at each negative outside VOICE and SOUND" in text, where
+        assert "`story-shorts prompts` prints a `block` line at each negative outside VOICE and SOUND" in text, where
         assert "1,000 words" in text, where
     assert "1,000 words" in edits and re.search(r"is \d+ words", edits)
 
@@ -2063,14 +2071,15 @@ def test_reviewer_fills_the_look_and_light_lines():
     flat = _flat(text)
     assert "set continuity, look, light, logic and physics" in flat
     assert "`look` is the base look and the key's grade; `light` is the light and the weather" in flat
-    assert "In the stills, also check these six" in text
+    assert "In the stills, also check these seven" in text
     assert "**Look and light (REQUIRED for every take, flags or none):**" in text
     assert "the STYLE line, the mood key's paragraph and image, the LIGHTING line and the location's colour key" in flat
     take = _paragraph(text, "VERDICT S04 T02: fix")
     assert "\nLook and light: stills every 0.5 s read against STYLE, key warm-attic (02_references/style/colour-script/warm-attic.png)" in take
     assert "**Look and light across shots (REQUIRED for every scene sheet):**" in text
     assert "`Look and light <scene> (<shots>):`" in flat and "Look and light attic (S03,S05,S09):" in text
-    assert "`look` or `light` flag, `medium`" in flat and "limits of these flags are provisional" in flat
+    assert "`light`, medium from `[checks] light_step_medium` (4 L*) and high from `light_step_high` (8)" in flat
+    assert "`look` for colour, medium" in flat and "The limits are provisional" in flat
     assert "not yet measured; calibration on real takes sets it" in flat
     continuity = _flat((SKILLS / "reviewer" / "references" / "continuity.md").read_text(encoding="utf-8"))
     assert "## Look and light across a scene" in continuity or "Look and light across a scene" in continuity
@@ -2272,7 +2281,7 @@ def test_camera_retake_and_recovery_say_what_a_lone_group_call_sends_and_how_to_
 def test_the_facts_list_every_provisional_value_and_name_light_and_colour_as_78s():
     facts = section(_happywan_facts(), "Grouped takes")
     for need in ("PROVISIONAL_GROUP_SHOTS", "PROVISIONAL_GROUP_MIN_SHOT_S", "PROVISIONAL_CUT_MIN_STEP",
-                 "PROVISIONAL_CUT_RATIO", "look_light.PROVISIONAL_LIGHT_DL", "look_light.PROVISIONAL_LOOK_CHROMA", "look and light checks",
+                 "PROVISIONAL_CUT_RATIO", "light_step_medium", "look_light.PROVISIONAL_LOOK_CHROMA", "look and light checks",
                  "cuts_in_take", "group_max_shots", "group_min_shot_s", "cut_tol_s", "cut_search_s", "US$4.50", "US$6.30",
                  "10 to 12 minutes", "new draw", "never both", "only the first shot", "only the last"):
         assert need in facts, need
@@ -2292,7 +2301,7 @@ def test_the_group_test_procedure_is_written_with_its_decision_rules():
     text = GROUP_TEST.read_text(encoding="utf-8")
     for need in ("STORY_SHORTS_LIVE", "STORY_SHORTS_LIVE_FILM", "STORY_SHORTS_LIVE_MAX_USD", "story-shorts shot G01 --dry-run",
                  "story-shorts shot S02 --alone", "story-shorts check-clip S01", "group_compare.py", "G01_comparison.md",
-                 "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "look_light.PROVISIONAL_LIGHT_DL",
+                 "provisional", "group_max_shots", "cut_tol_s", "PROVISIONAL_CUT_MIN_STEP", "light_step_medium",
                  "look_light.PROVISIONAL_LOOK_CHROMA", "tests/live/README.md", "## Decisions", "model_table.py",
                  "identity", "cost", "at least 3 groups", "cut_search_s", "Who reads what"):
         assert need in text, need

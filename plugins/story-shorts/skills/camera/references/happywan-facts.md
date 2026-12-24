@@ -48,7 +48,7 @@ Several shots can be one call when a model's record says it can cut within a tak
 | `cut_tol_s` | 0.5 s, provisional: a cut this far off its plan is reported | `model_table.py` |
 | `cut_search_s` | 1 s, provisional: the split looks this far either side of a planned cut | `model_table.py` |
 | the cut finder | `PROVISIONAL_CUT_MIN_STEP` (8.0 grey levels) and `PROVISIONAL_CUT_RATIO` (3.0): the smallest frame change that counts as a cut, and its ratio to the change around it | `group_take.py` |
-| light and colour jump at a cut | `look_light.PROVISIONAL_LIGHT_DL` and `look_light.PROVISIONAL_LOOK_CHROMA`; these belong to the look and light checks, and their calibration owns the numbers | `look_light.py` |
+| light and colour jump at a cut | `[checks] light_step_medium` and `light_step_high`, and `look_light.PROVISIONAL_LOOK_CHROMA`; these belong to the look and light checks, and their calibration owns the numbers | `story-shorts.toml`, `look_light.py` |
 | longest group | the record's `max_s` (<!-- models:begin max-length alibaba/happywan -->45 s<!-- models:end max-length alibaba/happywan -->); with a start and an end frame, `max_two_frames_s` | `model_table.py` |
 
 - **Price.** The price is per second of output, so one call and several calls of the same seconds cost the same.
@@ -69,6 +69,8 @@ Read 2026-12-09; the edit rows measured on one film since. OpenRouter documents 
 | Price | per second of source video, input and output together: <!-- models:begin edit-price alibaba/happywan -->US$0.10 per second at 480p and US$0.20 at 720p<!-- models:end edit-price alibaba/happywan -->; Prime <!-- models:begin edit-price alibaba/happywan-prime -->US$0.1088 per second at 480p and US$0.224 at 720p<!-- models:end edit-price alibaba/happywan-prime --> |
 | Before the call | the driver is approved, unchanged since, and marked face-free by the user; the command prints what leaves the machine |
 | A stopped run | the job goes on and is billed. `story-shorts shot <id> --recover --res <480p or 720p>` fetches it by the record in `.story-shorts/claims/`, with no new charge; the same record refuses a second submit |
+
+Which jobs this edit fits, what it tends to get wrong and how to write its prompt are in [video-edit-routes.md](video-edit-routes.md).
 
 Extend adds <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan --> and returns only the new part. `reference_task_type` is a passthrough field whose values are undocumented.
 

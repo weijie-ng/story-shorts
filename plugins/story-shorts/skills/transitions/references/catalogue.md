@@ -105,7 +105,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** continuity of thought, anticipation; the next place is heard before it is seen.
 - **Not when:** the early sound is confusing (it plays under a tense moment in A and spoils it).
 - **Budget:** quiet. Use freely on narrated jumps.
-- **Built:** edit and sound. Director confirms the narration lines so one can start early. Editor moves B's sound (narration, ambience, music) back by 0.3 to 1 s.
+- **Built:** edit and sound. Director confirms the narration lines so one can start early. For a narration line, the director moves it (`offset_s`); the editor moves B's ambience or effects back by 0.3 to 1 s.
 - **AI risk:** low. Omni fades a clip's sound in over about 0.75 s, so lift the sound from a handle or from a separate bed rather than from the start of B's own audio.
 
 ### L-cut
@@ -125,7 +125,7 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** time or place has shifted inside one flow of action; a softer break than a cut. [VM] Also memory, comparison, a lyrical mood. A ripple dissolve signals a flashback. [SB]
 - **Not when:** a hard cut would do; a dissolve between every shot is a slideshow. Not on a beat of action or comedy. Not over a narration line start.
 - **Budget:** visible. Two or three in 60 s; none if the film is action.
-- **Built:** edit. Camera plans a held last second and first second, and clears the join of narration at stage 5 (the outgoing `dur` at least its last line's end plus D, the incoming first `offset_s` at least D). Editor checks that again in the rough cut and builds it in ffmpeg after the export, in the order `story-shorts:editor` gives (stage 13); each dissolve shortens the film by its own length.
+- **Built:** edit. Camera plans a held last second and first second, and clears the join of narration at stage 5 (the outgoing `dur` at least its last line's end plus D, the incoming first `offset_s` at least D). The cut builds it from `edit.dissolve_s` on the incoming shot (`story-shorts:editor`, stage 12), and the editor checks the join there; each dissolve shortens the film by its own length.
 - **AI risk:** low, and a dissolve is the cheapest fix for a same-framing time jump. Mid-dissolve, two frames overlap; keep the overlap short so that a clip mismatch does not look ghosted for long.
 
 ### Fade or dip to black

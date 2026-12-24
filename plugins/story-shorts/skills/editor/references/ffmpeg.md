@@ -2,11 +2,12 @@
 
 Run every command from the film folder, with paths relative to it. Each recipe was run with ffmpeg on a 24 fps 9:16 file with stereo AAC sound. None names a frame size, so they work as they are on 16:9 and at 720p. Replace the times, levels and file names with your own. The quoting works in bash and in PowerShell.
 
-`story-shorts cut` and `story-shorts export` do the cutting, the narration mix, the captions of narration lines, the music bed and the letterbox. These recipes are for the hand steps after the export (stage 13 of the editor skill), in this order: sound, then `DLG` or `TEXT` captions, then dissolves and dips. Each writes a new file named after the export it came from.
+`story-shorts cut` and `story-shorts export` do the cutting, a take's free edits (`edit` in `shots.json`, cross-dissolves and sounds from takes included), the narration mix, the captions of narration lines, the music bed and the letterbox. These recipes are for looking at files, and for the hand steps after the export (stage 13 of the editor skill), in this order: sound, then `DLG` or `TEXT` captions, then dissolves and dips. Each writes a new file named after the export it came from.
 
 ## Contents
 
 - Look before you change anything
+- Exact colour
 - Sound effects, bridges and pre-laps
 - Captions for `DLG` or `TEXT` lines
 - Dissolve or dip
@@ -38,6 +39,18 @@ The last frame of a clip. Check afterwards that the file exists:
 ```
 ffmpeg -v error -y -sseof -0.5 -i 08_exports/my-film_v1.mp4 -update 1 qc/cuts/last.png
 ```
+
+## Exact colour
+
+ffmpeg's default conversion between video and RGB (a PNG, a raw pipe) loses about 1.5 levels of brightness each way round, and it adds up over passes. On every conversion, both ways, put `flags=accurate_rnd+full_chroma_int` in the `scale` filter, or `-sws_flags accurate_rnd+full_chroma_int` as an output option; before `-i` it does nothing. A filter that stays in `yuv420p`, like the ones below, converts nothing.
+
+A frame of a take as a PNG, for `fix-frame` or for a measurement:
+
+```
+ffmpeg -v error -y -ss 2.00 -i 06_generations/S03_T02_720p.mp4 -frames:v 1 -vf "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24" qc/cuts/S03_T02_2.00s.png
+```
+
+`bt709` fits a take that is tagged so or not tagged at all; for one tagged `smpte170m` use `bt601` (`ffprobe -v error -select_streams v -show_entries stream=color_space -of csv=p=0 <take>`).
 
 ## Sound effects, bridges and pre-laps
 
@@ -79,6 +92,8 @@ ffmpeg -v error -y -i 08_exports/my-film_v1_sfx.mp4 -vf "subtitles=07_edit/text.
 The look differs from the export's narration captions (libass's default font, not the cream serif), so keep these few.
 
 ## Dissolve or dip
+
+A cross-dissolve between two shots is `edit.dissolve_s` on the incoming one, made by `story-shorts cut`. Use this recipe for a dip, or for a dissolve on a file that is already hand-made.
 
 This joins the two sides of a cut in the latest hand-step file: the export, or the file the last hand step wrote (here the effects mix, `my-film_v1_sfx.mp4`). It needs:
 - `T`, the cut time: the incoming shot's `start` in the rough cut's `.edl.json`, here 12.50;

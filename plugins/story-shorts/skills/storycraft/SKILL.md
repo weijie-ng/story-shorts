@@ -20,10 +20,11 @@ Storycraft progress:
 - [ ] Want vs need, and the flaw the want exposes
 - [ ] Central dramatic argument: one sentence someone could disagree with
 - [ ] Pick a structure (the Story Spine is usually enough for a short)
-- [ ] Narration voice: wordless, atmospheric or essential, in one named voice
+- [ ] Narration voice: wordless, atmospheric or essential, in one named voice and register
 - [ ] Beat sheet: one row per shot, with a pacing budget
 - [ ] Audits: theme ladder, setup and payoff, object states, constraints
 - [ ] Script: narration and action text timed to the shots
+- [ ] Read aloud: every narration line, in film order, as one piece
 ```
 
 Design the ending before the middle. A story that is not proven on paper is expensive to fix once clips exist, so run the beat sheet audits while a fix is still a re-typed row.
@@ -46,6 +47,18 @@ Answer with the artifact, not an offer to make it later: the beat sheet rows wit
 - Name the narration voice (essential, atmospheric or wordless) and its budget: at most about 2 to 3 spoken words per second of clip, written as a word count per row or in total.
 - Stay on the story in the answer: no camera, lens, lighting or palette, which belong to the other roles, and no commands or tools the plugin does not have.
 
+## Read the lines aloud
+
+A line that passes alone can sound wrong after its neighbour, and a rewrite after recording is paid for again. Before the script's yes, and after any line changes, read every line aloud in film order, start to end, and mark each one that:
+
+- sounds written rather than said, or trips the tongue;
+- repeats a word or a sentence shape from the line before;
+- leaves the register of the others;
+- in verse, bends the word order or adds filler to reach its rhyme;
+- has more words than its shot has room for.
+
+Fix the marked lines and read the whole set again. When the wording is open, give the user 2 or 3 complete short sets, each read in order, to choose and mix from; for a young children's film, make one of them rhyme.
+
 ## Wordless short
 
 Record "Wordless" as the voice decision and test it: would a viewer with the sound off still follow the want and the ending?
@@ -65,9 +78,10 @@ Run the first setup and payoff audit before any clip exists. After a cut, and ag
 
 - Stage 1, brief: the logline, the throughline, the final image, the length and the shot count (`treatment.md`).
 - Stage 1 also settles the narration voice (wordless, atmospheric or essential); stage 2's art designer records it in the voice file.
+- Stage 3 asks the narration register (how the narrator speaks: plain, warm, rhyming), which the director records on the brief's `Narration register` line.
 - Stage 3, script: the beat sheet becomes the rows of `01_story/script.md`; the narration rules in `screenplay.md` set what each line may say.
 - Stage 3 also checks each action against the character's body (no mouth, no hands): write only what the design can do.
-- Stage 4, narration: the lines are recorded (`story-shorts narrate`) and timed (`story-shorts timing`) before any picture; their timing sets each shot's length, clamped to <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> clips.
+- Stage 4, narration: the user approves only after hearing the recordings in order over free pictures (`story-shorts animatic --narration`, once stage 5 has listed the shots). For other complete versions of the lines, the editor can run `story-shorts narrate --draft` (paid). The lines are recorded (`story-shorts narrate`) and timed (`story-shorts timing`) before any picture is paid for; their timing sets each shot's length, clamped to <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length --> clips.
 
 Keep the user's decisions in the director's own files. This skill gives the reasoning and the checks, and the director records the result.
 

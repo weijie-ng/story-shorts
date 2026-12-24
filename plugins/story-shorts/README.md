@@ -9,6 +9,8 @@ Make a short AI film by talking to Claude Code. The plugin adds:
   (`blender-core`, `blender-animation`, `blender-character-rigging`, `blender-simulation`, `blender-rendering`,
   `blender-asset-qa`, `blender-scene-setup`, `blender-environment-kits`, `blender-geometry-nodes`);
 - agents: `art-designer`, `camera`, `layout`, `editor`, `reviewer`;
+- three routes for a shot: a Blender clay pass restyled by Omni, start frames, or, for photoreal films and films with real people, a textured Blender render that HappyWan edits;
+- free checks and fixes: motion faults in the blocking, likeness of real people, prop sizes, an animatic of the whole film, masked frame repairs (with your own ComfyUI), clean-plate patches and edits in the cut;
 - checks of look and light: the colour script (`02_references/style/colour-script.md`) and each shot's `mood` key, which `story-shorts prompts` warns about and `check-clip` and `check-cuts` read; the limits of the cut flags are provisional;
 - advice on every video, image and narration prompt the film writes (the prompts sent to the review model are not read yet), printed before the call: video prompts by the family of the video model, image prompts by `refs`, `frames` and `prompts`, and narration lines and the locked voice by `narrate`; each rule is declared with its source, and none changes an exit code;
 - grouped takes: when a video model's record says it can cut within a take, several shots can be one call (`"group"` in `shots.json`, `story-shorts shot G01`). The take is split back into one take per shot, and a group check compares the pieces. The caps (the record's `group_max_shots`, `group_min_shot_s` and `group_max_s`, and the cut finder's limits) are provisional until the live comparison in `tests/live/` has been run on real takes;
@@ -18,7 +20,10 @@ Make a short AI film by talking to Claude Code. The plugin adds:
 ## Requirements
 
 uv (the command runs through `uv run`; the first run installs the Python packages), ffmpeg with ffprobe, Blender 5.2
-or newer, and a Gemini API key in the film folder's `.env` as `GEMINI_API_KEY=...`.
+or newer, and a Gemini API key in the film folder's `.env` as `GEMINI_API_KEY=...`. A film that uses HappyWan or has a
+`driver` shot also needs `OPENROUTER_API_KEY=...` there. Optional tools (cloudflared, ComfyUI, face models), their
+licences and what leaves your machine are in the [repository README](../../README.md); a stylised film with invented
+characters needs none of them.
 
 ## Use
 

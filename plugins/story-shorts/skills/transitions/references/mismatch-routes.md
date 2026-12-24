@@ -31,6 +31,7 @@ Look at the last frame of A beside the first frame of B at phone size. Name what
 
 Cover or reduce the join so the viewer does not look at it.
 
+- A light step between two shots of one scene that nothing plans: the free tone match in the cut (`edit.tone`, `story-shorts:editor`, stage 12). Try it before the others.
 - A cutaway or an insert over the join (a reaction, a detail, a prop). The cutaway has to belong to the scene.
 - A reframe of one clip (`edit.reframe` zoom about a fixed point) to match scale, or to push a changed detail past the frame edge.
 - Trim the unstable or drifting frames at the head or tail, which is why the camera agent leaves handles.

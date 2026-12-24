@@ -91,7 +91,7 @@ Four places. Many transitions use two or three.
 |---|---|---|
 | **In the shot** | camera agent plans, layout agent builds it in Blender, Omni restyles it | foreground wipe, rack focus, defocus, whip pan, push into a dark surface, pull-out reveal, passing through a door |
 | **Across two clips** | camera agent plans, layout agent blocks both clips to match, Omni restyles each, the editor checks | match cut, graphic match, match on action |
-| **In the edit** | editor, with ffmpeg | dissolve, dip, wipe, iris, flash, smash cut, J-cut, L-cut, speed ramp |
+| **In the edit** | editor, in the cut or with ffmpeg | dissolve, dip, wipe, iris, flash, smash cut, J-cut, L-cut, speed ramp |
 | **In sound** | director confirms narration, editor places it | sound bridge, pre-lap, match sound, J-cut, L-cut |
 
 A choice made in the camera plan changes what the layout agent blocks, so decide the transition before blocking starts. Fixing a match cut after the clips are restyled costs a regeneration.
@@ -118,7 +118,7 @@ A choice made in the camera plan changes what the layout agent blocks, so decide
 - Keeps the transition inside the clip's length, with a clean frame at each end for the editor.
 
 **Editor (ffmpeg)**
-- Builds edit-side transitions: dissolve, dip, flash, wipe, speed ramp, J/L overlaps. Keep a dissolve to 0.5 to 1 s; a dip is longer.
+- Builds edit-side transitions: a dissolve in the cut (`edit.dissolve_s` on the incoming shot); dip, flash, wipe, speed ramp and J/L overlaps as the editor skill says. Keep a dissolve to 0.5 to 1 s; a dip is longer.
 - Places sound: bridge, pre-lap, room tone across the join. Listen to each join; the smooth cut carries the outgoing sound on under Omni's fade-in.
 - Remembers that every dissolve shortens the film by its length. The order of the export, sound effects, captions, dissolves and dips is in `story-shorts:editor` (stage 13).
 - Reports any join that fails a first-time viewer's read to the director, with the route from the mismatch file that fits.
@@ -168,7 +168,7 @@ For each join, return one line plus, if not a hard cut, a role table:
 S05 -> S06: dissolve 0.8 s, same-framing time jump (dusk to night)
   camera: hold last 1 s of S05 and first 1 s of S06 still
   layout: none
-  editor: dissolve after the export, in the editor skill's order; shortens film by 0.8 s
+  editor: dissolve_s 0.8 on S06's edit, made by the cut; shortens film by 0.8 s
   sound: music holds under it
   budget: visible 2 of 3
   risk: lighting jump reads as a glitch at a hard cut, so the dissolve is the fix
