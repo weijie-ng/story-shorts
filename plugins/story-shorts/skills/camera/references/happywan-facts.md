@@ -1,6 +1,6 @@
 # HappyWan
 
-What HappyWan can do through OpenRouter, what story-shorts offers of it, and what to plan around. Values come from OpenRouter's model catalog and API reference, read 2026-12-09; prices and limits change, so check the pages before quoting a number. What to write in a prompt, item by item, is in [happywan-prompting.md](happywan-prompting.md). Omni's facts are in [google-flow-omni.md](google-flow-omni.md).
+What HappyWan can do through OpenRouter, what story-shorts offers of it, and what to plan around. Values come from OpenRouter's model catalog and API reference, read 2026-12-09, and, where named, from Alibaba's own API reference, read 2026-12-25 and untried here; prices and limits change, so check the pages before quoting a number. What to write in a prompt, item by item, is in [happywan-prompting.md](happywan-prompting.md). Omni's facts are in [google-flow-omni.md](google-flow-omni.md).
 
 ## Contents
 
@@ -16,13 +16,13 @@ What HappyWan can do through OpenRouter, what story-shorts offers of it, and wha
 |---|---|---|
 | Model | `"alibaba/happywan"`, and `"alibaba/happywan-prime"` (the fast one, same abilities), set as `[models] video` in `story-shorts.toml`. One provider, Alibaba Cloud Int. Not eligible for zero data retention; not in EU in-region routing. The blender route keeps running on Omni; a `driver` shot's edit runs on HappyWan | catalog, model page |
 | Clip length | <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan -->, whole seconds, 24 fps | catalog, model page |
-| Resolution | 480p tests and 720p keepers are offered. 1080p exists on OpenRouter and is not offered, because the cut is made at 720p. There is no 360p | catalog |
+| Resolution | 480p tests and 720p keepers are offered. 1080p, and 4K on Prime (US$0.51 per output second and US$0.31 per input second, read 2026-12-25), exist on OpenRouter and are not offered, because the cut is made at 720p. There is no 360p | catalog |
 | Aspect ratios | 16:9, 4:3, 1:1, 3:4, 9:16, 21:9. A generation sends `aspect_ratio`, never `size`; an edit sends neither. OpenRouter does not promise the returned shape, so check it | catalog, API reference |
 | Tasks | generate, edit, extend. Frame roles: `first_frame` and `last_frame` | catalog |
 | Inputs | text, image, video, audio. An image goes as an https URL or a base64 data URL. A video or audio file must be a public https URL on HappyWan; private and localhost URLs are refused | API reference |
-| Reference limits | up to <!-- models:begin max-images alibaba/happywan -->50<!-- models:end max-images alibaba/happywan --> images, 10 videos and 10 audio clips (the model page). Counts and file limits are not documented by OpenRouter. story-shorts offers images only, up to <!-- models:begin max-images alibaba/happywan -->50<!-- models:end max-images alibaba/happywan -->, and refuses a set (location) reference until one live test shows it holds | model page |
+| Reference limits | up to <!-- models:begin max-images alibaba/happywan -->50<!-- models:end max-images alibaba/happywan --> images, 10 videos and 10 audio clips (the model page). OpenRouter documents no counts or file limits; Alibaba states the same counts and at most 30 MB an image (240 to 8000 px a side), 200 MB a video and 15 MB an audio file. story-shorts offers images only, up to <!-- models:begin max-images alibaba/happywan -->50<!-- models:end max-images alibaba/happywan -->, and refuses a set (location) reference until one live test shows it holds | model page, Alibaba API reference |
 | Frames and references | `frame_images` takes precedence over `input_references`, so references are probably dropped. A `frames` shot sends its frames or its references, never both; frames win | API guide |
-| Prompt length | no limit documented by OpenRouter; two other providers state 25,000 characters (Runware, varg) | API reference, Runware, varg |
+| Prompt length | 25,000 characters by Alibaba, the model's maker, which cuts off the rest; OpenRouter documents no limit | Alibaba API reference, API reference |
 | Audio | `generate_audio` is true in the catalog and can default to false elsewhere, so story-shorts always sends it, on unless the shot is muted in `shots.json` (then off) | catalog, API guide |
 | Seed | supported, not guaranteed to repeat | catalog |
 | Price | per second of output, by resolution. Standard: <!-- models:begin price-list alibaba/happywan -->0.05 (480p), 0.10 (720p)<!-- models:end price-list alibaba/happywan -->, 0.20 (1080p) US dollars. Prime: <!-- models:begin price-list alibaba/happywan-prime -->0.068 (480p), 0.14 (720p)<!-- models:end price-list alibaba/happywan-prime -->, 0.28 (1080p). Input video is billed too, on edit and extend: standard 0.05, 0.10, 0.20; Prime 0.0408, 0.084, 0.168 per second. <!-- models:begin max-clip-cost -->a 45 s clip at 720p costs US$4.50 on HappyWan and US$6.30 on HappyWan Prime<!-- models:end max-clip-cost -->. Extend also bills the last 15 s of its source (Martini only) | catalog, Martini |
@@ -72,19 +72,17 @@ Read 2026-12-09; the edit rows measured on one film since. OpenRouter documents 
 
 Which jobs this edit fits, what it tends to get wrong and how to write its prompt are in [video-edit-routes.md](video-edit-routes.md).
 
-Extend adds <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan --> and returns only the new part. `reference_task_type` is a passthrough field whose values are undocumented.
+Extend adds <!-- models:begin clip-length alibaba/happywan -->2 to 45 s<!-- models:end clip-length alibaba/happywan --> and returns only the new part. `reference_task_type` is a passthrough field on OpenRouter; Alibaba's values are `auto` (the default), `reference`, `edit` (with `ratio` adaptive and `duration` -1) and `extend`.
 
 ## Not documented
 
-Read 2026-12-09. OpenRouter gives no answer on these:
+Read 2026-12-09. OpenRouter gives no answer on these (the file limits, the longest prompt and the `reference_task_type` values are Alibaba's, above):
 
-- file size, pixel and format limits for images, and per-request counts
-- the longest prompt
 - whether the returned shape matches `aspect_ratio`
-- the values of `reference_task_type`, and the provider slug it is passed under
+- the provider slug `reference_task_type` is passed under
 - whether `extend` and `previous_job_id` work for HappyWan
 - video-specific rate limits
 
 Every measured prompting result comes from other providers (fal, Martini's own, Runware), so none of it is proven on OpenRouter's endpoint.
 
-Sources: [OpenRouter video guide](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) · [OpenRouter videos API reference](https://openrouter.ai/docs/api_reference/videos) · [OpenRouter video model catalog](https://openrouter.ai/api/v1/videos/models) · [HappyWan model page](https://openrouter.ai/alibaba/happywan) · [Martini](https://www.martini.film/models/happy-wan/prompting-guide) · [varg](https://github.com/vargHQ/awesome-happywan-prompts) · [Morphic](https://morphic.com/resources/how-to/happy-wan-guide) · [Runware](https://runware.ai/docs/models/alibaba-happywan/guides/prompting)
+Sources: [OpenRouter video guide](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) · [OpenRouter videos API reference](https://openrouter.ai/docs/api_reference/videos) · [OpenRouter video model catalog](https://openrouter.ai/api/v1/videos/models) · [HappyWan model page](https://openrouter.ai/alibaba/happywan) · [Martini](https://www.martini.film/models/happy-wan/prompting-guide) · [varg](https://github.com/vargHQ/awesome-happywan-prompts) · [Morphic](https://morphic.com/resources/how-to/happy-wan-guide) · [Runware](https://runware.ai/docs/models/alibaba-happywan/guides/prompting) · [Alibaba API reference](https://www.alibabacloud.com/help/en/model-studio/happywan-video-generation-api-reference)

@@ -77,7 +77,7 @@ PROVISIONAL_GROUP_SHOTS = 4
 PROVISIONAL_GROUP_MIN_SHOT_S = 3
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
-                  "Omni's top resolution is 720p; use 360p or 720p.",
+                  "story-shorts runs Omni at 360p or 720p; use one of them.",
              whole_seconds_in=True, label="Omni", prices={"360p": 0.023, "720p": 0.07}, edit_prices={"360p": 0.036, "720p": 0.11},
              provisional=(("edit", "720p"),))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,

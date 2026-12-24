@@ -61,7 +61,7 @@ A sheet holds at most 8 shots: a longer scene goes on in `scene_<scene>_p2.png` 
 
 `check-cuts` writes `qc/cuts/<cut>/join_<A>_<B>.png` for every cut: four stills of the last second of shot A, four of the first second of shot B, what each declares (`state_out`, `state_in`) and what differs. Read every sheet, the ones with nothing declared different too, because a declaration can be wrong or missing:
 
-1. For each character and story prop: where it is at the end of A, where at the start of B, and how it got there. It must have stayed, been seen to move, or left and come in by a way that agrees (the screen side, the door).
+1. For each character and story prop: where it is at the end of A, where at the start of B, and how it got there. It must have stayed, been seen to move, or left and come in by a way that agrees (the screen side, the door). Check its condition too: which hand holds it, a lid or drawer open or shut, wet, torn, dirty or bandaged. Nothing heals, dries or closes by itself, and B does not redo what A finished (a few frames of overlap on a cut on action are fine).
 2. The door open or shut, the light and the room, the same way.
 3. A `not explained:` line is a finding to confirm on the stills; a `planned:` one must still read to a viewer who has no `state_reason`.
 4. Write the `Join:` line. Something that appears, vanishes, jumps to another place or changes state with nothing showing how is a **must-fix**; name the free fix first (a trim before it leaves the frame, a change of blocking so that the next shot starts where this one ends, footage reused to show the move).

@@ -21,6 +21,10 @@ UPLOAD_POLL_S = 2  # the Files API processes a video before it can be used: ask 
 UPLOAD_POLL_MAX = 150  # ... and give up after this many asks (about 5 minutes)
 SHAPE_EDIT = "edit task, uploaded clip"
 SHAPE_GENERATE = "generate, frames or references"
+# Google's Omni skill: an edit refused by region answers quickly with no video and no output tokens. Not tried by us.
+NO_EDIT_HINT = ("an edit that gives no video and no output tokens may be Google's region limit: it does not edit an uploaded "
+                "video in the EEA, Switzerland or the UK (some US states too, its Omni skill says), so a `blender` restyle "
+                "and `edit` do not work there (camera/references/google-flow-omni.md)")
 
 
 def _image_item(path, max_side=None):
@@ -202,6 +206,8 @@ class OmniAPI:
                 print(f"this call was billed (US${self.billed:.3f}) but gave no video; "
                       + (f"its interaction id is {self.last_id}" if self.last_id
                          else "the reply had no interaction id, so it cannot be recovered"))
+            if self.last_shape == SHAPE_EDIT and not usage.get("total_output_tokens"):
+                print(NO_EDIT_HINT)
             return None
         return self.cost(usage)
 

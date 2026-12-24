@@ -407,3 +407,25 @@ def test_the_poll_goes_through_the_client_that_uploaded(closing_sdk, tmp_path):
     clip.write_bytes(b"x")
     assert OmniAPI("k", "m", PRICES)._upload_clip(clip) is not None
     assert ("get", "files/abc") in transport.requests
+
+
+@pytest.mark.parametrize("call, tokens, hinted", [("edit", 0, True), ("edit", None, True), ("edit", 40, False),
+                                                  ("generate", 0, False)])
+def test_an_edit_with_no_video_and_no_output_tokens_names_the_region_limit(monkeypatch, uploads, tmp_path, capsys,
+                                                                         call, tokens, hinted):
+    usage = {"total_input_tokens": 10} | ({} if tokens is None else {"total_output_tokens": tokens})
+
+    class NoVideo(_Reply):
+        def read(self):
+            return json.dumps({"id": "i1", "usage": usage}).encode()
+
+    monkeypatch.setattr(omni_api.urllib.request, "urlopen", lambda req, timeout=None: NoVideo())
+    api = OmniAPI("k", "m", PRICES)
+    if call == "edit":
+        clip = tmp_path / "c.mp4"
+        clip.write_bytes(b"x")
+        assert api.edit(clip, "i", "360p", tmp_path / "o.mp4") is None
+    else:
+        assert api.generate("p", [], "", "360p", 5, tmp_path / "o.mp4") is None
+    assert api.billed == 0  # the billing is as before
+    assert ("region limit" in capsys.readouterr().out) is hinted

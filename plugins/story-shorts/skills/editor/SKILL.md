@@ -96,7 +96,7 @@ A shot's `"edit"` object in `shots.json` changes how the cut shows its take: fre
 
 After a `drop`, `speed` or `reverse`, check where the shot's narration line and effects now fall.
 
-**`tone`.** `match_prev` takes the previous shot's light and colour at the head and eases to the shot's own by the tail, `match_next` is the mirror, `match_both` ramps between the two neighbours; `{"curve": [[20, 16], [60, 52]]}` bends L* (0 to 100) by hand, brightness only. Start from the line the `light` flag of `check-cuts` names. A shot under about 3 s may not close a large step from one side: read the figure `cut` prints after the arrow. The match was tuned on one film (provisional), so look at the faces.
+**`tone`.** `match_prev` takes the previous shot's light and colour at the head and eases to the shot's own by the tail, `match_next` is the mirror, `match_both` ramps between the two neighbours; `{"curve": [[20, 16], [60, 52]]}` bends L* (0 to 100) by hand, brightness only. Start from the line the `light` flag of `check-cuts` names. A shot under about 3 s may not close a large step from one side: read the figure `cut` prints after the arrow. The match moves a shot's mean light and colour, so between neighbours that show different things (a wide, then a close-up of a red coat) it reads the framing as a light step and tints what was right: there, bend brightness only, with `curve`, or leave it. The match was tuned on one film (provisional), so look at the faces and the background.
 
 **`reframe`.**
 

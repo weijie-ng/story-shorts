@@ -42,6 +42,7 @@ Take the free rows first. A paid fix is quoted with `--dry-run` and needs the ca
 - It takes a clip of whole seconds, <!-- models:begin restyle-clip-length -->3 to 15 s<!-- models:end restyle-clip-length -->, and up to <!-- models:begin restyle-max-images -->6<!-- models:end restyle-max-images --> references. Google advises references for at most two characters.
 - The request cannot set shape or length, so a wrong-shape result happens and is billed (`--retry-shape 1` when the director's hand-off quotes it).
 - It redraws the whole clip. The target can come back unchanged, or something not asked for can change: a second copy of a key prop, a fabric moved over a character.
+- It cannot change a voice (Google: voice editing is not supported, and no voice sample can be sent), so a wrong line or voice needs a new take. The take's own sound goes in with the clip, and Google's Omni skill says it is kept or slightly adapted, not made anew (read 2026-12-25, untried here).
 - Ask for one narrow change and name what stays: "change only the colour and weave of the blanket, keeping its shape and folds". "Change the blanket to match" reshapes it.
 - A take that shows real faces goes to Google with the edit: say so when you quote it.
 - **Compare it with its source.** `story-shorts check-clip` of the edited take writes `qc/clips/<shot>_<take>_edit.png` (source left, edit right) and lists new, missing or changed things as `collateral`. Watch the whole clip against the old one; when anything else changed, keep the source take.
