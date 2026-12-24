@@ -318,8 +318,9 @@ def test_a_reference_is_not_approved_unmeasured(film_ann, monkeypatch):
     _sheet(film_ann)
     monkeypatch.undo()
     monkeypatch.setenv(faces.CACHE_ENV, str(film_ann / "no-cache"))
-    with pytest.raises(ProjectError, match="cannot be measured.*check-faces --setup"):
+    with pytest.raises(ProjectError, match="cannot be measured.*check-faces --setup") as refused:
         approvals.approve(film_ann, SHEET)
+    assert "crop" not in str(refused.value) and "--override" not in str(refused.value)  # only the download is missing
     assert "not measured" not in approvals.approve(film_ann, SHEET, override="no models here")
 
 

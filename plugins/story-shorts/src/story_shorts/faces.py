@@ -144,6 +144,10 @@ def _same_face(a, b) -> bool:
     return both / (one + two - both) > 0.3 or both / min(one, two) > 0.7
 
 
+class ModelsMissing(ProjectError):
+    """The face models are not downloaded: nothing about the pictures can be said until they are."""
+
+
 class Engine:
     """YuNet and SFace on the CPU. `id` names the pair, so cached embeddings are dropped when a model changes."""
 
@@ -154,7 +158,7 @@ class Engine:
         import numpy as np
 
         if model_problems():  # its lines name this machine's cache folder, and a film's reports keep this message
-            raise ProjectError("the face models are missing: run `story-shorts check-faces --setup`")
+            raise ModelsMissing("the face models are missing: run `story-shorts check-faces --setup`")
         data = [np.fromfile(str(cache_dir() / m.file), np.uint8) for m in MODELS]  # any path, as bytes
         empty = np.empty(0, np.uint8)
         level = cv2.utils.logging.getLogLevel()
