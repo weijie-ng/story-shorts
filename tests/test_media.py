@@ -332,3 +332,20 @@ def test_encode_images_converts_exactly_and_tags_bt709(tmp_path):
     assert media.colour_tags(mp4) == media.BT709
     # BT.709 limited range: Y = 16 + 219 * (0.2126 R + 0.7152 G + 0.0722 B) / 255; with BT.601 it would be near 91
     assert media.mean_luma(mp4) == pytest.approx(16 + 219 * (0.2126 * 200 + 0.7874 * 40) / 255, abs=1)
+
+
+@pytest.mark.parametrize("matrix,tagged", [("bt709", False), ("bt709", True), ("smpte170m", True)])
+def test_a_still_is_read_with_the_clips_own_matrix_and_an_untagged_clip_as_bt709(tmp_path, matrix, tagged):
+    from PIL import Image
+
+    clip = tmp_path / "a.mp4"
+    vf = f"format=rgb24,scale=out_color_matrix={matrix}:out_range=tv:flags={media.EXACT},format=yuv420p"
+    if tagged:
+        vf += f",setparams=colorspace={matrix}:color_primaries=bt709:color_trc=bt709:range=tv"
+    else:
+        vf += ",setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown:range=unknown"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xc86428:size=64x64:rate=24:d=0.5",
+                    "-vf", vf, "-c:v", "libx264", "-crf", "10", str(clip)], check=True, capture_output=True)
+    for still in (media.frame_at(clip, tmp_path / "at.png", 0.0), media.last_frame(clip, tmp_path / "last.png")):
+        got = Image.open(still).convert("RGB").getpixel((32, 32))
+        assert all(abs(g - w) <= 2 for g, w in zip(got, (200, 100, 40))), got

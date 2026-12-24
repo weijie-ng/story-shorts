@@ -934,10 +934,10 @@ SAME = (("S01", "A"), ("S02", "A"))
 def test_a_brightness_jump_inside_a_scene_is_a_light_flag_at_the_cut(film):
     data = _cut_report(film, SAME, {"S01": "0x202020", "S02": "0xe0e0e0"})
     flags = _look_flags(data)
-    assert [(f["category"], f["severity"]) for f in flags if f["category"] == "light"] == [("light", "medium")]
+    assert [(f["category"], f["severity"]) for f in flags if f["category"] == "light"] == [("light", "high")]
     light = next(f for f in flags if f["category"] == "light")
     assert light["at"] == data["cuts"][0]["time"] and "at the cut S01>S02" in light["text"]
-    assert "provisional limit" in light["text"]
+    assert "limit 4 L*, high from 8" in light["text"]
 
 
 def test_a_colour_jump_at_equal_brightness_is_a_look_flag(film):
@@ -990,7 +990,7 @@ def test_the_report_gives_the_provisional_limits(film):
     from story_shorts import look_light
 
     data = _cut_report(film, SAME, {"S01": "0x808080", "S02": "0x808080"})
-    assert data["look_limits"] == {"light_dl": look_light.PROVISIONAL_LIGHT_DL,
+    assert data["look_limits"] == {"light_step_medium": 4, "light_step_high": 8, "window_s": 1.0,
                                    "look_chroma": look_light.PROVISIONAL_LOOK_CHROMA, "provisional": True}
 
 

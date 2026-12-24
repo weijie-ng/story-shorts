@@ -12,8 +12,23 @@ The default (smooth) build also hides what Omni does at a cut:
   - Omni fades every clip's sound in over ~0.75 s. The outgoing shot's sound carries on under the
     next shot's fade-in for TAIL_S (an L-cut) and every joint gets an XF_S crossfade.
   - Peaks are held under -1 dBFS.
+  - A dissolve ("edit": {"dissolve_s": N}) blends a shot's first N seconds with the last N of the one before it, so
+    the cut gets N seconds shorter; their sound crossfades over the same time.
   - A shot can be reframed in the edit with "edit": {"reframe": {...}} in shots.json: "zoom"
     (1.08 = 8% closer), "anchor_y" (the point that stays put) and optionally "ease_in_s".
+  - A light step at a cut is closed with "edit": {"tone": ...}: "match_prev" (the shot's start takes the previous
+    shot's brightness and colour, easing to its own by its end), "match_next" (the mirror), "match_both" (a ramp from
+    one to the other) or {"curve": [[in, out], ...]} in L*. See tone.py; the edit list records each step before and
+    after. A tone on either side of a chained cut replaces the colour shift of its ease.
+
+Edits that pick or reorder frames ("from", "drop", "reverse", "speed", "hold_s", "pingpong_s", see edit_ops) are
+applied first, in both builds: the take with them is written to a temporary file (edit_take) and read like any take.
+"sfx" sounds are laid at their second of the shot, after the narration's ducking unless "under_narration". The take
+files are only read. The edit list records each operation ("ops"), and a dissolve makes a shot's start_frame fall
+before the end of the one before it.
+
+Colour is exact: every take is read with its own matrix and range (providers differ) and the cut is written bt709,
+each shot encoded on its own, so changing one shot's edit leaves the other shots' pixels as they were.
 
 The cut keeps the kept takes' frame size: the largest of them, never above Omni's top resolution
 (720p: 720x1280 for 9:16, 1280x720 for 16:9, by the film's aspect). Takes of different sizes are all scaled to that size, with a warning.
@@ -31,11 +46,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import edit_ops, edit_take, folders, interpolate, look_light, media, shotfile, tone
 from story_shorts.check_cuts import camera_move
-from story_shorts.edit_ops import EDIT_KEYS
+from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_join, total_frames
+from story_shorts.edit_take import quietest_stretch
 from story_shorts.known_flaws import format_known_flaws, known_flaws, unreadable_notice
-from story_shorts.media import FPS, SR, clip_frames, clip_size, frame_size, has_audio, require_ffmpeg
+from story_shorts.look_light import WINDOW_FRAMES
+from story_shorts.media import FPS, SR, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
+from story_shorts.media import capture as _capture, stderr_tail as _tail
 from story_shorts.outcomes import open_flag_lines
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.shotfile import kept_take
@@ -68,6 +86,11 @@ def _shots(root: Path) -> list:
         if edit is not None and not (isinstance(edit, dict) and _valid_reframe(edit.get("reframe"))):
             raise ProjectError(f'{folders.PROMPTS}/shots.json: {s["id"]}: "edit" must be like {{"reframe": {{"zoom": 1.06, '
                                f'"anchor_y": 0.5, "ease_in_s": 1.5}}}}, with numbers ("zoom" is required)')
+        if isinstance(edit, dict):
+            where = f'{folders.PROMPTS}/shots.json: {s["id"]}'
+            check_edit(edit, where)
+            if edit.get("tone") is not None:  # null is unset
+                check_tone(edit["tone"], where)
         _check_audio(s)
     return shots
 
@@ -119,32 +142,126 @@ def shot_range(arg, ids):
     return ids[i:j + 1]
 
 
+def _take_of(root: Path, shot: str, take: "str | None", user: str) -> tuple:
+    """(clip, Take) of shot `shot` for the "from" or "sfx" of shot `user`: the take named, else the kept one."""
+    if take is None:
+        clip, found = kept_take(root, shot)
+        if clip is None:
+            raise ProjectError(f"{user}: its edit uses {shot}, which has no kept take")
+        return clip, found
+    for found in shotfile.takes(root, shot):
+        clip = root / folders.GENERATIONS / f"{shot}_{found.take}_{found.res}.mp4"
+        if found.take == take and clip.is_file():
+            return clip, found
+    raise ProjectError(f"{user}: its edit uses {shot} {take}, which is not a take on disk")
+
+
+def _within(user: str, what: str, end_s: float, total: int, name: str) -> None:
+    """Refuse a time of a take that lies past its end."""
+    if edit_ops.frame_range(0, end_s)[1] > total:
+        raise ProjectError(f"{user}: {what} goes to {end_s:g}s, past the end of {name} ({total / FPS:.2f}s)")
+
+
+def _retimed(root: Path, sid: str, edit: dict, clip: Path, total: int, first: int, end: int, source) -> dict:
+    """What the edit list row gains for a shot whose edit picks or reorders the frames first..end-1 of `clip`."""
+    for start_s, end_s in edit.get("drop") or []:
+        _within(sid, '"drop"', end_s, total, clip.name)
+        a, b = edit_ops.frame_range(start_s, end_s)
+        if b <= first or a >= end:
+            print(f"warn  {sid}: drop {start_s:g}-{end_s:g}s is outside the part of the take the shot shows")
+    plan = edit_ops.plan(first, end, edit)
+    if not plan.frames:
+        raise ProjectError(f'{sid}: "drop" leaves no frames')
+    if plan.slow:
+        ok, why = interpolate.available(root)
+        if not ok:
+            raise ProjectError(f'{sid}: "speed" {edit["speed"]:g} slows the take down, which {why}; leave it out, or '
+                               'use "hold_s" or "pingpong_s" to make the shot longer')
+    return {"range": [first, end], "frames": plan.length + len(plan.tail),
+            "ops": edit_ops.records(edit, plan, first, end, source)}
+
+
+def _sounds(root: Path, sid: str, entries: list) -> list:
+    """The edit-list records of a shot's "sfx": each with the take file it comes from, checked."""
+    out = []
+    for x in entries:
+        clip, take = _take_of(root, x["shot"], x.get("take"), sid)
+        _within(sid, '"sfx"', x["out_s"], clip_frames(clip), clip.name)
+        if not has_audio(clip):
+            raise ProjectError(f'{sid}: "sfx" uses {clip.name}, which has no sound')
+        out.append({"op": "sfx", "shot": x["shot"], "take": take.take, "clip": clip.relative_to(root).as_posix(),
+                    "in_s": x["in_s"], "out_s": x["out_s"], "at_s": x["at_s"], "gain_db": x.get("gain_db") or 0,
+                    "under_narration": x.get("under_narration", False)})
+    return out
+
+
+def _dissolve(row: dict, rows: list, seconds: float) -> None:
+    """Start `row` over the end of the last row of `rows` by its "dissolve_s", recording it; the two dissolves of one
+    shot must leave it at least a frame of its own."""
+    frames = int(seconds * FPS + 0.5)
+    if not rows:
+        print(f"warn  {row['id']}: dissolve_s has no shot before it in this cut, so it is left out")
+        return
+    before = rows[-1]
+    if not frames:
+        return
+    if frames >= row["frames"] or frames + before.get("dissolve_frames", 0) >= before["frames"]:
+        raise ProjectError(f"{row['id']}: dissolve_s {seconds:g} is longer than a side allows: {before['id']} shows "
+                           f"{before['frames'] / FPS:.2f}s and {row['id']} {row['frames'] / FPS:.2f}s, and the "
+                           "dissolves into and out of a shot together must be shorter than it")
+    row["start_frame"] -= frames
+    row["start"] = round(row["start_frame"] / FPS, 4)
+    row["dissolve_frames"] = frames
+    row.setdefault("ops", []).append({"op": "dissolve", "with": before["id"], "frames": frames})
+
+
 def edit_list(root, only=None) -> list:
     root = Path(root)
     rows, start = [], 0
     for s in _shots(root):
         if only and s["id"] not in only:
             continue
-        clip, take = kept_take(root, s["id"])
-        if clip is None:
-            raise ProjectError(f"{s['id']}: no kept take")
-        trim = take.trim
+        edit = s.get("edit") or {}
+        source = edit.get("from")
+        if source:  # an edit-only shot: a range of another shot's take
+            clip, take = _take_of(root, source["shot"], source.get("take"), s["id"])
+        else:
+            clip, take = kept_take(root, s["id"])
+            if clip is None:
+                raise ProjectError(f"{s['id']}: no kept take")
         total = clip_frames(clip)
-        end = min(math.ceil(trim * FPS - 1e-6), total) if trim else total
-        head = take.head or 0.0  # this take's own head, not another kept row's
-        first = math.ceil(head * FPS - 1e-6) if head else 0  # the first frame at or after the head time
+        if source:
+            trim, head = None, 0.0
+            _within(s["id"], '"from"', source["end_s"], total, clip.name)
+            first, end = edit_ops.frame_range(source["start_s"], source["end_s"])
+            source = {"shot": source["shot"], "take": take.take,
+                      "start_s": source["start_s"], "end_s": source["end_s"]}
+        else:
+            trim = take.trim
+            end = min(math.ceil(trim * FPS - 1e-6), total) if trim else total
+            head = take.head or 0.0  # this take's own head, not another kept row's
+            first = math.ceil(head * FPS - 1e-6) if head else 0  # the first frame at or after the head time
         frames = end - first
         if frames <= 0:
-            raise ProjectError(f"{s['id']}: trim {trim}s / head {head}s leave no frames")
+            what = f'"from" {source["start_s"]:g}-{source["end_s"]:g}s' if source else f"trim {trim}s / head {head}s"
+            raise ProjectError(f"{s['id']}: {what} leave{'s' if source else ''} no frames")
         for k in s.get("audio") or {}:
             if k not in ("mute", "duck"):
                 print(f"warn  {s['id']}: audio.{k} is not supported")
-        rows.append({"id": s["id"], "scene": s.get("scene"), "clip": clip.relative_to(root).as_posix(), "trim": trim,
-                     "size": list(clip_size(clip)), **({"head": head, "first_frame": first} if head else {}),
-                     "frames": frames, "start_frame": start, "start": round(start / FPS, 4), "dur": round(frames / FPS, 4),
-                     "sound": s.get("sound", ""), **({"edit": s["edit"]} if s.get("edit") else {}),
-                     **({"audio": s["audio"]} if s.get("audio") else {})})
-        start += frames
+        row = {"id": s["id"], "scene": s.get("scene"), "clip": clip.relative_to(root).as_posix(), "trim": trim,
+               "size": list(clip_size(clip)), **({"head": head, "first_frame": first} if head else {}),
+               "frames": frames, "start_frame": start, "start": round(start / FPS, 4), "dur": round(frames / FPS, 4),
+               "sound": s.get("sound", ""), **({"edit": s["edit"]} if s.get("edit") else {}),
+               **({"audio": s["audio"]} if s.get("audio") else {})}
+        if edit_ops.retimes(edit):
+            row.update(_retimed(root, s["id"], edit, clip, total, first, end, source))
+            row["dur"] = round(row["frames"] / FPS, 4)
+        if edit.get("dissolve_s"):
+            _dissolve(row, rows, edit["dissolve_s"])
+        if edit.get("sfx"):
+            row.setdefault("ops", []).extend(_sounds(root, s["id"], edit["sfx"]))
+        rows.append(row)
+        start = row["start_frame"] + row["frames"]
     if not rows:
         raise ProjectError("no shots to cut")
     return rows
@@ -165,18 +282,6 @@ def cut_size(rows, aspect="9:16") -> tuple:
         print(f"warn  the kept takes are not all one size: {sizes}; the cut is {w}x{h}, "
               "so the smaller takes are scaled up")
     return w, h
-
-
-def _tail(err: bytes) -> str:
-    return (err or b"").decode("utf-8", errors="replace").strip()[-400:]
-
-
-def _capture(cmd) -> bytes:
-    """Run an ffmpeg command and return its stdout; a failure is a ProjectError with the stderr tail."""
-    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True)
-    if r.returncode != 0:
-        raise ProjectError(f"ffmpeg failed: {_tail(r.stderr)}")
-    return r.stdout
 
 
 def _read_into(cmd, out) -> int:
@@ -208,10 +313,86 @@ def read_frames(clip, n, first=0, size=frame_size("9:16", "360p")):
     import numpy as np
     w, h = size
     out = np.empty((n, h, w, 3), np.uint8)
-    got = _read_into(["ffmpeg", "-v", "error", "-i", str(clip), "-vf",
-                      f"trim=start_frame={first}:end_frame={first + n},setpts=PTS-STARTPTS,scale={w}:{h},fps={FPS}",
-                      "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], out)
+    trim = f"trim=start_frame={first}:end_frame={first + n},setpts=PTS-STARTPTS,fps={FPS}"
+    got = _read_into(media.decode_args(clip, (w, h), filters=trim), out)
     return out[:got // (w * h * 3)]
+
+
+def _sources(root, rows, tmp: Path) -> list:
+    """(file, first frame) to read each row's picture and sound from: its take, or, for a row whose edit picks or
+    reorders frames, the take with those edits, written in `tmp`."""
+    out = []
+    for i, r in enumerate(rows):
+        if "range" not in r:
+            out.append((root / r["clip"], r.get("first_frame", 0)))
+        else:
+            sound = read_audio(root / r["clip"])
+            out.append((edit_take.write(root, r, sound, tmp / f"edited_{i:04d}.mov"), 0))
+    return out
+
+
+def shot_frames(source, row, size, count=None):
+    """The frames of the edit-list row `row` at `size` from its `source` (_sources), so after the edits that pick and
+    reorder them and before "tone" and "reframe"; only the first `count` when given."""
+    n = row["frames"] if count is None else min(count, row["frames"])
+    clip, first = source
+    return read_frames(clip, n, first, size)
+
+
+def output_tags(clips) -> dict:
+    """The colour tags a cut of `clips` is written with: bt709 matrix and tv range, and the takes' own primaries and
+    transfer when they all have the same."""
+    found = [media.colour_tags(c) for c in clips]
+    tags = dict(media.BT709)
+    for key in ("primaries", "transfer"):
+        if len({t[key] for t in found}) == 1:
+            tags[key] = found[0][key]
+    return tags
+
+
+def _ends(frames) -> tuple:
+    """The frame_stats of a shot's first second and of its last."""
+    return look_light.frame_stats(frames[:WINDOW_FRAMES]), look_light.frame_stats(frames[-WINDOW_FRAMES:])
+
+
+def _tone_shot(sources, frames, rows, i, ends, size) -> None:
+    """Shot i's "tone" on its `frames`, in place. The previous shot is matched as the cut shows it (`ends` holds the
+    _ends of the shots written so far); the next one is read ahead: its first second, with its own curve if any."""
+    value, sid = rows[i]["edit"]["tone"], rows[i]["id"]
+    before = after = None
+    if value in ("match_prev", "match_both"):
+        if i:
+            before = ends[i - 1][1]
+        else:
+            print(f"warn  {sid}: tone {value} has no shot before it in this cut, so its start is left as it is")
+    if value in ("match_next", "match_both"):
+        if i + 1 < len(rows):
+            head = shot_frames(sources[i + 1], rows[i + 1], size, WINDOW_FRAMES)
+            curve = (rows[i + 1].get("edit") or {}).get("tone")
+            if isinstance(curve, dict):
+                tone.apply(head, curve)
+            after = look_light.frame_stats(head)
+        else:
+            print(f"warn  {sid}: tone {value} has no shot after it in this cut, so its end is left as it is")
+    tone.apply(frames, value, before, after)
+
+
+def _tone_record(rows, i, raw, ends) -> dict:
+    """What the edit list says of shot i's "tone": the mode, and the light step (mean L* of the second after minus the
+    second before) at each of its cuts, as the takes are and as the cut shows it."""
+    value = rows[i]["edit"]["tone"]
+    record = {"mode": value if isinstance(value, str) else "curve"}
+    for key, other, a, b in (("step_in", i - 1, i - 1, i), ("step_out", i + 1, i, i + 1)):
+        if 0 <= other < len(rows):
+            record[key] = {"with": rows[other]["id"], "before": look_light.step(raw[a][1], raw[b][0])["dL"],
+                           "after": look_light.step(ends[a][1], ends[b][0])["dL"]}
+    return record
+
+
+def _encode_shot(frames, out: Path, size, tags: dict) -> None:
+    """One shot's frames as their own H.264 file, so that no shot's encode depends on another's. No B-frames: their
+    reorder delay differs for a shot of a frame or two, and the joined file's timestamps would break there."""
+    feed([*media.encode_args(size, FPS, tags), "-bf", "0", str(out)], [frames], "encoding the picture")
 
 
 def _match_size(im, aspect="9:16"):
@@ -312,14 +493,7 @@ def tail_sound(a, length):
         loudest = max(rms_db(handle[k:k + SR // 8]) for k in range(0, x - SR // 16, SR // 8))
         if loudest <= before + 4:
             return handle.copy(), "its own sound past the trim"
-    lo = max(0, length - round(1.5 * SR))
-    best, best_db = lo, 1e9
-    for s in range(lo, max(lo, length - x) + 1, SR // 20):
-        w = a[s:s + x]
-        if len(w) < x:
-            break
-        if rms_db(w) < best_db:
-            best, best_db = s, rms_db(w)
+    best = quietest_stretch(a, length, x)
     return a[best:best + x].copy(), f"the quietest stretch of its tail, from {best / SR:.2f}s"
 
 
@@ -349,7 +523,7 @@ def narration_lines(root, rows) -> list:
     takes = narration_place.takes_of(root)
     starts = {r["id"]: r["start_frame"] / FPS for r in rows}
     heads = {r["id"]: r.get("first_frame", 0) / FPS for r in rows}  # the take time each shot begins at
-    length = sum(r["frames"] for r in rows) / FPS
+    length = total_frames(rows) / FPS
     all_ids = {s["id"] for s in _shots(root)}
     placed = []
     for x in data["lines"]:
@@ -418,123 +592,213 @@ def lay_narration(mix, placed):
     return mix * duck_envelope(n, [p["speech"] for p in placed])[:, None] + voice
 
 
+def _has_sfx(rows) -> bool:
+    return any(op["op"] == "sfx" for r in rows for op in r.get("ops", []))
+
+
+def add_sfx(mix, root, rows, under: bool):
+    """`mix` with the shots' "sfx" sounds added: those meant to duck under the narration (`under`), or the rest."""
+    import numpy as np
+
+    for r in rows:
+        for x in r.get("ops", []):
+            if x["op"] != "sfx" or x["under_narration"] != under:
+                continue
+            a = read_audio(Path(root) / x["clip"])[round(x["in_s"] * SR):round(x["out_s"] * SR)]
+            a = a * np.float32(10 ** (x["gain_db"] / 20))
+            rise, drop = min(len(a), SR // 125), min(len(a), SR // 25)  # 8 ms in, 40 ms out: no click
+            a[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
+            a[len(a) - drop:] *= np.linspace(1, 0, drop, dtype=np.float32)[:, None]
+            at = r["start_frame"] * SR // FPS + round(x["at_s"] * SR)
+            lo, hi = max(0, at), min(len(mix), at + len(a))
+            if lo >= hi:
+                print(f"warn  {r['id']}: the sfx at {x['at_s']:g}s falls outside the cut; left out")
+                continue
+            mix[lo:hi] += a[lo - at:hi - at]
+    return mix
+
+
+def _overlaps(rows, i) -> tuple:
+    """(frames row i dissolves in over, frames the next row dissolves in over)."""
+    return rows[i].get("dissolve_frames", 0), rows[i + 1].get("dissolve_frames", 0) if i + 1 < len(rows) else 0
+
+
+def _blend(tail, frames) -> None:
+    """Dissolve from `tail` (the last frames of the shot before) into the first frames of `frames`, in place."""
+    import numpy as np
+
+    n = len(tail)
+    for k in range(n):
+        u = np.float32((k + 1) / (n + 1))
+        frames[k] = np.rint(tail[k] * (1 - u) + frames[k] * u).astype(np.uint8)
+
+
 def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
     import numpy as np
     root = Path(root)
-    w, h = size
-    frames_total = sum(r["frames"] for r in rows)
-    # each shot's first frame, read at the cut's size and kept at the size chained_match measures at
-    firsts = [_match_size(read_frames(root / r["clip"], 1, r.get("first_frame", 0), size)[0], aspect) for r in rows]
+    frames_total = total_frames(rows)
+    tags = output_tags([root / r["clip"] for r in rows])
     tmp = Path(tempfile.mkdtemp(prefix="cut_", dir=out.parent))
-    errlog = None
     try:
-        video, raw_sound = tmp / "video.mp4", tmp / "sound.f32"
-        errlog = open(tmp / "enc.log", "wb")
-        try:
-            enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
-                                "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
-                                str(video)], stdin=subprocess.PIPE, stderr=errlog)
-        except OSError as e:
-            raise ProjectError(f"could not start ffmpeg: {e}") from None
+        sources = _sources(root, rows, tmp)
+        # each shot's first frame, read at the cut's size and kept at the size chained_match measures at
+        firsts = [_match_size(shot_frames(s, r, size, 1)[0], aspect) for s, r in zip(sources, rows)]
+        raw_sound, pieces = tmp / "sound.f32", tmp / "shots.txt"
+        files, held = [], None  # the encoded pieces in order; the frames a dissolve takes from the shot before
+        raw, ends = [], []  # the _ends of each shot, as its take is and as the cut shows it
         mix = np.zeros((frames_total * SR // FPS + round(TAIL_S * SR), 2), np.float32)
         xf = round(XF_S * SR)
-        broken = False
-        try:
-            for i, r in enumerate(rows):
-                clip = root / r["clip"]
-                frames = read_frames(clip, r["frames"], r.get("first_frame", 0), size)
-                nxt = rows[i + 1] if i + 1 < len(rows) else None
-                if nxt and nxt["scene"] == r["scene"]:
-                    match = chained_match(frames[-1], firsts[i + 1], aspect)
-                    if match:
-                        ease_tail(frames, match)  # in place
-                        r["eased_into_next"] = {"zoom_pct": round((match["scale"] - 1) * 100, 2),
-                                                "lab_shift": [round(v, 2) for v in match["lab_shift"]]}
-                if (r.get("edit") or {}).get("reframe"):
-                    reframe(frames, r["edit"]["reframe"])  # in place, after the ease: both sides of a chained cut share it
-                try:
-                    enc.stdin.write(memoryview(frames).cast("B"))  # the array itself, not a copy of it
-                except OSError:  # BrokenPipeError: the encoder died; its log says why
-                    broken = True
-                    break
-                del frames  # one shot's frames in memory at a time: free them before the next shot is read
+        for i, r in enumerate(rows):
+            clip, first = sources[i]
+            frames = shot_frames(sources[i], r, size)
+            raw.append(_ends(frames))
+            own_last = frames[-1].copy()  # as the take has it: what tells a chained cut, whatever "tone" does to it
+            if (r.get("edit") or {}).get("tone"):
+                _tone_shot(sources, frames, rows, i, ends, size)  # in place, before the ease and the reframe
+            nxt = rows[i + 1] if i + 1 < len(rows) else None
+            into, out_of = _overlaps(rows, i)
+            if nxt and nxt["scene"] == r["scene"] and not out_of:  # a dissolve has no cut to hide
+                match = chained_match(own_last, firsts[i + 1], aspect)
+                if match:
+                    if tone_at_join(r, nxt):
+                        match["lab_shift"] = [0.0, 0.0, 0.0]  # the tone carries the light across this cut
+                    ease_tail(frames, match)  # in place
+                    r["eased_into_next"] = {"zoom_pct": round((match["scale"] - 1) * 100, 2),
+                                            "lab_shift": [round(v, 2) for v in match["lab_shift"]]}
+            if (r.get("edit") or {}).get("reframe"):
+                reframe(frames, r["edit"]["reframe"])  # in place, after the ease: both sides of a chained cut share it
+            ends.append(_ends(frames))
+            if into:
+                _blend(held, frames)
+            held = frames[len(frames) - out_of:].copy() if out_of else None  # the next shot blends them into itself
+            files.append(f"shot_{i:04d}.mp4")
+            _encode_shot(frames[:len(frames) - out_of], tmp / files[-1], size, tags)
+            del frames  # one shot's frames in memory at a time: free them before the next shot is read
 
-                a = read_audio(clip)[r.get("first_frame", 0) * SR // FPS:] * np.float32(shot_gain(r))
-                length = r["frames"] * SR // FPS
-                seg = np.zeros((length, 2), np.float32)
-                seg[:min(length, len(a))] = a[:length]
-                seg[:xf] *= fade(xf, True)
-                s0 = r["start_frame"] * SR // FPS
-                if nxt and len(a):
-                    tail, how = tail_sound(a, length)
-                    r["sound_tail"] = how
-                    if how.startswith("its own"):
-                        tail *= fade(len(tail), False)          # carries straight on from the cut
-                        mix[s0 + length:s0 + length + len(tail)] += tail
-                    else:
-                        seg[-xf:] *= fade(xf, False)            # a different stretch: crossfade into it
-                        tail[:xf] *= fade(xf, True)
-                        tail *= fade(len(tail), False)
-                        mix[s0 + length - xf:s0 + length - xf + len(tail)] += tail
+            a = read_audio(clip)[first * SR // FPS:] * np.float32(shot_gain(r))
+            length = r["frames"] * SR // FPS
+            seg = np.zeros((length, 2), np.float32)
+            seg[:min(length, len(a))] = a[:length]
+            rise = into * SR // FPS or xf
+            seg[:rise] *= fade(rise, True)
+            s0 = r["start_frame"] * SR // FPS
+            if out_of:  # the sound crossfades as long as the picture dissolves
+                seg[-out_of * SR // FPS:] *= fade(out_of * SR // FPS, False)
+                r["sound_tail"] = "crossfaded through the dissolve"
+            elif nxt and len(a):
+                tail, how = tail_sound(a, length)
+                r["sound_tail"] = how
+                if how.startswith("its own"):
+                    tail *= fade(len(tail), False)          # carries straight on from the cut
+                    mix[s0 + length:s0 + length + len(tail)] += tail
                 else:
-                    seg[-xf:] *= fade(xf, False)
-                mix[s0:s0 + length] += seg
-        finally:
-            try:
-                enc.stdin.close()
-            except OSError:
-                broken = True
-            code = enc.wait()
-            errlog.close()
-        if code != 0 or broken:
-            raise ProjectError(f"ffmpeg failed encoding the picture: {_tail((tmp / 'enc.log').read_bytes())}")
+                    seg[-xf:] *= fade(xf, False)            # a different stretch: crossfade into it
+                    tail[:xf] *= fade(xf, True)
+                    tail *= fade(len(tail), False)
+                    mix[s0 + length - xf:s0 + length - xf + len(tail)] += tail
+            else:
+                seg[-xf:] *= fade(xf, False)
+            mix[s0:s0 + length] += seg
 
-        mix = mix[:frames_total * SR // FPS]
+        for i, r in enumerate(rows):
+            if (r.get("edit") or {}).get("tone"):
+                r["tone"] = _tone_record(rows, i, raw, ends)
+        mix = add_sfx(mix[:frames_total * SR // FPS], root, rows, under=True)
         if lines:
             mix = lay_narration(mix, lines)
+        mix = add_sfx(mix, root, rows, under=False)
         peak = float(np.abs(mix).max())
         gain = min(1.0, 10 ** (-1 / 20) / peak) if peak else 1.0
         mix *= gain
         raw_sound.write_bytes(mix.astype(np.float32).tobytes())
-        _run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-f", "f32le", "-ar", str(SR), "-ac", "2",
-              "-i", str(raw_sound), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
+        pieces.write_text("".join(f"file '{name}'\n" for name in files), encoding="utf-8")
+        _run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(pieces), "-f", "f32le",
+              "-ar", str(SR), "-ac", "2", "-i", str(raw_sound), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+              "-shortest", str(out)])
     finally:
-        if errlog is not None:
-            errlog.close()  # an open handle would stop rmtree on Windows
         shutil.rmtree(tmp, ignore_errors=True)
     return {"peak_dbfs_before": round(20 * math.log10(peak + 1e-9), 1), "gain_db": round(20 * math.log10(gain), 1)}
 
 
+def _dissolves(rows) -> list:
+    """The filter graph that joins the rows' pictures [v0], [v1]... into [v] where some of them dissolve."""
+    f, parts = [], []
+    for i, r in enumerate(rows):
+        into, out_of = _overlaps(rows, i)
+        n = r["frames"]
+        cut = [(name, a, b) for name, a, b in (("head", 0, into), ("body", into, n - out_of),
+                                               ("tail", n - out_of, n)) if b > a]
+        f.append(f"[v{i}]split={len(cut)}" + "".join(f"[{name}{i}in]" for name, _, _ in cut))
+        f += [f"[{name}{i}in]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[{name}{i}]" for name, a, b in cut]
+        if into:
+            # T, not N: which frame N counts from differs between ffmpeg's filters
+            f.append(f"[tail{i - 1}][head{i}]blend=all_expr='A+(B-A)*(T*{FPS}+1)/{into + 1}+0.5'[mix{i}]")
+            parts.append(f"[mix{i}]")
+        parts.append(f"[body{i}]")
+    f.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0[v]")
+    return f
+
+
+def _plain_sound(root, rows, sources):
+    """The plain build's shot sound where shots overlap: each at its start, crossfaded through the dissolves."""
+    import numpy as np
+
+    mix = np.zeros((total_frames(rows) * SR // FPS, 2), np.float32)
+    for i, (r, (clip, first)) in enumerate(zip(rows, sources)):
+        into, out_of = (n * SR // FPS for n in _overlaps(rows, i))
+        seg = np.zeros((r["frames"] * SR // FPS, 2), np.float32)
+        a = read_audio(clip)[first * SR // FPS:][:len(seg)] * np.float32(shot_gain(r))
+        seg[:len(a)] = a
+        if into:
+            seg[:into] *= fade(into, True)
+        if out_of:
+            seg[-out_of:] *= fade(out_of, False)
+        s0 = r["start_frame"] * SR // FPS
+        mix[s0:s0 + len(seg)] += seg
+    return mix
+
+
 def build_plain(root, rows, out, size, lines=()):
     root = Path(root)
-    w, h = size
-    if any((r.get("edit") or {}).get("reframe") for r in rows):
-        print("note: edit.reframe is applied only in the smooth build (leave out --plain)")
-    cmd, f = ["ffmpeg", "-v", "error", "-y"], []
-    for i, r in enumerate(rows):
-        clip = root / r["clip"]
-        cmd += ["-i", str(clip)]
-        first = r.get("first_frame", 0)
-        f.append(f"[{i}:v]trim=start_frame={first}:end_frame={first + r['frames']},setpts=PTS-STARTPTS,scale={w}:{h},"
-                 f"fps={FPS},format=yuv420p[v{i}]")
-        samples = r["frames"] * SR // FPS
-        if has_audio(clip):
-            f.append(f"[{i}:a]aresample={SR},aformat=channel_layouts=stereo,atrim=start_sample={first * SR // FPS}:end_sample={first * SR // FPS + samples},"
-                     f"asetpts=PTS-STARTPTS,apad=whole_len={samples},volume={shot_gain(r):.6f}[a{i}]")
-        else:
-            f.append(f"anullsrc=r={SR}:cl=stereo,atrim=end_sample={samples}[a{i}]")
-    f.append("".join(f"[v{i}][a{i}]" for i in range(len(rows))) + f"concat=n={len(rows)}:v=1:a=1[v][a]")
-    cmd += ["-filter_complex", ";".join(f), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18",
-            "-r", str(FPS), "-c:a", "aac", "-b:a", "192k", str(out)]
-    if not lines:
-        _run(cmd)
-        return {}
-    import numpy as np
+    if any((r.get("edit") or {}).keys() & {"reframe", "tone"} for r in rows):
+        print("note: edit.reframe and edit.tone are applied only in the smooth build (leave out --plain)")
+    overlap = any(r.get("dissolve_frames") for r in rows)
+    tags = output_tags([root / r["clip"] for r in rows])
     tmp = Path(tempfile.mkdtemp(prefix="cut_", dir=out.parent))
     try:
+        sources = _sources(root, rows, tmp)
+        cmd, f = ["ffmpeg", "-v", "error", "-y"], []
+        for i, (r, (clip, first)) in enumerate(zip(rows, sources)):
+            cmd += ["-i", str(clip)]
+            f.append(f"[{i}:v]trim=start_frame={first}:end_frame={first + r['frames']},setpts=PTS-STARTPTS,fps={FPS},"
+                     f"{media.conform_filter(media.colour_tags(clip), tags, size)}[v{i}]")
+            if overlap:
+                continue  # the sound is laid by _plain_sound
+            samples = r["frames"] * SR // FPS
+            if has_audio(clip):
+                f.append(f"[{i}:a]aresample={SR},aformat=channel_layouts=stereo,atrim=start_sample={first * SR // FPS}:end_sample={first * SR // FPS + samples},"
+                         f"asetpts=PTS-STARTPTS,apad=whole_len={samples},volume={shot_gain(r):.6f}[a{i}]")
+            else:
+                f.append(f"anullsrc=r={SR}:cl=stereo,atrim=end_sample={samples}[a{i}]")
+        if overlap:
+            f += _dissolves(rows)
+            sound = []
+        else:
+            f.append("".join(f"[v{i}][a{i}]" for i in range(len(rows))) + f"concat=n={len(rows)}:v=1:a=1[v][a]")
+            sound = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-filter_complex", ";".join(f), "-map", "[v]", *sound, "-sws_flags", media.EXACT,
+                "-c:v", "libx264", "-crf", "18", "-r", str(FPS)]
+        if not (lines or overlap or _has_sfx(rows)):
+            _run([*cmd, str(out)])
+            return {}
+        import numpy as np
         bare = tmp / "bare.mp4"
-        _run(cmd[:-1] + [str(bare)])
-        mix = lay_narration(read_audio(bare), lines)
+        _run([*cmd, str(bare)])
+        mix = _plain_sound(root, rows, sources) if overlap else read_audio(bare)
+        mix = add_sfx(mix, root, rows, under=True)
+        if lines:
+            mix = lay_narration(mix, lines)
+        mix = add_sfx(mix, root, rows, under=False)
         raw = tmp / "sound.f32"
         raw.write_bytes(mix.astype(np.float32).tobytes())
         _run(["ffmpeg", "-v", "error", "-y", "-i", str(bare), "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw),
@@ -557,7 +821,7 @@ def build_cut(root, out, *, only=None, smooth=True, narration=True) -> Path:
                                  else build_plain(root, rows, out, size, lines))}
     if lines:
         info["narration"] = [{k: p[k] for k in ("id", "at_s", "dur_s")} for p in lines]
-    total = sum(r["frames"] for r in rows)
+    total = total_frames(rows)
     out.with_suffix(".edl.json").write_text(
         json.dumps({"cut": out.name, "fps": FPS, "frames": total, "size": list(size), **info, "shots": rows},
                    indent=2, ensure_ascii=False) + "\n",
@@ -599,8 +863,14 @@ def run(args) -> int:
     for r in rows:
         print(f"  {r['id']:<5} {r['start']:6.2f}s  {r['frames']:3d} frames  {Path(r['clip']).name}"
               + (f"  trim {r['trim']}s" if r["trim"] else "")
+              + (f"  edit: {'; '.join(edit_ops.describe(op) for op in r['ops'])}" if r.get("ops") else "")
               + (f"  eases {r['eased_into_next']['zoom_pct']:+.1f}% into the next shot" if r.get("eased_into_next") else "")
               + (f"  sound tail: {r['sound_tail']}" if r.get("sound_tail") else ""))
+    for r in rows:
+        if record := r.get("tone"):
+            steps = [f"step {'from' if k == 'step_in' else 'to'} {x['with']} {x['before']:+.1f} -> {x['after']:+.1f} L*"
+                     for k in ("step_in", "step_out") if (x := record.get(k))]
+            print(f"  {r['id']} tone {record['mode']}: " + "; ".join(steps))
     for x in edl.get("narration", []):
         print(f"  narration {x['id']:<5} at {x['at_s']:6.2f}s, {x['dur_s']:.2f}s")
     if edl["smooth"]:

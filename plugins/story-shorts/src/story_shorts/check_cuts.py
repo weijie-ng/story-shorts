@@ -13,16 +13,17 @@ Picture, per cut (the last frame shown of shot A against the first frame of shot
           around it. A chained cut should be close to 1; a hard cut is far above it.
   shift   for cuts inside a scene: the camera move between the two frames, from matched
           features (scale %, rotation, x/y shift in pixels of the frame).
-  colour  the change in brightness (L*) and colour (a* green-red, b* blue-yellow) of the
-          whole frame, CIELAB, 0-100 scale for L*. Inside one scene it is flagged (medium, advice only) as
-          `light` (brightness change of PROVISIONAL_LIGHT_DL L* or more) or `look` (colour change of
-          PROVISIONAL_LOOK_CHROMA or more), unless the cut is a planned change: a colour-script change row
-          that starts at the second shot, or a light state that differs between the two shots. A cut between
-          two scenes is never flagged: a change of place is expected. A shot that comes back to a scene after other
-          scenes is compared the same way with the last shot of that scene, the last frame of it against the first frame
-          of this one (report.json "returns"). The two limits are provisional: they
-          were set from reasoning, not from real cuts. report.json says so under "look_limits". To
-          calibrate them on real cuts, follow tests/live/README.md.
+  colour  the step in brightness (L*) and colour (a* green-red, b* blue-yellow) of the
+          whole frame, CIELAB, 0-100 scale for L*: the mean of the second after the cut minus the mean of the second
+          before it, printed at every cut; p95 is the same step of the highlights (reported, never flagged alone).
+          Inside one scene it is flagged (advice only) as `light` (medium from [checks] light_step_medium L*, high from
+          light_step_high) or `look` (colour change of PROVISIONAL_LOOK_CHROMA or more), unless the cut is a planned
+          change: a colour-script change row that starts at the second shot, or a light state that differs between the
+          two shots. A `light` flag names the "tone" line of shots.json that closes the step free in the next cut. A
+          cut between two scenes is never flagged: a change of place is expected. A shot that comes back to a scene
+          after other scenes is compared the same way with the last shot of that scene, the last second of it against
+          the first second of this one (report.json "returns"). The limits are provisional. report.json gives them
+          under "look_limits". To calibrate them on real cuts, follow tests/live/README.md.
 Sound, per cut (the half second either side):
   level   loudness before and after (dBFS RMS) and the jump between them
   tone    spectral centroid before and after (Hz): a jump means the sound changes character
@@ -68,7 +69,6 @@ import tempfile
 from pathlib import Path
 
 from story_shorts import folders, join_sheets, look_light, media, spend
-from story_shorts.look_light import lab_mean
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 from story_shorts.review import Flag, GeminiReviewer, ReviewFailed, imread, imwrite, print_dry_run, write_report
@@ -665,7 +665,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
     gray = decode_gray(edit)
     audio = decode_audio(edit)
     print(f"{edit.name}: {len(gray)} frames, {len(audio) / SR:.2f}s audio; the edit list has {total} frames")
-    if len(gray) != total:
+    stats = look_light.frame_stats(look_light.read_small(edit))  # exact colour: these values are compared
+    if len(gray) != total or len(stats) != total:
         raise ProjectError(f"{edit.name} does not match its edit list; rebuild it with story-shorts cut")
     diffs = np.abs(np.diff(gray.astype(np.int16), axis=0)).mean(axis=(1, 2))  # diffs[i] = change from frame i to i+1
 
@@ -681,22 +682,21 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
 
     pairs, notes = [], []
     spec = look_light.read_spec(root)
+    light_steps = look_light.cut_steps(root, spec, rows, stats)
+    medium, high = cfg.checks["light_step_medium"], cfg.checks["light_step_high"]
     look_flags = []
-    last_of, first_of = {}, {}  # the frames each cut already extracted: a shot's last, a shot's first
-    for a, b in zip(rows, rows[1:]):
+    for k, (a, b) in enumerate(zip(rows, rows[1:])):
         n = b["start_frame"]  # first frame of b
         around = [diffs[k] for k in range(max(n - 13, 0), min(n + 12, len(diffs))) if abs(k - (n - 1)) > 1]
         base = max(float(np.mean(around)) if around else 1.0, 0.4)
         cut_diff = float(diffs[n - 1])
         fa = frame(edit, n - 1, folder / f"{a['id']}_last.png")
         fb = frame(edit, n, folder / f"{b['id']}_first.png")
-        la, lb = lab_mean(fa), lab_mean(fb)
-        last_of[a["id"]], first_of[b["id"]] = fa, fb
-        same = a["scene"] == b["scene"]
-        entry = {"cut": f"{a['id']}>{b['id']}", "time": round(n / FPS, 2), "frame": n, "same_scene": same,
+        step = light_steps[k]
+        same = step["same_scene"]
+        entry = {"cut": step["cut"], "time": round(n / FPS, 2), "frame": n, "same_scene": same,
                  "jump": round(cut_diff / base, 1), "cut_diff": round(cut_diff, 1), "normal_diff": round(base, 2),
-                 "dL": round(float(lb[0] - la[0]), 1), "da": round(float(lb[1] - la[1]), 1),
-                 "db": round(float(lb[2] - la[2]), 1),
+                 **{key: step[key] for key in ("dL", "dp95", "da", "db")},
                  "move": camera_move(fa, fb) if same else None}
         c = n * SR // FPS
         h = SR // 2
@@ -708,14 +708,13 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                       "tone_before_hz": int(round(centroid(before))), "tone_after_hz": int(round(centroid(after))),
                       "click": round(click, 1)})
         if same:  # a hard cut is a change of place: expected, and the colour script plans it
-            planned = look_light.change_planned(root, spec, a["id"], b["id"])
-            shift = {"dL": entry["dL"], "da": entry["da"], "db": entry["db"]}
+            planned = step["planned"]
             entry["planned_change"] = planned
-            look_flags += look_light.look_light_flags(shift, planned=planned, where=f"at the cut {entry['cut']}",
-                                                      at=entry["time"])
+            hint = look_light.tone_fix(light_steps, k, medium) if abs(entry["dL"]) >= medium else ""
+            look_flags += look_light.look_light_flags(step, planned=planned, where=f"at the cut {entry['cut']}",
+                                                      at=entry["time"], checks=cfg.checks, hint=hint)
             chroma = math.hypot(entry["da"], entry["db"])
-            if planned and (abs(entry["dL"]) >= look_light.PROVISIONAL_LIGHT_DL
-                            or chroma >= look_light.PROVISIONAL_LOOK_CHROMA):
+            if planned and (abs(entry["dL"]) >= medium or chroma >= look_light.PROVISIONAL_LOOK_CHROMA):
                 notes.append(f"{entry['cut']}: dL {entry['dL']:+.1f} da {entry['da']:+.1f} db {entry['db']:+.1f} "
                              f"is planned: {planned}")
         report["cuts"].append(entry)
@@ -724,7 +723,8 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
         mv_s = (f"scale {mv['scale_pct']:+.1f}% rot {mv['rot_deg']:+.1f} shift {mv['dx_px']:+.0f},{mv['dy_px']:+.0f}px"
                 if mv else ("(hard cut)" if not same else "move: no match"))
         line = (f"{entry['cut']:<10} {entry['time']:6.2f}s {'same' if same else 'HARD'}  jump x{entry['jump']:<5} "
-                f"dL {entry['dL']:+5.1f} da {entry['da']:+4.1f} db {entry['db']:+5.1f}  {mv_s:<42} "
+                f"dL {entry['dL']:+5.1f} p95 {entry['dp95']:+5.1f} da {entry['da']:+4.1f} db {entry['db']:+5.1f}  "
+                f"{mv_s:<42} "
                 f"sound {entry['level_before_db']:6.1f} -> {entry['level_after_db']:6.1f} dB ({entry['level_jump_db']:+5.1f}), "
                 f"tone {entry['tone_before_hz']:5d} -> {entry['tone_after_hz']:5d} Hz, click x{entry['click']}")
         print(line)
@@ -736,15 +736,19 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
         earlier = next((a for a in reversed(rows[:j]) if a["scene"] == b["scene"]), None)
         if earlier is None or earlier is rows[j - 1]:  # a neighbour is the cut loop's job
             continue
-        shift = look_light.tone_shift(last_of[earlier["id"]], first_of[b["id"]])
+        end = earlier["start_frame"] + earlier["frames"]
+        shift = look_light.step(stats[max(end - look_light.WINDOW_FRAMES, earlier["start_frame"]):end],
+                                stats[b["start_frame"]:b["start_frame"] + min(look_light.WINDOW_FRAMES, b["frames"])])
         planned = look_light.change_planned(root, spec, earlier["id"], b["id"])
         at = round(b["start_frame"] / FPS, 2)
         report["returns"].append({"from": earlier["id"], "to": b["id"], "time": at, "same_scene": True,
-                                  "dL": shift["dL"], "da": shift["da"], "db": shift["db"], "planned_change": planned})
+                                  "dL": shift["dL"], "dp95": shift["dp95"], "da": shift["da"], "db": shift["db"],
+                                  "planned_change": planned})
         look_flags += look_light.look_light_flags(
-            shift, planned=planned, where=f"between the end of {earlier['id']} and the start of {b['id']}", at=at)
-        line = (f"{earlier['id']}>{b['id']} (back to the scene) dL {shift['dL']:+.1f} da {shift['da']:+.1f} "
-                f"db {shift['db']:+.1f}" + (f" is planned: {planned}" if planned else ""))
+            shift, planned=planned, where=f"between the end of {earlier['id']} and the start of {b['id']}", at=at,
+            checks=cfg.checks)
+        line = (f"{earlier['id']}>{b['id']} (back to the scene) dL {shift['dL']:+.1f} p95 {shift['dp95']:+.1f} "
+                f"da {shift['da']:+.1f} db {shift['db']:+.1f}" + (f" is planned: {planned}" if planned else ""))
         notes.append(line)
         print(line)
 
@@ -802,8 +806,9 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
         print("  " + line)
     report["sound_onsets"] = onsets
 
-    report["look_limits"] = {"light_dl": look_light.PROVISIONAL_LIGHT_DL,
-                             "look_chroma": look_light.PROVISIONAL_LOOK_CHROMA, "provisional": True}
+    report["look_limits"] = {"light_step_medium": medium, "light_step_high": high,
+                             "look_chroma": look_light.PROVISIONAL_LOOK_CHROMA,
+                             "window_s": look_light.WINDOW_FRAMES / FPS, "provisional": True}
     flags, billed = list(look_flags), False
     if listen:
         with spend.reserve(root, cfg, cfg.prices["review_call"], edit.stem):

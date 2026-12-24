@@ -89,10 +89,10 @@ def check_shot(shot: dict, where: str) -> None:
 
 
 def is_edit_only(raw_shot: dict) -> bool:
-    """True for a shot made from another shot's take (its `edit` has "from"): it has no action, prompt, clay or take of
-    its own to generate."""
+    """True for a shot made from another shot's take (its `edit` has a "from"; null is unset): it has no action, prompt,
+    clay or take of its own to generate."""
     edit = raw_shot.get("edit")
-    return isinstance(edit, dict) and "from" in edit
+    return isinstance(edit, dict) and edit.get("from") is not None
 
 
 def to_camera_ids(raw_shot: dict) -> "bool | set":

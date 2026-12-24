@@ -257,19 +257,27 @@ def _flat(bgr):
 def test_tone_shift_of_flat_frames():
     dark, bright = _flat((40, 40, 40)), _flat((200, 200, 200))
     up = ll.tone_shift(dark, bright)
-    assert set(up) == {"dL", "da", "db", "chroma"}
+    assert set(up) == {"dL", "da", "db", "chroma", "dp95"}
+    assert up["dp95"] == up["dL"]  # a flat frame's highlights move as its mean does
     assert 55 < up["dL"] < 70 and abs(up["da"]) < 1 and abs(up["db"]) < 1
     assert ll.tone_shift(bright, dark)["dL"] == -up["dL"]
-    assert ll.tone_shift(dark, dark) == {"dL": 0.0, "da": 0.0, "db": 0.0, "chroma": 0.0}
+    assert ll.tone_shift(dark, dark) == {"dL": 0.0, "da": 0.0, "db": 0.0, "chroma": 0.0, "dp95": 0.0}
     warm = ll.tone_shift(_flat((120, 120, 120)), _flat((60, 120, 200)))
     assert warm["db"] > 20 and warm["chroma"] > 20 and warm["da"] == round(warm["da"], 1)
 
 
 def test_flags_below_the_limits_and_at_them():
-    assert ll.look_light_flags({"dL": 11.9, "da": 0, "db": 0}, planned=None, where="x") == []
-    light = ll.look_light_flags({"dL": -12.0, "da": 0, "db": 0}, planned=None, where="at the cut S04>S05", at=2.5)
+    assert ll.look_light_flags({"dL": 3.9, "da": 0, "db": 0}, planned=None, where="x") == []
+    light = ll.look_light_flags({"dL": -4.0, "da": 0, "db": 0}, planned=None, where="at the cut S04>S05", at=2.5)
     assert [(f.category, f.severity, f.at) for f in light] == [("light", "medium", 2.5)]
-    assert "-12.0 L* at the cut S04>S05" in light[0].text and "provisional limit 12 L*" in light[0].text
+    assert "-4.0 L* at the cut S04>S05" in light[0].text and "limit 4 L*, high from 8" in light[0].text
+    jump = ll.look_light_flags({"dL": 8.6, "da": 0, "db": 0}, planned=None, where="x", hint="match it")
+    assert [(f.category, f.severity) for f in jump] == [("light", "high")] and "match it; or plan" in jump[0].text
+    own = {"light_step_medium": 10, "light_step_high": 20}  # the film's [checks]
+    assert ll.look_light_flags({"dL": 8.6, "da": 0, "db": 0}, planned=None, where="x", checks=own) == []
+    (flag,) = ll.look_light_flags({"dL": 12, "da": 0, "db": 0, "dp95": 0}, planned=None, where="x", checks=own)
+    assert flag.severity == "medium"
+    assert ll.look_light_flags({"dL": 0, "da": 0, "db": 0, "dp95": 30}, planned=None, where="x") == []  # p95 never flags
     look = ll.look_light_flags({"dL": 0, "da": 6.0, "db": 8.0}, planned=None, where="x")
     assert [f.category for f in look] == ["look"] and "provisional limit 10" in look[0].text
     both = ll.look_light_flags({"dL": 20, "da": 20, "db": 0, "chroma": 20}, planned=None, where="x")
