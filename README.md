@@ -240,6 +240,11 @@ The film keeps working, with these differences:
 - A paid `shot` warns until you approve an animatic, and `prompts` warns of a shot with characters and no `eyeline`.
 - `cut` and `export` convert colour exactly and tag the file bt709, so its brightness matches the takes (before, it
   came out a little darker). A take with no colour tags is read as bt709.
+- `check-cuts` flags an unplanned light step inside a scene from 4 L* (medium) and 8 (high), where it flagged from 12,
+  and `export` warns of one from 8. The limits are provisional, from one film: `[checks]` in `story-shorts.toml`
+  sets them, and `"tone"` in a shot's `edit` closes a step for free.
+- Captions follow the speech and pauses of each narration recording, where they were spread over the whole file by
+  character count, so a new export moves them.
 - A clay rendered again needs your approval once more, even when nothing in it changed. On a shot with `clay_checks`,
   a head that faces the lens for a second now stops that approval, unless the shot's `to_camera` names the character.
 - `init` never rewrites a `.gitignore`, so add these lines to the film's: `.story-shorts/claims/`,
