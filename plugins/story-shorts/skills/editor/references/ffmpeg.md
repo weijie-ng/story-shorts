@@ -123,7 +123,7 @@ ffmpeg -v error -y -i 08_exports/my-film_v1.mp4 -filter_complex "[0:v]split[v0][
 
 - **A dip** is the same command with `transition=fadeblack` (or `fadewhite`) and its own `D` in `duration`, `offset` and `acrossfade=d`.
 - The result is `D` seconds shorter, and every time after `T` moves earlier by `D`. For a second join, run the recipe again on the new file, with the second cut time minus the first `D`.
-- The sound crossfades over the same `D`: a narration line there fades and its burned captions ghost through the other shot's, which is why the window is cleared first. The music bed is crossfaded with itself shifted by `D`, so listen to it at each join.
+- The sound crossfades over the same `D`: a narration line there fades and its burned captions ghost through the other shot's, which is why the window is cleared first. The music bed is crossfaded with itself shifted by `D`, so ask the user to listen at each join's time.
 
 ## Check the final file
 

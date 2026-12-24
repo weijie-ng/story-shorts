@@ -119,7 +119,7 @@ A choice made in the camera plan changes what the layout agent blocks, so decide
 
 **Editor (ffmpeg)**
 - Builds edit-side transitions: a dissolve in the cut (`edit.dissolve_s` on the incoming shot); dip, flash, wipe, speed ramp and J/L overlaps as the editor skill says. Keep a dissolve to 0.5 to 1 s; a dip is longer.
-- Places sound: bridge, pre-lap, room tone across the join, as `edit.sfx` in the cut. Listen to each join; the smooth cut carries the outgoing sound on under Omni's fade-in.
+- Places sound: bridge, pre-lap, room tone across the join, as `edit.sfx` in the cut. Ask the user to listen at each join, giving its time; the smooth cut carries the outgoing sound on under Omni's fade-in.
 - Remembers that every dissolve shortens the film by its length. Sound effects are laid in the cut; the order of the export, captions, dissolves and dips is in `story-shorts:editor` (stage 13).
 - Reports any join that fails a first-time viewer's read to the director, with the route from the mismatch file that fits.
 

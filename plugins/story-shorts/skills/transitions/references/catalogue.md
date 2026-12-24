@@ -113,8 +113,8 @@ Budget terms: "quiet" joins do not count against the cap in SKILL.md; "visible" 
 - **Signals:** lingering thought, a reaction, a carried emotion.
 - **Not when:** the carried sound clashes with B's picture in a way no one intended.
 - **Budget:** quiet. Use freely.
-- **Built:** edit and sound. Editor extends A's narration or sound over the first 0.3 to 1 s of B. The smooth cut already carries the outgoing sound for 0.75 s under Omni's fade-in; check it by ear.
-- **AI risk:** low. A sound the picture does not show can be heard after the cut and may be dropped if a louder sound sits in the handle; listen to the join.
+- **Built:** edit and sound. Editor extends A's narration or sound over the first 0.3 to 1 s of B. The smooth cut already carries the outgoing sound for 0.75 s under Omni's fade-in; ask the user to listen at the join.
+- **AI risk:** low. A sound the picture does not show can be heard after the cut and may be dropped if a louder sound sits in the handle; ask the user to listen at the join.
 
 ---
 

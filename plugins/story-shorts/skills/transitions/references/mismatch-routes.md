@@ -92,5 +92,5 @@ Hide and motivate cost an edit. Separate costs an edit and some pace. Regenerate
 
 - View the join at 1x speed at phone size, twice, without the plan in mind.
 - Check the budget and the family are intact.
-- Listen to the join with the sound on.
+- Ask the user to listen at the join, with the sound on, giving its time.
 - A reviewer who has not seen the plan should be able to say what the join means.
