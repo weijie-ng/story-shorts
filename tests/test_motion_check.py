@@ -135,6 +135,20 @@ def test_a_planted_foot_that_slides_is_flagged_above_the_limit():
     assert ("slide", "ana") in judged(walk(0.001), slide_mm=10)[0]
 
 
+@pytest.mark.parametrize("step, frames", [
+    (lambda f: 0.012 * min(max(f - 10, 0), 5), "(frames 10-15)"),  # a skid of five frames in a long stance
+    (lambda f: 0.0015 * max(f - 40, 0) + (0.03 if f > 4 else 0.0), "(frames 4-5, 40-48)")],
+    ids=["one skid", "two spells"])
+def test_a_slide_gives_the_frames_in_which_the_foot_moves(step, frames):
+    flag = only(facts(48, chars={"ana": lambda f: person(x=step(f), hull=False)}))
+    assert flag["check"] == "slide" and frames in flag["message"] and flag["severity"] == "high"  # the whole stance's
+
+
+def test_a_creep_with_no_frame_that_stands_out_gives_its_stretch():
+    flag = only(facts(120, chars={"ana": lambda f: person(x=0.0004 * f, hull=False)}))
+    assert flag["check"] == "slide" and "(frames 1-120)" in flag["message"]
+
+
 def test_a_sunk_contact_part_is_flagged_and_a_rug_is_allowed_more():
     def sunk(carrier):
         return facts(24, chars={"ana": lambda f: person(foot_gap=-0.012, carrier=carrier, hull=False)})
