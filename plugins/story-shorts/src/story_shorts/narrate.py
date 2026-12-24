@@ -3,6 +3,8 @@
 Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S01", "offset_s": 0.3, "text": "..."}]}
 Output 07_edit/vo/<id>.wav and 07_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
 The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
+A line may give an "anchor" instead of "offset_s" (see narration_place); a line that will not fit its slot is
+reported before it is recorded, in the dry run too.
 A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
 text changed. A line recorded again (--force, or its words changed) first moves its WAV to vo/_old/<id>-<stamp>.wav
 and notes it under `old` in its takes.json entry. Auditions go to vo/audition/<voice>_<id>.wav (a repeated one moves the earlier to audition/_old/) and never touch
@@ -136,6 +138,10 @@ def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, v
     def advise(style_text):  # advice before any call: the lines about to be recorded and the locked voice
         fresh = todo if audition else [x for x in todo if force or not have(x)]  # a line kept as it is costs nothing
         for line in prompt_checks.tts_warnings(root, fresh, style_text, cfg.models["tts"]):
+            print(line)
+        from story_shorts import narration_place  # it imports this module
+
+        for line in narration_place.report(root, lines, takes, only={x["id"] for x in fresh}):
             print(line)
 
     if dry_run:

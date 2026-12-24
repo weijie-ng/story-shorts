@@ -1,19 +1,22 @@
 """`story-shorts timing`: the recorded narration lengths to 01_story/timing.json (the shortest each shot can be).
 
-For each shot: every line's start_s (its offset) and end_s (offset + recorded length), and min_s, the whole
-seconds that fit the last line plus a short tail, never under 3. A shot over 15 s is warned about: split it."""
+For each shot: every line's start_s (its offset, or where its anchor puts it) and end_s (start + recorded length),
+and min_s, the whole seconds that fit the last line plus a short tail, never under 3. A shot over 15 s is warned
+about: split it. So is a line that will not fit its slot (see narration_place), before the check for recordings,
+so a rewritten line is reported before it is recorded."""
 import json
 import math
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import folders, narration_place
 from story_shorts.narrate import VO_DIR, _load_narration, line_hash
 from story_shorts.project import ProjectError, find_root
 
 TIMING_FILE = f"{folders.STORY}/timing.json"
 
 
-def shot_timings(narration: dict, takes: dict, *, tail_s: float = 0.5, min_s: int = 3, max_s: int = 15) -> dict:
+def shot_timings(narration: dict, takes: dict, *, tail_s: float = narration_place.TAIL_S, min_s: int = 3,
+                 max_s: int = 15) -> dict:
     shots: dict = {}
     missing = []
     for x in narration["lines"]:
@@ -70,7 +73,10 @@ def run_timing(root, *, max_s: int = 15) -> Path:
         takes = json.loads(takes_path.read_text(encoding="utf-8")) if takes_path.exists() else {}
     except ValueError:
         raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
-    result = shot_timings(narration, takes, max_s=max_s)
+    for line in narration_place.report(root, narration["lines"], takes):
+        print(line)
+    result = shot_timings({**narration, "lines": narration_place.resolve(root, narration["lines"], takes)}, takes,
+                          max_s=max_s)
     for shot, s in result["shots"].items():
         planned = True
         try:

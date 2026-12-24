@@ -334,9 +334,11 @@ def _run(cmd):
 
 
 def narration_lines(root, rows) -> list:
-    """The narration lines whose shot is in the cut, each placed at that shot's start plus offset_s: dicts with
-    id, at_s, dur_s (the file's real length), the speech span and the wav. [] when there is no narration or no
-    recorded takes.json. A line placed at or past the cut's end is left out, with a warning."""
+    """The narration lines whose shot is in the cut, each placed at that shot's start plus its offset (offset_s, or
+    where its anchor puts it: narration_place): dicts with id, at_s, dur_s (the file's real length), the speech span
+    and the wav. [] when there is no narration or no recorded takes.json. A line placed at or past the cut's end is
+    left out, one placed before its start begins at it, each with a warning."""
+    from story_shorts import narration_place
     from story_shorts.narrate import NARRATION_FILE, VO_DIR, _load_narration
 
     root = Path(root)
@@ -344,6 +346,7 @@ def narration_lines(root, rows) -> list:
         return []
     data = _load_narration(root)
     starts = {r["id"]: r["start_frame"] / FPS for r in rows}
+    heads = {r["id"]: r.get("first_frame", 0) / FPS for r in rows}  # the take time each shot begins at
     length = sum(r["frames"] for r in rows) / FPS
     all_ids = {s["id"] for s in _shots(root)}
     placed = []
@@ -359,7 +362,10 @@ def narration_lines(root, rows) -> list:
         mono = read_audio(wav)[:, 0]
         loud = (abs(mono) > 0.004).nonzero()[0]
         lead, speech = (loud[0] / SR, (loud[-1] - loud[0]) / SR) if len(loud) else (0.0, len(mono) / SR)
-        at = starts[shot] + float(x.get("offset_s", 0))
+        at = starts[shot] + narration_place.offset_s(root, x, wav=wav, head_s=heads[shot])
+        if at < 0:
+            print(f"warn  narration {x['id']}: would start {-at:.2f}s before the cut; it starts with the cut")
+            at = 0.0
         if at >= length:
             print(f"warn  narration {x['id']}: starts at {at:.2f}s, at or past the end of the cut ({length:.2f}s); "
                   "left out")
