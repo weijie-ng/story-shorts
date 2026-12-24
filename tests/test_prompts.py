@@ -361,7 +361,7 @@ def test_a_placeholder_line_in_the_template_is_never_matched(project, capsys):
     assert _pasted(capsys) == []
 
 
-def test_a_rule_pasted_through_defaults_is_flagged_for_each_shot(project, capsys):
+def test_a_rule_pasted_through_defaults_is_said_once_and_names_each_shot(project, capsys):
     _mira(project)
     shots = [{k: v for k, v in _shot(sid).items() if k != "sound"} for sid in ("S01", "S02")]
     path = _shots(project, shots)
@@ -369,7 +369,8 @@ def test_a_rule_pasted_through_defaults_is_flagged_for_each_shot(project, capsys
     spec["defaults"]["sound"] = MOVING
     path.write_text(json.dumps(spec), encoding="utf-8")
     build_prompts(project)
-    assert len(_pasted(capsys)) == 2
+    (line,) = _pasted(capsys)
+    assert line.startswith("warn  S01, S02: sound pastes")
 
 
 def test_no_character_folders_means_no_check(project, capsys):
