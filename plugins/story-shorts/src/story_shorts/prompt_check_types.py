@@ -19,6 +19,7 @@ class Check:
     evidence: str  # one of EVIDENCE
     trip: dict  # a sample input that fires it: the shot fields (video), job fields (image) or line fields (tts)
     fixture: bool = False  # the sample also needs files in the film (clay-values.json, a colour script), so a test sets those up
+    blocks: bool = False  # on a shot: `prompts` exits 1 and a paid `shot` refuses, unless --allow-prompt-warnings
 
 
 class Finding(str):

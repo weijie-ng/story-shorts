@@ -480,7 +480,7 @@ def test_a_malformed_values_file_is_quiet(project, monkeypatch, capsys):
 
 MARK[9] = "has a negative"
 NEG_TAIL = "(Omni draws what a negative names)"
-OWN_FANGS = ("warn  S01: action has a negative in the shot's own text: \"no fangs\"; say the state you want "
+OWN_FANGS = ("block S01: action has a negative in the shot's own text: \"no fangs\"; say the state you want "
              f"(\"the lid is shut\") and reword it in shots.json {NEG_TAIL}")
 
 
@@ -522,7 +522,7 @@ def test_check_9_scans_every_other_field_on_both_routes(project, field):
     for make in (_clay_shot, _shot):
         shot = make("S01", **{"camera": "One continuous shot, no jump cuts. Static.", field: "She never smiles."})
         (line,) = _neg(_warnings_for(project, [shot]))
-        assert line.startswith(f"warn  S01: {field} has a negative in the shot's own text: \"never smiles\"")
+        assert line.startswith(f"block S01: {field} has a negative in the shot's own text: \"never smiles\"")
 
 
 def test_negative_from_a_variable_names_the_variable_and_its_ref(project):
@@ -531,7 +531,7 @@ def test_negative_from_a_variable_names_the_variable_and_its_ref(project):
     lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{ATTIC_DUSK} Then it fades.")],
                           refs_vars={"ATTIC_DUSK": f"@{ref}#Dusk"})
     assert _neg(lines) == [
-        f"warn  S01: lighting has a negative in {{ATTIC_DUSK}} ({ref}#Dusk): \"not lit and the room\"; say the state "
+        f"block S01: lighting has a negative in {{ATTIC_DUSK}} ({ref}#Dusk): \"not lit and the room\"; say the state "
         'you want ("the lid is shut") and ask the art designer to reword it there '
         f"{NEG_TAIL}"]
 
@@ -539,7 +539,7 @@ def test_negative_from_a_variable_names_the_variable_and_its_ref(project):
 def test_a_negative_in_an_inline_variable_names_refs_json(project):
     lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
                           refs_vars={"DIM": "Never bright."})
-    assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (refs.json): "Never bright"; say the state '
+    assert _neg(lines) == ['block S01: lighting has a negative in {DIM} (refs.json): "Never bright"; say the state '
                            'you want ("the lid is shut") and reword it in 02_references/refs.json '
                            f"{NEG_TAIL}"]
 
@@ -547,7 +547,7 @@ def test_a_negative_in_an_inline_variable_names_refs_json(project):
 def test_a_negative_in_a_shots_json_variable_names_shots_json(project):
     lines = _warnings_for(project, [_clay_shot("S01", camera="Static.", lighting="{DIM}")],
                           variables={"DIM": "Never bright."})
-    assert _neg(lines) == ['warn  S01: lighting has a negative in {DIM} (shots.json): "Never bright"; say the state '
+    assert _neg(lines) == ['block S01: lighting has a negative in {DIM} (shots.json): "Never bright"; say the state '
                            f'you want ("the lid is shut") and reword it in shots.json {NEG_TAIL}']
 
 
@@ -636,7 +636,7 @@ def test_a_negative_is_reported_under_its_variable_once_per_shot(project):
     refs = {"DIM": "Never bright."}
     shots = [_clay_shot("S01", camera="Static.", lighting="{DIM}"), _clay_shot("S02", camera="Static.", lighting="{DIM}")]
     lines = _neg(_warnings_for(project, shots, refs_vars=refs))
-    assert [line.split(":")[0] for line in lines] == ["warn  S01", "warn  S02"]
+    assert [line.split(":")[0] for line in lines] == ["block S01", "block S02"]
 
 
 def test_the_camera_skills_built_s04_example_passes_check_9(project):
@@ -737,7 +737,7 @@ def test_check_11_fires_over_1000_words_and_stays_quiet_at_1000(project, capsys)
     build_prompts(project)
     assert _prompt_words(project) == 1001
     (line,) = _lines_with(_out(capsys), MARK[11])
-    assert line.startswith("warn  S01: the prompt is 1,001 words (own text 99")
+    assert line.startswith("block S01: the prompt is 1,001 words (own text 99")
     _shots(project, [_sized(project, 1000)])
     build_prompts(project)
     assert _prompt_words(project) == 1000

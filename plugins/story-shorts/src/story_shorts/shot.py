@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (approvals, check_clip, clay, conformance, driver_files, film_facts, folders, frame_sentence,
-                          media, outcomes, progress, records, shot_fields, shotfile, spend, video_inputs, video_models)
+                          media, outcomes, progress, records, shot_fields, shotfile, spend, take_gate, video_inputs,
+                          video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -119,7 +120,7 @@ def _frame_refs(root: Path, shot, n_frames: int, caps) -> tuple:
         print(f"note: {shot.id} never sends a set reference, so these are left out: " + ", ".join(sets))
     if review:
         print(video_inputs.review_note(shot.id, review))
-    names.sort(key=lambda n: "/characters/" not in "/" + n.replace("\\", "/"))  # stable: characters first
+    names = video_inputs.characters_first(names)
     paths = [Path(root) / n for n in names]
     for p, n in zip(paths, names):
         if not p.is_file():
@@ -386,7 +387,8 @@ def retake_estimate(root, cfg, shot, res, count=1, check=True, padded_s=None, re
     return RetakeEstimate(lines, sum(usd for _, usd in lines), alone, group, seconds)
 
 
-def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0) -> list:
+def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, retry_shape=0,
+                  allow=None) -> list:
     """Make `count` takes of a Blender shot: its approved clay restyled by the restyle model with the shot's character
     and prop references (never a set reference), each result trimmed to the clay's real length."""
     sid = shot.id
@@ -415,6 +417,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     if cfg.aspect == "9:16" and frame_sentence.PORTRAIT not in shot.prompt:  # sent as it is: it may be left out on purpose
         print(f"note: {sid}'s prompt has no portrait-frame sentence; run story-shorts prompts --only {sid} to add it "
               "(a 9:16 restyle has come back 640x360)")
+    take_gate.before_take(root, sid, [sid], ref_paths, dry_run=dry_run, refs=refs, **(allow or {}))
     if dry_run:
         print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
@@ -527,7 +530,7 @@ def _alone_in_group(root, shot, with_refs: bool) -> str:
 
 def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check=True,
              video: "VideoBackend | None" = None, refs=True, allow_unapproved=False, alone=False,
-             with_refs=False, retry_shape=0) -> list:
+             with_refs=False, retry_shape=0, allow_prompt_warnings=False, allow_missing_refs=False) -> list:
     """Make `count` takes of shot `sid`, one backend call each; returns the take ids made.
 
     A shot that belongs to a group is refused with both ways to retake it (and its costs) unless `alone` says to
@@ -589,7 +592,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     if shot.route == "blender":
         _check_clay_review(root, sid, allow_unapproved)
         return _restyle_clay(root, shot, cfg, res=res, count=count, dry_run=dry_run, check=check, video=video,
-                             refs=refs, retry_shape=retry_shape)
+                             refs=refs, retry_shape=retry_shape,
+                             allow=dict(allow_prompt_warnings=allow_prompt_warnings,
+                                        allow_missing_refs=allow_missing_refs))
     estimate = retake_estimate(root, cfg, shot, res, count, check)  # also rejects an unsupported res
     est = estimate.lines[0][1]
     chain, files = _plan(root, shot, caps)
@@ -637,6 +642,9 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     names += [f"ref {_ref_name(root, p)}" for p in ref_paths]  # by path: two characters' sheets share a name
     print(f"{sid}: {shot.mode}, {shot.duration}s, {res}, {count} take(s), {len(shot.prompt.split())}-word prompt, "
           f"inputs: {', '.join(names)}, backend: {cfg.backend}")
+    take_gate.before_take(root, sid, [sid], files + ref_paths, dry_run=dry_run, refs=refs,
+                          takes_refs=shot.mode == "r2v" or (cfg.backend != "gflow" and caps.frames_with_refs),
+                          allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
     if dry_run:
         print(spend.format_estimate(estimate.lines, root, cfg))
         print("dry run: nothing sent")
@@ -756,6 +764,10 @@ def register(sub) -> None:
                         "clay or frame whose recorded inputs changed since its approval; this only warns "
                         "instead (for a film made before these checks, or when you have looked and accept the change)")
     p.add_argument("--no-check", action="store_true", help="skip the clip check after each take")
+    p.add_argument("--allow-prompt-warnings", action="store_true",
+                   help="send a prompt with a blocking finding (a negative, or an over-long Omni prompt)")
+    p.add_argument("--allow-missing-refs", action="store_true",
+                   help="send a shot that names a locked prop which has a hero image but none attached")
     p.add_argument("--alone", action="store_true", help="retake one shot of a group as a single call")
     p.add_argument("--with-refs", action="store_true",
                    help="with --alone: send the group's references instead of the chain frame")
@@ -791,5 +803,6 @@ def run(args) -> int:
     made = run_shot(find_root(), args.shot, res=args.res, count=args.count, backend=args.backend,
                     dry_run=args.dry_run, check=not args.no_check, refs=not args.no_refs,
                     allow_unapproved=args.allow_unapproved, alone=args.alone, with_refs=args.with_refs,
-                    retry_shape=args.retry_shape)
+                    retry_shape=args.retry_shape, allow_prompt_warnings=args.allow_prompt_warnings,
+                    allow_missing_refs=args.allow_missing_refs)
     return 1 if not args.dry_run and len(made) < args.count else 0

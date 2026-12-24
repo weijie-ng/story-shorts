@@ -18,7 +18,10 @@ and the tests fail when a message has no declared check or a declared check has 
 A rule set is a class built once per run as `Rules(root, spec)`, with `shot(raw, shot, texts, route)` returning the
 messages for one shot (`raw` as written, `shot` with the defaults, `texts` its expanded text fields), and optionally
 `group(gid, prompt)` for a group's prompt and `instruction(sid, name, text)` for an edit instruction. Add a model by
-writing its rule set and one line in RULE_SETS. Advice only: they never change the exit code."""
+writing its rule set and one line in RULE_SETS.
+
+A line starts "warn" (advice: it changes no exit code) or, for a check declared `blocks`, on a shot or a group,
+"block": `prompts` then exits 1 and a paid `shot` refuses, both unless --allow-prompt-warnings."""
 import re
 from pathlib import Path
 
@@ -67,6 +70,21 @@ def _declared(messages: list) -> list:
     return messages
 
 
+def _line(item: str, message) -> str:
+    """One shot's or group's message as it is printed: "block" for a check that blocks, else "warn"."""
+    blocks = isinstance(message, Finding) and message.check in DECLARED and DECLARED[message.check].blocks
+    return f"{'block' if blocks else 'warn '} {item}: {message}"
+
+
+def blocking(root: Path, spec: dict, sids, prompts_by_gid: "dict | None" = None) -> list[str]:
+    """The "block" lines of the shots `sids` (and of the group prompts given): what a paid call for them must not be
+    sent with. `spec` is as prompts._load returns it."""
+    named = set(sids)
+    some = {**spec, "shots": [s for s in spec["shots"] if s["id"] in named]}
+    lines = warnings(root, some) + group_warnings(root, spec, prompts_by_gid or {})
+    return [line for line in lines if line.startswith("block ")]
+
+
 def family(root: Path, route: str) -> str:
     """The family of the model that receives a shot on `route`, from the film's video-model record. A Blender shot is
     read by the restyle model's family. A film with no readable story-shorts.toml is read as Omni."""
@@ -92,7 +110,8 @@ def edit_rules(root: Path, spec: dict):
 
 
 def warnings(root: Path, spec: dict) -> list[str]:
-    """The `warn  <SID>: <message>` lines for every shot in file order, each shot read by its model's rule set.
+    """The `warn  <SID>: <message>` (or `block <SID>: ...`) lines for every shot in file order, each shot read by its
+    model's rule set.
     `spec` is as prompts._load returns it. A field that is not text is skipped, never an error."""
     from story_shorts.prompts import DEFAULT_ROUTE, PROMPT_FIELDS  # lazily: prompts imports this module
 
@@ -109,7 +128,7 @@ def warnings(root: Path, spec: dict) -> list[str]:
         texts = {key: re.sub(r"\s+", " ", expand(shot[key], variables)).strip()
                  for key, _label in PROMPT_FIELDS if isinstance(shot.get(key), str)}
         messages = rules[name].shot(raw, shot, texts, route) if name in RULE_SETS else []
-        out += [f"warn  {raw['id']}: {message}" for message in _declared(messages + common.shot(raw, shot, texts, route))]
+        out += [_line(raw["id"], message) for message in _declared(messages + common.shot(raw, shot, texts, route))]
     return out
 
 
@@ -124,7 +143,7 @@ def group_warnings(root: Path, spec: dict, prompts_by_gid: dict) -> list[str]:
     out = []
     for gid, prompt in prompts_by_gid.items():
         messages = rules.group(gid, prompt) if rules is not None and hasattr(rules, "group") else []
-        out += [f"warn  {gid}: {m}" for m in _declared(list(messages) + common.group(gid, prompt))]
+        out += [_line(gid, m) for m in _declared(list(messages) + common.group(gid, prompt))]
     return out
 
 

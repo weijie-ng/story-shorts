@@ -6,7 +6,10 @@ JOBS_FILE = f"{folders.FRAMES}/frames.json"
 
 
 def register(sub) -> None:
-    add_job_flags(sub.add_parser("frames", help=f"Generate the frames in {JOBS_FILE}."))
+    p = sub.add_parser("frames", help=f"Generate the frames in {JOBS_FILE}.")
+    add_job_flags(p)
+    p.add_argument("--allow-missing-refs", action="store_true",
+                   help="make a frame that names a locked prop which has a hero image but none attached")
 
 
 def run(args) -> int:
