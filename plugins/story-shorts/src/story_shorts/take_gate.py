@@ -5,13 +5,13 @@ and so should any other command that pays for a take of a shot; `edit`, which se
 has the first only.
 
 `before_take` reads the prompt findings from shots.json while the call sends the built 05_prompts file, so a file
-that is behind shots.json is warned about first. Then:
+that is behind shots.json is warned about first, and the words it holds are checked too. Then:
 
 1. A blocking prompt finding (a negative or an over-long Omni prompt, see prompt_checks) refuses the call, unless
    --allow-prompt-warnings.
-2. What the shot names is set against what is sent (attachments): every missing picture is warned about, and a locked
-   prop with a hero image sent without one refuses the call, unless --allow-missing-refs (or --no-refs, which says
-   itself that no reference goes).
+2. What the shot names, in shots.json or in the file, is set against what is sent (attachments): every missing
+   picture is warned about, and a locked prop with a hero image sent without one refuses the call, unless
+   --allow-missing-refs (or --no-refs, which says itself that no reference goes).
 3. While the animatic gate is not approved, or the film has changed since, it says so.
 
 A dry run refuses nothing here: it prints the table and says what a real run would refuse."""
@@ -20,8 +20,8 @@ import io
 import re
 from pathlib import Path
 
-from story_shorts import (attachments, film_facts, folders, gates, look_light, outcomes, prompt_checks, prompts,
-                          shotfile)
+from story_shorts import (attachments, film_facts, folders, frame_sentence, gates, look_light, outcomes, prompt_checks,
+                          prompts, shotfile)
 from story_shorts.project import ProjectError
 from story_shorts.variables import expand
 
@@ -50,14 +50,34 @@ def _sent_prompt(root: Path, sid: str) -> str:
         return ""
 
 
+def _sent_fields(root: Path, sid: str) -> dict:
+    """{field: text} of the labelled lines in the prompt of 05_prompts/<sid>.md."""
+    keys = {label: key for key, label in prompts.PROMPT_FIELDS}
+    out = {}
+    for line in _sent_prompt(root, sid).split("\n"):
+        label, found, text = line.partition(": ")
+        if found and label in keys:
+            out[keys[label]] = text
+    return out
+
+
+def _shot_now(spec: dict, sid: str) -> "dict | None":
+    """Shot `sid` of `spec` with the defaults, or None."""
+    raw = next((s for s in spec["shots"] if s["id"] == sid), None)
+    return None if raw is None else {**spec.get("defaults", {}), **raw}
+
+
+def _field_text(spec: dict, shot: dict, key: str) -> str:
+    return re.sub(r"\s+", " ", expand(str(shot[key]), spec["variables"])).strip()
+
+
 def _behind(root: Path, spec: dict, sid: str) -> list:
     """The prompt fields in which 05_prompts/<sid>.md differs from what shots.json says now. `spec` is as
     prompts._load returns it."""
-    raw = next((s for s in spec["shots"] if s["id"] == sid), None)
+    shot = _shot_now(spec, sid)
     sent = _sent_prompt(root, sid).split("\n")
-    if raw is None or sent == [""]:
+    if shot is None or sent == [""]:
         return []
-    shot = {**spec.get("defaults", {}), **raw}
     out = []
     for key, label in prompts.PROMPT_FIELDS:
         lines = [x for x in sent if x.startswith(f"{label}: ")]
@@ -65,11 +85,29 @@ def _behind(root: Path, spec: dict, sid: str) -> list:
             if lines:
                 out.append(key)
             continue
-        text = re.sub(r"\s+", " ", expand(str(shot[key]), spec["variables"])).strip()
-        said = f"{label}: {text}"
-        if not any(x.startswith(said) for x in lines):  # a Blender camera line ends with a sentence `prompts` adds
+        text = _field_text(spec, shot, key)
+        said = [f"{label}: {text}"]
+        if key == "camera":  # a Blender camera line may end with the sentence `prompts` adds
+            said.append(f"{label}: {frame_sentence.add_to_camera(text, '9:16')}")
+        if not any(x in said for x in lines):
             out.append(key)
     return out
+
+
+def _sent_blocks(root: Path, spec: dict, sid: str) -> list:
+    """The "block" lines of shot `sid` read with the words of 05_prompts/<sid>.md in place of shots.json's, less the
+    ones shots.json's own words earn too (so a negative that the checks leave alone there is left alone here)."""
+    shot = _shot_now(spec, sid)
+    keys = [key for key, _label in prompts.PROMPT_FIELDS]
+    now = {key: _field_text(spec, shot, key) for key in keys if key in shot}
+    rest = {key: value for key, value in shot.items() if key not in keys}
+
+    def lines(words: dict) -> list:
+        one = {**spec, "defaults": {}, "shots": [{**rest, **words}]}
+        return prompt_checks.blocking(root, one, [sid])
+
+    known = lines(now)
+    return [line for line in lines(_sent_fields(root, sid)) if line not in known]
 
 
 def _check_prompts(root: Path, sids: list, prompts_by_gid: dict, dry_run: bool, allow: bool) -> None:
@@ -79,11 +117,14 @@ def _check_prompts(root: Path, sids: list, prompts_by_gid: dict, dry_run: bool, 
     except ProjectError as e:
         print(f"warn  the prompt was not checked: {e}")
         return
+    stale = []
     for sid in sids:
         if fields := _behind(root, spec, sid):
             print(f"warn  {sid}: {folders.PROMPTS}/{sid}.md is behind {prompts.SHOTS_FILE} ({', '.join(fields)}), and "
                   "the file is what is sent; run `story-shorts prompts` first")
+            stale += _sent_blocks(root, spec, sid)
     lines = prompt_checks.blocking(root, spec, sids, prompts_by_gid)
+    lines += [line for line in stale if line not in lines]
     if not lines:
         return
     if allow:
@@ -100,9 +141,12 @@ def _check_refs(root: Path, label: str, sids: list, sent: list, takes_refs: bool
     spec = look_light.read_spec(root)
     rows = {}
     for sid in sids:
-        for row in attachments.shot_table(root, spec, sid, sent=sent, takes_refs=takes_refs,
-                                          prompt=_sent_prompt(root, sid)):
-            rows.setdefault((row.kind, row.name), row)
+        # the action as shots.json has it (None) and as the prompt file sends it, which may be behind
+        for action in (None, _sent_fields(root, sid).get("action")):
+            for row in attachments.shot_table(root, spec, sid, sent=sent, takes_refs=takes_refs, action=action,
+                                              prompt=_sent_prompt(root, sid)):
+                if row.refuses or (row.kind, row.name) not in rows:  # one refusal stands for the whole call
+                    rows[row.kind, row.name] = row
     rows = list(rows.values())
     out = attachments.lines(label, rows) if dry_run else []
     out += attachments.warnings(root, label, rows) + attachments.people_warnings(root, label, sent_refs(root, sent))

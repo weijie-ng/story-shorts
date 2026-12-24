@@ -592,13 +592,27 @@ def test_a_rejected_take_cannot_be_made_a_test_to_get_past_the_stop(shots, capsy
     assert main(["take", "reject", "S02", "T01", "--reason", "no kind"]) == 2
 
 
+@pytest.mark.ffmpeg
+def test_a_line_separator_in_typed_or_reported_text_does_not_lose_its_line(shots):
+    a = paid(shots)
+    report(shots, "S01", a, ("anatomy", "high", "a sixth finger\u2028on the left hand", 1.5))
+    assert main(["take", "answer", "S01", a, "--flag", "1", "--dismissed", "--seen", "1.5"]) == 0
+    assert main(["take", "keep", "S01", a]) == 0
+    b, c = paid(shots), paid(shots)
+    reject("S01", b, reason="six fingers\u2028at 2s")
+    reject("S01", c, reason="a bent\x85wrist at 3s")
+    assert len(outcomes.Book(shots).open_rejections("S01")) == 2
+    assert main(["take", "cause", "S01", "--cause", "the pose\u2029hides the hand", "--change", "blocking"]) == 0
+    assert outcomes.Book(shots).open_rejections("S01") == []
+
+
 # ---------------------------------------------------------------- one take id, one run
 
 class Meanwhile(FakeVideo):
     """A video model during whose first call another command runs, before this call's video is on disk."""
 
     def __init__(self, other, **kw):
-        super().__init__(seconds=4.0, **kw)
+        super().__init__(**{"seconds": 4.0, **kw})
         self.other = other
 
     def _run_other(self):
@@ -670,6 +684,40 @@ def test_a_group_split_leaves_a_held_take_id_alone(film, monkeypatch):
     with held_take(film, "S02"):
         group_take.run_group(film, "G01", video=FakeVideo(seconds=17.0), check=False)
     assert [t.take for sid in ("S01", "S02", "S03") for t in takes(film, sid)] == ["T01", "T02", "T01"]
+
+
+def group_files(root, folder="_groups") -> list:
+    return sorted(p.name for p in (root / "06_generations" / folder).glob("G01_R*.mp4"))
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("call", ["run", "recover"])
+def test_a_group_run_during_a_paid_group_call_gets_its_own_run_id(film, monkeypatch, call):
+    from story_shorts import group_take
+
+    build_group_film(film)
+    monkeypatch.chdir(film)
+    other = []
+    model = Meanwhile(lambda: other.extend(group_take.run_group(film, "G01", video=FakeVideo(seconds=17.0),
+                                                                check=False)), seconds=17.0)
+    if call == "run":
+        [first] = group_take.run_group(film, "G01", video=model, check=False)
+    else:
+        first = group_take.recover_group(film, "G01", "job-1", res="480p", check=False, video=model)
+    assert (first, other) == ("R01", ["R02"])
+    assert group_files(film) == ["G01_R01_480p.mp4", "G01_R02_480p.mp4"] and held(film) == []
+    assert sorted(r.run for r in shotfile.group_runs(film, "G01")) == ["R01", "R02"]
+
+
+@pytest.mark.ffmpeg
+def test_a_wrong_shape_group_video_keeps_its_run_id(film, monkeypatch):
+    from story_shorts import group_take
+
+    build_group_film(film)
+    monkeypatch.chdir(film)
+    for _ in range(2):
+        assert group_take.run_group(film, "G01", video=FakeVideo(seconds=17.0, size=(320, 180)), check=False) == []
+    assert group_files(film, "_raw") == ["G01_R01_480p.mp4", "G01_R02_480p.mp4"]  # the first one is not written over
 
 
 # ---------------------------------------------------------------- what status counts as paid

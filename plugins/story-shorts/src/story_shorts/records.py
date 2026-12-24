@@ -74,9 +74,10 @@ def append_jsonl(path: Path, entry: dict) -> None:
 
 def read_jsonl(path: Path) -> list[dict]:
     """Every JSON object line of a log. A missing or unreadable file holds none, and a blank or unreadable line is
-    skipped, so advice built on a log cannot fail a command."""
+    skipped, so advice built on a log cannot fail a command. Only a newline ends a line: text written into one may
+    hold U+2028 or another character that str.splitlines also breaks on."""
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = Path(path).read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeDecodeError):
         return []
     out = []

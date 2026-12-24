@@ -134,3 +134,37 @@ def test_a_group_prompt_over_the_limit_or_a_negative_in_its_own_text_blocks(proj
     assert [x.split(";")[0] for x in found] == [
         'block G01: setup has a negative in the group\'s own text: "never opens"',
         "block G01: the group prompt is 1,100 words"]
+
+
+@pytest.mark.parametrize("built, fixed", [("She never smiles.", "Her mouth stays still."),
+                                          ("She waits. She never smiles.", "She waits.")],
+                         ids=["reworded", "sentence taken out"])
+def test_a_paid_shot_refuses_a_prompt_file_that_still_holds_a_negative(film, capsys, built, fixed):
+    """shots.json was fixed and `prompts` not run again, and the file is what is sent."""
+    _referenced(film, action=built)
+    _shots(film, [_shot("S01", attach=["hero"], action=fixed)])
+    capsys.readouterr()
+    fake = FakeVideo()
+    with pytest.raises(ProjectError, match="blocking finding.*\n.*block S01: action has a negative"):
+        run_shot(film, "S01", video=fake, check=False, allow_unapproved=True)
+    out = capsys.readouterr().out
+    assert "05_prompts/S01.md is behind 05_prompts/shots.json (action)" in out
+    assert fake.calls == [] and spend_lines(film) == []
+    run_shot(film, "S01", video=fake, check=False, dry_run=True, allow_unapproved=True)
+    assert "a real run would be refused: the prompt has blocking finding(s)" in capsys.readouterr().out
+
+
+def test_a_prompt_file_behind_in_harmless_words_only_warns(film, capsys):
+    """A negative that shots.json has too (here the style's, which `prompts` leaves alone) is not the file's fault."""
+    def build(action):
+        _shots(film, [_shot("S01", attach=["hero"], style="{STYLE}", action=action)],
+               variables={"STYLE": "Soft clay. No text."})
+
+    _referenced(film)
+    build("She waits.")
+    build_prompts(film)
+    build("She sits down.")
+    capsys.readouterr()
+    run_shot(film, "S01", video=FakeVideo(), check=False, dry_run=True, allow_unapproved=True)
+    out = capsys.readouterr().out
+    assert "is behind" in out and "blocking finding" not in out
