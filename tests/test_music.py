@@ -50,7 +50,7 @@ def sent(monkeypatch):
     def urlopen(req, timeout=None):
         calls.append((req, timeout))
         reply = calls.replies.pop(0) if calls.replies else ok()
-        if isinstance(reply, Exception):
+        if isinstance(reply, BaseException):
             raise reply
         return io.BytesIO(reply)
 
@@ -154,6 +154,14 @@ def test_a_refused_or_lost_call_is_made_once_and_logs_nothing(scored, sent, repl
     sent.replies[:] = [reply]
     with pytest.raises(ProjectError, match=says):
         music.run_music(scored, seconds=60)
+    assert len(sent) == 1 and not spend_lines(scored) and not made(scored)
+
+
+def test_ctrl_c_during_the_call_says_it_may_be_billed(scored, sent, capsys):
+    sent.replies[:] = [KeyboardInterrupt()]
+    with pytest.raises(KeyboardInterrupt):
+        music.run_music(scored, seconds=60)
+    assert lyria.MAYBE_BILLED in capsys.readouterr().err
     assert len(sent) == 1 and not spend_lines(scored) and not made(scored)
 
 

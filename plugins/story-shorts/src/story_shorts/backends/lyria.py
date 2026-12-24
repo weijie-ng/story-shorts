@@ -5,6 +5,7 @@ shape they do not show still hands back its bytes to be saved."""
 import base64
 import http.client
 import json
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -72,7 +73,8 @@ class Lyria:
 
     def compose(self, prompt: str) -> Reply:
         """One paid call, never sent twice. Returns the reply of an accepted request whatever its shape; raises
-        ProjectError, saying whether it was billed, when it was refused or failed or its reply was lost."""
+        ProjectError, saying whether it was billed, when it was refused or failed or its reply was lost. Ctrl-C while
+        it waits says the call may be billed, and still stops the run."""
         body = {"model": self.model, "input": prompt,
                 "response_format": {"type": "audio", "mime_type": "audio/wav"},
                 "store": False}  # ask Google not to keep the interaction for later retrieval
@@ -83,6 +85,9 @@ class Lyria:
                 return read_reply(r.read())
         except urllib.error.HTTPError as e:
             raise ProjectError(self._failure(e)) from None
+        except KeyboardInterrupt:
+            print(f"stopped while waiting for {self.model}. {MAYBE_BILLED}", file=sys.stderr)
+            raise
         except (OSError, http.client.HTTPException) as e:  # URLError and a timeout are OSErrors
             raise ProjectError(f"no reply from {self.model} ({e}). {MAYBE_BILLED}") from None
 
