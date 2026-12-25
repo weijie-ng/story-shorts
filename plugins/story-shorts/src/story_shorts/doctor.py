@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import __version__, comfy, model_table, shot_fields, spend, video_inputs, video_models
+from story_shorts import __version__, comfy, gitignore, model_table, shot_fields, spend, video_inputs, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -55,6 +55,20 @@ def _layout_check(root: Path) -> Check:
 
     problem = migrate.layout_report(root)
     return Check(f"folder names match story-shorts {__version__}", not problem, problem)
+
+
+def _gitignore_checks(root: Path) -> list[Check]:
+    """What the film's git would take and should not. Marks, never a failure: what is in git is the user's."""
+    lines = gitignore.missing(root)
+    if not lines:
+        checks = [Check(".gitignore keeps the API key and real people's photos and checks out of git", True, "")]
+    else:
+        fix = gitignore.unreadable(root) or "add them, or run `story-shorts migrate`"
+        checks = [Check(f".gitignore lacks {len(lines)} line(s) ({fix}):\n"
+                        + "\n".join(f"    {line}" for line in lines), True, "", warn=True)]
+    if paths := gitignore.tracked(root):
+        checks.append(Check(gitignore.tracked_message(paths), True, "", warn=True))
+    return checks
 
 
 def _blender_check(root: Path | None) -> Check:
@@ -134,6 +148,7 @@ def run_checks(root: Path | None) -> list[Check]:
                 checks.append(Check(key_env, ok, f"add {key_env}=... to the project's .env file"))
         checks.append(_stage_table_check(root))
         checks.append(_layout_check(root))
+        checks += _gitignore_checks(root)
         checks += _face_checks(root)
     checks += [Check(line, True, "") for line in comfy.doctor_lines(root)]  # optional: never a failure
     return checks

@@ -344,7 +344,7 @@ def test_the_dry_run_shows_each_changed_line_of_a_python_file_and_writes_nothing
 def test_a_gitignore_that_names_an_old_folder_is_rewritten(old_film):
     (old_film / ".gitignore").write_text(".env\n05_generations/\n07_exports/\n", encoding="utf-8")
     migrate.run_migrate(old_film)
-    assert (old_film / ".gitignore").read_text(encoding="utf-8") == ".env\n06_generations/\n08_exports/\n"
+    assert (old_film / ".gitignore").read_text(encoding="utf-8").startswith(".env\n06_generations/\n08_exports/\n")
 
 
 def _junction_film(old_film, tmp_path):

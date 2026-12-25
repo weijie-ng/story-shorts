@@ -167,6 +167,7 @@ OTHER_OUTPUTS = {
     ("lineup.py", "save_atomic"): "a drawing",
     ("loudness.py", "set_loudness"): "the sound of one export, in its temporary folder",
     ("media.py", "encode_images"): "frames and clips",
+    ("gitignore.py", "append"): "lines added at the end of the film's .gitignore by migrate, run alone",
     ("migrate.py", "_write"): "the one-off rewrite of an old film, run alone",
     ("migrate.py", "_rename_all"): "the one-off rewrite of an old film, run alone",
     ("migrate.py", "run_migrate"): "the one-off rewrite of an old film, run alone",
