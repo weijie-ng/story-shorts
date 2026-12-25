@@ -1,7 +1,6 @@
 """Grouped takes: the hard limits (E1-E6), the advice (W1-W12), the group prompt and the entry points."""
 import dataclasses
 import json
-from pathlib import Path
 
 import pytest
 

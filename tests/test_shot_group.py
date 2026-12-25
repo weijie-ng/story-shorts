@@ -275,7 +275,6 @@ def test_wrong_shape_goes_to_raw_and_logs_no_rows(gfilm, capsys):
     assert (gfilm / "06_generations" / "_raw" / "G01_R01_480p.mp4").exists()
     assert len(spend_lines(gfilm)) == 1 and takes(gfilm, "S01") == [] and group_runs(gfilm, "G01") == []
     assert "no take was logged" in capsys.readouterr().out
-    from story_shorts.cli import main
 
 
 

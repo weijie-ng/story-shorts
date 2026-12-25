@@ -1,14 +1,12 @@
 """The wording checks for image prompts (story_shorts.image_checks), their runner and where `refs`, `frames` and
 `prompts` print them."""
 import json
-from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from fakes import FakeImages
 from helpers import _refs, _shot, _shots
-from story_shorts import jobs as jobs_mod
 from story_shorts import prompt_checks
 from story_shorts.cli import main
 from story_shorts.jobs import final_prompt, load_spec, run_jobs

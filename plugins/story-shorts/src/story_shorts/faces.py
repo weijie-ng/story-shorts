@@ -15,7 +15,6 @@ It is a lead for the reviewer, never a verdict (LIMITS)."""
 import hashlib
 import http.client
 import json
-import math
 import os
 import re
 import subprocess

@@ -243,7 +243,6 @@ def fit_inside(frame_size, img):
 def _peak(score, around=None, skip=0):
     """(value, x, y) of the highest cell of `score`, outside the square of half-size `skip` about `around` if given."""
     import cv2
-    import numpy as np
 
     s = score
     if around is not None:

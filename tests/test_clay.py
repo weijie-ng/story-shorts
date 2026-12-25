@@ -1662,7 +1662,7 @@ def test_a_record_without_never_changes_is_not_flagged_when_it_changes(film):
 
 @pytest.mark.ffmpeg
 def test_a_re_render_does_not_clear_a_changed_script_while_the_blend_is_untouched(film, capsys, monkeypatch):
-    p = _approved_render(film)
+    _approved_render(film)
     _write_scripts(film)
     clay.approve_clay(film, "S04")
     (film / SHOT_SCRIPT).write_text("# v2\n", encoding="utf-8")  # edited, but never run: the .blend is as it was

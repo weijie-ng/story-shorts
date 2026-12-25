@@ -429,19 +429,19 @@ def test_a_frame_in_no_shot_gets_no_render_note(film):
 
 def _pair(film, pct=0.0, job="S01_start"):
     """A frame job that is a repainted copy of a synthetic render, laid `pct` % of the width left of it, and the render."""
-    import cv2
+    from story_shorts.review import imwrite
     from test_alignment import _restyled, _set_render
 
     render = _set_render()
     frame = _restyled(_set_render(shift_x=-render.shape[1] * pct / 100))
     out = film / "04_frames" / f"{job}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(out), frame)
+    imwrite(out, frame)
     (film / "04_frames" / "frames.json").write_text(
         json.dumps({"jobs": [{"id": job, "out": f"04_frames/{job}.png", "prompt": "x"}]}), encoding="utf-8")
     path = film / "03_blender" / "shots" / "S01" / "stills" / "S01_first.png"
     path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(path), render)
+    imwrite(path, render)
     return path
 
 

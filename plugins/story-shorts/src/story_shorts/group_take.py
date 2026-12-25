@@ -17,7 +17,7 @@ from story_shorts import (conformance, face_hooks, folders, grouping, media, out
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
-from story_shorts.shot import (RAW, _alone_has_own_start, _alone_sends_group_refs, _check_frames_approved, _check_take, _chain_start, _plan,
+from story_shorts.shot import (_alone_has_own_start, _alone_sends_group_refs, _check_frames_approved, _check_take, _chain_start, _plan,
                                _ref_name, _rel, approval_refusal, held_take, id_note, keep_wrong_shape, record_billed_failure, shape_note)
 
 # provisional, set from the live test in tests/live/test_group_takes.py (see camera/references/happywan-facts.md)

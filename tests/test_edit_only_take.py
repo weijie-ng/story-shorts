@@ -1,6 +1,5 @@
 """A shot made from another shot's take ("edit": {"from": ...}) has no take of its own: every command that asks for the
 take of a shot reads the one it is made from."""
-import json
 
 import pytest
 from helpers import _shot, _shots, make_color_clip

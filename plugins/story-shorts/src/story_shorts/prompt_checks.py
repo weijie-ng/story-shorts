@@ -28,7 +28,7 @@ from pathlib import Path
 from story_shorts import (happywan_checks, image_checks, look_light, model_table, omni_checks, shot_fields, tts_checks,
                           video_inputs, video_models, wording_checks)
 from story_shorts.project import ProjectError, load_config
-from story_shorts.prompt_check_types import Check, Finding, Line
+from story_shorts.prompt_check_types import Finding, Line
 from story_shorts.variables import expand
 
 RULE_SETS = {"Omni": omni_checks.Rules, "HappyWan": happywan_checks.Rules}  # the family name (the word in messages) -> its rule set

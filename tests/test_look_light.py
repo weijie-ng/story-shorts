@@ -1,13 +1,12 @@
 """Look and light across shots (story_shorts.look_light): the colour script, light states, the cut comparison and
 the common prompt rules."""
-import json
 import shutil
 from pathlib import Path
 
 import pytest
 
 from helpers import _refs, _shot, _shots, make_color_clip
-from helpers_look import DUSK, NIGHT, colour_script, image_film as _image_film, location, refs, style_md
+from helpers_look import colour_script, image_film as _image_film, location, refs, style_md
 from story_shorts import look_light as ll, prompt_checks, prompts
 from story_shorts.project import ProjectError
 

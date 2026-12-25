@@ -5,7 +5,6 @@ from generic names: a thin box per character, appended through the real append_c
 import hashlib
 import json
 import math
-from pathlib import Path
 
 import pytest
 

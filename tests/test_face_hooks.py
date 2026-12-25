@@ -9,9 +9,7 @@ import pytest
 import facekit
 from facekit import A1, A2, B1, B2, CHECK, FAIL, PASS, person, picture
 from fakes import FakeImages, FakeReviewer, FakeVideo
-from helpers_group import build_group_film
-from test_shot import _blender_film, _fake_clay
-from story_shorts import approvals, face_hooks, face_refs, faces, group_take, outcomes
+from story_shorts import approvals, face_hooks, face_refs, faces, outcomes
 from story_shorts.check_clip import check_clip
 from story_shorts.check_frame import check_frame
 from story_shorts.cli import main
