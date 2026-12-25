@@ -1,0 +1,16 @@
+# Only rules that find faults, not style. tests/test_lint.py runs this over the repository.
+target-version = "py310"
+# The skills vendored from upstream stay as they are there; .claude/worktrees holds whole copies of the repository.
+extend-exclude = [
+    "plugins/story-shorts/skills/blender-*",
+    "plugins/story-shorts/skills/scenario-blender-*",
+    ".claude/worktrees",
+]
+
+[lint]
+select = ["E9", "F", "W605", "TID251"]
+
+# On Windows, OpenCV cannot open a path with letters outside the system code page.
+[lint.flake8-tidy-imports.banned-api]
+"cv2.imread".msg = "Use story_shorts.review.imread: cv2.imread cannot open every Windows path."
+"cv2.imwrite".msg = "Use story_shorts.review.imwrite: cv2.imwrite cannot write every Windows path."

@@ -12,7 +12,6 @@ from conftest import spend_lines
 from story_shorts import spend
 from story_shorts.project import DEFAULT_PRICES, ProjectError, load_config
 from story_shorts.spend import format_estimate, record
-from test_shot import film_with_shots  # noqa: F401
 
 RESERVATION_FILE = ".story-shorts/reservations.json"
 

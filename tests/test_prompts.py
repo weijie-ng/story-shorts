@@ -735,8 +735,6 @@ def test_a_default_mood_is_applied_to_every_shot(project):
 
 import pytest  # noqa: E402
 
-from story_shorts.project import ProjectError  # noqa: E402
-
 RUNS = "## Runs\n\n| Run | Res | Pieces | Notes |\n|---|---|---|---|\n"
 
 

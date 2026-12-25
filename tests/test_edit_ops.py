@@ -6,7 +6,6 @@ import subprocess
 import numpy as np
 import pytest
 from fakes_comfy import FakeComfy, use
-from helpers import make_clip
 
 from story_shorts import edit_ops, interpolate, media
 from story_shorts.cli import main

@@ -13,10 +13,8 @@ takes.json.
 `--restore <id>` puts one of those earlier takes back, free."""
 import hashlib
 import json
-import os
 import re
 import sys
-import time
 import wave
 from pathlib import Path
 

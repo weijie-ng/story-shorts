@@ -1,5 +1,4 @@
 """The requests Google keeps: deleted once their video is safe, and `delete-requests` for older ones."""
-import contextlib
 import urllib.error
 
 import pytest

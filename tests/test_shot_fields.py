@@ -1,5 +1,4 @@
 """The optional per-shot keys of shots.json (shot_fields) and their readers."""
-import json
 
 import pytest
 

@@ -15,7 +15,6 @@ the image that were looked at. A take with an unanswered high flag is not marked
 check-clip is calibrated against.
 
 `status_lines` is what `status` says of all this, and of the renders and paid jobs that did not finish."""
-import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone

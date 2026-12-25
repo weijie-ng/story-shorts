@@ -18,7 +18,6 @@ from story_shorts.characters import _display_name, _words
 from story_shorts.project import ProjectError
 from story_shorts.prompt_check_types import Check, Finding, edit_label
 from story_shorts.props import named_props, prop_display_name
-from story_shorts.variables import expand
 
 # The name forms only third-party sites use for Omni's references. Case-sensitive. HappyWan's guide marks the form
 # "sources disagree", so this check is Omni's alone. (The control strings are wording_checks.CONTROL, for every model.)

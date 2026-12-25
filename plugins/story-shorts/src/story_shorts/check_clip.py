@@ -1936,12 +1936,12 @@ def pop_zoom(clip, region: dict, fps: float, matrix=None) -> "bytes | None":
         box.append((a, min(float(limit), a + size)))
     (ax0, ax1), (ay0, ay1) = box
     px = [int(round(v)) for v in (ax0 * sx, ax1 * sx, ay0 * sy, ay1 * sy)]
-    for label, i in (("before", step), ("after", step + 1)):
+    for side, i in (("before", step), ("after", step + 1)):
         crop = frames[i][px[2]:px[3], px[0]:px[1]]
         half = POP_ZOOM_WIDTH // 2
         crop = cv2.resize(crop, (half, max(1, round(crop.shape[0] * half / crop.shape[1]))),
                           interpolation=cv2.INTER_CUBIC)
-        text = f"{label} {i / fps:.2f}s"
+        text = f"{side} {i / fps:.2f}s"
         cv2.rectangle(crop, (0, 0), (150, 22), (0, 0, 0), -1)
         cv2.putText(crop, text, (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
         out.append(crop)

@@ -311,7 +311,6 @@ def known_flaws(root, rows) -> list:
         m = CLIP_NAME.match(Path(r["clip"]).stem)
         if not m:
             continue
-        item = f"{m.group(1)}_{m.group(2)}"
         named = r.get("id", m.group(1))
         if named != m.group(1):  # a shot made from another shot's take: say whose take it is
             named = f"{named} (from {m.group(1)})"

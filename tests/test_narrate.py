@@ -144,7 +144,7 @@ def test_billed_line_keeps_its_spend_line_when_the_file_move_fails(narr, monkeyp
             raise PermissionError("being used by another process")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
     tts = FakeTts()
     with pytest.raises(ProjectError, match=r"N01.*\.part\.wav"):
         run_narrate(narr, tts=tts, only=["N01"])
@@ -176,8 +176,8 @@ def test_takes_json_that_cannot_be_saved_says_the_recording_is_in_place(narr, mo
             raise PermissionError("being used by another process")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
-    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.time.sleep", lambda s: None)
     tts = FakeTts()
     with pytest.raises(ProjectError) as e:
         run_narrate(narr, tts=tts, only=["N01"])
@@ -202,8 +202,8 @@ def _locked_takes(monkeypatch):
             raise PermissionError("being used by another process")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
-    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.time.sleep", lambda s: None)
 
 
 def test_a_forced_line_whose_save_fails_says_to_replace_the_old_entry(narr, monkeypatch):
@@ -258,8 +258,8 @@ def test_takes_json_save_succeeds_on_a_later_try(narr, monkeypatch):
             raise PermissionError("locked")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr("story_shorts.narrate.os.replace", brief_lock)
-    monkeypatch.setattr("story_shorts.narrate.time.sleep", lambda s: None)
+    monkeypatch.setattr("story_shorts.records.os.replace", brief_lock)
+    monkeypatch.setattr("story_shorts.records.time.sleep", lambda s: None)
     assert run_narrate(narr, tts=FakeTts(), only=["N01"]) == ["N01"]
     assert "N01" in takes(narr)
 
@@ -396,7 +396,7 @@ def test_a_failed_swap_puts_the_old_take_back(narr, monkeypatch):
             raise PermissionError("being used by another process")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
     with pytest.raises(ProjectError, match=r"N01.*\.part\.wav"):
         run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
     assert (_vo(narr) / "N01.wav").read_bytes() == wav
@@ -415,7 +415,7 @@ def test_a_failed_swap_and_put_back_names_both_files(narr, monkeypatch):
             raise PermissionError("being used by another process")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
     with pytest.raises(ProjectError) as e:
         run_narrate(narr, tts=LongTts(), only=["N01"], force=True)
     msg = str(e.value)
@@ -575,7 +575,7 @@ def test_restore_that_cannot_swap_the_file_says_nothing_changed(narr, monkeypatc
             fails.append(1)
             raise PermissionError("locked")
         return real(src, dst, *a, **k)
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
     with pytest.raises(ProjectError, match="could not put the earlier take back .*nothing was changed"):
         run_narrate(narr, restore="N01")
     assert (_vo(narr) / "N01.wav").read_bytes() == second
@@ -593,7 +593,7 @@ def test_restore_whose_swap_and_put_back_both_fail_says_to_move_the_current_take
         if Path(dst).name == "N01.wav":
             raise PermissionError("locked")
         return real(src, dst, *a, **k)
-    monkeypatch.setattr("story_shorts.narrate.os.replace", locked)
+    monkeypatch.setattr("story_shorts.records.os.replace", locked)
     with pytest.raises(ProjectError) as e:
         run_narrate(narr, restore="N01")
     msg = str(e.value)

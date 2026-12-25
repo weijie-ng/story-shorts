@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from fakes_comfy import SFX, FakeComfy, knock, use
-from story_shorts import cut, media, sfx
+from story_shorts import cut, sfx
 from story_shorts.cli import main
 from story_shorts.edit_ops import check_edit
 from story_shorts.project import ProjectError

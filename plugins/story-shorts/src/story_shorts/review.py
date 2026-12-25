@@ -270,11 +270,11 @@ def write_report(root, kind: str, item: str, flags: list, extra: dict, kept_flag
     A report of a take or a group (`kind` in flaw_fixes.TAKE_REPORT_KINDS) also gives each flag its suggested `fix` and
     the take's `suggested_fix`; other reports are unchanged. `kept_flags` are the flags of a paid review the report
     carries over from an earlier run (kept_issue_flags): they count towards `suggested_fix` but are not written as flags."""
-    from story_shorts import flaw_fixes
+    from story_shorts import flaw_fixes, known_flaws
 
     suggested = None
     if kind in flaw_fixes.TAKE_REPORT_KINDS:
-        video_s = flaw_fixes.video_s(extra)
+        video_s = known_flaws.video_s(extra)
         route = flaw_fixes.route_of(root, item.split("_")[0])
         for f in flags:
             if f.fix is None:

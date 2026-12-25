@@ -226,7 +226,7 @@ def test_local_jobs_turn_a_photo_as_its_exif_rotation_says(project):
 
 
 def test_missing_key_stops_before_any_work(project, monkeypatch):
-    from story_shorts.project import DEFAULT_PRICES, ProjectError
+    from story_shorts.project import ProjectError
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     make_png(project, "a.png")

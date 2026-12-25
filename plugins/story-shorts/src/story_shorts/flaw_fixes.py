@@ -14,7 +14,7 @@ This module only reads: nothing is sent and nothing is spent."""
 from dataclasses import dataclass
 
 from story_shorts import folders, shotfile
-from story_shorts.known_flaws import FIX_TYPES, normalize_fix, take_seconds, video_s
+from story_shorts.known_flaws import FIX_TYPES, normalize_fix, take_seconds
 from story_shorts.project import ProjectError, load_config
 
 # a flaw this close to a take's head or tail can be trimmed off. Calibrated on one film's 9:16 reports: of 47 high jump

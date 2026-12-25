@@ -119,8 +119,8 @@ def test_failure_returns_none_and_edit_refused(tmp_path, monkeypatch):
 
 
 def _frames_backend(tmp_path, monkeypatch):
-    """A backend with a recorded project id and two frames, for the reuse tests."""
-    a, b = png(tmp_path / "f" / "a.png"), png(tmp_path / "f" / "b.png")
+    """A backend with a recorded project id and a frame, for the reuse tests."""
+    a = png(tmp_path / "f" / "a.png")
     (tmp_path / "06_generations").mkdir(exist_ok=True)
     (tmp_path / "06_generations" / "flow-project.txt").write_text("proj-1", encoding="utf-8")
     monkeypatch.setattr(gf.time, "sleep", lambda s: None)
