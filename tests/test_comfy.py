@@ -1,4 +1,7 @@
 import shutil
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -101,3 +104,51 @@ def test_other_commands_never_ask_comfyui(film, monkeypatch):
         use(film, fake.url)
         main(["status"])
         assert fake.requests == []
+
+
+class _Server6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def _serve(cls, host, port, seen):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            seen.append((host, self.headers["Host"]))
+            body = b'{"devices": []}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = cls((host, port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_localhost_is_asked_at_127_0_0_1():
+    seen = []
+    server = _serve(ThreadingHTTPServer, "127.0.0.1", 0, seen)
+    try:
+        port = server.server_address[1]
+        client = comfy.Comfy(f"http://localhost:{port}")
+        client.stats(), client.stats()
+        assert seen == [("127.0.0.1", f"127.0.0.1:{port}")] * 2 and client.url == f"http://localhost:{port}"
+    finally:
+        server.shutdown(), server.server_close()
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6")
+def test_localhost_falls_back_when_only_ipv6_answers():
+    seen = []
+    try:
+        server = _serve(_Server6, "::1", 0, seen)
+    except OSError:
+        pytest.skip("no IPv6 loopback")
+    try:
+        comfy.Comfy(f"http://localhost:{server.server_address[1]}").stats()
+        assert seen == [("::1", f"[::1]:{server.server_address[1]}")]
+    finally:
+        server.shutdown(), server.server_close()

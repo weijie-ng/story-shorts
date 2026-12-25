@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -29,6 +30,7 @@ MODEL_INPUTS = {"UNETLoader": ("unet_name", "diffusion_models"), "CLIPLoader": (
                 "VAELoader": ("vae_name", "vae"), "CheckpointLoaderSimple": ("ckpt_name", "checkpoints"),
                 "FrameInterpolationModelLoader": ("model_name", "frame_interpolation")}
 PROBE_S = 3  # a local server answers at once; a closed port must not hold doctor up
+LOOPBACK_S = 0.5  # a ComfyUI on this machine takes a connection at once
 CALL_S = 120
 RUN_S = 1800  # the first run loads the models, which takes minutes
 
@@ -69,16 +71,35 @@ def destination(url: str, stays: str = "stays in that ComfyUI's input/story-shor
     return f"ComfyUI at {url}" + ("" if here else f" (not this machine: what is sent leaves this one and {stays})")
 
 
+def _loopback(url: str) -> str:
+    """`url` with "localhost" given as the loopback address that answers, 127.0.0.1 first: Windows tries ::1 first and
+    spends about 2 s on it before it reaches a ComfyUI on 127.0.0.1, on every call."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or parts.hostname != "localhost":  # https: the certificate names "localhost"
+        return url
+    port = parts.port or 80
+    for host, named in (("127.0.0.1", "127.0.0.1"), ("::1", "[::1]")):
+        try:
+            socket.create_connection((host, port), timeout=LOOPBACK_S).close()
+        except OSError:
+            continue
+        return urllib.parse.urlunsplit(parts._replace(netloc=f"{named}:{port}"))
+    return url
+
+
 class Comfy:
     """The few calls of ComfyUI's HTTP API the local features use. Every failure is a ProjectError."""
 
     def __init__(self, url: str):
-        self.url = url
+        self.url = url  # as the film's setting has it, for messages
+        self._address = None  # where the calls go, found at the first one
 
     def _call(self, path: str, data: bytes = None, content_type: str = None, timeout: float = CALL_S) -> bytes:
         headers = {"Content-Type": content_type} if content_type else {}
         try:
-            with _OPENER.open(urllib.request.Request(self.url + path, data, headers), timeout=timeout) as r:
+            if self._address is None:
+                self._address = _loopback(self.url)
+            with _OPENER.open(urllib.request.Request(self._address + path, data, headers), timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:  # a refused graph says why in the body
             body = e.read().decode("utf-8", "replace")[:2000]
