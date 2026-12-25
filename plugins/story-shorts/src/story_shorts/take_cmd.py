@@ -167,6 +167,21 @@ def keep_take(root, sid: str, tid: str) -> None:
         _keep(root, sid, tid)
 
 
+def _check_report_lost(root: Path, sid: str, tid: str, row) -> None:
+    """A clone has the take's row and the answers, not the report (git leaves qc/clips/ out): with no report, "no
+    unanswered flag" says nothing, so the row's count of high flags is held against the answers."""
+    from story_shorts.check_clip import QC_PHRASE  # lazy: a heavy module
+
+    said = QC_PHRASE.search(row.notes) if row else None
+    if not said or outcomes.take_report(root, sid, tid) is not None:
+        return
+    if int(said[1]) > len(outcomes.answers(root, sid, tid)):
+        raise ProjectError(f"{sid} {tid} cannot be marked kept: its row records {said[1]} high check-clip flag(s), and "
+                           f"the report that lists them, qc/clips/{sid}_{tid}.json, is not here. Copy it from the "
+                           f"machine that made it, or run `story-shorts check-clip {sid} --take {tid}` again (paid), "
+                           "then answer each flag")
+
+
 def _keep(root: Path, sid: str, tid: str) -> None:
     book = outcomes.Book(root)
     row = book.takes(sid).get(tid)
@@ -177,6 +192,7 @@ def _keep(root: Path, sid: str, tid: str) -> None:
         raise ProjectError(f"{sid} {tid} cannot be marked kept: {len(open_flags)} high check-clip flag(s) with no "
                            f"answer: {listed}. Look at the frames, then answer each one: story-shorts take answer {sid} "
                            f'{tid} --flag N --dismissed --seen "<times you looked at>" (or --image, or --confirmed)')
+    _check_report_lost(root, sid, tid, row)
     others = [t for t in book.takes(sid).values() if t.kept and t.take != tid]
     shotfile.tick_take(root, sid, tid)
     item = f"{sid}_{tid}_{row.res}"

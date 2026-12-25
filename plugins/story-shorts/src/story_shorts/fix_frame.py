@@ -3,7 +3,7 @@
 Only the masked area is pasted back, so every pixel outside it is the frame's own. The candidates, a compare sheet and
 what they were made from go to qc/frames/fix/; nothing else changes until `fix-frame apply <candidate>`, which moves the
 frame to _old/ and puts the candidate in its place. An approval stores the image's sha256, so it then reads changed.
-What `apply` put in place is noted in qc/frames/pictures.json, so a jobs run that rebuilds pictures (jobs) keeps it.
+What `apply` put in place is noted in .story-shorts/pictures.json, so a jobs run that rebuilds pictures (jobs) keeps it.
 
 The mask helpers here are also `patch`'s."""
 import hashlib
@@ -18,7 +18,7 @@ from story_shorts.project import ProjectError, find_root
 
 OUT_DIR = f"{folders.QC}/frames/fix"
 # {picture: {sha256: {"made_from": what a local job built it from} or {"fix_of": sha256 of the picture it repaints}}}
-LEDGER = f"{folders.QC}/frames/pictures.json"
+LEDGER = f"{folders.STATE}/pictures.json"  # not under qc/: git keeps it, so a clone keeps the fix
 SEEDS = 4
 FEATHER = 16  # px the change fades over, inside the mask
 CONTEXT = 0.6  # of the mask's box, sent on each side of it, so the model sees what it must match
