@@ -96,22 +96,25 @@ def feed(cmd: list, chunks, doing: str) -> None:
 
 def frame_times(clip) -> tuple:
     """(the second each frame of the clip's first video stream starts at, counted from the first; the second the last
-    one ends at). ValueError when a frame has no time of its own."""
+    one ends at). ValueError when a frame has no time of its own, ProjectError when there are no frames to list."""
     require_ffmpeg()
     out = _probe(["-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0",
                   str(clip)])
     packets = sorted((float(x[0]), x[1]) for x in (line.split(",") for line in out.split()) if len(x) > 1)
     if not packets:
-        raise ValueError(f"no frames in {Path(clip).name}")
+        raise ProjectError(f"no video stream in {Path(clip).name}")
     start, (last, length) = packets[0][0], packets[-1]
     times = [t - start for t, _ in packets]
     return times, last - start + (float(length) if length != "N/A" else 1 / FPS)
 
 
 def on_film_frames(clip) -> bool:
-    """True when each frame of the clip sits on its own 24th of a second, so that its frame k is the one at k/24 s."""
+    """True when each frame of the clip sits on its own 24th of a second, so that its frame k is the one at k/24 s. True
+    too for a file ffprobe cannot read: the reader that follows then says what is wrong with it."""
     try:
         times, end = frame_times(clip)
+    except ProjectError:
+        return True
     except ValueError:
         return False
     return abs(end - len(times) / FPS) <= 0.5 / FPS and all(abs(t - i / FPS) <= 0.25 / FPS for i, t in enumerate(times))
