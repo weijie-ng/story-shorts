@@ -136,12 +136,16 @@ def test_a_frozen_tail_is_looked_for_between_the_takes_own_seconds(film):
 
 
 def test_a_variable_rate_take_is_flagged_and_its_times_are_its_own(film):
-    """Even at 24 fps on average. The picture changes at 1.5 s: the frozen part before it ends there."""
+    """A take with every other frame left out of its first 1.5 s, where the picture changes to another: counting frames
+    at the average rate puts that change near 1.0 s."""
     from story_shorts.check_clip import local_checks
 
     clip = film / "take.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=24:duration=2",
-                    "-vf", "select='gte(t\\,1.5)+not(mod(n\\,2))',tpad=stop_mode=clone:stop_duration=0", "-fps_mode",
-                    "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)], check=True)
-    said = [f.text for f in local_checks(clip, 2, audio_wanted=False)[0] if f.category == "fps"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=180x320:rate=24:duration=1.5",
+                    "-f", "lavfi", "-i", "smptebars=size=180x320:rate=24:duration=1.5", "-filter_complex",
+                    "[0:v]select='not(mod(n\\,2))'[a];[a][1:v]concat=n=2:v=1:a=0", "-fps_mode", "vfr", "-c:v",
+                    "libx264", "-pix_fmt", "yuv420p", str(clip)], check=True)
+    flags, metrics = local_checks(clip, 3, audio_wanted=False)
+    said = [f.text for f in flags if f.category == "fps"]
     assert said and "variable" in said[0]
+    assert metrics["jumps_s"] == pytest.approx([1.5], abs=0.05)
