@@ -539,3 +539,26 @@ def test_a_shortfall_nobody_can_hear_is_not_mentioned(tmp_path, capsys):
                    check=True)
     mix_music(_sound_cut(tmp_path, "0", seconds=20.0), track, [])
     assert "listen there" not in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("sound, laid, spans, counted, say", [
+    (HIT, 3.0, [], False, True),  # an earlier cut: what is under the effect may be the take's own sound
+    (HIT, 3.0, [], True, False),
+    (HIT, None, [], False, False),  # no effect to hide anything
+    (HIT, 3.0, [(3.0, 0.5)], False, False),  # the narration sets the level
+    (f"{HIT}+{TALK}", 25.0, [], False, False),  # the takes are heard outside the effect, so the level is the lowest
+])
+def test_an_earlier_cut_without_the_count_of_the_takes_sound_asks_to_be_cut_again(tmp_path, capsys, sound, laid,
+                                                                                  spans, counted, say):
+    from story_shorts.export import mix_music
+
+    track = tmp_path / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=30", str(track)],
+                   check=True)
+    cut = _sound_cut(tmp_path, sound, seconds=30.0)
+    ops = [] if laid is None else [{"op": "sfx", "at_s": laid, "in_s": 0, "out_s": 0.5}]
+    record = {"shots": [{"start_frame": 0, "ops": ops}], **({"own_sound_s": 0.0} if counted else {})}
+    cut.with_suffix(".edl.json").write_text(json.dumps(record), encoding="utf-8")
+    mix_music(cut, track, spans)
+    assert ("run `story-shorts cut` again" in capsys.readouterr().out) == say

@@ -166,7 +166,8 @@ def loop_bed(bed, n: int) -> tuple:
 
 def _bed_db(cut: Path, sound) -> tuple:
     """(the bed's level under the cut's `sound` when no narration is laid, why). The takes' own sound is as the cut
-    counted it; for an edit list without the count, what lies outside its "sfx" ranges; without an edit list, all."""
+    counted it; for an edit list without the count, what lies outside its "sfx" ranges; without an edit list, all.
+    An earlier version's cut has no count, so it says to cut again where an effect may hide the takes' sound."""
     import numpy as np
 
     edl = cut.with_suffix(".edl.json")
@@ -189,6 +190,10 @@ def _bed_db(cut: Path, sound) -> tuple:
     if record.get("own_sound_s", takes * window / SR) >= OWN_S:  # the cut's own count, where it wrote one
         return MUSIC_DB, "the takes have sound of their own"
     if effects:
+        if "own_sound_s" not in record:
+            print("warn  music: an earlier version of story-shorts made this cut, so it does not say how much sound "
+                  "the takes have under the laid effects; run `story-shorts cut` again, then export, or the music may "
+                  "be louder than it should")
         return EFFECTS_DB, f"laid effects, and under {OWN_S:g} s of the takes' own sound"
     return 0.0, f"no laid effect heard, and under {OWN_S:g} s of the takes' own sound"
 
