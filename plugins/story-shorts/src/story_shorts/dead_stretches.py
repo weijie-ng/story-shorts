@@ -53,8 +53,9 @@ def _picture(frames, held: set) -> tuple:
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         bright = np.percentile(grey, 99)
         black.append(bright < BLACK_LUMA)
-        small.append(cv2.resize(frame @ np.float32(LUMA), (grey.shape[1] // 8, grey.shape[0] // 8),
-                                interpolation=cv2.INTER_AREA))
+        shrunk = cv2.resize(frame @ np.float32(LUMA), (grey.shape[1] // 8, grey.shape[0] // 8), interpolation=cv2.INTER_AREA)
+        # every frame is kept until the end, so at half the size; whole grey levels lose a saturated card behind a fade
+        small.append(shrunk.astype(np.float16))
         usable = n - 1 not in held and bright >= DARK_LUMA
         if usable and anchor is not None:
             moved = cv2.resize(cv2.absdiff(grey, anchor).astype(np.float32),
