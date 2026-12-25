@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -350,7 +351,7 @@ def test_a_fix_on_a_fix_and_one_applied_without_a_record_are_kept(film, fake):
     _fix(film)
     second = _fix(film, seed=2)
     assert _build(film).status == "kept" and (film / "04_frames" / "S01_start.png").read_bytes() == second
-    (film / "qc" / "frames" / "pictures.json").unlink()  # as after a fix applied by an earlier version
+    (film / ".story-shorts" / "pictures.json").unlink()  # as after a fix applied by an earlier version
     result = _build(film)
     assert result.status == "kept" and "no record" in result.note
 
@@ -406,3 +407,11 @@ def test_apply_will_not_replace_a_16_bit_frame(film, fake, capsys):
     before = frame.read_bytes()
     assert main(["fix-frame", "apply", f"{OUT_DIR}/S01_start_s1.png"]) == 2
     assert "16-bit" in capsys.readouterr().err and frame.read_bytes() == before
+
+
+def test_a_fix_is_still_kept_in_a_clone_which_has_no_qc(film, fake):
+    _sheet_job(film)
+    _build(film)
+    fixed = _fix(film)
+    shutil.rmtree(film / "qc" / "frames")  # git leaves it out; the record of the fix is not in it
+    assert _build(film).status == "kept" and (film / "04_frames" / "S01_start.png").read_bytes() == fixed
