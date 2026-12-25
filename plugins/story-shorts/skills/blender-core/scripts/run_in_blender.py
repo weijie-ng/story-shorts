@@ -40,6 +40,8 @@ def run_captured(cmd):
         while True:
             try:
                 out, err = p.communicate(timeout=0.5)  # a wait with a limit lets Ctrl+C in on Windows
+                if tethered and p.returncode == 1 and err.startswith("it could not be started ("):
+                    raise OSError(err.strip())
                 return subprocess.CompletedProcess(cmd, p.returncode, out, err)
             except subprocess.TimeoutExpired:
                 pass

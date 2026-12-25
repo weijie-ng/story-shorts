@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from story_shorts import progress
 
 SCRIPT = Path(__file__).parents[1] / "plugins/story-shorts/skills/blender-core/scripts/run_in_blender.py"
@@ -34,6 +36,15 @@ def test_without_the_tether_the_script_still_runs(monkeypatch):
     rib = _module()
     monkeypatch.setattr(rib, "TETHER", "missing.py")
     assert rib.run_captured([sys._base_executable, "-c", "print('ok')"]).stdout.strip() == "ok"
+
+
+@pytest.mark.parametrize("tethered", [True, False])
+def test_a_program_that_cannot_be_started_is_an_oserror(monkeypatch, tmp_path, tethered):
+    rib = _module()
+    if not tethered:
+        monkeypatch.setattr(rib, "TETHER", "missing.py")
+    with pytest.raises(OSError):
+        rib.run_captured([str(tmp_path / "missing.exe")])
 
 
 def test_a_killed_command_takes_what_it_started_with_it(tmp_path):

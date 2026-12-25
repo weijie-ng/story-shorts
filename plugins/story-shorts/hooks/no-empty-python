@@ -1,16 +1,161 @@
 #!/usr/bin/env sh
 # PreToolUse on Bash: refuse a Python that is given nothing to run, such as `python -` with an empty heredoc.
 # On Windows the null device counts as a keyboard, so Python opens its prompt there and loops at full load for hours.
+# The command is read as the shell reads it, so text that only names such a call passes. So does all that is unclear:
+# refusing a sound command is worse than missing a bad one.
 [ "$OS" = Windows_NT ] || exit 0
-# The command arrives as JSON: a line break is \n, a double quote \".
-py='(python|python3|story-shorts-python)( -[IuBSEsX]+)*'
-start='("command": ?"|\\n|;|&&|\|\||\() *([A-Za-z0-9_]+=[^ ]* )*'
-rest='([^\\]|\\[^n])*'
-empty_heredoc="$py( -)?( [^\\|;&]*)? *<<-? *(\\\\?[\"'])?([A-Za-z_][A-Za-z0-9_]*)(\\\\?[\"'])?$rest\\\\n(\\\\t)*\\6(\\\\n|\"|\\))"
-to='( *(< ?/dev/null|[0-9]>&[0-9]|[0-9&]*>>? ?[^] <>;|&\\"[]+))*'  # redirections, in any order
-no_input="$start$py( -)?$to *(\\\\n|;|&|\\|\\||\"[,}])"
-if grep -qE -e "$empty_heredoc" -e "$no_input"; then
-  echo "This starts Python with nothing to run. On Windows it does not end: it loops at full processor load until it is killed. Give it the script (in the heredoc, a file or -c), or leave the call out." >&2
-  exit 2
-fi
-exit 0
+LC_ALL=C awk '
+function base(w) { sub(/^.*[\/\\]/, "", w); sub(/\.exe$/, "", w); return w }
+
+# Does the simple command in W[1..n] start Python on its stdin? Words such as `env`, `then` or `X=1` may come first.
+function reads_stdin(   i, w) {
+  for (i = 1; i <= n; i++) {
+    w = base(W[i])
+    if (W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w ~ /^(if|elif|then|else|while|until|do|!|time|env|exec|command|nohup|winpty)$/) continue
+    if (w == "timeout") { while (W[i + 1] ~ /^-/) i++; i++; continue }
+    if (w == "uv" && W[i + 1] == "run") { i++; while (W[i + 1] ~ /^--(quiet|frozen|no-dev|no-sync|isolated)$/) i++; continue }
+    break
+  }
+  if (i > n || base(W[i]) !~ /^(python[0-9.]*|py|story-shorts-python)$/) return 0
+  for (i++; i <= n; i++) {
+    if (W[i] == "-") return 1
+    if (W[i] ~ /^-[XW]$/) { i++; continue }
+    if (W[i] !~ /^-[bBdEiIOPqsSuvxXW]/) return 0  # a script, -c, -m, --version
+  }
+  return 1
+}
+
+function end_word() {
+  if (inword) {
+    if (word == "case") exit 0  # its patterns look like commands
+    if (leading && word ~ /^(if|for|while|until|select)$/) compound++
+    if (leading && word ~ /^(fi|done)$/ && compound) compound--
+    if (word !~ /^(then|else|elif|do|if|while|until|!)$/) leading = 0
+    if (n < 40) W[++n] = word  # enough to see what a command starts
+  }
+  word = ""; inword = 0
+}
+
+function forget() { n = given = heredoc = inword = 0; leading = 1; word = ""; split("", W) }
+
+# The simple command is over. A heredoc is its stdin wherever it stands. With none, only a command on its own is judged:
+# one in a group, a loop or an `if` may get its stdin from outside.
+function end_command(sep) {
+  end_word()
+  if (n && reads_stdin()) {
+    if (heredoc) must_have_text[heredoc] = 1
+    else if (!given && !piped && !depth && !compound) refuse = 1
+  }
+  if (n || sep != "\n") piped = 0  # after `|` a line break changes nothing
+  if (sep == "|") piped = 1
+  forget()
+}
+
+# `$(` and `<(` hold commands of their own: the one around them waits, with its words and its quote.
+function open_inner(   i) {
+  depth++; inner[depth] = 1; saved_n[depth] = n; for (i = 1; i <= n; i++) saved_W[depth, i] = W[i]
+  saved[depth] = (given + 0) " " (heredoc + 0) " " (piped + 0) " " (dq + 0); saved_word[depth] = word
+  forget(); piped = dq = 0
+}
+
+function close_group(   i, was) {
+  if (!depth) exit 0  # no group that was seen to open
+  end_command(")")
+  if (inner[depth]) {
+    split(saved[depth], was, " "); given = was[1]; heredoc = was[2]; piped = was[3]; dq = was[4]
+    n = saved_n[depth]; for (i = 1; i <= n; i++) W[i] = saved_W[depth, i]
+    word = saved_word[depth]; inword = 1; leading = 0; inner[depth] = 0
+  }
+  depth--
+}
+
+# The word that starts at p, without its quotes; p moves past it.
+function take_word(   w, c, q) {
+  while (substr(s, p, 1) ~ /[ \t]/) p++
+  for (w = ""; p <= len; p++) {
+    c = substr(s, p, 1)
+    if (q) { if (c == q) q = ""; else w = w c }
+    else if (c == "\047" || c == "\"") q = c
+    else if (c == "\\") w = w substr(s, ++p, 1)
+    else if (c ~ /[ \t\n;&|<>()]/) break
+    else w = w c
+  }
+  return w
+}
+
+# The bodies of the heredocs of the line that just ended; p is at the first of them.
+function skip_bodies(   k, eol, line, lines) {
+  for (k = first_open; k <= heredocs; k++) {
+    for (lines = 0; p <= len; lines++) {
+      eol = index(substr(s, p), "\n"); line = eol ? substr(s, p, eol - 1) : substr(s, p)
+      p = eol ? p + eol : len + 1
+      if (dash[k]) sub(/^\t+/, "", line)
+      if (line == delimiter[k]) { if (!lines && must_have_text[k]) refuse = 1; break }
+    }
+  }
+  first_open = heredocs + 1
+}
+
+{ s = s (NR > 1 ? "\n" : "") $0 }
+
+END {
+  # The command out of the JSON: the first "command" of tool_input, up to its closing quote.
+  if (length(s) > 20000 || s !~ /py/) exit 0  # reading a longer one would take seconds
+  gsub(/\\\\/, "\001", s); gsub(/\\"/, "\002", s)
+  if (p = index(s, "\"tool_input\"")) s = substr(s, p)
+  if (!match(s, /"command"[ \t]*:[ \t]*"/)) exit 0
+  s = substr(s, RSTART + RLENGTH); s = substr(s, 1, index(s, "\"") - 1)
+  gsub(/\\r/, "", s); gsub(/\\n/, "\n", s); gsub(/\\t/, "\t", s); gsub(/\002/, "\"", s); gsub(/\001/, "\\", s)
+  len = length(s); first_open = 1; forget()
+  for (p = 1; p <= len && !refuse; p++) {
+    c = substr(s, p, 1); two = substr(s, p, 2)
+    if (dq) {
+      if (c == "\"") dq = 0
+      else if (c == "\\") word = word substr(s, ++p, 1)
+      else if (two == "$(") { word = word "$"; open_inner(); p++ }
+      else word = word c
+    }
+    else if (two == "$\047") {
+      inword = 1; word = word "x"
+      for (p += 2; p <= len && (c = substr(s, p, 1)) != "\047"; p++) if (c == "\\") p++
+    }
+    else if (c == "\047") { inword = 1; e = index(substr(s, p + 1), c); if (!e) exit 0; word = word substr(s, p + 1, e - 1); p += e }
+    else if (c == "\"") inword = dq = 1
+    else if (two == "\\\n") p++
+    else if (c == "\\") { inword = 1; word = word substr(s, ++p, 1) }
+    else if (c == "#" && !inword) { while (p < len && substr(s, p + 1, 1) != "\n") p++ }
+    else if (c == " " || c == "\t") end_word()
+    else if (two == "[[" && !inword) { e = index(substr(s, p), "]]"); if (!e) exit 0; p += e; inword = 1; word = "[[" }
+    else if (substr(s, p, 3) == "<<<") { end_word(); p += 3; take_word(); p--; given = 1 }
+    else if (two == "<<") {
+      end_word(); p += 2; heredoc = ++heredocs
+      if (substr(s, p, 1) == "-") { dash[heredocs] = 1; p++ }
+      delimiter[heredocs] = take_word(); p--
+    }
+    else if (two == "<(" || two == ">(") { end_word(); given = 1; word = "file"; open_inner(); p++ }
+    else if (two == "$(") { word = word "$"; open_inner(); p++ }
+    else if (c == "<") { if (word ~ /^[0-9]+$/) { word = ""; inword = 0 } end_word(); p++; if (take_word() != "/dev/null") given = 1; p-- }
+    else if (c == ">" || two == "&>") {
+      if (word ~ /^[0-9]+$/) { word = ""; inword = 0 }
+      end_word(); p++; while (substr(s, p, 1) ~ /[>&|]/) p++
+      take_word(); p--
+    }
+    else if (c == "(") {  # a group, an array or a pattern; `name ()` starts a function
+      forget()
+      if (match(substr(s, p, 9), /^\([ \t]*\)/)) p += RLENGTH - 1; else depth++
+    }
+    else if (c == ")") close_group()
+    else if (c == "{" && !inword && !n) { forget(); depth++ }
+    else if (c == "}" && !inword && !n) close_group()
+    else if (c == "\n") { end_command("\n"); if (first_open <= heredocs) { p++; skip_bodies(); p-- } }
+    else if (two == "||" || two == "&&") { end_command(two); p++ }
+    else if (c == ";" || c == "&") end_command(c)
+    else if (c == "|") { end_command("|"); if (substr(s, p + 1, 1) == "&") p++ }
+    else { inword = 1; word = word c }
+  }
+  if (!refuse) end_command("end")
+  exit refuse ? 42 : 0  # not 2: awk ends with 2 on a fault of its own
+}'
+[ $? -eq 42 ] || exit 0
+echo "This starts Python with nothing to run. On Windows it does not end: it loops at full processor load until it is killed. Give it the script (in the heredoc, a file or -c), or leave the call out." >&2
+exit 2
