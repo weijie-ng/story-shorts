@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 
 import numpy as np
@@ -5,9 +7,10 @@ import pytest
 from PIL import Image
 
 from fakes_comfy import QWEN, FakeComfy, use
-from story_shorts import approvals, comfy
+from story_shorts import approvals, comfy, versions
 from story_shorts.cli import main
 from story_shorts.fix_frame import OUT_DIR, soft_alpha
+from story_shorts.jobs import run_jobs
 from story_shorts.project import ProjectError
 
 BOX = "200,100,260,150"
@@ -267,3 +270,100 @@ def test_the_run_says_where_the_pictures_go_and_when_that_is_another_machine(fil
                                       ("https://gpu.example.com", False), ("http://127.0.0.1.example.com", False)])
 def test_only_a_loopback_address_is_this_machine(url, here):
     assert ("leaves this one" not in comfy.destination(url)) is here
+
+
+def _sheet_job(film, **extra):
+    """A compose job whose built picture is S01_start, and its jobs file."""
+    _picture(film / "02_references" / "a.png", seed=5)
+    job = {"id": "S01_start", "out": "04_frames/S01_start.png", "compose": ["02_references/a.png"], "height": 360,
+           **extra}
+    jobs = film / "04_frames" / "frames.json"
+    jobs.write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+    return jobs
+
+
+def _build(film, **kwargs):
+    (result,) = run_jobs(film, film / "04_frames" / "frames.json", command="frames", **kwargs)
+    return result
+
+
+def _fix(film, seed=1):
+    _run()
+    assert main(["fix-frame", "apply", f"{OUT_DIR}/S01_start_s{seed}.png"]) == 0
+    return (film / "04_frames" / "S01_start.png").read_bytes()
+
+
+def test_a_run_keeps_a_fix_applied_to_a_local_jobs_picture(film, fake, capsys):
+    _sheet_job(film)
+    frame = film / "04_frames" / "S01_start.png"
+    assert _build(film).status == "built"
+    built = frame.read_bytes()
+    fixed = _fix(film)
+    capsys.readouterr()
+    for kwargs in ({"dry_run": True}, {}):
+        result = _build(film, **kwargs)
+        assert result.status == "kept" and "--only S01_start --force" in result.note
+        assert "behind" not in result.note
+        assert frame.read_bytes() == fixed
+    assert "keep   04_frames/S01_start.png" in capsys.readouterr().out
+    # a restored build is rebuilt again; the restored fix is kept again
+    assert main(["restore", "04_frames/S01_start.png"]) == 0
+    assert frame.read_bytes() == built
+    assert _build(film).status == "built"
+    assert main(["restore", "04_frames/S01_start.png"]) == 0
+    old = sorted((film / "04_frames" / "_old").glob("S01_start-*.png"))
+    assert frame.read_bytes() in (built, fixed) and old
+
+
+def test_force_rebuilds_a_fixed_picture_and_keeps_the_fix_in_old(film, fake):
+    _sheet_job(film)
+    frame = film / "04_frames" / "S01_start.png"
+    _build(film)
+    built = frame.read_bytes()
+    fixed = _fix(film)
+    result = _build(film, force=True)
+    assert result.status == "built" and "_old/" in result.note
+    assert frame.read_bytes() == built
+    assert fixed in [f.read_bytes() for f in (film / "04_frames" / "_old").glob("*.png")]
+    assert _build(film).status == "built"
+    (stamp,) = [s for s, f in versions.earlier(frame) if f.read_bytes() == fixed]
+    assert main(["restore", "04_frames/S01_start.png", "--take", stamp]) == 0
+    assert _build(film).status == "kept"
+
+
+def test_a_kept_picture_says_what_changed_since_it_was_built(film, fake):
+    _sheet_job(film)
+    _build(film)
+    _fix(film)
+    _sheet_job(film, gutter=10)
+    _picture(film / "02_references" / "a.png", seed=6)
+    result = _build(film)
+    assert result.status == "kept"
+    assert "behind" in result.note and "settings" in result.note and "02_references/a.png" in result.note
+    (film / "02_references" / "a.png").unlink()  # the fix is still kept when a source is gone
+    assert _build(film).status == "kept"
+
+
+def test_a_fix_on_a_fix_and_one_applied_without_a_record_are_kept(film, fake):
+    _sheet_job(film)
+    _build(film)
+    _fix(film)
+    second = _fix(film, seed=2)
+    assert _build(film).status == "kept" and (film / "04_frames" / "S01_start.png").read_bytes() == second
+    (film / "qc" / "frames" / "pictures.json").unlink()  # as after a fix applied by an earlier version
+    result = _build(film)
+    assert result.status == "kept" and "no record" in result.note
+
+
+def test_a_job_that_depends_on_a_kept_picture_is_built_from_the_fix(film, fake):
+    jobs = _sheet_job(film)
+    _build(film)
+    fixed = _fix(film)
+    spec = json.loads(jobs.read_text(encoding="utf-8"))
+    spec["jobs"].append({"id": "cut", "out": "04_frames/cut.png",
+                         "crop": {"image": "04_frames/S01_start.png", "box": [200, 100, 260, 150]}})
+    jobs.write_text(json.dumps(spec), encoding="utf-8")
+    results = run_jobs(film, jobs, command="frames")
+    assert [r.status for r in results] == ["kept", "built"]
+    with Image.open(film / "04_frames" / "cut.png") as cut, Image.open(io.BytesIO(fixed)) as of:
+        assert np.array_equal(np.asarray(cut), np.asarray(of)[100:150, 200:260])

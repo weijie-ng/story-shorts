@@ -209,7 +209,7 @@ The crew runs these for you. All are free and run on your machine, except the na
 | `story-shorts take` | records each paid result as kept or rejected, and adds a clip made elsewhere as a take |
 | `story-shorts check-faces <image or clip>` | likeness of real people against their `source/` photos, and looks into the lens |
 | `story-shorts check-props` | a sheet of every key prop in every shot beside its reference, with its size |
-| `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI |
+| `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI; an applied fix is kept by later `refs` and `frames` runs |
 | `story-shorts patch <take>` | covers part of a still-camera take with a clean plate; the result is a new take |
 | `story-shorts sfx "<what is heard>" --seconds N` | makes sound effects with your ComfyUI, for a shot's `edit.sfx`; a sound file of your own is laid the same way |
 | `story-shorts narrate --draft` | paid, one review call: alternative versions of the whole narration to pick lines from; `narration.json` is not changed |

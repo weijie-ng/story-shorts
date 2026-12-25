@@ -1,9 +1,11 @@
 """Job engine behind `refs` and `frames`: a jobs file is a list of image jobs run in order.
 
 Job types: image generation (prompt, optional refs), and the local jobs compose, lineup,
-floorplan and crop, which never call a model and are rebuilt on every run. Every path in a
-jobs file is relative to the project root.
+floorplan and crop, which never call a model and are rebuilt on every run. A picture of theirs that holds a fix
+`fix-frame apply` put there is kept instead, until `--force` rebuilds it and moves it to _old/. Every path in a jobs
+file is relative to the project root.
 """
+import hashlib
 import io
 import json
 import re
@@ -14,6 +16,7 @@ from pathlib import Path
 
 from story_shorts import attachments, conformance, face_refs, media, model_table, prompt_checks, spend, versions
 from story_shorts.characters import clauses_naming, named_characters
+from story_shorts.fix_frame import applied_fix, note_picture
 from story_shorts.backends import ImageBackend, image_backend_for
 from story_shorts.narrate import split_ids  # the one comma-list parser: narrate --only uses it too
 from story_shorts.project import ProjectError, load_config
@@ -34,7 +37,7 @@ UNCHANGED_GRID = 8
 class JobResult:
     id: str
     out: str
-    status: str  # built | saved | skip | fail | planned | wait
+    status: str  # built | saved | kept | skip | fail | planned | wait
     note: str = ""
     usd: float = 0.0
 
@@ -267,6 +270,26 @@ def _build_local(root: Path, job: dict):
     return lu.compose(root, job, Image)
 
 
+def _made_from(root: Path, job: dict) -> dict:
+    """What a local job's picture is built from: a hash of the job's own settings and one of each source file."""
+    def digest(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    settings = {k: v for k, v in job.items() if k not in ("id", "out")}
+    return {"job": digest(json.dumps(settings, sort_keys=True).encode("utf-8")),
+            "sources": {p: digest((root / p).read_bytes()) if (root / p).is_file() else None for p in _sources(job)}}
+
+
+def _behind(root: Path, job: dict, was: dict) -> str:
+    """What to say about a kept picture built from `was`: "" while the job would still build from the same."""
+    if not was:
+        return "there is no record of what it was built from, so it may be behind its job and sources"
+    now = _made_from(root, job)
+    changed = ["the job's settings"] if was.get("job") != now["job"] else []
+    changed += [p for p, h in now["sources"].items() if was.get("sources", {}).get(p, h) != h]
+    return f"it is behind: {', '.join(changed)} changed since it was built" if changed else ""
+
+
 def _refusal(root: Path, job: dict, variables: dict, character_refs: bool, model: str = "", size: str = "") -> str | None:
     """Why a job is refused before any call (no prompt, more references than the model takes, a character named
     without a reference), else None. Only the job itself is judged: its inputs are not looked at."""
@@ -319,7 +342,9 @@ def _dry_run_outlook(root: Path, jobs: list[dict], variables: dict, force: bool,
     that is itself viable. `failing` maps the output of every other job that would make none to why, so a
     dependant can say it waits for a job that fails."""
     def skipped(job):  # the image is already there and is not rebuilt
-        return not any(k in job for k in LOCAL_KEYS) and (root / job["out"]).exists() and not force
+        if force or not (root / job["out"]).exists():
+            return False
+        return not any(k in job for k in LOCAL_KEYS) or applied_fix(root, root / job["out"]) is not None
 
     viable: set[Path] = set()
     failing = {}
@@ -399,6 +424,14 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         out = root / job["out"]
         local = any(k in job for k in LOCAL_KEYS)
         inputs = [root / p for p in _sources(job)]
+        fixed = applied_fix(root, out) if local else None
+        if fixed is not None and not force:  # before its sources are looked at: the picture stays whatever they are
+            behind = _behind(root, job, fixed)
+            note = (f"holds a fix applied with fix-frame, so it was not rebuilt{'; ' + behind if behind else ''}. To "
+                    f"rebuild it without the fix, run again with --only {job['id']} --force (the fixed picture moves to "
+                    "_old/)")
+            finish(job, "kept", note, line=f"keep   {job['out']}: {note}")
+            continue
         missing = [p for p in _sources(job) if not (root / p).exists() and root / p not in viable]
         late = _late_producers(root, job, jobs, at)
         if late:  # made by a job listed after this one: the dry run and the real run both fail it
@@ -439,20 +472,26 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
             print(f"note: {job['id']}: the character reference check is switched off for this job "
                   "(no_character_refs)")
         if dry_run:
-            finish(job, "planned", line=f"plan   {job['out']} ({'local' if local else job_model})")
+            over = "" if fixed is None else "; the fixed picture there moves to _old/"
+            finish(job, "planned", line=f"plan   {job['out']} ({'local' + over if local else job_model})")
             if not local:
                 estimate.append((job["id"], spend.estimate_image(cfg, job_model, job.get("size", size))))
             continue
 
         if local:
-            try:
-                err = save_atomic(_build_local(root, job), out)
+            try:  # a fixed picture that --force replaces goes to _old/; one that only holds an earlier build does not
+                save = save_atomic if fixed is None else lambda img, to: _save_replacing(img, to, save_atomic)
+                made_from = _made_from(root, job)
+                err = save(_build_local(root, job), out)
+                if not err:
+                    note_picture(root, out, out.read_bytes(), {"made_from": made_from})
             except Exception as e:
                 err = f"{type(e).__name__}: {str(e)[:300]}"
             if err:
                 finish(job, "fail", err, line=f"FAIL   {job['id']}: {err}")
             else:
-                finish(job, "built", line=f"built  {job['out']}")
+                note = "" if fixed is None else "the fixed picture moved to _old/"
+                finish(job, "built", note, line=f"built  {job['out']}{f' ({note})' if note else ''}")
             continue
 
         prompt, _ = final_prompt(job, variables, style)  # an edit keeps the look of the image it edits
@@ -552,7 +591,8 @@ def run_jobs(root, jobs_path: Path, *, only=None, force=False, model=None, dry_r
 def add_job_flags(parser) -> None:
     parser.add_argument("--only", help="one job id or a comma-separated list; an entry is an exact id, or when no "
                                        "job has that id, text its job ids contain; an entry that matches nothing is an error")
-    parser.add_argument("--force", action="store_true", help="overwrite existing images")
+    parser.add_argument("--force", action="store_true", help="overwrite existing images, also one that holds a fix "
+                                                             "applied with fix-frame (the replaced one goes to _old/)")
     parser.add_argument("--model", help="override the jobs file's model (a 'vendor/name' id runs on OpenRouter)")
     parser.add_argument("--dry-run", action="store_true", help="print the planned jobs and an estimate; spend nothing")
 
