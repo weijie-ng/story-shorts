@@ -3,10 +3,16 @@ without any model. The result is a new take; the source take is never changed.
 
 The plate is one frame of the take (`--plate frame:N`) or a still, for example a repainted frame. Per frame: what
 differs from the take's still background (someone passing in front) stays on top, the plate takes on the light of the
-frame, and the change fades in inside the mask. A camera that moves is refused, since the plate would slide on it."""
+frame, and the change fades in inside the mask. A camera that moves is refused, since the plate would slide on it.
+
+The patch is laid into the take's own YUV planes, so what is outside the mask is copied, never converted: a trip
+through RGB would clip blacks and whites outside video range."""
+import itertools
 import math
 import re
+import subprocess
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 from story_shorts import folders, media, paid_results, records, shotfile
@@ -29,6 +35,11 @@ RAMP = 4  # frames the patch fades in after --from and out before --to
 LUMA_SHIFT = 0.3  # the most the mean luma outside the mask may move
 CODEC_LEVELS = 4  # 99.9 % of the pixels outside the mask should stay within this; more is reported
 HELD_NOTE = 0.9  # less of the mask than this replaced on some frame is said, since a fault can be held back too
+# 8-bit planar YUV -> (pixels across, down) that share a chroma sample; a take stored otherwise is read as the first
+PLANAR = {"yuv420p": (2, 2), "yuv422p": (2, 1), "yuv444p": (1, 1)}
+# (Kr, Kb) of each matrix media.colour_tags can give
+WEIGHTS = {"bt709": (0.2126, 0.0722), "smpte170m": (0.299, 0.114), "bt470bg": (0.299, 0.114), "fcc": (0.30, 0.11),
+           "smpte240m": (0.212, 0.087), "bt2020nc": (0.2627, 0.0593)}
 
 
 def _take(root: Path, name: str) -> tuple:
@@ -40,6 +51,102 @@ def _take(root: Path, name: str) -> tuple:
         raise ProjectError(f"{name} is not a take: name a {folders.GENERATIONS}/<shot>_<take>_<res>.mp4 of a shot "
                            f"with a {folders.PROMPTS} file")
     return (path, *found.groups())
+
+
+def _layout(clip) -> tuple:
+    """(the pixel format to read the clip in as it is stored, its planar name, colour tags, chroma location or "")."""
+    out = media._probe(["-select_streams", "v:0", "-show_entries", "stream=pix_fmt,chroma_location", "-of",
+                        "default=nw=1", str(clip)])
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    stored, tags = fields.get("pix_fmt", "").strip(), media.colour_tags(clip)
+    fmt = stored.replace("yuvj", "yuv")
+    if stored.startswith("yuvj"):  # the old name for full range
+        tags["range"] = "pc"
+    if fmt not in PLANAR:
+        stored = fmt = next(iter(PLANAR))
+    sited = fields.get("chroma_location", "").strip()
+    return stored, fmt, tags, "" if sited == "unspecified" else sited
+
+
+def _planes(clip, size):
+    """Yield the clip's frames as (y, u, v) arrays of the values it stores (see _layout)."""
+    import numpy as np
+
+    stored, fmt, _, _ = _layout(clip)
+    w, h = size
+    sx, sy = PLANAR[fmt]
+    cw, ch = -(-w // sx), -(-h // sy)
+    total = w * h + 2 * cw * ch
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt",
+                               stored, "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err) as p:
+            done = False
+            try:
+                while len(raw := p.stdout.read(total)) == total:
+                    all_of = np.frombuffer(raw, np.uint8)
+                    yield (all_of[:w * h].reshape(h, w), all_of[w * h:w * h + cw * ch].reshape(ch, cw),
+                           all_of[w * h + cw * ch:].reshape(ch, cw))
+                done = True
+            finally:
+                if not done:
+                    p.kill()
+        if p.returncode != 0:
+            err.seek(0)
+            raise ProjectError(f"ffmpeg failed: {media.stderr_tail(err.read())}")
+
+
+def _to_planes(picture, fmt: str, tags: dict):
+    """A bgr picture as (y, u, v) in the take's format, matrix and range."""
+    import numpy as np
+
+    h, w = picture.shape[:2]
+    sx, sy = PLANAR[fmt]
+    cw, ch = -(-w // sx), -(-h // sy)
+    raw = media.capture(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-i", "-",
+                         "-vf", media.encode_filter(tags, fmt), "-sws_flags", media.EXACT, "-f", "rawvideo",
+                         "-pix_fmt", fmt, "-"], np.ascontiguousarray(picture).tobytes())
+    all_of = np.frombuffer(raw, np.uint8)
+    return (all_of[:w * h].reshape(h, w), all_of[w * h:w * h + cw * ch].reshape(ch, cw),
+            all_of[w * h + cw * ch:].reshape(ch, cw))
+
+
+def _yuv_change(change, tags: dict):
+    """A difference of bgr values as the difference of y, u and v it makes."""
+    kr, kb = WEIGHTS[tags["matrix"]]
+    blue, green, red = change[..., 0], change[..., 1], change[..., 2]
+    y = kr * red + (1 - kr - kb) * green + kb * blue
+    u, v = (blue - y) / (2 * (1 - kb)), (red - y) / (2 * (1 - kr))
+    if tags["range"] != "pc":
+        y, u, v = y * (219 / 255), u * (224 / 255), v * (224 / 255)
+    return y, u, v
+
+
+def _shared(values, sub: tuple):
+    """The mean of `values` over each block of pixels that shares a chroma sample."""
+    sx, sy = sub
+    h, w = values.shape
+    return values.reshape(h // sy, sy, w // sx, sx).mean(axis=(1, 3))
+
+
+def _lay(planes, plate, change, alpha, whole, area, sub: tuple):
+    """A copy of the frame's `planes` with the plate, moved by `change` (the light), blended in by `alpha` over `area`.
+    A chroma sample is changed only when every pixel that shares it is in the mask (`whole`), so one that a pixel
+    outside also uses stays the take's own."""
+    import numpy as np
+
+    sx, sy = sub
+    rows, cols = area
+    chroma = (slice(rows.start // sy, -(-rows.stop // sy)), slice(cols.start // sx, -(-cols.stop // sx)))
+    out = []
+    for i, (plane, over, moved) in enumerate(zip(planes, plate, change)):
+        cut = chroma if i else area
+        weight = _shared(alpha, sub) * whole if i else alpha
+        if i:
+            moved = _shared(moved, sub)
+        new = plane.copy()
+        new[cut] = np.clip(np.rint(plane[cut] * (1 - weight) + (over[cut] + moved) * weight), 0, 255)
+        out.append(new)
+    return out
 
 
 class _Camera:
@@ -110,13 +217,16 @@ def _moving(frame, still):
 
 def _around(mask) -> tuple:
     """The slices of the frame a patch of `mask` has to work on: its bounding box, and as far around it as the
-    relight's blur reaches, so what is worked out inside the box is what the whole frame would give."""
+    relight's blur reaches, so what is worked out inside the box is what the whole frame would give. They start and end
+    on even pixels, where chroma samples do."""
     import cv2
     import numpy as np
 
     x, y, w, h = cv2.boundingRect(mask.astype(np.uint8))
     reach = 4 * RELIGHT_SIGMA  # half the width of OpenCV's kernel for a float image
-    return np.s_[max(0, y - reach):y + h + reach, max(0, x - reach):x + w + reach]
+    top, left = (max(0, y - reach) // 2) * 2, (max(0, x - reach) // 2) * 2
+    bottom, right = (y + h + reach + 1) // 2 * 2, (x + w + reach + 1) // 2 * 2
+    return np.s_[top:min(bottom, mask.shape[0]), left:min(right, mask.shape[1])]
 
 
 def _relit(plate, frame, use, area):
@@ -160,17 +270,16 @@ def _still_plate(root: Path, name: str, size):
     return np.ascontiguousarray(plate)
 
 
-def _outside(clip, out, mask) -> tuple:
-    """(mean luma shift, 99.9th percentile of the luma difference) outside the mask, from the two files."""
-    import cv2
+def _outside(clip, out, mask, size) -> tuple:
+    """(mean luma shift, 99.9th percentile of the luma difference) outside the mask, from the two files' own Y."""
     import numpy as np
 
-    shift = media.mean_luma(out, mask=~mask) - media.mean_luma(clip, mask=~mask)
-    counts = np.zeros(256, np.int64)
-    for a, b in zip(media.read_frames(clip), media.read_frames(out)):
-        diff = cv2.absdiff(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), cv2.cvtColor(b, cv2.COLOR_BGR2GRAY))
-        counts += np.bincount(diff[~mask], minlength=256)
-    return shift, int(np.searchsorted(np.cumsum(counts), 0.999 * counts.sum()))
+    total, counts = 0, np.zeros(256, np.int64)
+    for (before, *_), (after, *_) in zip(_planes(clip, size), _planes(out, size)):
+        diff = after[~mask].astype(np.int16) - before[~mask]
+        total += int(diff.sum(dtype=np.int64))
+        counts += np.bincount(np.abs(diff), minlength=256)
+    return total / counts.sum(), int(np.searchsorted(np.cumsum(counts), 0.999 * counts.sum()))
 
 
 def _sheet(out: Path, rows, mask) -> None:
@@ -247,9 +356,14 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
                                "anyway")
         print(f"warning: the background {how}; look at the patched area for sliding")
     background = np.median(np.stack(samples), axis=0).astype(np.uint8)
+    stored, fmt, tags, sited = _layout(clip)
+    sub = PLANAR[fmt]
     if still is None:
         still = plate_frame
-    elif camera.points is not None:
+        plate_planes = next(itertools.islice(_planes(clip, size), plate_n, None))
+    else:
+        plate_planes = _to_planes(still, fmt, tags)
+    if from_frame is None and camera.points is not None:
         set_of_take = _Camera(background, mask)
         off = set_of_take.shift(still) if set_of_take.points is not None else 0.0
         if off >= STILL_PX:
@@ -259,17 +373,18 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
     soft = soft_alpha(mask, feather)
     area = _around(soft > 0)  # only here is the frame changed, so only here is the plate relit and blended
     soft, core = soft[area], soft[area] >= 0.5
+    whole = _shared(mask[area].astype(np.float32), sub) == 1
     level = _level(background)
     steady = ~mask & ~_moving(still, level)  # plate and take show the same set there: the light is read from it
-    coverage, rows = [], []
+    coverage = []
     shown = {start, (start + end - 1) // 2, end - 1}
 
     def patched():
         import cv2
 
-        for i, frame in enumerate(media.read_frames(clip)):
+        for i, (frame, planes) in enumerate(zip(media.read_frames(clip), _planes(clip, size))):
             if not start <= i < end:
-                yield frame
+                yield from planes
                 continue
             moving = _moving(frame, level)
             alpha = soft
@@ -277,28 +392,26 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
                 alpha = soft * (1 - cv2.GaussianBlur(moving[area].astype(np.float32), (0, 0), 1.5))
                 coverage.append((float((alpha[core] >= 0.5).mean()), i))
             ramp = min(1.0, (i - start + 1) / RAMP if start else 1.0, (end - i) / RAMP if end < total else 1.0)
-            a = (alpha * ramp)[..., None]
-            new = _relit(still, frame, steady & ~moving, area)
-            out = frame.copy()
-            out[area] = np.rint(frame[area] * (1 - a) + new * a).astype(np.uint8)
-            if i in shown:
-                rows.append((i, frame, out))
-            yield out
+            light = _relit(still, frame, steady & ~moving, area) - still[area]
+            yield from _lay(planes, plate_planes, _yuv_change(light, tags), alpha * ramp, whole, area, sub)
 
     gen = root / folders.GENERATIONS
     with tempfile.TemporaryDirectory(prefix="patch-", dir=gen) as tmp:  # its own folder: no half file looks like a take
         video, part = Path(tmp) / "picture.mp4", Path(tmp) / "patched.mp4"
-        media.write_frames(patched(), video, size, f"{fps:g}", media.colour_tags(clip), options=["-crf", "12"])
+        rate = str(Fraction(fps).limit_denominator(1001))  # 24000/1001 stays that, not 23.976
+        media.feed(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", fmt, "-s", f"{size[0]}x{size[1]}",
+                    "-r", rate, "-i", "-", "-vf", media.tag_filter(tags), "-c:v", "libx264", "-crf", "12",
+                    "-pix_fmt", fmt, *(["-chroma_sample_location", sited] if sited else []), str(video)],
+                   (np.ascontiguousarray(plane) for plane in patched()), f"writing {video.name}")
         media._ffmpeg(["-i", str(video), "-i", str(clip), "-map", "0:v:0", "-map", "1:a?", "-c", "copy",
                        "-movflags", "+faststart", str(part)])  # the sound as it is, not encoded again
         if media.clip_frames(part) != total:
             raise ProjectError(f"the patched video has {media.clip_frames(part)} frames, the take {total}")
-        shift, spread = _outside(clip, part, mask)
+        shift, spread = _outside(clip, part, mask, size)
         if abs(shift) > LUMA_SHIFT:
             raise ProjectError(f"the mean luma outside the mask moved by {shift:+.2f} (limit {LUMA_SHIFT}) when the "
-                               "video was written again; no take was added. Blacks or whites outside video range do "
-                               "this, and no plate, mask or --from/--to changes it: fix the flaw another way, such as "
-                               "a paid edit of the take")
+                               "video was written again; no take was added: fix the flaw another way, such as a paid "
+                               "edit of the take")
         with new_take(root, sid) as tid:
             target = gen / f"{sid}_{tid}_{res}.mp4"
             part.replace(target)
@@ -308,7 +421,8 @@ def patch_take(root: Path, name: str, *, plate: str, boxes=(), mask_png: str = N
                         f"replace one area of the frame with a clean plate ({plate}) from {start / fps:g}s to "
                         f"{end / fps:g}s, and change nothing else")
     report = root / OUT_DIR / f"{target.stem}.png"
-    _sheet(report, sorted(rows, key=lambda r: r[0]), mask)
+    pairs = enumerate(zip(media.read_frames(clip), media.read_frames(target)))
+    _sheet(report, [(i, before, after) for i, (before, after) in pairs if i in shown], mask)
     least = min(coverage, default=(1.0, start))
     shift_px = round(moved, 2) if camera.points is not None and math.isfinite(moved) else None  # None: not measured
     records.write_json(report.with_suffix(".json"), {

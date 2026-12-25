@@ -132,7 +132,7 @@ A prop the story turns on (it carries lettering, or travels from shot to shot) i
 
 ## Scale
 
-- **The scale line-up is built, never generated.** Image models enlarge small props: a 6 cm compass came out 13–17 cm even with sizes in the prompt. A `lineup` job cuts each hero off its grey background and places it at true size, locally and free, rebuilt on every run. Layout sizes the stand-ins from its `height_cm`.
+- **The scale line-up is built, never generated.** Image models enlarge small props: a 6 cm compass came out 13–17 cm even with sizes in the prompt. A `lineup` job cuts each hero off its grey background and places it at true size, locally and free, rebuilt on every run (a fix applied to it with `fix-frame` is kept). Layout sizes the stand-ins from its `height_cm`.
 
   ```json
   {"id": "scale_lineup", "out": "02_references/scale-lineup.png",
@@ -214,7 +214,7 @@ Once layout has given a set its colours and greys in `03_blender/clay-values.jso
 - `story-shorts refs --only portrait --dry-run` limits the run to job ids that contain "portrait".
 - `story-shorts refs --only prop_compass --force` remakes matching images, and costs money again.
 - `story-shorts refs --model <name>` runs any image model. The model's record names its backend, so a model on OpenRouter needs `OPENROUTER_API_KEY` in `.env`; a `vendor/name` id with no record is read as an OpenRouter model with no size or reference table, at the flat `[prices] image`. Use it only when the user asks for another image model. A new image model is one record in `model_table.py` and, for a new provider, one registered backend.
-- The local jobs (`compose`, `lineup`, `floorplan`, `crop`) never call a model and are rebuilt on every run.
+- The local jobs (`compose`, `lineup`, `floorplan`, `crop`) never call a model and are rebuilt on every run. One whose picture holds a fix applied with `fix-frame apply` is kept instead, and the run says whether its job or sources changed since it was built; `--force` rebuilds it without the fix and moves the fixed picture to `_old/`.
 - The command exits 1 if a job failed and lists the failures. Re-running makes only the missing images, so nothing paid is made twice.
 
 The job format: `id`, `out` and `aspect` (`1:1`, `9:16` or `16:9`); `refs`, earlier images fed back in, with the identity anchor first; and `prompt`, with `{VARIABLES}`. Optional: `model`, `size` (`4K` or `8K` for one job) and `"use_style": false` to skip the style suffix. A job that edits its first ref (`"edit": true`, or a prompt that opens "Edit of the first attached image: ...") gets no style suffix unless it sets `"use_style": true`, and fails, unsaved, if the result comes back unchanged (the paid result is kept at `_old/<name>.unchanged.png` beside the output and the failure names it; `"allow_unchanged": true` turns that off). A job whose input is made by a job listed after it fails: list the producer first.

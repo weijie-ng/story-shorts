@@ -3,13 +3,13 @@
 Only the masked area is pasted back, so every pixel outside it is the frame's own. The candidates, a compare sheet and
 what they were made from go to qc/frames/fix/; nothing else changes until `fix-frame apply <candidate>`, which moves the
 frame to _old/ and puts the candidate in its place. An approval stores the image's sha256, so it then reads changed.
+What `apply` put in place is noted in qc/frames/pictures.json, so a jobs run that rebuilds pictures (jobs) keeps it.
 
 The mask helpers here are also `patch`'s."""
 import hashlib
 import io
 import json
 import re
-import shutil
 import time
 from pathlib import Path
 
@@ -17,6 +17,8 @@ from story_shorts import approvals, comfy, folders, media, records, versions
 from story_shorts.project import ProjectError, find_root
 
 OUT_DIR = f"{folders.QC}/frames/fix"
+# {picture: {sha256: {"made_from": what a local job built it from} or {"fix_of": sha256 of the picture it repaints}}}
+LEDGER = f"{folders.QC}/frames/pictures.json"
 SEEDS = 4
 FEATHER = 16  # px the change fades over, inside the mask
 CONTEXT = 0.6  # of the mask's box, sent on each side of it, so the model sees what it must match
@@ -118,12 +120,74 @@ def _load(path: Path):
     return img
 
 
+def _picture_key(root: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
+def note_picture(root: Path, path: Path, data: bytes, entry: dict) -> None:
+    """Note in the ledger how the bytes `data` of the picture at `path` came to be."""
+    key, sha = _picture_key(root, path), hashlib.sha256(data).hexdigest()
+    records.update_json(root / LEDGER, lambda d: d.setdefault(key, {}).__setitem__(sha, entry), default={}, kind=dict)
+
+
+def applied_fix(root: Path, path: Path) -> "dict | None":
+    """None unless the picture at `path` is one `apply` put there, else what the build under the fix (or the fixes, one
+    on another) was made from: {} when nothing says. A fix applied before there was a ledger is known by being, byte
+    for byte, a candidate still in qc/frames/fix/."""
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    try:
+        seen = json.loads((root / LEDGER).read_text(encoding="utf-8")).get(_picture_key(root, path), {})
+    except (OSError, ValueError, AttributeError):
+        seen = {}
+    if sha in seen:
+        if "fix_of" not in seen[sha]:
+            return None
+    elif not any(c.stat().st_size == len(data) and c.read_bytes() == data for c in (root / OUT_DIR).rglob("*.png")):
+        return None
+    entry, followed = seen.get(sha, {}), set()
+    while "fix_of" in entry and sha not in followed:
+        followed.add(sha)
+        sha = entry["fix_of"]
+        entry = seen.get(sha, {})
+    return entry.get("made_from", {})
+
+
+def _plainer_than(data: bytes) -> str:
+    """What a PNG holds that an 8-bit RGB or RGBA copy of it would lose, else "". Read from the file's own chunks:
+    Pillow opens a 16-bit colour PNG, for one, as 8-bit."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return "not a PNG inside, whatever its name says"
+    depth, colour = data[24], data[25]
+    kind = {0: "greyscale", 2: "RGB", 3: "palette", 4: "greyscale with alpha", 6: "RGBA"}.get(colour, "unknown")
+    if depth != 8 or colour not in (2, 6):
+        return f"a {depth}-bit {kind} PNG"
+    at, chunks = 8, set()
+    while at + 8 <= len(data) and data[at + 4:at + 8] != b"IDAT":
+        chunks.add(data[at + 4:at + 8])
+        at += 12 + int.from_bytes(data[at:at + 4], "big")
+    if b"tRNS" in chunks:
+        return "a PNG with a transparent colour"
+    return "an animated PNG" if b"acTL" in chunks else ""
+
+
+def _refuse_plainer(path: Path) -> None:
+    what = _plainer_than(path.read_bytes())
+    if what:
+        raise ProjectError(f"{path.name} is {what}; fix-frame would replace it with a plain 8-bit one. Save it as an "
+                           "8-bit RGB or RGBA PNG first, then run fix-frame on that")
+
+
 def _open_frame(path: Path):
     if path.suffix.lower() != ".png":
         raise ProjectError(f"{path.name} is not a PNG: a lossy format would change pixels outside the mask")
     img = _load(path)
-    if img.mode not in ("RGB", "RGBA"):
-        raise ProjectError(f"{path.name} is a {img.mode} image; fix-frame works on 8-bit RGB or RGBA PNGs")
+    _refuse_plainer(path)
     return img
 
 
@@ -279,10 +343,17 @@ def apply(root: Path, candidate: str) -> str:
         raise ProjectError(f"{target_rel} changed since this candidate was made, so applying it would undo that "
                            f"change: run fix-frame on it again (or `story-shorts restore {_arg(target_rel)}` first)")
     new, old = _load(path), _load(target)
+    _refuse_plainer(target)  # a candidate an earlier version made of such a frame
     if new.size != old.size:
         raise ProjectError(f"{rel} is {new.size[0]}x{new.size[1]}, {target_rel} {old.size[0]}x{old.size[1]}")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != made_from:  # noted first: a fix is never in place without its note
+        try:
+            note_picture(root, target, data, {"fix_of": made_from})
+        except OSError as e:
+            raise ProjectError(f"could not write {LEDGER} ({e}); {target_rel} was not changed") from None
     part = target.with_name(target.name + ".part")
-    shutil.copyfile(path, part)
+    part.write_bytes(data)
     try:
         aside = versions.place(part, target)
     except OSError as e:

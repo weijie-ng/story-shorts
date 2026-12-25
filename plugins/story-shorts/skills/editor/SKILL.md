@@ -196,8 +196,8 @@ story-shorts patch 06_generations/S03_T02_720p.mp4 --plate frame:12 --box 400,20
 story-shorts fix-frame 04_frames/S03_start.png --box 400,200,600,600 --prompt "the same wooden shelf, empty, in the same light" --dry-run
 ```
 
-- Run it, then again without `--dry-run`. The picture is a PNG inside the film: a frame, or one saved from a take ([ffmpeg.md](references/ffmpeg.md#exact-colour)). Say in positive words what the area shows and what stays. `--ref <png>` (up to 3) is named `<image2>`, `<image3>` in the prompt. Candidates and a compare sheet go to `qc/frames/fix/`.
-- For a frame: `story-shorts fix-frame apply qc/frames/fix/<name>_s<seed>.png`. The old one goes to `_old/` and its approval reads changed, so it is checked and approved again.
+- Run it, then again without `--dry-run`. The picture is a plain 8-bit RGB or RGBA PNG inside the film: a frame, or one saved from a take ([ffmpeg.md](references/ffmpeg.md#exact-colour)). Say in positive words what the area shows and what stays. `--ref <png>` (up to 3) is named `<image2>`, `<image3>` in the prompt. Candidates and a compare sheet go to `qc/frames/fix/`.
+- For a frame: `story-shorts fix-frame apply qc/frames/fix/<name>_s<seed>.png`. The old one goes to `_old/` and its approval reads changed, so it is checked and approved again. A later `refs` or `frames` run keeps a fixed picture, also one a local job builds (`compose`, `lineup`, `floorplan`, `crop`); `--only <id> --force` rebuilds it without the fix.
 - For a take: patch from the chosen candidate, `story-shorts patch <take> --plate qc/frames/fix/<name>_s<seed>.png --box ...`.
 - It needs the user's ComfyUI running, with its models; `story-shorts doctor` says what is missing, and story-shorts never installs or starts it. `[local] comfy_url` in `story-shorts.toml` names it (`off`: never ask); another machine's address sends the pictures there. Without it, patch from a frame of the take, or ask the director for a paid edit.
 
