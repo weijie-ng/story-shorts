@@ -158,12 +158,36 @@ def applied_fix(root: Path, path: Path) -> "dict | None":
     return entry.get("made_from", {})
 
 
+def _plainer_than(data: bytes) -> str:
+    """What a PNG holds that an 8-bit RGB or RGBA copy of it would lose, else "". Read from the file's own chunks:
+    Pillow opens a 16-bit colour PNG, for one, as 8-bit."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return "not a PNG inside, whatever its name says"
+    depth, colour = data[24], data[25]
+    kind = {0: "greyscale", 2: "RGB", 3: "palette", 4: "greyscale with alpha", 6: "RGBA"}.get(colour, "unknown")
+    if depth != 8 or colour not in (2, 6):
+        return f"a {depth}-bit {kind} PNG"
+    at, chunks = 8, set()
+    while at + 8 <= len(data) and data[at + 4:at + 8] != b"IDAT":
+        chunks.add(data[at + 4:at + 8])
+        at += 12 + int.from_bytes(data[at:at + 4], "big")
+    if b"tRNS" in chunks:
+        return "a PNG with a transparent colour"
+    return "an animated PNG" if b"acTL" in chunks else ""
+
+
+def _refuse_plainer(path: Path) -> None:
+    what = _plainer_than(path.read_bytes())
+    if what:
+        raise ProjectError(f"{path.name} is {what}; fix-frame would replace it with a plain 8-bit one. Save it as an "
+                           "8-bit RGB or RGBA PNG first, then run fix-frame on that")
+
+
 def _open_frame(path: Path):
     if path.suffix.lower() != ".png":
         raise ProjectError(f"{path.name} is not a PNG: a lossy format would change pixels outside the mask")
     img = _load(path)
-    if img.mode not in ("RGB", "RGBA"):
-        raise ProjectError(f"{path.name} is a {img.mode} image; fix-frame works on 8-bit RGB or RGBA PNGs")
+    _refuse_plainer(path)
     return img
 
 
@@ -319,6 +343,7 @@ def apply(root: Path, candidate: str) -> str:
         raise ProjectError(f"{target_rel} changed since this candidate was made, so applying it would undo that "
                            f"change: run fix-frame on it again (or `story-shorts restore {_arg(target_rel)}` first)")
     new, old = _load(path), _load(target)
+    _refuse_plainer(target)  # a candidate an earlier version made of such a frame
     if new.size != old.size:
         raise ProjectError(f"{rel} is {new.size[0]}x{new.size[1]}, {target_rel} {old.size[0]}x{old.size[1]}")
     data = path.read_bytes()

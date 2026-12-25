@@ -367,3 +367,42 @@ def test_a_job_that_depends_on_a_kept_picture_is_built_from_the_fix(film, fake):
     assert [r.status for r in results] == ["kept", "built"]
     with Image.open(film / "04_frames" / "cut.png") as cut, Image.open(io.BytesIO(fixed)) as of:
         assert np.array_equal(np.asarray(cut), np.asarray(of)[100:150, 200:260])
+
+
+def _odd_png(path, kind):
+    import cv2
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind in ("16-bit RGB", "16-bit RGBA", "16-bit grey"):
+        shape = {"16-bit RGB": (36, 64, 3), "16-bit RGBA": (36, 64, 4), "16-bit grey": (36, 64)}[kind]
+        cv2.imencode(".png", np.full(shape, 40000, np.uint16))[1].tofile(str(path))
+    elif kind == "transparent colour":
+        Image.new("RGB", (64, 36), (1, 2, 3)).save(path, transparency=(1, 2, 3))
+    else:
+        Image.new("RGB", (64, 36), (1, 2, 3)).save(path, save_all=True,
+                                                   append_images=[Image.new("RGB", (64, 36), (9, 9, 9))])
+
+
+@pytest.mark.parametrize("kind, said", [("16-bit RGB", "16-bit"), ("16-bit RGBA", "16-bit"),
+                                        ("16-bit grey", "16-bit"), ("transparent colour", "transparent colour"),
+                                        ("animated", "animated")])
+def test_a_png_that_would_be_replaced_by_a_plainer_one_is_refused(film, fake, kind, said, capsys):
+    _odd_png(film / "04_frames" / "S01_start.png", kind)
+    before = (film / "04_frames" / "S01_start.png").read_bytes()
+    assert main(["fix-frame", "04_frames/S01_start.png", "--box", "1,1,20,20", "--prompt", "a door"]) == 2
+    err = capsys.readouterr().err
+    assert "S01_start.png" in err and said in err and "8-bit RGB or RGBA" in err
+    assert not (film / OUT_DIR).exists() and (film / "04_frames" / "S01_start.png").read_bytes() == before
+
+
+def test_apply_will_not_replace_a_16_bit_frame(film, fake, capsys):
+    frame = _frame(film)
+    _run()
+    record = film / OUT_DIR / "S01_start.json"
+    _odd_png(frame, "16-bit RGB")  # as candidates an earlier version made of a 16-bit frame
+    params = json.loads(record.read_text(encoding="utf-8"))
+    params["sha256"] = hashlib.sha256(frame.read_bytes()).hexdigest()
+    record.write_text(json.dumps(params), encoding="utf-8")
+    before = frame.read_bytes()
+    assert main(["fix-frame", "apply", f"{OUT_DIR}/S01_start_s1.png"]) == 2
+    assert "16-bit" in capsys.readouterr().err and frame.read_bytes() == before
