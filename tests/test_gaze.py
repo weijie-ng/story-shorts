@@ -92,7 +92,7 @@ def test_without_mediapipe_only_the_head_is_read_and_it_is_said(monkeypatch, tmp
     reader = gaze.load_reader()
     assert reader.basis == "head" and "head direction only" in reader.note and "not installed" in reader.note
     ok, note = gaze.available()
-    assert not ok and gaze.LANDMARKER_URL in note and "Apache-2.0" in note
+    assert not ok and "check-faces --setup" in note and "Apache-2.0" in note
     face = faces.Face((100, 100, 220, 220), 0.9, _landmarks(5), None)
     look = reader.look(np.zeros((720, 1280, 3), np.uint8), face)
     assert look == {"basis": "head", "head_deg": pytest.approx(5, abs=1), "off_deg": pytest.approx(5, abs=1),
@@ -122,3 +122,14 @@ def test_a_face_too_small_to_read_has_no_reading_and_raises_nothing(spread, size
     face = faces.Face((300, 300, 300 + spread, 300 + spread), 0.9, points, None)
     look = gaze.Reader(why="a test").look(np.zeros((size[1], size[0], 3), np.uint8), face)
     assert look["severity"] is None and look["head_deg"] == 90
+
+
+def test_the_iris_model_is_read_only_when_it_is_the_pinned_file(monkeypatch, tmp_path):
+    monkeypatch.setenv(faces.CACHE_ENV, str(tmp_path))
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: True if name == "mediapipe" else real(name, *a))
+    assert "is not there" in gaze.available()[1]
+    (tmp_path / gaze.LANDMARKER).write_bytes(b"another version")
+    ok, note = gaze.available()
+    assert not ok and "not the file that was pinned" in note
+    assert "/latest/" not in faces.IRIS.url and len(faces.IRIS.sha256) == 64
