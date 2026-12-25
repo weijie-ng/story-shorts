@@ -11,6 +11,7 @@ UNVERIFIED = "unverified"  # a px_source: the list was not read from the vendor'
 PRICE_SIZE = "2K"  # the image size that the flat [prices] image stands for
 DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3"  # the image model a new film names; its PRICE_SIZE price is the template's [prices] image
 DEFAULT_DRIVER_MODEL = "alibaba/happywan"  # [models] driver when a film names none
+DEFAULT_MUSIC_MODEL = "lyria-4"  # [models] music: `story-shorts music`, on the Gemini API
 
 
 class UnknownModel(ValueError):
@@ -76,7 +77,7 @@ PROVISIONAL_GROUP_SHOTS = 4
 PROVISIONAL_GROUP_MIN_SHOT_S = 3
 
 OMNI = VideoModel("Omni", 3, 15, 10, 6, ("360p", "720p"), "360p", "720p", True, "which makes Omni drift or dissolve toward its view", False, None, "",
-                  "Omni's top resolution is 720p; use 360p or 720p.",
+                  "story-shorts runs Omni at 360p or 720p; use one of them.",
              whole_seconds_in=True, label="Omni", prices={"360p": 0.023, "720p": 0.07}, edit_prices={"360p": 0.036, "720p": 0.11},
              provisional=(("edit", "720p"),))
 HAPPYWAN = VideoModel("HappyWan", 2, 45, 45, 50, ("480p", "720p"), "480p", "720p", False, "which story-shorts has not tried with HappyWan", True,
@@ -119,6 +120,7 @@ OTHER_PRICES = {
     "omni_out_per_token": (12e-6, "Estimated US$ per output token for video."),
     "omni_think_per_token": (9e-6, "Estimated US$ per thinking token for video."),
     "tts_per_s": (0.00025, "Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens)."),
+    "music_call": (0.10, "Estimated US$ per `story-shorts music` track: a flat price, whatever its length."),
 }
 
 

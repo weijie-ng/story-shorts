@@ -18,7 +18,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-## skills/scenario-blender-expert, scenario-blender-animation, scenario-blender-lighting-rendering, scenario-blender-blockout, scenario-blender-previs-storyboard, scenario-blender-rigging
+## skills/scenario-blender-expert, scenario-blender-animation, scenario-blender-lighting-rendering, scenario-blender-blockout, scenario-blender-previs-storyboard, scenario-blender-rigging; skills/camera/references/happywan-prompting.md
 
 Copied unchanged from https://github.com/scenario-labs/skills (path `skills/dcc/blender/`) at commit
 `b1354d7893b63bc0667f6b4bcae0f0ee1eaac99d`, MIT licence. The six folders must stay side by side under
@@ -30,6 +30,10 @@ scenario-labs Blender README credits. That repository has no licence file (the G
 null, checked 2026-11-30); scenario-labs ships the port under the MIT licence below.
 
 `scenario-blender-blockout` was written for scenario-labs on 2026-10-16, not ported from that repository (upstream's provenance note, `skills/dcc/blender/README.md`).
+
+What `skills/camera/references/happywan-prompting.md` says about facing and travel, figures and props lost in long takes
+and a blockout as a video reference includes findings reworded from the same repository (path
+`skills/scenario-happywan-films`) at commit `208936255772598e9e64f83a5f6873ea882c474f`, under the same licence.
 
 MIT License
 
@@ -94,3 +98,23 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Omni's regional limit and edit sound (camera and director skills, `backends/omni_api.py`)
+
+The US states, the empty reply that marks a refused edit and what an edit does to a take's sound were read in
+https://github.com/google-gemini/gemini-skills (path `skills/gemini-omni-flash-api`) at commit
+`f4f25e3c8b55af599231b0a00f97dfd56d031cb2`, Apache-2.0, by Google (its `plugin.json`; the licence file's copyright line
+is not filled in). The facts are restated in our words; no text or code is copied.
+
+## Reaction, planned pause and join checks (reviewer and camera skills)
+
+Reworded from https://github.com/zenstory-ai/drama-skills at commit `745075395ed19b2e9ba354851b62876a2eda9e0d`
+(`skills/short-drama-review/references/generated-media.md`, `skills/short-drama-edit/references/editing-guide.md`,
+`skills/short-drama-storyboard/references/stage-contract.md`), MIT licence, Copyright (c) 2026 drama-skills
+contributors (the permission notice is the MIT text printed above).
+
+## skills/director (studying a video the user brings)
+
+Picking the first frame and each scene change with ffmpeg follows https://github.com/bradautomates/claude-video
+(`skills/watch/scripts/frames.py`) at commit `03ceb42f7fa2c4439aca01752118044baabffb8f`, MIT licence, Copyright (c) 2026
+Bradley Bonanno (the permission notice is the MIT text printed above). Its code is not copied.

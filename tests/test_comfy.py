@@ -68,7 +68,7 @@ def test_doctor_names_the_gpu_and_what_each_feature_lacks(film):
         toml = film / "story-shorts.toml"
         toml.write_text('title = "T"\n[local]\ncomfy_url = "%s"\n' % fake.url, encoding="utf-8")
         names = [c.name for c in _lines(film)]
-    assert names[1].endswith("ready") and names[2].endswith("ready")
+    assert [n.rsplit(": ", 1)[1] for n in names[1:]] == ["ready"] * 3 and "sound effects (sfx)" in names[3]
 
 
 def test_doctor_does_not_wait_long_for_a_comfyui_that_stalls_after_its_first_answer(film, monkeypatch):

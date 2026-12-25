@@ -235,6 +235,7 @@ class Photo(NamedTuple):
     sha256: str
     px: int  # 0 when no face was found
     emb: object  # None when no face was found or it cannot be read
+    passed_over: bool = False  # a smaller face was taken: the largest matches none of the person's other photos
 
 
 @dataclass
@@ -305,7 +306,8 @@ def gallery(root: Path, name: str, engine) -> list:
     for i, (path, digest) in enumerate(paths):
         others = [f[0] for j, f in enumerate(found) if j != i and f and f[0]["px"] >= MIN_PX]
         face = _their_face(found[i], others)
-        out.append(Photo(path.relative_to(root).as_posix(), digest, face["px"], face["emb"]))
+        out.append(Photo(path.relative_to(root).as_posix(), digest, face["px"], face["emb"],
+                         bool(found[i]) and face is not found[i][0]))
     return out
 
 
@@ -336,6 +338,8 @@ def calibrate(galleries: dict) -> dict:
         notes = [f"{name}: {path} does not match the other photos ({score:.2f}): is it them, alone? Crop it to their "
                  "face. It is left out of the line and of the scores"
                  for path, score in left_out.get(name, {}).items()]
+        notes += [f"{name}: in {p.path} a smaller face is taken, since the largest does not match the other photos: "
+                  "crop it to their face, or check the photo" for p in mine if p.passed_over]
         best = {}
         for p in mine:  # the best match of each photo among the person's other pictures
             others = [s for s in (cosine(p.emb, q.emb) for q in mine if q is not p) if s < DUPLICATE]

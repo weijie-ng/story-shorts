@@ -250,7 +250,7 @@ def test_omni_still_refuses_16_s(film):
 
 
 def test_happywan_unsupported_res(film_with_shots):
-    with pytest.raises(ProjectError, match="Omni's top resolution is 720p"):
+    with pytest.raises(ProjectError, match="runs Omni at 360p or 720p"):
         run_shot(film_with_shots, "S01", res="480p", video=FakeVideo())
     happywan_film(film_with_shots)
     with pytest.raises(ProjectError, match="HappyWan runs at 480p or 720p here"):
@@ -1312,7 +1312,7 @@ def test_recover_of_a_blender_shot_on_a_happywan_film_at_360p(film):
     _fake_clay(film, real_s=4.5, padded_s=5)
     happywan_film(film)
     assert recover_take(film, "S04", "int-7", res="360p", video=FakeVideo(seconds=10.0), check=False) == "T01"
-    with pytest.raises(ProjectError, match="Omni's top resolution"):
+    with pytest.raises(ProjectError, match="runs Omni at 360p or 720p"):
         recover_take(film, "S04", "int-7", res="480p", video=FakeVideo(), check=False)
 
 

@@ -2,8 +2,10 @@
 
 Captions burned in (phrases of at most five words, each from the moment its words are spoken in the line's recording;
 01_story/captions.json hides, moves or retimes them), an optional music bed at
-MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The picture stays in
-the cut's own colour, and an unplanned light step at or above [checks] light_step_high is warned about."""
+MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The sound is brought to
+--loudness (loudness.py). The picture stays in the cut's own colour. After the export, warnings name an unplanned light
+step at or above [checks] light_step_high and black, still or silent stretches (dead_stretches.py)."""
+import argparse
 import json
 import os
 import shutil
@@ -14,12 +16,21 @@ from pathlib import Path
 
 from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
-from story_shorts.cut import _tail, duck_envelope, read_audio
+from story_shorts.cut import OWN_SOUND, _tail, duck_envelope, read_audio
+from story_shorts.dead_stretches import dead_stretches
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
-from story_shorts.media import FPS, SR, clip_duration, clip_size, require_ffmpeg
+from story_shorts.loudness import LUFS, set_loudness
+from story_shorts.media import FPS, SR, clip_duration, clip_size, has_audio, require_ffmpeg
 from story_shorts.project import ProjectError, find_root, load_config
 
 MUSIC_DB = -18.0
+SEAM_S = 2.0  # a short music track repeats with a crossfade this long ...
+SILENT_END = 10 ** (-50 / 20)  # ... from which its silent head and tail are taken off (both provisional)
+SHORT_END_S = 5.0  # music that stops this little before the film does is not repeated (provisional)
+# with no narration: the bed is at MUSIC_DB when the takes' own sound is heard (cut.OWN_SOUND) for OWN_S in all, at
+# EFFECTS_DB when only laid effects are, and else keeps its own level (all provisional)
+OWN_S = 1.0
+EFFECTS_DB = -10.0
 EXPORT_DIR = folders.EXPORTS
 LETTERBOX_RATIO = 2.39
 
@@ -126,29 +137,96 @@ def _duck_envelope(n: int, spans):
     return duck_envelope(n, [(at, at + dur) for at, dur in spans])
 
 
-def mix_music(cut: Path, music: Path, spans, out_raw: Path) -> None:
-    """The cut's own sound plus the music (looped or cut to length, faded out over the last second) at MUSIC_DB,
-    ducked by DUCK_DB under each narration span; written as raw stereo f32 at SR."""
+def loop_bed(bed, n: int) -> tuple:
+    """(n samples of the music `bed`, the seconds at which it starts over). A track whose sound stops at most
+    SHORT_END_S, and at most a tenth of n, before n samples keeps its own ending, with silence after it. A shorter one
+    loses its silent ends and repeats, each repeat crossfaded into the one before at equal power."""
+    import numpy as np
+
+    if len(bed) >= n:
+        return bed[:n], []
+    loud = np.nonzero(np.abs(bed).max(axis=1) >= SILENT_END)[0]
+    if len(loud) and n - loud[-1] <= min(SHORT_END_S * SR, n // 10):
+        return np.pad(bed, ((0, n - len(bed)), (0, 0))), []
+    if len(loud) and loud[-1] - loud[0] >= SR:  # less than a second of sound is left as it is
+        bed = bed[loud[0]:loud[-1] + 1]
+    x = min(round(SEAM_S * SR), len(bed) // 4)
+    turn = np.linspace(0, np.pi / 2, x, dtype=np.float32)[:, None]
+    head = bed[:x] * np.sin(turn)
+    out = np.zeros((n + len(bed), 2), np.float32)
+    out[:len(bed)] = bed
+    seams, at = [], len(bed) - x
+    while at + x < n:
+        out[at:at + x] = out[at:at + x] * np.cos(turn) + head
+        out[at + x:at + len(bed)] = bed[x:]
+        seams.append(at / SR)
+        at += len(bed) - x
+    return out[:n], seams
+
+
+def _bed_db(cut: Path, sound) -> tuple:
+    """(the bed's level under the cut's `sound` when no narration is laid, why). The takes' own sound is as the cut
+    counted it; for an edit list without the count, what lies outside its "sfx" ranges; without an edit list, all."""
+    import numpy as np
+
+    edl = cut.with_suffix(".edl.json")
+    record = json.loads(edl.read_text(encoding="utf-8")) if edl.is_file() else {}
+    rows = record.get("shots") or []
+    laid = np.zeros(len(sound), bool)
+    for r in rows:
+        for x in r.get("ops", []):
+            if x["op"] == "sfx":
+                at = r["start_frame"] * SR // FPS + round(x["at_s"] * SR)
+                laid[max(0, at):max(0, at + round((x["out_s"] - x["in_s"]) * SR))] = True
+    window = SR // 10
+    takes = effects = 0
+    for a in range(0, len(sound), window):
+        if np.sqrt(np.square(sound[a:a + window]).mean()) >= OWN_SOUND:
+            if laid[a:a + window].any():
+                effects += 1
+            else:
+                takes += 1
+    if record.get("own_sound_s", takes * window / SR) >= OWN_S:  # the cut's own count, where it wrote one
+        return MUSIC_DB, "the takes have sound of their own"
+    if effects:
+        return EFFECTS_DB, f"laid effects, and under {OWN_S:g} s of the takes' own sound"
+    return 0.0, f"no laid effect heard, and under {OWN_S:g} s of the takes' own sound"
+
+
+def mix_music(cut: Path, music: Path, spans):
+    """The cut's own sound plus the music (looped or cut to length, faded out over its last second) at MUSIC_DB (with no
+    narration, at _bed_db), ducked by DUCK_DB under each narration span; stereo float samples at SR. Says where a
+    repeated track starts over, or that a slightly short one ends before the film."""
     import numpy as np
     base = read_audio(cut)
     n = max(len(base), round(clip_duration(cut) * SR))
     mix = np.zeros((n, 2), np.float32)
     mix[:len(base)] = base[:n]
-    bed = read_audio(music)
-    if not len(bed):
+    track = read_audio(music)
+    if not len(track):
         raise ProjectError(f"{music} has no audio")
-    bed = np.tile(bed, (-(-n // len(bed)), 1))[:n]
-    fade = min(n, SR)
-    bed[n - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
-    mix += bed * np.float32(10 ** (MUSIC_DB / 20)) * _duck_envelope(n, spans)[:, None]
-    peak = float(np.abs(mix).max())
-    if peak > 10 ** (-1 / 20):
-        mix *= np.float32(10 ** (-1 / 20) / peak)
-    out_raw.write_bytes(mix.astype(np.float32).tobytes())
+    bed, seams = loop_bed(track, n)
+    if seams:
+        times = ", ".join(f"{t:.1f}s" for t in seams[:6]) + (f" and {len(seams) - 6} more" if len(seams) > 6 else "")
+        print(f"music: {len(track) / SR:.1f}s of music for a {n / SR:.1f}s film: repeated with a crossfade at {times}; "
+              "listen there")
+    end = n if seams else min(n, len(track))
+    if n - end >= SR // 10:  # under 0.1 s is not heard, and the two lengths would read the same
+        print(f"music: {len(track) / SR:.1f}s of music for a {n / SR:.1f}s film: not repeated, so it ends before the "
+              "film does; listen there")
+    fade = min(end, SR)
+    bed[end - fade:end] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    level, why = (MUSIC_DB, "ducked under the narration") if spans else _bed_db(cut, mix)
+    print(f"music: {f'at {level:g} dB' if level else 'at its own level'}, "
+          f"{why if spans else 'with no narration: ' + why}")
+    mix += bed * np.float32(10 ** (level / 20)) * _duck_envelope(n, spans)[:, None]
+    return mix
 
 
-def run_export(root, *, cut: Path | None = None, music: Path | None = None, captions: bool = True) -> Path:
-    """Write 08_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path."""
+def run_export(root, *, cut: Path | None = None, music: Path | None = None, captions: bool = True,
+               loudness: "float | None" = LUFS) -> Path:
+    """Write 08_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path. `loudness` is the LUFS
+    the sound is brought to, None to leave it at its own level."""
     require_ffmpeg()
     root = Path(root)
     cfg = load_config(root)
@@ -188,9 +266,20 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
                          f"drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill[vout]")
             last = "[vout]"
         audio = ["-map", "0:a?", "-c:a", "copy"]
-        if music is not None:
+        mix = mix_music(cut, Path(music), spans) if music is not None else None
+        made, said = None, []
+        if loudness is not None and (mix is not None or has_audio(cut)):
+            made, said = set_loudness(read_audio(cut) if mix is None else mix, loudness, tmp,
+                                      music=mix is not None)
+        if made:
+            cmd += ["-i", str(made)]
+            audio = ["-map", f"{len(cues) + 1}:a", "-c:a", "copy"]
+        elif mix is not None:  # its own level, only turned down when it would clip
+            peak = float(abs(mix).max())
+            if peak > 10 ** (-1 / 20):
+                mix *= 10 ** (-1 / 20) / peak
             raw = tmp / "sound.f32"
-            mix_music(cut, Path(music), spans, raw)
+            raw.write_bytes(mix.tobytes())
             cmd += ["-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw)]
             audio = ["-map", f"{len(cues) + 1}:a", "-c:a", "aac", "-b:a", "192k"]
         if steps:
@@ -206,6 +295,8 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
         os.replace(part, out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    for line in said:
+        print(line)
     return out
 
 
@@ -230,11 +321,27 @@ def light_step_warnings(root, cut) -> list:
         return [f"note: the light steps of the cut were not measured: {e}"]
 
 
+def _loudness(text: str) -> "float | None":
+    """The --loudness value: LUFS from -40 to -5, or None for "off"."""
+    if text == "off":
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not -40 <= value <= -5:
+        raise argparse.ArgumentTypeError(f"{text!r}: give a loudness from -40 to -5 LUFS, or off")
+    return value
+
+
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
     p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
-    p.add_argument("--music", help=f"a music file, looped to the film's length at {MUSIC_DB:g} dB, "
-                                   "ducked under the narration")
+    p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration "
+                                   f"(with none and silent takes: {EFFECTS_DB:g} dB under laid effects, else its own "
+                                   "level); one far shorter than the film repeats with a crossfade")
+    p.add_argument("--loudness", type=_loudness, default=LUFS, metavar="LUFS|off",
+                   help=f"the loudness of the finished film (default {LUFS:g}); off leaves the sound at its own level")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
 
 
@@ -249,8 +356,9 @@ def _shown(root: Path, path: Path) -> str:
 def run(args) -> int:
     root = find_root()
     cut = Path(args.cut) if args.cut else latest_cut(root)
-    out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions)
+    out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions,
+                     loudness=args.loudness)
     print(f"saved {_shown(root, out)} (from {_shown(root, cut)})")
-    for line in light_step_warnings(root, cut) + cut_flaw_lines(root, cut):
+    for line in light_step_warnings(root, cut) + dead_stretches(cut, out, music=bool(args.music)) + cut_flaw_lines(root, cut):
         print(line)
     return 0

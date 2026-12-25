@@ -28,7 +28,7 @@ from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_sec
 from story_shorts.project import ProjectError, find_root, load_config
 
 SHOTS = folders.BLENDER_SHOTS
-CLAY_RES = "720p"  # the top resolution; a 360p test take is made from the same clay
+CLAY_RES = "720p"  # the keeper resolution; a 360p test take is made from the same clay
 SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_clay.py"
 GUIDE = (255, 64, 64)  # 2.39 guide lines on the contact sheet
 TILE_LONG = 240  # contact sheet tile, long side in pixels

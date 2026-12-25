@@ -118,6 +118,9 @@ def test_recorded_narration_is_laid_and_the_flag_writes_every_line(film):
     for n in (3 * 24 + 5, 6 * 24 + 5):  # the recorded line, and the unrecorded one
         assert np.abs(a[n][low].astype(int) - b[n][low].astype(int)).mean() > 1
     assert np.abs(a[10][low].astype(int) - b[10][low].astype(int)).mean() < 1
+    plain.unlink()  # a number that is free again is not reused: the highest stays the newest
+    plain.with_suffix(".md").unlink()
+    assert animatic.build(film).name == "animatic_v03.mp4"
 
 
 def test_running_again_with_the_same_pictures_keeps_the_approval(film, monkeypatch, capsys):

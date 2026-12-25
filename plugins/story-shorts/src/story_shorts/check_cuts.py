@@ -35,6 +35,8 @@ Sound onsets, over the whole cut (a free list, never a flag): every 20 ms window
 The first 0.25 s of the cut has no history and never lists one. Each onset not under narration gets a strip of
 three stills (0.2 s before, at, 0.2 s after) for the reviewer to find the action that makes the sound; an onset under
 narration is a note line only. The 12 dB and -40 dBFS were checked on one film's rough cuts (see ONSET_RISE_DB).
+Laid sounds: every "sfx" of the edit list is listed with the same three stills around its loudest onset, under narration
+or not, since the onset list can miss one over the shot's own sound. report.json lists them under "laid_sounds".
 Join sheets, free, one per cut: qc/cuts/<cut name>/join_<A>_<B>.png, four stills of the last second of shot A, four
 of the first second of shot B, and under them what each declares ("state_out" of A, "state_in" of B) and what differs
 (see continuity). report.json lists them under "join_sheets".
@@ -68,7 +70,7 @@ import json
 import re
 import subprocess
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from story_shorts import folders, join_sheets, look_light, media, spend
 from story_shorts.media import FPS, SR
@@ -266,6 +268,31 @@ def sound_onsets(audio, spans, limit: int | None = None) -> tuple:
         out.append({"time_s": round(i * ONSET_WINDOW_S, 2), "level_db": round(float(level[i]), 1),
                     "rise_db": round(rise, 1), "under_narration": under})
     return out, left[False], left[True]
+
+
+def laid_sounds(root: Path, rows: list, total: int) -> list:
+    """Each "sfx" the edit list lays in the cut of `total` frames, in time order: "sound" (the file, or the shot and take
+    it comes from) and "time_s", the second of the cut at which its loudest onset falls."""
+    from story_shorts.sfx import hit_s
+
+    out = []
+    for r in rows:
+        for x in r.get("ops", []):
+            if x["op"] != "sfx":
+                continue
+            start = r["start_frame"] / FPS
+            begin = start + x["at_s"]
+            if begin >= total / FPS or begin + x["out_s"] - x["in_s"] <= 0:
+                continue  # wholly outside: the cut left it out
+            if "hit_at_s" in x:  # recorded for a sound file
+                t = start + x["hit_at_s"]
+            else:  # a take's range is measured here
+                clip = root / x["clip"]
+                part = decode_audio(clip)[round(x["in_s"] * SR):round(x["out_s"] * SR)] if clip.is_file() else []
+                t = begin + (hit_s(part) if len(part) else 0.0)
+            sound = PurePosixPath(x["file"]).name if "file" in x else f"{x['shot']} {x['take']}"
+            out.append({"sound": sound, "time_s": round(min(max(t, 0.0), (total - 1) / FPS), 2)})
+    return sorted(out, key=lambda a: a["time_s"])
 
 
 def centroid(x):
@@ -799,17 +826,30 @@ def check_cuts(root, cut: Path, *, listen: bool = False, blind: bool = False, re
                 seen[k] = frame(edit, k, Path(tmp) / f"f{k}.png")
             return seen[k]
 
+        def shot_at(t):
+            return next((r["id"] for r in rows if r["start_frame"] <= t * FPS < r["start_frame"] + r["frames"]), rows[-1]["id"])
+
+        def strip(t, name):
+            """Three stills around the second `t`, saved as `name`; its path in the film."""
+            imwrite(folder / name, np.hstack([label(still(round((t + d) * FPS)), f"{t + d:.2f}s") for d in (-0.2, 0, 0.2)]))
+            return (folder / name).relative_to(root).as_posix()
+
         for o in onsets:
             t = o["time_s"]
-            o["shot"] = next((r["id"] for r in rows if r["start_frame"] <= t * FPS < r["start_frame"] + r["frames"]), rows[-1]["id"])
+            o["shot"] = shot_at(t)
             line = f"{o['shot']} {t:.2f}s sound onset +{o['rise_db']:.0f} dB rise, {o['level_db']:.0f} dBFS"
             if o["under_narration"]:
                 line += ", under narration (no still; pull one if you doubt it)"
             else:
-                name = f"onset_{t:05.2f}.png"
-                imwrite(folder / name, np.hstack([label(still(round((t + d) * FPS)), f"{t + d:.2f}s") for d in (-0.2, 0, 0.2)]))
-                o["still"] = (folder / name).relative_to(root).as_posix()
+                o["still"] = strip(t, f"onset_{t:05.2f}.png")
                 line += f", still {o['still']}"
+            notes.append(line)
+            print("  " + line)
+        report["laid_sounds"] = laid_sounds(root, rows, total)
+        for a in report["laid_sounds"]:
+            t = a["time_s"]
+            a["shot"], a["still"] = shot_at(t), strip(t, f"laid_{t:05.2f}.png")
+            line = f"{a['shot']} {t:.2f}s laid sound {a['sound']}, still {a['still']}"
             notes.append(line)
             print("  " + line)
         report["scene_sheets"], sheet_notes = scene_sheets(root, alone, folder, still)

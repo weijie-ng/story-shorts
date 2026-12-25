@@ -575,7 +575,13 @@ def _dry_check_cuts(film):
     check_cuts(film, _build(film), listen=True, dry_run=True)
 
 
-DRY_RUNS = [_dry_narrate, _dry_shot, _dry_clay, _dry_recover, _dry_edit, _dry_check_clip, _dry_check_cuts]
+def _dry_music(film):
+    from story_shorts.music import run_music
+
+    run_music(film, mood="calm", seconds=60, dry_run=True)
+
+
+DRY_RUNS = [_dry_music, _dry_narrate, _dry_shot, _dry_clay, _dry_recover, _dry_edit, _dry_check_clip, _dry_check_cuts]
 
 
 @pytest.mark.ffmpeg

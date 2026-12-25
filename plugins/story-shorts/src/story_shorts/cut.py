@@ -30,7 +30,7 @@ before the end of the one before it.
 Colour is exact: every take is read with its own matrix and range (providers differ) and the cut is written bt709,
 each shot encoded on its own, so changing one shot's edit leaves the other shots' pixels as they were.
 
-The cut keeps the kept takes' frame size: the largest of them, never above Omni's top resolution
+The cut keeps the kept takes' frame size: the largest of them, never above the keeper resolution
 (720p: 720x1280 for 9:16, 1280x720 for 16:9, by the film's aspect). Takes of different sizes are all scaled to that size, with a warning.
 
 With narration (01_story/narration.json and 07_edit/vo/takes.json, recorded by `narrate`), each line's WAV is laid
@@ -53,7 +53,8 @@ from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_joi
 from story_shorts.edit_take import quietest_stretch
 from story_shorts.known_flaws import format_known_flaws, known_flaws, next_numbered, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
-from story_shorts.media import FPS, SR, clip_frames, clip_size, feed, frame_size, has_audio, require_ffmpeg
+from story_shorts.media import FPS, SR, audio_channels, clip_frames, clip_size, feed, frame_size, has_audio
+from story_shorts.media import require_ffmpeg
 from story_shorts.media import capture as _capture, stderr_tail as _tail
 from story_shorts.outcomes import open_flag_lines
 from story_shorts.project import ProjectError, find_root, load_config
@@ -179,16 +180,22 @@ def _retimed(root: Path, sid: str, edit: dict, clip: Path, total: int, first: in
 
 
 def _sounds(root: Path, sid: str, entries: list) -> list:
-    """The edit-list records of a shot's "sfx": each with the take file it comes from, checked."""
+    """The edit-list records of a shot's "sfx": each with the take or the sound file it comes from, checked."""
+    from story_shorts.sfx import entry_sound
+
     out = []
     for x in entries:
+        laid = {"at_s": x["at_s"], "gain_db": x.get("gain_db") or 0,
+                "under_narration": x.get("under_narration", False)}
+        if x.get("file") is not None:
+            out.append({"op": "sfx", **entry_sound(root, sid, x), **laid})
+            continue
         clip, take = _take_of(root, x["shot"], x.get("take"), sid)
         _within(sid, '"sfx"', x["out_s"], clip_frames(clip), clip.name)
         if not has_audio(clip):
             raise ProjectError(f'{sid}: "sfx" uses {clip.name}, which has no sound')
         out.append({"op": "sfx", "shot": x["shot"], "take": take.take, "clip": clip.relative_to(root).as_posix(),
-                    "in_s": x["in_s"], "out_s": x["out_s"], "at_s": x["at_s"], "gain_db": x.get("gain_db") or 0,
-                    "under_narration": x.get("under_narration", False)})
+                    "in_s": x["in_s"], "out_s": x["out_s"], **laid})
     return out
 
 
@@ -269,7 +276,7 @@ def cut_size(rows, aspect="9:16") -> tuple:
     for r in rows:
         by_size.setdefault(tuple(r["size"]), []).append(r["id"])
     w, h = max(by_size, key=lambda s: s[0] * s[1])
-    max_w, max_h = frame_size(aspect, "720p")  # never bigger than Omni's top resolution
+    max_w, max_h = frame_size(aspect, "720p")  # never bigger than the keeper resolution
     k = min(1.0, max_w / w, max_h / h)
     w, h = max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)  # even sizes, for yuv420p
     if len(by_size) > 1:
@@ -399,11 +406,14 @@ def _match_size(im, aspect="9:16"):
     return cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA)
 
 
-def read_audio(clip):
+def read_audio(clip, own_level: bool = False):
+    """`clip`'s sound as (n, 2) floats at SR. ffmpeg's -ac 2 lays a mono sound 3 dB lower in each channel; with
+    `own_level` it goes into both as it is."""
     import numpy as np
     if not has_audio(clip):
         return np.zeros((0, 2), np.float32)
-    raw = _capture(["ffmpeg", "-v", "error", "-i", str(clip), "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"])
+    mix = ["-af", "pan=stereo|c0=c0|c1=c0"] if own_level and audio_channels(clip) == 1 else ["-ac", "2"]
+    raw = _capture(["ffmpeg", "-v", "error", "-i", str(clip), *mix, "-ar", str(SR), "-f", "f32le", "-"])
     return np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
 
 
@@ -480,16 +490,21 @@ def reframe(frames, spec):
 def tail_sound(a, length):
     """What a shot's sound does after its cut: its own audio past the trim, if there is enough
     and nothing in it is louder than the half second before the cut; else the quietest stretch
-    of its last 1.5 s, so no tap, crack or growl is repeated."""
+    of its last 1.5 s, so no tap, crack or growl is repeated; silence where the take's sound has ended by then."""
+    import numpy as np
+
     x = round(TAIL_S * SR)
-    before = rms_db(a[max(0, length - SR // 2):length])
     if len(a) >= length + x:
+        before = rms_db(a[max(0, length - SR // 2):length])
         handle = a[length:length + x]
         loudest = max(rms_db(handle[k:k + SR // 8]) for k in range(0, x - SR // 16, SR // 8))
         if loudest <= before + 4:
             return handle.copy(), "its own sound past the trim"
     best = quietest_stretch(a, length, x)
-    return a[best:best + x].copy(), f"the quietest stretch of its tail, from {best / SR:.2f}s"
+    tail = a[best:best + x].copy()
+    if len(tail) < round(XF_S * SR):  # too little to crossfade: the sound ended before this stretch
+        return np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
+    return tail, f"the quietest stretch of its tail, from {best / SR:.2f}s"
 
 
 def fade(n, rising):
@@ -598,6 +613,21 @@ def _has_sfx(rows) -> bool:
     return any(op["op"] == "sfx" for r in rows for op in r.get("ops", []))
 
 
+OWN_SOUND = 10 ** (-40 / 20)  # a 0.1 s window of sound counts as heard from this level (rms; provisional)
+
+
+def heard_s(sound) -> float:
+    """Seconds of `sound` in 0.1 s windows at or above OWN_SOUND. The cut writes it into its edit list for the takes'
+    sound before any "sfx" is laid on it: after that the two cannot be told apart, and export needs the takes' own."""
+    import numpy as np
+    window = SR // 10
+    return sum(float(np.sqrt(np.square(sound[a:a + window]).mean())) >= OWN_SOUND
+               for a in range(0, len(sound), window)) / 10
+
+
+SILENT = 0.001  # -60 dBFS: what a sound loses at an edge of the cut goes unsaid below this
+
+
 def add_sfx(mix, root, rows, under: bool):
     """`mix` with the shots' "sfx" sounds added: those meant to duck under the narration (`under`), or the rest."""
     import numpy as np
@@ -606,17 +636,24 @@ def add_sfx(mix, root, rows, under: bool):
         for x in r.get("ops", []):
             if x["op"] != "sfx" or x["under_narration"] != under:
                 continue
-            a = read_audio(Path(root) / x["clip"])[round(x["in_s"] * SR):round(x["out_s"] * SR)]
+            sound = read_audio(Path(root) / (x.get("file") or x["clip"]), own_level=bool(x.get("file")))
+            a = sound[round(x["in_s"] * SR):round(x["out_s"] * SR)]
             a = a * np.float32(10 ** (x["gain_db"] / 20))
-            rise, drop = min(len(a), SR // 125), min(len(a), SR // 25)  # 8 ms in, 40 ms out: no click
-            a[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
-            a[len(a) - drop:] *= np.linspace(1, 0, drop, dtype=np.float32)[:, None]
             at = r["start_frame"] * SR // FPS + round(x["at_s"] * SR)
             lo, hi = max(0, at), min(len(mix), at + len(a))
             if lo >= hi:
                 print(f"warn  {r['id']}: the sfx at {x['at_s']:g}s falls outside the cut; left out")
                 continue
-            mix[lo:hi] += a[lo - at:hi - at]
+            kept = a[lo - at:hi - at]
+            lost = np.concatenate([a[:lo - at], a[hi - at:]])
+            if lost.size and np.abs(lost).max() > SILENT:
+                how = ("starts before the cut and runs past its end" if at < lo and at + len(a) > hi else
+                       "starts before the cut" if at < lo else "runs past the cut's end")
+                print(f"warn  {r['id']}: the sfx at {x['at_s']:g}s {how}: {len(lost) / SR:.2f} s of it is left out")
+            rise, drop = min(len(kept), SR // 125), min(len(kept), SR // 25)  # 8 ms in, 40 ms out: no click
+            kept[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
+            kept[len(kept) - drop:] *= np.linspace(1, 0, drop, dtype=np.float32)[:, None]
+            mix[lo:hi] += kept
     return mix
 
 
@@ -705,7 +742,9 @@ def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
         for i, r in enumerate(rows):
             if (r.get("edit") or {}).get("tone"):
                 r["tone"] = _tone_record(rows, i, raw, ends)
-        mix = add_sfx(mix[:frames_total * SR // FPS], root, rows, under=True)
+        mix = mix[:frames_total * SR // FPS]
+        own = heard_s(mix)  # the takes' own sound, before anything is laid on it
+        mix = add_sfx(mix, root, rows, under=True)
         if lines:
             mix = lay_narration(mix, lines)
         mix = add_sfx(mix, root, rows, under=False)
@@ -719,7 +758,8 @@ def build_smooth(root, rows, out, size, aspect="9:16", lines=()):
               "-shortest", str(out)])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return {"peak_dbfs_before": round(20 * math.log10(peak + 1e-9), 1), "gain_db": round(20 * math.log10(gain), 1)}
+    return {"peak_dbfs_before": round(20 * math.log10(peak + 1e-9), 1), "gain_db": round(20 * math.log10(gain), 1),
+            "own_sound_s": own}
 
 
 def _dissolves(rows) -> list:
@@ -798,6 +838,8 @@ def build_plain(root, rows, out, size, lines=()):
         bare = tmp / "bare.mp4"
         _run([*cmd, str(bare)])
         mix = _plain_sound(root, rows, sources) if overlap else read_audio(bare)
+        mix = mix[:total_frames(rows) * SR // FPS]  # not AAC's padding: a sound past the end is cut at the picture's
+        own = heard_s(mix)
         mix = add_sfx(mix, root, rows, under=True)
         if lines:
             mix = lay_narration(mix, lines)
@@ -808,7 +850,7 @@ def build_plain(root, rows, out, size, lines=()):
               "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return {}
+    return {"own_sound_s": own}
 
 
 def _refuse_overwrite(root: Path, out: Path, slug: str) -> None:

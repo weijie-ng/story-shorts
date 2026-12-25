@@ -40,7 +40,7 @@ def test_a_quiet_shot_earns_no_line(hw):
 def test_h1_a_prompt_over_25000_characters(hw):
     (line,) = _warn(hw, _shot("S01", action="x " * 13000))
     assert line.startswith("warn  S01: prompt is 26")
-    assert "characters; other HappyWan providers document 25000 and OpenRouter none, so this is advice only" in line
+    assert "characters; Alibaba, HappyWan's maker, takes 25000 and cuts off the rest" in line
     assert _warn(hw, _shot("S01", action="x " * 11000)) == []
 
 
@@ -139,7 +139,7 @@ def test_a_grouped_shot_earns_no_reference_line(hw):
 def test_h1_on_a_long_group_prompt(hw):
     spec = prompts._load(hw, Path(prompts.SHOTS_FILE)) if (hw / "05_prompts/shots.json").exists() else {"variables": {}}
     (line,) = prompt_checks.group_warnings(hw, spec, {"G01": "x" * 26000})
-    assert line.startswith("warn  G01: prompt is 26000 characters; other HappyWan providers document 25000")
+    assert line.startswith("warn  G01: prompt is 26000 characters; Alibaba, HappyWan's maker, takes 25000")
     assert prompt_checks.group_warnings(hw, spec, {"G01": "x" * 100}) == []
 
 

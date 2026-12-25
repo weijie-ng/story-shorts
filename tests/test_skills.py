@@ -503,7 +503,8 @@ HAPPYWAN_PROMPTING = SKILLS / "camera" / "references" / "happywan-prompting.md"
 HAPPYWAN_FACTS = SKILLS / "camera" / "references" / "happywan-facts.md"
 HAPPYWAN_MARKS = ("**measured**", "**described**", "**second-hand**", "**sources disagree**", "**untested on our route**")
 HAPPYWAN_SOURCE_NAMES = ("Martini", "varg", "Morphic", "eachlabs", "Runware", "Alibaba page", "OpenRouter",
-                         "ComfyUI wiki", "kie.ai", "DEV", "XiaoHu.AI", "ImagineArt", "Medium", "invideo")
+                         "ComfyUI wiki", "kie.ai", "DEV", "XiaoHu.AI", "ImagineArt", "Medium", "invideo",
+                         "Alibaba HappyWan guide", "Scenario")
 HAPPYWAN_SLUG = '"alibaba/happywan"'
 
 
@@ -555,7 +556,7 @@ def test_happywan_prompting_covers_the_issue_topics():
     rows = _item_rows(text)
     for item in ("Structure: short clip", "Structure: long clip", "Structure: form", "Binding references: number",
                  "Binding references: name form", "Binding references: fence", "Single take",
-                 "Multi-shot: time ranges", "Multi-shot: layout", "Camera: shot and move", "Dialogue: quote",
+                 "Multi-shot: time ranges", "Multi-shot: layout", "Camera: shot and move", "Camera: facing and travel", "Dialogue: quote",
                  "Audio: effects", "Audio: stop", "Negatives: one final line", "Negatives: where",
                  "Clay or frame input"):
         _item_row(rows, item)
@@ -568,6 +569,9 @@ def test_happywan_prompting_covers_the_issue_topics():
     for cell in re.findall(r"[^|\n]*6 of 11[^|\n]*", text):
         assert "without" in cell, cell
     assert "about 4 s" in text
+    assert "30 s or less" in _item_row(rows, "Multi-shot: layout")["What we do"]
+    assert "45 s" in _item_row(rows, "Grouped take: drift")["Sources say"]
+    assert "over 30 s" in section(skill_md("director"), "5 Shot list, routes and transitions")
 
 
 def test_happywan_prompting_recommends_no_at_form():
@@ -995,18 +999,38 @@ def test_sound_needs_a_visible_action():
         assert need in hand, need
     assert "cannot list them" not in skill_md("reviewer") and "untested on real film sound" not in skill_md("reviewer")
     editor13 = section(skill_md("editor"), "Stage 13: assemble and export")
-    assert "--added-to 08_exports/<slug>_v1.mp4" in editor13 and "before the dissolves" in editor13
+    assert "--added-to <the file it was mixed onto>" in editor13 and "they are in the cut already" in editor13
     assert "--added-to" in (PLUGIN / "skills" / "editor" / "references" / "ffmpeg.md").read_text(encoding="utf-8")
     assert "`--added-to` report" in skill_md("director")
     blind = section(skill_md("reviewer"), "The blind watch (stages 12 and 13)")
     assert "4 frames a second (by default it reads 1)" in blind and "a quarter second can still fall between" in blind
     assert "US$0.01 a minute" not in skill_md("reviewer") + skill_md("director")
     ed = skill_md("editor")
-    assert "only on an action the viewer sees" in section(ed, "Stage 13: assemble and export")
-    assert "off-screen, scripted" in ed and "Effects: sfx_door.wav" in section(ed, "Report back")
+    assert "Only on an action the viewer sees" in section(ed, "Sound effects")
+    assert "off-screen, scripted" in ed and "Effects: door-close_v2.wav" in section(ed, "Report back")
     assert "action a re-cut moved into another shot" in ed
     assert "-ss 7.05" in (PLUGIN / "skills" / "editor" / "references" / "ffmpeg.md").read_text(encoding="utf-8")
     assert "moves an action from one shot into another" in skill_md("director")
+
+def test_sound_effects_are_made_and_laid_the_way_the_command_does_it():
+    sound = _flat(section(skill_md("editor"), "Sound effects"))
+    for need in ("story-shorts sfx", "--seconds 1", "Name only what is to be heard", "You cannot hear", "`out_s`",
+                 "`at_s` is the second of the shot at which the entry's range starts to play"):
+        assert need in sound, need
+    assert "mixed by hand on the export" not in skill_md("editor")
+    ffmpeg = (PLUGIN / "skills" / "editor" / "references" / "ffmpeg.md").read_text(encoding="utf-8")
+    for text in (_bullet(ffmpeg, "- The action under an effect"),
+                 _bullet(skill_md("reviewer"), "**Hand effects (stage 13 export)")):
+        assert "a range of a take has no `hit_at_s`" in text and "its `at_s`" in text  # the edit list has it for files
+    for text in (skill_md("director"), (PLUGIN / "agents" / "editor.md").read_text(encoding="utf-8")):
+        assert "`story-shorts sfx`" in text
+    readme = _flat((PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8"))
+    graph = json.loads((PLUGIN / "src/story_shorts/data/comfy/sfx.json").read_text(encoding="utf-8"))
+    models = {key: value for node in graph.values() for key, value in node["inputs"].items() if key.endswith("_name")
+              and str(value).endswith(".safetensors")}
+    assert f"checkpoints/{models['ckpt_name']}" in readme and f"text_encoders/{models['clip_name']}" in readme
+    assert "https://stability.ai/community-license-agreement" in readme
+
 
 def test_reviewer_takes_section_names_the_pop_flag_its_limits_and_the_step_through_instruction():
     """Issue 17: a thing that appears or vanishes in place between two plain stills."""
@@ -2240,7 +2264,7 @@ def test_the_happywan_guide_has_the_grouped_take_rows_with_marks():
     rows = _item_rows(_happywan_prompting())
     for item, mark in (("Grouped take: when to group", "**second-hand**"),
                        ("Grouped take: what goes once and what goes in each range", "**described**"),
-                       ("Grouped take: drift", "**second-hand**"),
+                       ("Grouped take: drift", "**measured**"),
                        ("Grouped take: one call against one by one", "**untested on our route**")):
         assert _item_row(rows, item)["Mark"] == mark, item
     text = _happywan_prompting()

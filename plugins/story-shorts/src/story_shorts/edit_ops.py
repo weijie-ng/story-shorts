@@ -5,14 +5,16 @@ trim, then "drop"), its direction and speed ("reverse", "speed"), what it adds a
 "hold_s"), then "tone", then "reframe"; "dissolve_s" then joins the finished shot to the one before it. "tone" comes
 after every change that picks or reorders frames, so what it measures is what the cut shows, and before "reframe".
 
-Times in "from", "drop", "sfx" "in_s"/"out_s" and a shot's "beats" are seconds of the take; "sfx" "at_s" is seconds
-into the shot as the cut shows it, like a narration line's "offset_s". `plan` says which frame of the take each frame of
-the shot shows, `shot_s` maps a take's second to the shot's, for whatever was measured or planned on the take, and
-`planned_row` gives a shot that is not cut yet the same timeline."""
+Times in "from", "drop", "sfx" "in_s"/"out_s" and a shot's "beats" are seconds of the take (of the sound file, for an
+"sfx" that names one); "sfx" "at_s" is seconds into the shot as the cut shows it, like a narration line's "offset_s".
+`plan` says which frame of the take each frame of the shot shows, `shot_s` maps a take's second to the shot's, for
+whatever was measured or planned on the take, and `planned_row` gives a shot that is not cut yet the same timeline."""
 import math
 import re
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
+from story_shorts import folders
 from story_shorts.media import FPS
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import SHOT_ID
@@ -24,7 +26,10 @@ EDIT_KEYS = ("reframe", "from", "reverse", "speed", "hold_s", "pingpong_s", "dro
 TONE_MODES = ("match_prev", "match_next", "match_both")
 RETIMING = ("from", "drop", "reverse", "speed", "hold_s", "pingpong_s")  # these change which frames a shot shows
 FROM_KEYS = ("shot", "take", "start_s", "end_s")
-SFX_KEYS = ("shot", "take", "in_s", "out_s", "at_s", "gain_db", "under_narration")
+SFX_KEYS = ("shot", "take", "file", "in_s", "out_s", "at_s", "gain_db", "under_narration")
+SFX_EXAMPLE = ('[{"shot": "S03", "in_s": 1.0, "out_s": 1.6, "at_s": 0.5, "gain_db": -6}] or [{"file": '
+               f'"{folders.EDIT}/sfx/door_v1.wav", "at_s": 0.5}}] ("take", "gain_db" and "under_narration" are optional, '
+               'and with a "file" so are "in_s" and "out_s")')
 
 
 def _number(value) -> bool:
@@ -70,16 +75,29 @@ def check_edit(edit: dict, where: str) -> None:
     sfx = edit.get("sfx")
     if sfx is None:
         return
-    example = ('[{"shot": "S03", "in_s": 1.0, "out_s": 1.6, "at_s": 0.5, "gain_db": -6}] ("take", "gain_db" and '
-               '"under_narration" are optional)')
     if not isinstance(sfx, list):
-        raise ProjectError(f'{where}: "sfx" must be a list like {example}')
+        raise ProjectError(f'{where}: "sfx" must be a list like {SFX_EXAMPLE}')
     for entry in sfx:
-        _source(entry, SFX_KEYS, where, '"sfx"', example)
-        if not (_span(entry.get("in_s"), entry.get("out_s")) and _number(entry.get("at_s"))
-                and (entry.get("gain_db") is None or _number(entry["gain_db"]))
-                and isinstance(entry.get("under_narration", False), bool)):
-            raise ProjectError(f'{where}: "sfx" must be a list like {example}, with 0 <= "in_s" < "out_s" in seconds')
+        check_sfx(entry, where)
+
+
+def check_sfx(entry, where: str) -> None:
+    """Refuse a malformed "sfx" entry: a range of a shot's take, or a sound "file" of the film (whole, or a range)."""
+    if isinstance(entry, dict) and entry.get("file") is not None:
+        if entry.get("shot") is not None or entry.get("take") is not None:
+            raise ProjectError(f'{where}: an "sfx" entry names both a "file" and a take ("shot", "take"); give one of '
+                               "the two")
+        start = entry.get("in_s") or 0
+        ok = (set(entry) <= set(SFX_KEYS) and isinstance(entry["file"], str) and bool(entry["file"].strip())
+              and _number(start) and start >= 0
+              and (entry.get("out_s") is None or _span(start, entry["out_s"])))
+    else:
+        _source(entry, SFX_KEYS, where, '"sfx"', SFX_EXAMPLE)
+        ok = _span(entry.get("in_s"), entry.get("out_s"))
+    if not (ok and _number(entry.get("at_s"))
+            and (entry.get("gain_db") is None or _number(entry["gain_db"]))
+            and isinstance(entry.get("under_narration", False), bool)):
+        raise ProjectError(f'{where}: "sfx" must be a list like {SFX_EXAMPLE}, with 0 <= "in_s" < "out_s" in seconds')
 
 
 def retimes(edit: dict) -> bool:
@@ -225,6 +243,9 @@ def describe(op: dict) -> str:
     if kind == "dissolve":
         return f"dissolve {op['frames']} frames from {op['with']}"
     under = ", under narration" if op["under_narration"] else ""
+    if "file" in op:
+        return (f"sfx {PurePosixPath(op['file']).name} {op['in_s']:.2f}-{op['out_s']:.2f}s at {op['at_s']:.2f}s, "
+                f"{op['gain_db']:g} dB{under}, its hit at {op['hit_at_s']:.3f}s")
     return (f"sfx {op['shot']} {op['take']} {op['in_s']:g}-{op['out_s']:g}s at {op['at_s']:g}s, "
             f"{op['gain_db']:g} dB{under}")
 

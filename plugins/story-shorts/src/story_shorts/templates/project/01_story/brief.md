@@ -47,5 +47,5 @@ Choose with `visual-styles.md`; the art designer locks it in `02_references/styl
 - **Colour palette:**
 - **Lighting mood:**
 - **Motion feel:**
-- **Music / sound mood:**
+- **Music / sound mood:** (style, instruments and tempo, no artist or song names)
 - **Award-winning short to study:**

@@ -29,6 +29,8 @@ review = "gemini-4-hydrogen"
 # Model that edits a "driver" shot's render into footage: "alibaba/happywan" or "alibaba/happywan-prime", both on
 # OpenRouter (OPENROUTER_API_KEY in .env). Remove the "#" to change it.
 # driver = "alibaba/happywan"
+# Model that makes `story-shorts music` tracks: Google's Lyria, on the Gemini key (no free tier).
+music = "lyria-4"
 
 [prices]
 # models:begin toml-prices
@@ -68,6 +70,8 @@ omni_out_per_token = 1.2e-5
 omni_think_per_token = 9e-6
 # Estimated US$ per second of speech (25 audio tokens a second at US$10 per 1M tokens).
 tts_per_s = 0.00025
+# Estimated US$ per `story-shorts music` track: a flat price, whatever its length.
+music_call = 0.10
 # models:end toml-prices
 
 [checks]
@@ -81,10 +85,11 @@ tts_per_s = 0.00025
 # prop_size_pct = 10
 
 [local]
-# A ComfyUI you run yourself, for the free local fixes (fix-frame, and slow motion in the cut). story-shorts only
-# talks to it, and only doctor and those commands do. "off" never asks. Remove the "#" to change the address.
-# fix-frame sends it the area around the mask and each --ref picture whole, a slow-down the frames it slows. With
-# another machine's address they leave this one (unencrypted over http) and stay in that ComfyUI's input/story-shorts.
+# A ComfyUI you run yourself, for the free local features (fix-frame, slow motion in the cut, sound effects with sfx).
+# story-shorts only talks to it, and only doctor and those commands do. "off" never asks. Remove the "#" to change the
+# address. fix-frame sends it the area around the mask and each --ref picture whole, a slow-down the frames it slows,
+# sfx the words of the sound. With another machine's address they leave this one (unencrypted over http) and stay
+# there: the pictures in that ComfyUI's input/story-shorts, the words in its history and temp folder.
 # comfy_url = "http://127.0.0.1:8188"
 
 [budget]

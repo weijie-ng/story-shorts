@@ -1,6 +1,7 @@
 import json
 import subprocess
 
+import numpy as np
 import pytest
 from helpers import make_clip
 
@@ -598,3 +599,18 @@ def test_cut_says_when_two_lines_speak_at_once(film, capsys):
     build_cut(film, film / "07_edit" / "t.mp4")
     said = capsys.readouterr().out
     assert "warn  narration N01 and N02 speak at once for 0.50s" in said and said.count("speak at once") == 1
+
+
+@pytest.mark.parametrize("fps", [24, 30])
+@pytest.mark.parametrize("smooth", [True, False])
+def test_a_take_whose_sound_ends_before_its_picture_is_cut_with_silence_there(film, fps, smooth):
+    from story_shorts.cut import build_cut, read_audio
+
+    _setup(film, [("S01", "A", None, None), ("S02", "B", None, None)], fps=fps)
+    clip = film / "06_generations" / "S01_T01_360p.mp4"
+    short = clip.with_name("short.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-f", "lavfi", "-i", "sine=frequency=440:d=0.4",
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", str(short)], check=True)
+    short.replace(clip)
+    out = build_cut(film, film / "07_edit" / "t.mp4", smooth=smooth)
+    assert np.abs(read_audio(out)[48000:90000]).max() < 0.01  # 1.0 to 1.9 s: S01 has no sound left

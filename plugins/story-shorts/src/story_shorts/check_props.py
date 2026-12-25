@@ -11,7 +11,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -144,9 +143,13 @@ def driver_masks(root, sid: str, props) -> dict:
 
 def _quiet(argv):
     """Run Blender with its log kept back (a line for every file it reads and writes), shown only when it fails."""
-    done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if done.returncode != 0:
-        print(done.stdout.decode("utf-8", errors="replace"), end="", file=sys.stderr)
+    from story_shorts import blender
+
+    with tempfile.TemporaryFile() as log:  # a file: nothing has to drain a pipe while Blender is waited for
+        done = blender._run_tethered(argv, log)
+        if done.returncode != 0:
+            log.seek(0)
+            print(log.read().decode("utf-8", errors="replace"), end="", file=sys.stderr)
     return done
 
 

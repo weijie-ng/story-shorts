@@ -339,7 +339,10 @@ def test_a_larger_false_detection_does_not_stand_in_for_the_person(cast):
     picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, PASS))  # not her, but the larger
     judge = faces.Judge(root)
     assert [p.px for p in judge.galleries["ann"]] == [120, 120, 120]
-    assert judge.lines["ann"].strays == () and judge.lines["ann"].notes == []
+    assert judge.lines["ann"].strays == ()
+    note, = judge.lines["ann"].notes
+    assert "source/photo3.png a smaller face is taken" in note and "crop it" in note
+    assert judge.notes(["ann"]).count(note) == 1
     picture(ann / "photo3.png", ((150, 180), 200, B1), ((450, 180), 120, (0, 60, 200)))  # no face of hers: still said
     assert faces.Judge(root).lines["ann"].strays
 

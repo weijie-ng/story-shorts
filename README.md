@@ -40,14 +40,20 @@ A stylised film with invented characters needs none of these. None is shipped wi
 | Tool | For | How to get it | Licence |
 |---|---|---|---|
 | [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) | `shot --tunnel` on a `driver` shot; not needed if you host the video yourself (`--source-url`) | Windows `winget install Cloudflare.cloudflared`; other systems, the linked page | Apache-2.0 |
-| [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, and slow motion in the cut (`speed` below 1) | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
+| [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, slow motion in the cut (`speed` below 1) and `sfx` sound effects | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
 | YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
+| an MCP server for ComfyUI: [comfy-mcp](https://github.com/Comfy-Org/comfy-mcp) by ComfyUI's makers, or [comfyui-mcp](https://github.com/artokun/comfyui-mcp) | running and debugging your own ComfyUI from the main Claude Code conversation; nothing in this plugin needs one | the linked page; read what it installs into your ComfyUI first | on each page |
 | mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
 
 The ComfyUI model files are, under its `models/` folder: for `fix-frame`,
 `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors`,
 `text_encoders/qwen3vl_8b_int8_convrot.safetensors` and `vae/qwen_image_2.1_vae_bf16.safetensors`; for slow motion,
-`frame_interpolation/film_net_fp16.safetensors`. The insightface face models are not used: they are licensed for
+`frame_interpolation/film_net_fp16.safetensors`; for sound effects, `checkpoints/stable_audio_3_small_sfx.safetensors`
+and `text_encoders/t5gemma_b_b_ul2.safetensors` from
+[Comfy-Org/stable-audio-3](https://huggingface.co/Comfy-Org/stable-audio-3). Before you sell a film with these sounds,
+read the weights' [Stability AI Community License](https://stability.ai/community-license-agreement), which asks
+commercial users to register and ends above US$1,000,000 of annual revenue (the text encoder is under the
+[Gemma Terms](https://ai.google.dev/gemma/terms)). The insightface face models are not used: they are licensed for
 non-commercial research only.
 
 ## Your first film
@@ -68,6 +74,12 @@ If you prefer a terminal, `uv tool install ./plugins/story-shorts` from a clone 
 (`git clone https://github.com/weijie-ng/story-shorts`) installs the same command for your shell (run `uv tool update-shell` once if the shell can't find it). That copy is for the commands
 that don't need the bundled Blender skills: `story-shorts blender run` scripts that import their `bx_*` helpers work
 only through the plugin.
+
+**Check where you are first.** The default `blender` route uploads a video for Omni to edit. Google does not offer that in
+the European Economic Area, Switzerland or the UK (its Omni skill adds some US states): a film made there uses the
+`frames` or `driver` route, and `story-shorts edit` does not work. In the EEA, Switzerland and the UK Google also
+refuses images containing minors, and anywhere images of certain recognisable people
+([Google's Omni limitations](https://aistudio.google.com/docs/omni#limitations), read 2026-12-25; untried here).
 
 Before the first session, put your Gemini key (from Google AI Studio) in the film folder's `.env`: copy
 `.env.example`, which `init` writes, to `.env` (`.gitignore` already leaves `.env` out) and fill in:
@@ -107,11 +119,17 @@ films also record why each shot has its route, and try 2 or 3 shots as a pilot b
 takes, `story-shorts animatic` cuts the whole film from free pictures for you to approve. Details are in the
 [director skill](plugins/story-shorts/skills/director/SKILL.md).
 
+`story-shorts export` (free) finishes the film: captions burned in, the sound brought to -14 LUFS with a true-peak
+limiter (`--loudness N` for another level, `off` to leave it), an optional music bed (`--music`, a track far
+shorter than the film repeated with a crossfade) and the 2.39 letterbox. It then warns about black, still or
+silent stretches, with their time and shot.
+
 **Real people.** The brief lists them, and each one's `character.md` says `**Type:** real person`. Put their own photos
 in `02_references/characters/<name>/source/`, at least two different ones, cropped to that person. A photo is their
 identity reference, so no hero portrait is generated for them. `story-shorts check-faces` scores likeness on your
 machine; a score is a reason to look, never a verdict, and it is weak for young children. Attached photos go to the
-model providers, so use only photos you may send, of people who agreed to be in the film.
+model providers, so use only photos you may send, of people who agreed to be in the film (for a child, a parent or
+guardian agrees).
 
 The look is stated once and checked everywhere. The locked style gives the base look and its base grade. The director's colour script (`02_references/style/colour-script.md`) plans each change of grade, and each shot names its key in `mood`. Each light state of a location also gives its weather. The camera pastes them into the prompt, and `story-shorts check-clip` and `story-shorts check-cuts` check the take against the same words and images. The limits of the cut flags are provisional until they are set on real cuts.
 
@@ -135,7 +153,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `04_frames/` | 9 | camera | start and end frames of `frames` shots, and `frames.json` (their jobs) | `frames`, `prompts`, `shot` |
 | `05_prompts/` | 5, 10, 11 | camera | `shots.json`, `camera-plan.md` (the camera's reasons and transitions, for the crew: no command reads it), `prompt-template.md` (a guide for the camera; no command reads it), and `S01.md`, `S02.md` and so on, and `G01.md` for each group of shots that share one call (built by `prompts`; its `## Runs` table is kept); a shot's optional `clay_checks` (what the clay must measure) and `mood` (its colour-script key) are in `shots.json`; `gates.json` (what the pilot and animatic approvals cover, written by `approve` and `animatic`) | `prompts`, `shot`, `cut`, `check-clip`, `clay`, `check-clay`, `approve`, `status` |
 | `06_generations/` | 11 | camera | the takes (`S01_T01_360p.mp4`; every paid video is checked for shape, length, frame rate and sound, and only a wrong shape is refused); `_raw/` holds untrimmed restyles and paid videos refused for the wrong shape; `_groups/` holds each group's whole video as paid for; `_edits/` records what each `edit` was asked to change | `check-clip`, `cut` |
-| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), rough cuts (`roughcut_v1.mp4`), captions, music | `cut`, `check-cuts`, `export`, `approve` |
+| `07_edit/` | 4, 10, 12, 13 | editor; `animatic/`: `animatic` | `vo/` (the narration recordings), `animatic/` (the film cut from free pictures), `sfx/` (sound effects: `sfx` writes each with its `.json` record; the user's own files go here too), rough cuts (`roughcut_v1.mp4`), captions, music (`music/music_vN`, with its notes) | `cut`, `check-cuts`, `export`, `approve`, `music` |
 | `08_exports/` | 13 | editor | the finished film; empty until stage 13 | `export` |
 | `qc/` | 2 to 4, 6 to 13 | every crew member, for tests; the reviewer, for reports | `standins/`, `clips/`, `groups/`, `cuts/`, `frames/` (with `fix/`, the `fix-frame` candidates), `locations/`, `references/`, `clay/`, `motion/`, `faces/`, `props/`, `patch/`, `narration/` (narration drafts), `flaws.json`, `flag-answers.jsonl` | the director and the reviewer; the editor reads `qc/cuts/`; `check-clay` and `approve` read `qc/clay/<shot>.json`, which `clay` writes |
 | `tools/` | any | any crew member except the reviewer, whose helper scripts go under `qc/` | helper scripts written for this film; made when first needed | whoever wrote them |
@@ -147,10 +165,10 @@ style or voice). A test image or review render goes under `qc/`, never beside th
 
 ## What it costs
 
-Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `check-clip`,
-`check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
+Nothing paid runs without your yes. Every paid command (`refs`, `frames`, `shot`, `edit`, `narrate`, `music`,
+`check-clip`, `check-cuts --listen`, `check-cuts --blind`, `doctor --live`) takes `--dry-run`: it prints the planned calls and "Estimate (not a quote)" and spends
 nothing. The director shows you that estimate and runs the real command only after you agree. Prices come from
-`story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. On Omni, video tops out at 720p, so test shots at 360p
+`story-shorts.toml`; spend is logged in `.story-shorts/spend.jsonl`. `story-shorts` makes Omni video at 360p or 720p, so test shots at 360p
 and make the keeper at 720p. A `driver` shot is edited by the `[models] driver` model (HappyWan or HappyWan Prime) whatever
 `video` is, and is billed for each second of its driver video at the model's edit price below. After two rejected paid
 results on a shot, the next paid call on it is refused until the cause is written down (`story-shorts take cause`).
@@ -173,6 +191,8 @@ Every model story-shorts has a record for, with its limits and estimated prices 
 | `gemini-nano-banana-2.1` | gemini-images | not known | not known | the flat [prices] image | 2K 9:16 1536x2752, 2K 16:9 2752x1536, 2K 1:1 2048x2048 (measured on 228 images) |
 <!-- models:end image-models-table -->
 
+`story-shorts music` asks Google's Lyria (`[models] music`) for an instrumental bed for the export, <!-- models:begin music-price -->US$0.10 a track<!-- models:end music-price --> whatever its length, on the Gemini key (there is no free tier). You may bring your own track instead.
+
 To cap the whole film, set `cap_usd = 25.00` under `[budget]` in `story-shorts.toml` (remove the `#` in front of the example, or add the table if your file has none). Each paid call is then refused
 before it is made when it would take the spend past the cap, counting calls that are still running, and `--dry-run`
 says whether the run fits. With no cap set, nothing changes. Flow credits (the `gflow` backend) are not counted. The cap counts every call the plugin knows it paid for; an image reply that held no image, or narration audio that the voice backend could not write, was paid for but is not in the spend log. An image that came back but could not be read or saved is in the log ("billed, image not saved").
@@ -191,10 +211,11 @@ The crew runs these for you. All are free and run on your machine, except the na
 | `story-shorts check-props` | a sheet of every key prop in every shot beside its reference, with its size |
 | `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI |
 | `story-shorts patch <take>` | covers part of a still-camera take with a clean plate; the result is a new take |
+| `story-shorts sfx "<what is heard>" --seconds N` | makes sound effects with your ComfyUI, for a shot's `edit.sfx`; a sound file of your own is laid the same way |
 | `story-shorts narrate --draft` | paid, one review call: alternative versions of the whole narration to pick lines from; `narration.json` is not changed |
 
 `cut` also applies free edits written in a shot's `edit` in `shots.json` (take part of another take, drop a range,
-reverse, change speed, hold, dissolve, match the light, reuse a sound), and never changes a take. Try these before a
+reverse, change speed, hold, dissolve, match the light, lay a sound from a take or a file), and never changes a take. Try these before a
 paid retake. A clay or driver render that was cut off keeps its finished drawings while its inputs are unchanged: run the command
 again.
 
@@ -204,6 +225,11 @@ A paid command sends its prompt and the pictures and clips it attaches to the mo
 and the model's maker for HappyWan. Photos of real people that a call attaches go with it. story-shorts cannot delete
 what a provider keeps.
 
+Omni video goes through Google's Interactions API, which keeps each request, pictures and clips included, for 55 days
+on the paid tier (1 day on the free tier). In AI Studio you can delete an interaction, or set a paid project to keep
+them 7, 14, 28 or 55 days ([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention),
+read 2026-12-25).
+
 - **A `driver` take:** the driver video, the shot's reference images (as smaller JPEGs) and the prompt go to
   OpenRouter and HappyWan's maker. They fetch the video from a public address: with `--tunnel`, a temporary Cloudflare
   quick tunnel from your machine (one random path that serves only that video; anyone with the address can fetch it
@@ -212,8 +238,12 @@ what a provider keeps.
   `check-clip` sends stills of the take, with character, prop and look pictures, to the review model (`--no-check`
   leaves that out).
 - **`narrate --draft`:** the brief, the script, the narration lines and each shot's action go to the review model.
+- **`music`:** only the mood (the brief's `Music / sound mood` line, or `--mood`) and the length, in a fixed sentence, go to
+  Google; nothing else of the film. The request asks Google not to store it; Google still logs paid requests for a
+  limited time to detect policy violations.
 - **`check-clip` of an edited take:** stills of the source and of the edit go to the review model.
-- **ComfyUI:** frames go to the address in `[local] comfy_url`, by default your own machine.
+- **ComfyUI:** frames, and the words of a sound effect, go to the address in `[local] comfy_url`, by default your own
+  machine.
 - **`check-faces --setup`** downloads two model files from GitHub and sends nothing about your film.
 
 ## Optional: live Blender connection
@@ -229,9 +259,24 @@ claude mcp add blender -- uvx --from "git+https://projects.blender.org/lab/blend
 On Windows, git needs `git config --global core.longpaths true` first, or the clone can fail on long paths.
 The plugin does not ship this connection.
 
-## Updating a film made before 0.18
+## Updating a film made with an earlier version
 
-The film keeps working, with these differences:
+The film keeps working, with these differences.
+
+Made before 0.19:
+
+- `export` now levels the sound to -14 LUFS with a true-peak limiter, so the same cut usually exports louder than
+  before. For the old file, run `story-shorts export --loudness off`: the sound keeps its own level, and music is only
+  turned down when it would clip. A `--music` track far shorter than the film repeats with a crossfade either way, and in
+  a film with no narration and silent takes it is no longer lowered 18 dB (10 dB under laid effects), at any
+  `--loudness`. Earlier
+  exports stay in `08_exports/`.
+- Sound effects mixed onto an export by hand now go in the cut, or they come out much quieter against the film than
+  they were. Give each an `edit.sfx` entry in `shots.json`: the sound as `file`, the same dB as `gain_db` (the cut is at
+  the level the old export had; 3 dB less for a mono file, which the old mix laid 3 dB lower) and, as `at_s`, the time you laid it at less the shot's `start` in the cut's `.edl.json`.
+  Then `cut` and `export`. To keep a hand mix at its old levels instead, export with `--loudness off` and mix onto that.
+
+Made before 0.18, also:
 
 - A negative in an Omni shot's prompt, or an Omni prompt over 1,000 words, now stops it: `prompts` exits 1 and a paid
   `shot` refuses. Reword it, or pass `--allow-prompt-warnings` to send it as it is.

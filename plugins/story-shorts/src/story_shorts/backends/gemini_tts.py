@@ -89,8 +89,7 @@ class GeminiTts:
             if getattr(self._client, "interactions", None) is None:
                 raise ProjectError(
                     f"google-genai is too old for {self.model} (it has no Interactions API): update the plugin's "
-                    "environment with `uv sync --upgrade-package google-genai --project <plugin folder>`, "
-                    "or set [models] tts to a 2.5 model in story-shorts.toml")
+                    "environment with `uv sync --upgrade-package google-genai --project <plugin folder>`")
             path, request, read = INTERACTIONS_PATH, self._interactions_request, extract_audio
         else:
             path, request, read = GENERATE_PATH, self._generate_request, _read_generated

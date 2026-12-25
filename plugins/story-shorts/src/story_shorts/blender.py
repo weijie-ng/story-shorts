@@ -82,10 +82,12 @@ def blender_argv(exe, script, blend=None, args=(), paths=()) -> list[str]:
     return argv
 
 
-def _run_tethered(argv) -> subprocess.CompletedProcess:
+def _run_tethered(argv, log=None) -> subprocess.CompletedProcess:
     """`subprocess.run`, except that Blender ends when this process does, however it ends: tether.py runs it, and
-    this process holds the other end of the tether's stdin. Blender writes straight to this process's output."""
-    with subprocess.Popen([sys.executable, "-I", "-S", tether.__file__, *argv], stdin=subprocess.PIPE) as tethered:
+    this process holds the other end of the tether's stdin. Blender writes straight to this process's output, or all of
+    it to the open file `log`."""
+    with subprocess.Popen([sys.executable, "-I", "-S", tether.__file__, *argv], stdin=subprocess.PIPE, stdout=log,
+                          stderr=None if log is None else subprocess.STDOUT) as tethered:
         while tethered.poll() is None:  # a wait with a limit lets Ctrl+C in on Windows; it ends with Blender
             with contextlib.suppress(subprocess.TimeoutExpired):
                 tethered.wait(0.5)

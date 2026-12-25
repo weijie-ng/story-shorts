@@ -157,3 +157,13 @@ def test_other_ways_of_saying_none(project, value):
 def test_photo_real_written_apart(project):
     brief(project, film_kind="photo real")
     assert ff.film_kind(project) == "photoreal"
+
+
+def test_the_music_mood_keeps_the_users_parentheses_and_drops_the_templates_hint(film):
+    brief = film / "01_story" / "brief.md"
+    template = brief.read_text(encoding="utf-8")
+    assert ff.music_mood(film) == ""
+    line = next(x for x in template.splitlines() if "Music / sound mood" in x)
+    for written in (f"{line} slow piano (60 bpm), no drums.", "- **Music / sound mood:** slow piano (60 bpm), no drums."):
+        brief.write_text(template.replace(line, written), encoding="utf-8")
+        assert ff.music_mood(film) == "slow piano (60 bpm), no drums"

@@ -14,7 +14,7 @@ _numbers = image_names.numbers
 
 
 CHECKS = [
-    Check("H1", "video", "HappyWan", "happywan-prompting.md: the documented prompt length of other providers (advice only)",
+    Check("H1", "video", "HappyWan", "happywan-facts.md: the prompt length Alibaba documents (advice only)",
           "documented", {"action": "word " * 5200, "route": "frames"}),
     Check("H2", "video", "HappyWan", "the model record's duration range", "documented", {"dur": "50s", "route": "frames"}),
     Check("H4", "video", "HappyWan", "happywan-prompting.md: write 'Image N' for each attached image, in attach order",
@@ -43,8 +43,8 @@ def _reference_lines(n: int, text: str):
 def _long_prompt(caps, n: int) -> "str | None":
     """H1: the advice line for a prompt of `n` characters, or None."""
     if caps.max_prompt_chars and n > caps.max_prompt_chars:
-        return Finding(f"prompt is {n} characters; other {caps.family} providers document "
-                       f"{caps.max_prompt_chars} and OpenRouter none, so this is advice only", "H1")
+        return Finding(f"prompt is {n} characters; Alibaba, {caps.family}'s maker, takes {caps.max_prompt_chars} "
+                       "and cuts off the rest", "H1")
     return None
 
 

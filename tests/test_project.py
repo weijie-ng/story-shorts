@@ -24,7 +24,7 @@ def test_config_defaults(project):
     assert (c.title, c.slug, c.aspect, c.backend) == ("Test Film", "test-film", "9:16", "api")
     assert c.models == {"image": "gemini-nano-banana-3", "video": "gemini-omni-1.2-flash", "review": "gemini-4-hydrogen",
                         "tts": "gemini-3.8-flash-tts",
-                        "driver": "alibaba/happywan"}
+                        "driver": "alibaba/happywan", "music": "lyria-4"}
     assert c.prices["video_720p_per_s"] == 0.07 and c.image_size == "2K"
     assert c.gflow == {"output_dir": "", "gap_s": 90}
 

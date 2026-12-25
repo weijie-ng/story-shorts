@@ -107,11 +107,11 @@ def numbered(folder, stem: str) -> list:
     return sorted((int(m.group(1)), p) for p in Path(folder).glob("*.mp4") if (m := pattern.fullmatch(p.name)))
 
 
-def next_numbered(folder, stem: str) -> Path:
+def next_numbered(folder, stem: str, digits: int = 1) -> Path:
     """The <stem>_vN.mp4 to write: one above the highest there, never a lower number that is free, so the highest is
-    always the newest (latest_cut)."""
+    always the newest (latest_cut). N is padded with zeros to `digits`."""
     found = numbered(folder, stem)
-    return Path(folder) / f"{stem}_v{found[-1][0] + 1 if found else 1}.mp4"
+    return Path(folder) / f"{stem}_v{found[-1][0] + 1 if found else 1:0{digits}d}.mp4"
 
 
 def latest_cut(root) -> Path | None:

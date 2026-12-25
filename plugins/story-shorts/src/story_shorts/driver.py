@@ -539,6 +539,7 @@ def run(args) -> int:
                   f"story-shorts driver {sid} again; approve refuses them unless the user accepts them "
                   "(--override <reason>).")
         else:
-            print(f"Check the video, sheet and views against the camera plan; after the user's yes: "
-                  f"story-shorts approve {sid}:driver")
+            print(f"Check the video, sheet and views against the camera plan; after the user's yes, with their "
+                  f"confirmation that it shows no real face and no private text: story-shorts approve {sid}:driver "
+                  "--face-free")
     return 0
