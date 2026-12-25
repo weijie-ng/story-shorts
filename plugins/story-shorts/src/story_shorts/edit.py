@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (conformance, edit_compare, folders, media, model_table, prompt_checks, spend, take_gate,
+from story_shorts import (conformance, edit_compare, folders, media, model_table, outcomes, prompt_checks, spend, take_gate,
                           shot_fields, video_inputs, video_models)
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -118,7 +118,14 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     With `src` the source clip is that file and `take` is only a label for the log. `refs` are up to 6 images
     (paths, or names under 02_references/). `res` overrides the result resolution (default: the source take's,
     or 360p with `src`). `retry_shape` reruns an edit that comes back in the wrong shape, that many times, inside the
-    worst case the dry run quotes. Raises ProjectError when the source or a reference is missing, or the edit call fails."""
+    worst case the dry run quotes. Raises ProjectError when the source or a reference is missing, or the edit call fails.
+    One run of a shot pays at a time (take_gate.paying)."""
+    with take_gate.paying(root, [sid], dry_run):
+        return _run_edit(root, sid, take, instruction=instruction, named=named, dry_run=dry_run, video=video, src=src,
+                         refs=refs, res=res, retry_shape=retry_shape)
+
+
+def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs, res, retry_shape) -> str:
     root = Path(root)
     cfg = load_config(root)
     check_retry(retry_shape, "edit")
@@ -190,6 +197,8 @@ def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, vi
     results.mkdir(parents=True, exist_ok=True)
 
     def call(n):
+        if n:
+            outcomes.check_stop(root, [sid])
         with held_take(root, sid) as tid:  # a kept wrong-shape video is counted, so a rerun gets a new id
             target = results / f"{sid}_{tid}_{res}.mp4"
             print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)

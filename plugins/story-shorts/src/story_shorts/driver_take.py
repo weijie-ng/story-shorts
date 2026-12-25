@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from story_shorts import (characters, claims, conformance, driver_files, face_hooks, faces, film_facts, folders,
-                          look_light, media, model_table, motion_check, paid_results,
+                          look_light, media, model_table, motion_check, outcomes, paid_results,
                           shot_fields, source_host, spend, take_gate, video_inputs,
                           video_models)
 from story_shorts import shot as shot_cmd  # shot imports this module only when it meets a driver shot
@@ -220,7 +220,9 @@ def run_shot(root: Path, shot, cfg, *, res, count, dry_run, check, video, refs, 
         claims.check(root, label)  # before the cap is asked: an unfinished job says to recover, not to raise the cap
         sent = driver_files.keep_sent(root, sid, blob)  # check-clip compares the takes with exactly this
         for i in range(count):
-            # the take id is this run's until the video is on disk: a run at another resolution gets its own
+            if i:
+                outcomes.check_stop(root, [sid])
+            # the take id is this run's until the video is on disk: a recovery meanwhile gets its own
             with shot_cmd.held_take(root, sid) as tid:
                 item = f"{sid}_{tid}_{res}"
                 target = dest / f"{item}.mp4"

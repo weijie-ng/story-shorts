@@ -14,14 +14,17 @@ that is behind shots.json is warned about first, and the words it holds are chec
    --allow-missing-refs (or --no-refs, which says itself that no reference goes).
 3. While the animatic gate is not approved, or the film has changed since, it says so.
 
-A dry run refuses nothing here: it prints the table and says what a real run would refuse."""
+A dry run refuses nothing here: it prints the table and says what a real run would refuse.
+
+The stop after rejected results is checked long before the call, so a paid run holds `paying` around all of it: two runs
+of one shot could else both pass the check before either has a result."""
 import contextlib
 import io
 import re
 from pathlib import Path
 
-from story_shorts import (attachments, film_facts, folders, frame_sentence, gates, look_light, outcomes, prompt_checks,
-                          prompts, shotfile)
+from story_shorts import (attachments, film_facts, folders, frame_sentence, gates, locks, look_light, outcomes,
+                          prompt_checks, prompts, shotfile)
 from story_shorts.project import ProjectError
 from story_shorts.variables import expand
 
@@ -31,6 +34,21 @@ def refuse(text: str, dry_run: bool) -> None:
     if not dry_run:
         raise ProjectError(text)
     print(f"warn  a real run would be refused: {text}")
+
+
+@contextlib.contextmanager
+def paying(root, sids, dry_run: bool = False):
+    """Held by the one command that pays for a take of `sids`, from the first check to the end of the call; a second one
+    is refused at once. Every command takes a group's shots in the same order. A dry run pays for nothing and holds
+    nothing; the system drops the locks of a process that dies."""
+    with contextlib.ExitStack() as held:
+        for sid in [] if dry_run else sorted(set(sids)):
+            try:
+                held.enter_context(locks.hold(Path(root) / locks.LOCK_DIR / f"paid-{sid}.lock", timeout=0))
+            except ProjectError:
+                raise ProjectError(f"{sid}: another story-shorts command is paying for a take of this shot. Nothing was "
+                                   "sent. Wait for it to end.") from None
+        yield
 
 
 def first_checks(root, sids, dry_run: bool) -> None:

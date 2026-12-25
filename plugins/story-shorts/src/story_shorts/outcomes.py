@@ -288,6 +288,13 @@ def guard(root, sids, dry_run: bool) -> None:
         print(f"warn  {stop} A real run is refused until then.")
 
 
+def check_stop(root, sids) -> None:
+    """The stop again, before each further paid call of one command: a result of its own run may have been rejected."""
+    book = Book(root)
+    if stops := [stop for sid in sids if (stop := stop_text(book, sid))]:
+        raise ProjectError(f"{' '.join(stops)} Nothing more was sent.")
+
+
 # ---------------------------------------------------------------- high flags and their answers
 
 def _reports(held: dict, flag) -> bool:

@@ -6,7 +6,9 @@ may call another writer of the same file. The operating system drops the lock wh
 command leaves none behind.
 
 Rules for callers:
-- Hold a lock only around the read, the change and the write. Never across a paid call, ffmpeg or Blender.
+- Hold a record file's lock only around the read, the change and the write. Never across a paid call, ffmpeg or
+  Blender. A lock that stands for a job itself is the exception: it is held across the paid call and taken with no wait
+  (take_gate.paying, claims.working).
 - When two locks are needed, take `.story-shorts/spend.lock` first, then the record locks."""
 import contextlib
 import errno

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (approvals, check_clip, clay, conformance, driver_files, face_hooks, folders,
-                          frame_sentence, media, shot_fields, shotfile, spend, take_gate, video_inputs, video_models)
+                          frame_sentence, media, outcomes, shot_fields, shotfile, spend, take_gate, video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -438,6 +438,8 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
     audio = wants_audio(root, sid)
     for i in range(count):
         def call(n, i=i):
+            if i or n:
+                outcomes.check_stop(root, [sid])
             with held_take(root, sid) as tid:  # a kept wrong-shape raw is counted, so a rerun gets a new id
                 item = f"{sid}_{tid}_{res}"
                 raw = dest / RAW / f"{item}.mp4"
@@ -555,7 +557,17 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     A driver shot edits its approved driver render (driver_take.run_shot), which must be on a public URL for the job:
     `tunnel` opens one from this machine, `source_url` names one the user hosts.
 
-    Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False."""
+    Stops at the first failed call (no row, no spend line for it). Each new take is checked (`check-clip`) unless `check` is False.
+    One run of a shot pays at a time (take_gate.paying)."""
+    with take_gate.paying(root, [sid], dry_run):
+        return _run_shot(root, sid, res=res, count=count, backend=backend, dry_run=dry_run, check=check, video=video,
+                         refs=refs, allow_unapproved=allow_unapproved, alone=alone, with_refs=with_refs,
+                         retry_shape=retry_shape, allow_prompt_warnings=allow_prompt_warnings,
+                         allow_missing_refs=allow_missing_refs, tunnel=tunnel, source_url=source_url)
+
+
+def _run_shot(root, sid, *, res, count, backend, dry_run, check, video, refs, allow_unapproved, alone, with_refs,
+              retry_shape, allow_prompt_warnings, allow_missing_refs, tunnel, source_url) -> list:
     root = Path(root)
     if count < 1:
         raise ProjectError("--count must be at least 1")
@@ -688,6 +700,8 @@ def run_shot(root, sid, *, res=None, count=1, backend=None, dry_run=False, check
     made = []
     audio = wants_audio(root, sid)
     for i in range(count):
+        if i:
+            outcomes.check_stop(root, [sid])
         with held_take(root, sid) as tid:
             target = dest / f"{sid}_{tid}_{res}.mp4"
             wait = (f"a {caps.family} take can take up to {openrouter.poll_timeout_s(shot.duration) // 60} minutes; "

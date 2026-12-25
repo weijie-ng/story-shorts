@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, face_hooks, folders, grouping, media, records, shotfile, spend,
+from story_shorts import (conformance, face_hooks, folders, grouping, media, outcomes, records, shotfile, spend,
                           take_gate, timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
@@ -214,7 +214,16 @@ def _load(root, gid, cfg=None, backend=None):
 def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, check=True, video=None, refs=True,
               allow_unapproved=False, skip_test=False, allow_prompt_warnings=False, allow_missing_refs=False) -> list:
     """Make `count` runs of group `gid`, one backend call each; returns the run ids made. Every refusal comes before
-    any key is read or any call made."""
+    any key is read or any call made. It holds every member's lock (take_gate.paying)."""
+    members = [m.id for m in shotfile.parse_group(Path(root), gid).members]
+    with take_gate.paying(root, members, dry_run):
+        return _run_group(root, gid, res=res, count=count, backend=backend, dry_run=dry_run, check=check, video=video,
+                          refs=refs, allow_unapproved=allow_unapproved, skip_test=skip_test,
+                          allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
+
+
+def _run_group(root, gid, *, res, count, backend, dry_run, check, video, refs, allow_unapproved, skip_test,
+               allow_prompt_warnings, allow_missing_refs) -> list:
     root = Path(root)
     if count < 1:
         raise ProjectError("--count must be at least 1")
@@ -282,6 +291,8 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     made = []
     audio = shotfile.wants_audio(root, *(m.id for m in g.members))
     for i in range(count):
+        if i:
+            outcomes.check_stop(root, [m.id for m in g.members])
         with shotfile.held_run(root, gid) as rid:  # this run's until its video is on disk, in _groups/ or _raw/
             raw = shotfile.group_clip(root, gid, rid, res)
             raw.parent.mkdir(parents=True, exist_ok=True)
