@@ -35,7 +35,7 @@ Claude loads this file in every session in this folder. It says where each file 
 - `.story-shorts/`: the spend and outcome logs, the claims of paid driver jobs, the budget cap's reservations while a paid command runs, and the record writers' lock files. None of these is edited by hand.
 - `08_exports/` and `qc/cuts/`: empty until stages 12 and 13 write into them.
 - `_template` folders in `02_references/`: copy one to start a character, prop, location, style or voice. Every command skips them.
-- `.gitignore`: keeps `.env`, the spend log's lock file, the cap's reservation files, this machine's job records (`claims/`, `held_takes/`) and the record writers' lock files (`locks/`) out of git. Everything else is yours to commit or ignore.
+- `.gitignore`: keeps `.env`, the spend log's lock file, the cap's reservation files, this machine's job records (`claims/`, `held_takes/`), the record writers' lock files (`locks/`), real people's `source/` photos, the face measurements (`.story-shorts/faces/`) and the `qc/` folders whose checks can show a person (`faces/`, `clips/`, `groups/`, `frames/`, `standins/`, `cuts/`, `references/`, `patch/`) out of git. Everything else is yours to commit or ignore.
 
 ## Notes
 

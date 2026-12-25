@@ -47,6 +47,9 @@ RECOGNISER = Model("face_recognition_sface_2021dec.onnx",
                    f"{_ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx",
                    "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79", "SFace, Apache-2.0")
 MODELS = (DETECTOR, RECOGNISER)
+# optional: the iris reading of gaze.py, which also needs mediapipe. Without it the head's turn is read
+IRIS = Model(gaze.LANDMARKER, gaze.LANDMARKER_URL, "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+             "face landmarker, Apache-2.0")
 
 SOURCE_DIR = "source"  # a person's photos: 02_references/characters/<id>/source/
 # the embeddings of those photos, by person and the sha256 of each, in a folder that ignores itself in git
@@ -107,7 +110,7 @@ def setup() -> None:
 
     folder = cache_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    for m in MODELS:
+    for m in (*MODELS, IRIS):
         out = folder / m.file
         if _sha256(out) == m.sha256:
             print(f"have   {out} ({m.licence})")
@@ -732,7 +735,8 @@ def register(sub) -> None:
     p.add_argument("what", nargs="?", help="an image or clip (a path), or a frame job id")
     p.add_argument("--expect", metavar="IDS", help="the character folder names that should be in it, comma separated")
     p.add_argument("--setup", action="store_true",
-                   help="download the face models (YuNet, MIT; SFace, Apache-2.0) into the user's cache")
+                   help="download the face models (YuNet, MIT; SFace, Apache-2.0) and the optional iris model "
+                        "(Apache-2.0) into the user's cache")
 
 
 def run(args) -> int:

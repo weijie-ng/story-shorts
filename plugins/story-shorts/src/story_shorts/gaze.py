@@ -1,6 +1,7 @@
 """Does a face look into the lens? Read from a detected human face, free and local.
 
-With the optional `mediapipe` package and its face_landmarker.task file (Apache-2.0) in the models' cache, the iris
+With the optional `mediapipe` package and its face_landmarker.task file (Apache-2.0, fetched by `check-faces --setup`)
+in the models' cache, the iris
 says where the eyes point ("iris"). Without them only the head's turn to the left or right is estimated from the
 detector's five landmarks ("head"): coarser, and said so wherever it is reported.
 
@@ -9,7 +10,7 @@ not read reliably."""
 import math
 
 LANDMARKER = "face_landmarker.task"
-LANDMARKER_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/"
+LANDMARKER_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/"
                   "face_landmarker.task")
 EYE_CONTACT_DEG = 12  # a gaze this close to the lens is eye contact (high)
 NEAR_LENS_DEG = 20  # and this close is near it (medium)
@@ -131,12 +132,16 @@ def available() -> tuple:
     """(whether the iris can be read, one line saying which gaze check runs and how to get the finer one)."""
     import importlib.util
 
-    how = (f"for the iris: install the mediapipe package (Apache-2.0) where story-shorts runs and put {LANDMARKER} "
-           f"from {LANDMARKER_URL} in {_landmarker_file().parent}")
+    from story_shorts import faces
+
+    get = f"`story-shorts check-faces --setup` fetches {LANDMARKER}"
     if importlib.util.find_spec("mediapipe") is None:
-        return False, f"gaze: head direction only, mediapipe is not installed; {how}"
-    if not _landmarker_file().is_file():
-        return False, f"gaze: head direction only, {LANDMARKER} is not there; {how}"
+        return False, ("gaze: head direction only, mediapipe is not installed; for the iris: install the mediapipe "
+                       f"package (Apache-2.0) where story-shorts runs; {get}")
+    digest = faces._sha256(_landmarker_file())
+    if digest != faces.IRIS.sha256:
+        what = "is not there" if digest is None else "is not the file that was pinned"
+        return False, f"gaze: head direction only, {LANDMARKER} {what}; {get}"
     return True, "gaze: read from the iris (mediapipe)"
 
 

@@ -1,10 +1,9 @@
 """`story-shorts init`: write a project folder from the packaged template."""
-import fnmatch
 import json
 from importlib.resources import files
 from pathlib import Path
 
-from story_shorts import __version__, model_docs
+from story_shorts import __version__, gitignore, model_docs
 from story_shorts.project import CONFIG_NAME, ProjectError, _slugify
 
 _TEXT_SUFFIXES = (".md", ".toml", ".txt")
@@ -75,16 +74,6 @@ def _copy_tree(src, dest: Path, subs: dict, written: list, skipped: list | None 
         written.append(target)
 
 
-def env_is_ignored(gitignore: Path) -> bool:
-    """True when a .gitignore file has a line that covers `.env`."""
-    try:
-        lines = gitignore.read_text(encoding="utf-8-sig").splitlines()
-    except OSError:
-        return False
-    patterns = [l.strip().lstrip("/") for l in lines if l.strip() and not l.lstrip().startswith(("#", "!"))]
-    return any(fnmatch.fnmatch(".env", pat) for pat in patterns)
-
-
 def init_project(
     target: Path,
     with_example: bool = False,
@@ -137,9 +126,10 @@ def run(args) -> int:
         if target / "CLAUDE.md" in skipped:
             print("warn  CLAUDE.md already existed, so the folder map was not written: see "
                   "templates/project/CLAUDE.md in the plugin (or 'The film folder' in the README), and ask the director to add it to your CLAUDE.md only if you say yes")
-        gitignore = target / ".gitignore"
-        if gitignore in skipped and not env_is_ignored(gitignore):
-            print("warn  .gitignore does not ignore .env: add a line `.env` so your API key is never committed "
-                  "(the file was not changed)")
+        if target / gitignore.FILE in skipped and (lines := gitignore.missing(target)):
+            print("warn  .gitignore does not ignore these (the file was not changed). Add the lines, or run "
+                  "`story-shorts migrate`, so the API key and real people's photos are not committed:")
+            for line in lines:
+                print(f"      {line}")
     print("Next: open it in Claude Code and ask it to start the film.")
     return 0
