@@ -428,8 +428,8 @@ def run_job_list(root, spec: dict, jobs: list[dict], *, force=False, model=None,
         if fixed is not None and not force:  # before its sources are looked at: the picture stays whatever they are
             behind = _behind(root, job, fixed)
             note = (f"holds a fix applied with fix-frame, so it was not rebuilt{'; ' + behind if behind else ''}. To "
-                    f"rebuild it without the fix, run again with --only {job['id']} --force (the fixed picture moves to "
-                    "_old/)")
+                    f"rebuild it without the fix, run again with --only {job['id']} --force (the fixed picture moves "
+                    "to _old/)")
             finish(job, "kept", note, line=f"keep   {job['out']}: {note}")
             continue
         missing = [p for p in _sources(job) if not (root / p).exists() and root / p not in viable]
