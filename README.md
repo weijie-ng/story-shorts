@@ -43,7 +43,7 @@ A stylised film with invented characters needs none of these. None is shipped wi
 | [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, slow motion in the cut (`speed` below 1) and `sfx` sound effects | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
 | YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
 | an MCP server for ComfyUI: [comfy-mcp](https://github.com/Comfy-Org/comfy-mcp) by ComfyUI's makers, or [comfyui-mcp](https://github.com/artokun/comfyui-mcp) | running and debugging your own ComfyUI from the main Claude Code conversation; nothing in this plugin needs one | the linked page; read what it installs into your ComfyUI first | on each page |
-| mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
+| mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts check-faces --setup` fetches the file | Apache-2.0 |
 
 The ComfyUI model files are, under its `models/` folder: for `fix-frame`,
 `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors`,
@@ -82,7 +82,7 @@ refuses images containing minors, and anywhere images of certain recognisable pe
 ([Google's Omni limitations](https://aistudio.google.com/docs/omni#limitations), read 2026-12-25; untried here).
 
 Before the first session, put your Gemini key (from Google AI Studio) in the film folder's `.env`: copy
-`.env.example`, which `init` writes, to `.env` (`.gitignore` already leaves `.env` out) and fill in:
+`.env.example`, which `init` writes, to `.env` (the `.gitignore` of a new film already leaves `.env` out) and fill in:
 
 ```
 GEMINI_API_KEY=your-key-here
@@ -130,6 +130,16 @@ identity reference, so no hero portrait is generated for them. `story-shorts che
 machine; a score is a reason to look, never a verdict, and it is weak for young children. Attached photos go to the
 model providers, so use only photos you may send, of people who agreed to be in the film (for a child, a parent or
 guardian agrees).
+
+**What git leaves out.** A new film's `.gitignore` leaves out, whatever the brief says, each character's `source/` photos,
+the face measurements in `.story-shorts/faces/`, and the `qc/` folders where a check writes scores, stills or sheets that
+can show a person: `faces/`, `clips/`, `groups/`, `frames/`, `standins/`, `cuts/`, `references/` and `patch/`. So a clone
+of the film does not carry them, the paid clip reviews included. The rest of the film is not left out: the crops and
+reference images made from a person's photos, the frames, the takes and `approved.json` (likeness scores) still show or
+describe them, so keep a film with real people out of a public repository. To keep one of the left-out paths in git, turn
+its line in `.gitignore` into `!` followed by the same line, such as `!02_references/characters/*/source/`: `doctor` and
+`migrate` then leave it alone. For an older film, `story-shorts doctor` names the lines it lacks and the files git
+already tracks, and `story-shorts migrate` adds the lines.
 
 The look is stated once and checked everywhere. The locked style gives the base look and its base grade. The director's colour script (`02_references/style/colour-script.md`) plans each change of grade, and each shot names its key in `mood`. Each light state of a location also gives its weather. The camera pastes them into the prompt, and `story-shorts check-clip` and `story-shorts check-cuts` check the take against the same words and images. The limits of the cut flags are provisional until they are set on real cuts.
 
@@ -244,7 +254,8 @@ read 2026-12-25).
 - **`check-clip` of an edited take:** stills of the source and of the edit go to the review model.
 - **ComfyUI:** frames, and the words of a sound effect, go to the address in `[local] comfy_url`, by default your own
   machine.
-- **`check-faces --setup`** downloads two model files from GitHub and sends nothing about your film.
+- **`check-faces --setup`** downloads three model files, two from GitHub and the iris model from Google's MediaPipe
+  storage, and sends nothing about your film.
 
 ## Optional: live Blender connection
 
@@ -301,7 +312,8 @@ Made before 0.18, also:
   API. It is unofficial and not tested in CI; most people should stay on the default `api`.
 - Films made with story-shorts 0.1 can be moved to the new stage table; the director skill has the steps.
 - Films made with story-shorts 0.2 can be moved to the 0.3 folder names with `story-shorts migrate` (`--dry-run`
-  shows what it would do first); the director skill has the steps.
+  shows what it would do first); the director skill has the steps. On a film of any version it also adds the
+  `.gitignore` lines the film lacks, at the end of the file.
 
 ## Contributing
 
