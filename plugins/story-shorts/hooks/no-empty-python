@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+# PreToolUse on Bash: refuse a Python that is given nothing to run, such as `python -` with an empty heredoc.
+# On Windows the null device counts as a keyboard, so Python opens its prompt there and loops at full load for hours.
+[ "$OS" = Windows_NT ] || exit 0
+# The command arrives as JSON: a line break is \n, a double quote \".
+py='(python|python3|story-shorts-python)( -[IuBSEsX]+)*'
+start='("command": ?"|\\n|;|&&|\|\||\() *([A-Za-z0-9_]+=[^ ]* )*'
+rest='([^\\]|\\[^n])*'
+empty_heredoc="$py( -)?( [^\\|;&]*)? *<<-? *(\\\\?[\"'])?([A-Za-z_][A-Za-z0-9_]*)(\\\\?[\"'])?$rest\\\\n(\\\\t)*\\6(\\\\n|\"|\\))"
+to='( *(< ?/dev/null|[0-9]>&[0-9]|[0-9&]*>>? ?[^] <>;|&\\"[]+))*'  # redirections, in any order
+no_input="$start$py( -)?$to *(\\\\n|;|&|\\|\\||\"[,}])"
+if grep -qE -e "$empty_heredoc" -e "$no_input"; then
+  echo "This starts Python with nothing to run. On Windows it does not end: it loops at full processor load until it is killed. Give it the script (in the heredoc, a file or -c), or leave the call out." >&2
+  exit 2
+fi
+exit 0

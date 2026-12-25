@@ -23,6 +23,29 @@ import subprocess
 import sys
 
 MARK = "@@JSON@@"
+# story-shorts: ends Blender when this process ends, a kill included. Missing when this skill is copied out alone.
+TETHER = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                      "..", "..", "..", "src", "story_shorts", "tether.py"))
+
+
+def run_captured(cmd):
+    """subprocess.run with captured text, except that `cmd` ends when this process does, however it ends."""
+    tethered = os.path.isfile(TETHER)
+    if tethered:
+        cmd = [sys.executable, "-I", "-S", TETHER] + cmd
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE if tethered else None, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    hold, p.stdin = p.stdin, None  # communicate() would close it, and closing it asks the tether to end cmd
+    try:
+        while True:
+            try:
+                out, err = p.communicate(timeout=0.5)  # a wait with a limit lets Ctrl+C in on Windows
+                return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        if hold:
+            hold.close()
 
 
 def _ver(path):
@@ -229,7 +252,7 @@ def main():
         cmd += ["-P", to_windows_path(unmangle(args.script), exe)]
     cmd += ["--"] + convert_rest_paths(rest, exe)
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        p = run_captured(cmd)
     except OSError as exc:
         print(json.dumps({"ok": False, "error": f"Could not start Blender: {exc}"}))
         return 2
