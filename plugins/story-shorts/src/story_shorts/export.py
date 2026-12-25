@@ -189,8 +189,8 @@ def _bed_db(cut: Path, sound) -> tuple:
     if record.get("own_sound_s", takes * window / SR) >= OWN_S:  # the cut's own count, where it wrote one
         return MUSIC_DB, "the takes have sound of their own"
     if effects:
-        return EFFECTS_DB, "only laid effects are heard"
-    return 0.0, "the cut is silent or nearly so"
+        return EFFECTS_DB, f"laid effects, and under {OWN_S:g} s of the takes' own sound"
+    return 0.0, f"no laid effect heard, and under {OWN_S:g} s of the takes' own sound"
 
 
 def mix_music(cut: Path, music: Path, spans):
