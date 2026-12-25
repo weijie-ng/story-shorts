@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (approvals, check_clip, clay, conformance, driver_files, edit_compare, face_hooks, folders,
-                          frame_sentence, media, outcomes, shot_fields, shotfile, spend, take_gate,
+                          frame_sentence, media, outcomes, shot_fields, shotfile, spend, stored_requests, take_gate,
                           video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
@@ -462,6 +462,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
                                         "prompt_words": len(shot.prompt.split()), "retry": n})
             if result.refused:
                 keep_wrong_shape(root, f"{sid} {tid}", raw, result.refused, cfg.aspect)
+                stored_requests.forget(root, cfg, video, problem=result.refused)
             return Attempt(tid, cost, result.refused)
 
         got, used = retry_shape_loop(retry_shape, sid, call)
@@ -478,6 +479,7 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
         notes = (f"{cfg.backend} US${cost:.3f}, {video_models.restyle_model(cfg)}, {padded_s}s, clay restyle, refs {ref_note}, "
                  f"trim to {real_s:g}s{shape_note(video)}{id_note(video)}")
         append_take(root, sid, tid, res, notes)
+        stored_requests.forget(root, cfg, video)
         made.append(tid)
         print(f"saved  {_rel(root, target)}  (US${cost:.3f}; trimmed to {real_s:g}s, untrimmed in {_rel(root, raw)})",
               flush=True)
@@ -726,10 +728,12 @@ def _run_shot(root, sid, *, res, count, backend, dry_run, check, video, refs, al
                              extra=result.fields("frames", cfg.models["video"], res))
         if size:
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
+            stored_requests.forget(root, cfg, video, problem=size)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
         notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{shape_note(video)}{id_note(video)}{retake_note}"
         append_take(root, sid, tid, res, notes)
+        stored_requests.forget(root, cfg, video)
         made.append(tid)
         print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
         if check:
@@ -750,6 +754,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     root = Path(root)
     cfg = load_config(root)
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
+    stored_requests.refuse_deleted(root, sid, interaction_id)
     lost = edit.lost_edit(root, sid, interaction_id)
     if lost and res != lost["res"]:
         raise ProjectError(f"{sid}: that edit was made at {lost['res']}: pass --res {lost['res']}")
@@ -790,12 +795,14 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     size = conformance.check_video(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused  # already billed: no spend line, but the shape is checked all the same
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)
+        stored_requests.forget(root, cfg, video, interaction_id, problem=size)
         raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     notes = f"recovered from {interaction_id}" + (f", {edit.take_notes(lost)}" if lost else "")
     if real_s:
         trim_back(root, sid, tid, out, target, real_s)
         notes += "" if lost else f", clay restyle, trim to {real_s:g}s"
     append_take(root, sid, tid, res, notes)
+    stored_requests.forget(root, cfg, video, interaction_id)
     print(f"saved  {target.relative_to(root).as_posix()}  (recovered, no new spend)", flush=True)
     if lost and (source := root / lost["source"]).is_file():
         edit_compare.record(root, sid, tid, target, source, lost["take"], lost["asked"])

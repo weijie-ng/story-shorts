@@ -42,6 +42,7 @@ SUBCOMMANDS: dict[str, str] = {
     "fix-frame": "story_shorts.fix_frame",
     "patch": "story_shorts.patch_take",
     "sfx": "story_shorts.sfx",
+    "delete-requests": "story_shorts.stored_requests",
 }
 
 

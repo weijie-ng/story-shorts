@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from story_shorts import (conformance, edit_compare, folders, media, model_table, outcomes, prompt_checks, records,
-                          spend, take_gate, shot_fields, video_inputs, video_models)
+                          spend, stored_requests, take_gate, shot_fields, video_inputs, video_models)
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -284,6 +284,7 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
                              extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n})
         if result.refused:
             keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
+            stored_requests.forget(root, cfg, video, problem=result.refused)
         return Attempt(tid, cost, result.refused)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -301,6 +302,7 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
         trim_back(root, sid, tid, raw, target, seconds)
     notes = f"{take_notes(facts)}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
+    stored_requests.forget(root, cfg, video)
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
     edit_compare.record(root, sid, tid, target, src, take, text)
     print(f"next: story-shorts check-clip {sid} --take {tid} --dry-run (it compares the edit with its source)")

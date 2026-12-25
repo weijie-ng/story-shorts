@@ -192,7 +192,7 @@ def _billed_note(video) -> str:
 def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
     """One restyle-model edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
     anything that can fail, since the call is paid either way."""
-    from story_shorts import conformance, shot, spend
+    from story_shorts import conformance, shot, spend, stored_requests
     from story_shorts.backends import video_backend_for
 
     if cfg.backend != "api":
@@ -220,6 +220,7 @@ def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
                 return Check(name, False, f"no video came back (the message above has the API's error)"
                                           f"{_billed_note(video)}; {_CHANGED}")
             spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
+            stored_requests.forget(root, cfg, video)
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:
@@ -247,7 +248,7 @@ def _probe_size(aspect: str, res: str) -> tuple:
 def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
     """One shortest, cheapest clip from the film's video model (Omni or another) from a first frame, as a Frames shot sends it
     (so the frame_images form is proved too). Its spend line is written first, before anything that can fail, since the call is paid either way."""
-    from story_shorts import conformance, shot, spend
+    from story_shorts import conformance, shot, spend, stored_requests
     from story_shorts.backends import ROLES_ONE, video_backend_for
 
     try:
@@ -282,6 +283,7 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
                 return Check(name, False, f"no video came back (the message above has the API's error)"
                                           f"{_billed_note(video)}; {_CHANGED}")
             spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
+            stored_requests.forget(root, cfg, video)
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:

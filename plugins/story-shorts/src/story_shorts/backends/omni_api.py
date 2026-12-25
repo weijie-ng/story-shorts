@@ -4,6 +4,7 @@ import io
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -16,6 +17,7 @@ FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files"
 GENERATE_TIMEOUT_S = 1800
 DOWNLOAD_TIMEOUT_S = 600
 DELETE_TIMEOUT_MS = 20_000  # the SDK sets no timeout of its own, and the delete runs before the caller writes the spend line
+DELETE_TIMEOUT_S = 20  # for a stored request: a tidy-up, never worth a wait
 EDIT_REF_MAX_SIDE = 1536
 UPLOAD_POLL_S = 2  # the Files API processes a video before it can be used: ask again this often ...
 UPLOAD_POLL_MAX = 150  # ... and give up after this many asks (about 5 minutes)
@@ -122,6 +124,19 @@ class OmniAPI:
             print("the Gemini API reply is not a JSON object")
             return False
         return self._write_video(reply, Path(out))
+
+    def delete_request(self, interaction_id) -> str:
+        """Delete the stored request, pictures and clips included: "deleted", "gone" (Google has no such request) or
+        why it failed. Never raises for a failure."""
+        req = urllib.request.Request(f"{API_URL}/{urllib.parse.quote(interaction_id, safe='')}", method="DELETE",
+                                     headers=self._headers())
+        try:
+            with urllib.request.urlopen(req, timeout=DELETE_TIMEOUT_S):
+                return "deleted"
+        except urllib.error.HTTPError as e:
+            return "gone" if e.code == 404 else f"HTTP {e.code}"
+        except Exception as e:  # a dropped connection, a reply that is not HTTP: the caller only needs to know why
+            return self._say(e)[:200]
 
     def cost(self, usage: dict) -> float:
         p = self.prices

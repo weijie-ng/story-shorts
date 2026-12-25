@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple, Sequence
 
 from story_shorts import (conformance, face_hooks, folders, grouping, media, outcomes, records, shotfile, spend,
-                          take_gate, timing, video_inputs, video_models)
+                          stored_requests, take_gate, timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
@@ -319,9 +319,11 @@ def _run_group(root, gid, *, res, count, backend, dry_run, check, video, refs, a
                                     "shots": [m.id for m in g.members], "seconds": g.total})
             if size:
                 keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
+                stored_requests.forget(root, cfg, video, problem=size)
                 print(f"{gid} run {i + 1}: wrong shape; stopping ({len(made)} of {count} run(s) made)")
                 break
         pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=cost, tail=f"{shape_note(video)}{id_note(video)}")
+        stored_requests.forget(root, cfg, video)
         made.append(rid)
         print(f"saved  {_rel(root, raw)}  (US${cost:.3f}, {g.total} s)", flush=True)
         print(f"{gid} {rid}: " + ", ".join(f"{s} {t} {p['from_s']:.2f}-{p['to_s']:.2f} s"
@@ -345,6 +347,7 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
     cfg, caps = _load(root, gid)
     g = shotfile.parse_group(root, gid)
     spend._check_res(res, caps)
+    stored_requests.refuse_deleted(root, gid, interaction_id)
     with contextlib.ExitStack() as run:  # the id is this run's until its video is on disk
         rid = shotfile.next_free_run(root, gid) if dry_run else run.enter_context(shotfile.held_run(root, gid))
         raw = shotfile.group_clip(root, gid, rid, res)
@@ -367,8 +370,10 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
                                        lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused
         if size:
             keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
+            stored_requests.forget(root, cfg, video, interaction_id, problem=size)
             raise ProjectError(f"{gid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=0.0, tail=f", recovered from {interaction_id}")
+    stored_requests.forget(root, cfg, video, interaction_id)
     print(f"saved  {_rel(root, raw)}  (recovered, no new spend)", flush=True)
     if check:
         _check_pieces(root, gid, rid, pieces)

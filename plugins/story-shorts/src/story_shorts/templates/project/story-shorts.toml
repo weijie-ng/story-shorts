@@ -97,6 +97,12 @@ music_call = 0.10
 # past it. Remove the "#" to set one; with none, nothing is capped.
 # cap_usd = 25.00
 
+[privacy]
+# Google keeps each Omni request, pictures and clips included (55 days on the paid tier). story-shorts deletes it once
+# the video is on disk, which is then the only copy. Set true to keep the requests; `story-shorts delete-requests`
+# deletes them later.
+keep_requests = false
+
 [gflow]
 # The folder the gflow container sees as /output, where Flow's takes land. backend = "gflow" needs it;
 # left empty, a gflow run stops with an error.
