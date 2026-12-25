@@ -1,9 +1,11 @@
+import http.client
 import json
+import urllib.request
 
 import pytest
 from PIL import Image
 
-from story_shorts.backends import omni_api
+from story_shorts.backends import omni_api, openrouter
 from story_shorts.backends.omni_api import OmniAPI
 
 PRICES = {"omni_in_per_token": 0, "omni_out_per_token": 0, "omni_think_per_token": 0}
@@ -429,3 +431,47 @@ def test_an_edit_with_no_video_and_no_output_tokens_names_the_region_limit(monke
         assert api.generate("p", [], "", "360p", 5, tmp_path / "o.mp4") is None
     assert api.billed == 0  # the billing is as before
     assert ("region limit" in capsys.readouterr().out) is hinted
+
+
+# ---------------------------------------------------------------- a connection that drops
+
+class _Dropped:
+    status = 200
+
+    def read(self, *a):
+        raise http.client.IncompleteRead(b"half", 1000)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_a_reply_that_drops_says_the_call_may_be_billed(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Dropped())
+    api = OmniAPI("k", "m", PRICES)
+    assert api.generate("p", [], "", "360p", 5, tmp_path / "o.mp4") is None and api.billed is None
+    assert omni_api.MAYBE_BILLED in capsys.readouterr().out
+    assert api.recover("int-1", tmp_path / "o.mp4") is False and api.last_file is None
+
+
+def test_a_download_that_drops_leaves_the_call_billed(monkeypatch, tmp_path):
+    class Reply(_Dropped):
+        def read(self, *a):
+            usage = {"total_output_tokens": 10}
+            video = {"type": "video", "uri": "x/files/abc"}
+            return json.dumps({"id": "int-1", "usage": usage, "outputs": [video]}).encode()
+
+    replies = [Reply(), _Dropped()]
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: replies.pop(0))
+    api = OmniAPI("k", "m", {**PRICES, "omni_out_per_token": 0.01})
+    assert api.generate("p", [], "", "360p", 5, tmp_path / "o.mp4") is None
+    assert api.billed == pytest.approx(0.1) and api.last_id == "int-1" and api.last_file is None
+
+
+def test_a_dropped_image_reply_from_openrouter_says_it_may_be_billed(monkeypatch):
+    monkeypatch.setattr(openrouter, "openrouter_modalities", lambda model: ["image"])
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Dropped())
+    with pytest.raises(RuntimeError, match="may have been billed"):
+        openrouter.openrouter_image("a/b", [], "p", "9:16", "2K", "k")

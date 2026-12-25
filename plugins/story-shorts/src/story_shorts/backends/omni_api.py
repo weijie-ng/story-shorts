@@ -1,5 +1,6 @@
 """Omni video on the Gemini API (Interactions API)."""
 import base64
+import http.client
 import io
 import json
 import time
@@ -21,6 +22,8 @@ DELETE_TIMEOUT_S = 20  # for a stored request: a tidy-up, never worth a wait
 EDIT_REF_MAX_SIDE = 1536
 UPLOAD_POLL_S = 2  # the Files API processes a video before it can be used: ask again this often ...
 UPLOAD_POLL_MAX = 150  # ... and give up after this many asks (about 5 minutes)
+MAYBE_BILLED = ("It may have been billed and is not in the spend log: check your Google billing before you run it "
+                "again.")
 SHAPE_EDIT = "edit task, uploaded clip"
 SHAPE_GENERATE = "generate, frames or references"
 # Google's Omni skill: an edit refused by region answers quickly with no video and no output tokens. Not tried by us.
@@ -38,6 +41,14 @@ def _image_item(path, max_side=None):
             im.thumbnail((max_side, max_side))
         im.save(buf, "JPEG", quality=92)
     return {"type": "image", "data": base64.b64encode(buf.getvalue()).decode(), "mime_type": "image/jpeg"}
+
+
+def _body(e: urllib.error.HTTPError) -> str:
+    """What an error reply says, when it arrives."""
+    try:
+        return e.read().decode(errors="replace")[:3000]
+    except (OSError, http.client.HTTPException):
+        return "(no message)"
 
 
 class OmniAPI:
@@ -112,9 +123,9 @@ class OmniAPI:
             with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT_S) as r:
                 reply = json.loads(r.read())
         except urllib.error.HTTPError as e:
-            print(f"Gemini API error {e.code}: {e.read().decode(errors='replace')[:3000]}")
+            print(f"Gemini API error {e.code}: {_body(e)}")
             return False
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             print(f"could not reach the Gemini API: {e}")
             return False
         except ValueError as e:
@@ -216,16 +227,16 @@ class OmniAPI:
             with urllib.request.urlopen(req, timeout=GENERATE_TIMEOUT_S) as r:
                 reply = json.loads(r.read())
         except urllib.error.HTTPError as e:
-            print(f"Gemini API error {e.code}: {e.read().decode(errors='replace')[:3000]}")
+            print(f"Gemini API error {e.code}: {_body(e)}")
             return None
-        except (urllib.error.URLError, OSError) as e:
-            print(f"could not reach the Gemini API: {e}")
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:  # a lost reply has no usage or id
+            print(f"no reply from the Gemini API ({e}). {MAYBE_BILLED}")
             return None
-        except ValueError as e:  # json.JSONDecodeError and bad UTF-8; the call may still have been billed
-            print(f"the Gemini API reply is not valid JSON: {e}")
+        except ValueError as e:  # json.JSONDecodeError and bad UTF-8
+            print(f"the Gemini API reply is not valid JSON: {e}. {MAYBE_BILLED}")
             return None
         if not isinstance(reply, dict):
-            print("the Gemini API reply is not a JSON object")
+            print(f"the Gemini API reply is not a JSON object. {MAYBE_BILLED}")
             return None
         self.last_id = reply.get("id")
         if self.last_id:
@@ -266,7 +277,8 @@ class OmniAPI:
         except urllib.error.HTTPError as e:
             print(f"video download failed: HTTP {e.code}")
             return False
-        except (urllib.error.URLError, OSError, KeyError, ValueError, TypeError, AttributeError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException, KeyError, ValueError, TypeError,
+                AttributeError) as e:
             print(f"video could not be read from the reply: {e!r}")
             return False
         try:

@@ -11,14 +11,12 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-from story_shorts.backends.omni_api import API_URL
+from story_shorts.backends.omni_api import API_URL, MAYBE_BILLED
 from story_shorts.project import ProjectError
 
 TIMEOUT_S = 300  # Google's pages ask for a generous client timeout for a full song
 # The error codes of a blocked request, which Google does not bill
 BLOCKED = ("safety", "recitation", "language", "prohibited_content", "spii", "blocklist", "content_blocked")
-MAYBE_BILLED = ("It may have been billed and is not in the spend log: check your Google billing before you run it "
-                "again.")
 
 
 @dataclass
