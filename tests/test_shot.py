@@ -773,7 +773,8 @@ def test_recover_cli_with_the_real_backend(film_with_shots, monkeypatch, capsys,
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     monkeypatch.chdir(film_with_shots)
     assert main(["shot", "S01", "--recover", "int-123", "--res", "720p", "--no-check"]) == 0
-    assert calls == [("GET", "https://generativelanguage.googleapis.com/v1beta/interactions/int-123")]
+    url = "https://generativelanguage.googleapis.com/v1beta/interactions/int-123"
+    assert calls == [("GET", url), ("DELETE", url)]  # the stored request goes once the take is logged
     assert (film_with_shots / "06_generations" / "S01_T01_720p.mp4").read_bytes() == video
     (t,) = takes(film_with_shots, "S01")
     assert "recovered from int-123" in t.notes and spend_lines(film_with_shots) == []

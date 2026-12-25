@@ -58,6 +58,7 @@ class Config:
     cap_usd: float | None = None  # [budget] cap_usd: no cap when unset
     checks: dict = field(default_factory=lambda: dict(DEFAULT_CHECKS))  # [checks], over DEFAULT_CHECKS
     local: dict = field(default_factory=dict)  # [local]: comfy_url (see comfy.py)
+    keep_requests: bool = False  # [privacy] keep_requests: leave Google's copy of each request (stored_requests.py)
 
 
 def check_layout(root: Path) -> None:
@@ -97,7 +98,7 @@ def load_config(root: Path) -> Config:
         raise ProjectError(f"{CONFIG_NAME} not found in {root}") from None
     except tomllib.TOMLDecodeError as e:
         raise ProjectError(f"{CONFIG_NAME} is not valid TOML: {e}") from None
-    for table in ("models", "prices", "gflow", "blender", "budget", "checks", "local"):
+    for table in ("models", "prices", "gflow", "blender", "budget", "checks", "local", "privacy"):
         if not isinstance(data.get(table, {}), dict):
             raise ProjectError(f"{CONFIG_NAME}: [{table}] must be a table")
     backend = data.get("backend", "api")
@@ -121,6 +122,13 @@ def load_config(root: Path) -> Config:
     for key, value in checks.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
             raise ProjectError(f"{CONFIG_NAME}: [checks] {key} = {value!r} is not valid; use a number above zero")
+    privacy = data.get("privacy", {})
+    if unknown := [k for k in privacy if k != "keep_requests"]:
+        raise ProjectError(f"{CONFIG_NAME}: [privacy] has unknown key(s) {', '.join(map(repr, unknown))}; the known key "
+                           "is keep_requests")
+    keep_requests = privacy.get("keep_requests", False)
+    if not isinstance(keep_requests, bool):
+        raise ProjectError(f"{CONFIG_NAME}: [privacy] keep_requests = {keep_requests!r} is not valid; use true or false")
     title = data.get("title", "Untitled")
     models = {**DEFAULT_MODELS, **data.get("models", {})}
     image_size = models.pop("image_size", None) or "2K"
@@ -139,6 +147,7 @@ def load_config(root: Path) -> Config:
         cap_usd=float(cap) if cap is not None else None,
         checks={**DEFAULT_CHECKS, **checks},
         local=data.get("local", {}),
+        keep_requests=keep_requests,
     )
 
 

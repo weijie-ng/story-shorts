@@ -4,6 +4,7 @@ import io
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -16,6 +17,7 @@ FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files"
 GENERATE_TIMEOUT_S = 1800
 DOWNLOAD_TIMEOUT_S = 600
 DELETE_TIMEOUT_MS = 20_000  # the SDK sets no timeout of its own, and the delete runs before the caller writes the spend line
+DELETE_TIMEOUT_S = 20  # for a stored request: a tidy-up, never worth a wait
 EDIT_REF_MAX_SIDE = 1536
 UPLOAD_POLL_S = 2  # the Files API processes a video before it can be used: ask again this often ...
 UPLOAD_POLL_MAX = 150  # ... and give up after this many asks (about 5 minutes)
@@ -42,7 +44,8 @@ class OmniAPI:
     """A VideoBackend on the Gemini API.
 
     After each generate/edit, `last_id` is the interaction id (or None) and `billed` is the US$ the call cost when it
-    FAILED after the API reported usage (a reply without a usable video), else None. The caller records that spend."""
+    FAILED after the API reported usage (a reply without a usable video), else None. The caller records that spend.
+    `on_id`, when set, is called with the id as soon as it is known, before the video is downloaded."""
 
     def __init__(self, api_key: str, model: str, prices: dict, aspect: str = "9:16"):
         self.api_key = api_key
@@ -51,6 +54,7 @@ class OmniAPI:
         self.aspect = aspect
         self.last_id = None
         self.billed = None
+        self.on_id = None
         self.last_shape = ""  # the request shape of the last call, for the take's notes and the spend log
 
     # -- public interface -------------------------------------------------------------------
@@ -120,6 +124,33 @@ class OmniAPI:
             print("the Gemini API reply is not a JSON object")
             return False
         return self._write_video(reply, Path(out))
+
+    def find_request(self, interaction_id) -> str:
+        """Whether Google holds the stored request for this key: "found", "gone" (deleted, expired, or another key's) or
+        why it could not be asked. Only the status is read: the body holds the whole video. Never raises for a failure."""
+        status = self._request_status("GET", interaction_id)
+        return "found" if status == 200 else "gone" if status == 404 else f"HTTP {status}" if isinstance(status, int) \
+            else status
+
+    def delete_request(self, interaction_id) -> str:
+        """Delete the stored request, pictures and clips included: "deleted" or why it failed. Never raises for a failure.
+        Google answers 200 for a request it no longer has too, so "deleted" shows one was there only for a request that
+        is known to be (`find_request`, or a call just made with this key)."""
+        status = self._request_status("DELETE", interaction_id)
+        return "deleted" if status == 200 else f"HTTP {status}" if isinstance(status, int) else status
+
+    def _request_status(self, method, interaction_id):
+        """The HTTP status of `method` on a stored request, or what went wrong before there was one. The body is not
+        read."""
+        req = urllib.request.Request(f"{API_URL}/{urllib.parse.quote(interaction_id, safe='')}", method=method,
+                                     headers=self._headers())
+        try:
+            with urllib.request.urlopen(req, timeout=DELETE_TIMEOUT_S) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except Exception as e:  # a dropped connection, a reply that is not HTTP: the caller only needs to know why
+            return self._say(e)[:200]
 
     def cost(self, usage: dict) -> float:
         p = self.prices
@@ -199,6 +230,8 @@ class OmniAPI:
         self.last_id = reply.get("id")
         if self.last_id:
             print(f"interaction id: {self.last_id}", flush=True)
+            if self.on_id:
+                self.on_id(self.last_id)
         usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
         if not self._write_video(reply, out):
             if usage:
