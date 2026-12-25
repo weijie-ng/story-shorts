@@ -1385,7 +1385,8 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         snap_regions = sorted((snap_regions + aligned_regions)[:MAX_SNAP_FLAGS], key=lambda r: r["step"])
     tone_jumps = find_tone_jumps(tone_frames, fps, jumps, pops)
     # The detectors count the frames the take stores, at its average rate. A variable-rate take's frames are not where
-    # that puts them, so its head and trim are looked up among its frames, and every time found is turned into the take's.
+    # that puts them, so its head and trim are looked up among its
+    # frames, and every time found is turned into the take's.
     try:
         times, end = media.frame_times(clip)
     except ValueError:

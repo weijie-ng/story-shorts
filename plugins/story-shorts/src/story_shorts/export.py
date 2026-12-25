@@ -201,7 +201,8 @@ def _bed_db(cut: Path, sound) -> tuple:
 
 def mix_music(cut: Path, music: Path, spans, db: "float | None" = None):
     """The cut's own sound plus the music (looped or cut to length, faded out over its last second) at `db` dB, by
-    default MUSIC_DB (with no narration, _bed_db), and ducked by DUCK_DB more under each narration span; stereo float samples at SR. Says where a
+    default MUSIC_DB (with no narration, _bed_db), and ducked by DUCK_DB more under each narration span;
+    stereo float samples at SR. Says where a
     repeated track starts over, or that a slightly short one ends before the film."""
     import numpy as np
     base = read_audio(cut)

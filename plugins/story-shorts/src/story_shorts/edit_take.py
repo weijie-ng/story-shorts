@@ -52,7 +52,8 @@ def write(root, row: dict, sound, out: Path) -> Path:
 
 
 def _planes(clip, first: int, n: int, tags: dict, size):
-    """Frames first..first+n-1 of `clip` as the film reads them (media.trim_filter), in its own planes: an (n, bytes) array of yuv420p planes."""
+    """Frames first..first+n-1 of `clip` as the film reads them (media.trim_filter), in its own planes: an (n, bytes) array of
+    yuv420p planes."""
     import numpy as np
 
     w, h = size

@@ -375,7 +375,8 @@ def film_still(clip, n: int, out: Path) -> Path:
 
 
 def last_frame(clip, out: Path) -> Path:
-    """The clip's final frame, of a take at another rate the last one a cut shows. -update 1 rewrites the image for every frame of the last half second,
+    """The clip's final frame, of a take at another rate the last one a cut shows.
+    -update 1 rewrites the image for every frame of the last half second,
     leaving the final one; a tighter -sseof can land past the last frame and write nothing while exiting 0."""
     require_ffmpeg()
     out = Path(out)

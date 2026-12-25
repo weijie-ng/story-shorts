@@ -432,7 +432,8 @@ def tone_shift(a, b) -> dict:
 
 def read_small(clip, first: int = 0, count: "int | None" = None):
     """Frames first..first+count-1 of `clip` as the film reads them (all from `first` when count is None; see
-    media.trim_filter), converted exactly from the clip's own colour tags and shrunk for measuring; a generator of BGR frames."""
+    media.trim_filter), converted exactly from the clip's own colour tags and shrunk for measuring;
+    a generator of BGR frames."""
     import numpy as np
 
     w, h = media.clip_size(clip)
