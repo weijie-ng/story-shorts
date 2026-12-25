@@ -2,7 +2,8 @@
 
 Captions burned in (phrases of at most five words, each from the moment its words are spoken in the line's recording;
 01_story/captions.json hides, moves or retimes them), an optional music bed at
-MUSIC_DB ducked under the narration, and the 2.39 letterbox when story-shorts.toml asks for it. The sound is brought to
+MUSIC_DB ducked under the narration (with no narration the level follows what is under it; --music-db names it), and
+the 2.39 letterbox when story-shorts.toml asks for it. The sound is brought to
 --loudness (loudness.py). The picture stays in the cut's own colour. After the export, warnings name an unplanned light
 step at or above [checks] light_step_high and black, still or silent stretches (dead_stretches.py)."""
 import argparse
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from story_shorts import folders, look_light, media, voice_onsets
 from story_shorts.captions import OVERRIDES, cues as line_cues, overrides, phrases, render_caption
-from story_shorts.cut import OWN_SOUND, _tail, duck_envelope, read_audio
+from story_shorts.cut import DUCK_DB, OWN_SOUND, _tail, duck_envelope, read_audio
 from story_shorts.dead_stretches import dead_stretches
 from story_shorts.known_flaws import cut_flaw_lines, latest_cut, next_numbered
 from story_shorts.loudness import LUFS, set_loudness
@@ -198,9 +199,9 @@ def _bed_db(cut: Path, sound) -> tuple:
     return 0.0, f"no laid effect heard, and under {OWN_S:g} s of the takes' own sound"
 
 
-def mix_music(cut: Path, music: Path, spans):
-    """The cut's own sound plus the music (looped or cut to length, faded out over its last second) at MUSIC_DB (with no
-    narration, at _bed_db), ducked by DUCK_DB under each narration span; stereo float samples at SR. Says where a
+def mix_music(cut: Path, music: Path, spans, db: "float | None" = None):
+    """The cut's own sound plus the music (looped or cut to length, faded out over its last second) at `db` dB, by
+    default MUSIC_DB (with no narration, _bed_db), and ducked by DUCK_DB more under each narration span; stereo float samples at SR. Says where a
     repeated track starts over, or that a slightly short one ends before the film."""
     import numpy as np
     base = read_audio(cut)
@@ -221,17 +222,26 @@ def mix_music(cut: Path, music: Path, spans):
               "film does; listen there")
     fade = min(end, SR)
     bed[end - fade:end] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
-    level, why = (MUSIC_DB, "ducked under the narration") if spans else _bed_db(cut, mix)
-    print(f"music: {f'at {level:g} dB' if level else 'at its own level'}, "
-          f"{why if spans else 'with no narration: ' + why}")
+    if db is not None:
+        level = db
+        why = "as --music-db asks" + (f", and lowered {-DUCK_DB:g} dB more under each narration line" if spans else "")
+    elif spans:
+        level, why = MUSIC_DB, "ducked under the narration"
+    else:
+        level, why = _bed_db(cut, mix)
+        why = f"with no narration: {why}"
+    print(f"music: {f'at {level:g} dB' if level else 'at its own level'}, {why}")
     mix += bed * np.float32(10 ** (level / 20)) * _duck_envelope(n, spans)[:, None]
     return mix
 
 
 def run_export(root, *, cut: Path | None = None, music: Path | None = None, captions: bool = True,
-               loudness: "float | None" = LUFS) -> Path:
+               loudness: "float | None" = LUFS, music_db: "float | None" = None) -> Path:
     """Write 08_exports/<slug>_vN.mp4 from the latest rough cut (or `cut`); returns its path. `loudness` is the LUFS
-    the sound is brought to, None to leave it at its own level."""
+    the sound is brought to, None to leave it at its own level; `music_db` the music's level, None for the one the film
+    calls for."""
+    if music is None and music_db is not None:
+        raise ProjectError("--music-db sets the level of the music: give --music too")
     require_ffmpeg()
     root = Path(root)
     cfg = load_config(root)
@@ -271,7 +281,7 @@ def run_export(root, *, cut: Path | None = None, music: Path | None = None, capt
                          f"drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill[vout]")
             last = "[vout]"
         audio = ["-map", "0:a?", "-c:a", "copy"]
-        mix = mix_music(cut, Path(music), spans) if music is not None else None
+        mix = mix_music(cut, Path(music), spans, music_db) if music is not None else None
         made, said = None, []
         if loudness is not None and (mix is not None or has_audio(cut)):
             made, said = set_loudness(read_audio(cut) if mix is None else mix, loudness, tmp,
@@ -339,12 +349,26 @@ def _loudness(text: str) -> "float | None":
     return value
 
 
+def _music_db(text: str) -> float:
+    """The --music-db value: dB on the track's own level, from -60 (not heard) to 12 (for a quietly made track)."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = float("nan")
+    if not -60 <= value <= 12:
+        raise argparse.ArgumentTypeError(f"{text!r}: give a level from -60 to 12 dB (0 is the track's own)")
+    return value
+
+
 def register(sub) -> None:
     p = sub.add_parser("export", help="Finish the film: captions, optional music bed and the 2.39 letterbox.")
     p.add_argument("--cut", help=f"the cut to export (default: the latest {folders.EDIT}/roughcut_vN.mp4)")
     p.add_argument("--music", help=f"a music file at {MUSIC_DB:g} dB, ducked under the narration "
                                    f"(with none and silent takes: {EFFECTS_DB:g} dB under laid effects, else its own "
                                    "level); one far shorter than the film repeats with a crossfade")
+    p.add_argument("--music-db", type=_music_db, metavar="DB",
+                   help="the music's level in dB on the track's own (-60 to 12), in place of the one the film calls for; "
+                        f"each narration line still lowers it {-DUCK_DB:g} dB more. --loudness then levels the whole mix")
     p.add_argument("--loudness", type=_loudness, default=LUFS, metavar="LUFS|off",
                    help=f"the loudness of the finished film (default {LUFS:g}); off leaves the sound at its own level")
     p.add_argument("--no-captions", action="store_true", help="leave the captions out")
@@ -362,7 +386,7 @@ def run(args) -> int:
     root = find_root()
     cut = Path(args.cut) if args.cut else latest_cut(root)
     out = run_export(root, cut=cut, music=Path(args.music) if args.music else None, captions=not args.no_captions,
-                     loudness=args.loudness)
+                     loudness=args.loudness, music_db=args.music_db)
     print(f"saved {_shown(root, out)} (from {_shown(root, cut)})")
     for line in light_step_warnings(root, cut) + dead_stretches(cut, out, music=bool(args.music)) + cut_flaw_lines(root, cut):
         print(line)

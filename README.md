@@ -121,7 +121,7 @@ takes, `story-shorts animatic` cuts the whole film from free pictures for you to
 
 `story-shorts export` (free) finishes the film: captions burned in, the sound brought to -14 LUFS with a true-peak
 limiter (`--loudness N` for another level, `off` to leave it), an optional music bed (`--music`, a track far
-shorter than the film repeated with a crossfade) and the 2.39 letterbox. It then warns about black, still or
+shorter than the film repeated with a crossfade; `--music-db N` sets its level) and the 2.39 letterbox. It then warns about black, still or
 silent stretches, with their time and shot.
 
 **Real people.** The brief lists them, and each one's `character.md` says `**Type:** real person`. Put their own photos

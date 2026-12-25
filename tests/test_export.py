@@ -562,3 +562,35 @@ def test_an_earlier_cut_without_the_count_of_the_takes_sound_asks_to_be_cut_agai
     cut.with_suffix(".edl.json").write_text(json.dumps(record), encoding="utf-8")
     mix_music(cut, track, spans)
     assert ("run `story-shorts cut` again" in capsys.readouterr().out) == say
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("spans, said", [
+    ([], "music: at -6 dB, as --music-db asks\n"),
+    ([(3.0, 0.5)], "music: at -6 dB, as --music-db asks, and lowered 8 dB more under each narration line\n"),
+])
+def test_music_db_sets_the_music_between_the_lines_whatever_is_under_it(tmp_path, capsys, spans, said):
+    from story_shorts.export import mix_music
+
+    track = tmp_path / "music.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5:s=48000:d=6", str(track)],
+                   check=True)
+    bed = np.abs(mix_music(_sound_cut(tmp_path, "0"), track, spans, -6.0)[:, 0])
+    assert capsys.readouterr().out == said
+    assert bed[48000] == pytest.approx(0.354 * 10 ** (-6 / 20), abs=0.01)
+    if spans:
+        assert bed[round(3.25 * 48000)] == pytest.approx(0.354 * 10 ** (-14 / 20), abs=0.01)
+
+
+@pytest.mark.parametrize("value", ["-61", "13", "loud", "nan"])
+def test_music_db_out_of_range_is_refused(film, monkeypatch, capsys, value):
+    monkeypatch.chdir(film)
+    with pytest.raises(SystemExit):
+        main(["export", "--music", "m.wav", "--music-db", value])
+    assert "give a level from -60 to 12 dB" in capsys.readouterr().err
+
+
+def test_music_db_without_music_is_refused(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["export", "--music-db", "-12"]) == 2
+    assert "give --music too" in capsys.readouterr().err
