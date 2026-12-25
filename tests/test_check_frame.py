@@ -457,7 +457,8 @@ def test_over_measures_the_shift_and_writes_it_to_the_report_and_the_overlay_kee
     assert "Shift of set pieces" in (film / "qc" / "frames" / "S01_start.md").read_text(encoding="utf-8")
     with Image.open(film / "qc" / "frames" / "S01_start_over.png") as im:
         assert im.size == (3 * 450, 800 + 16)
-        arrows = sum(1 for x in range(900, 1350) for y in range(16, 816, 3) if im.convert("RGB").getpixel((x, y)) in
+        rgb = im.convert("RGB")  # once: converting for each pixel read made this take minutes
+        arrows = sum(1 for x in range(900, 1350) for y in range(16, 816, 3) if rgb.getpixel((x, y)) in
                      ((255, 200, 0), (60, 230, 90)))
     assert arrows > 20  # the arrows are drawn on the blend
 
