@@ -133,13 +133,20 @@ guardian agrees).
 
 **What git leaves out.** A new film's `.gitignore` leaves out, whatever the brief says, each character's `source/` photos,
 the face measurements in `.story-shorts/faces/`, and the `qc/` folders where a check writes scores, stills or sheets that
-can show a person: `faces/`, `clips/`, `groups/`, `frames/`, `standins/`, `cuts/`, `references/` and `patch/`. So a clone
-of the film does not carry them, the paid clip reviews included. The rest of the film is not left out: the crops and
-reference images made from a person's photos, the frames, the takes and `approved.json` (likeness scores) still show or
-describe them, so keep a film with real people out of a public repository. To keep one of the left-out paths in git, turn
-its line in `.gitignore` into `!` followed by the same line, such as `!02_references/characters/*/source/`: `doctor` and
-`migrate` then leave it alone. For an older film, `story-shorts doctor` names the lines it lacks and the files git
-already tracks, and `story-shorts migrate` adds the lines.
+can show a person: `faces/`, `clips/`, `groups/`, `frames/`, `standins/`, `cuts/`, `references/` and `patch/`. The rest of
+the film is not left out. `raw/` (your own drawings, photos and video), the crops and reference images made from a
+person's photos, the frames and the takes can show them; `02_references/approved.json` holds photo file names, likeness
+scores and the words of an override, but no picture. So keep a film with real people out of a public repository.
+
+A clone therefore has no check reports. `status` and `take keep` there know nothing of the flags in them (`take keep`
+still refuses a take whose row records more high flags than have answers), and `check-clip --all` reviews every
+take again, which costs money. A film with no real people can keep the reports: add the lines `!qc/clips/` and
+`!qc/groups/` to its `.gitignore`, in place of `qc/clips/` and `qc/groups/`. Any left-out path can be kept the same way,
+by turning its line into `!` followed by the same line, such as `!02_references/characters/*/source/`: `doctor` and
+`migrate` then leave it alone.
+
+For an older film, `story-shorts doctor` names the lines it lacks and the files git already tracks, and
+`story-shorts migrate` adds the lines. On a film with no folder to rename, `migrate` changes only `.gitignore`.
 
 The look is stated once and checked everywhere. The locked style gives the base look and its base grade. The director's colour script (`02_references/style/colour-script.md`) plans each change of grade, and each shot names its key in `mood`. Each light state of a location also gives its weather. The camera pastes them into the prompt, and `story-shorts check-clip` and `story-shorts check-cuts` check the take against the same words and images. The limits of the cut flags are provisional until they are set on real cuts.
 
@@ -155,7 +162,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 | `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices, budget cap, check limits (`[checks]`), local ComfyUI address (`[local]`), whether Google's copies of requests are kept (`[privacy]`) | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
 | `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a `driver` shot, or with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
-| `.story-shorts/` | any | the tools | `spend.jsonl`, one line per paid call; `outcomes.jsonl`, what became of each paid result and why a shot kept failing; `claims/`, one record per paid driver job, so no job is paid twice; `faces/`, face measurements of real people (kept out of git); `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/` and `held_takes/`, which keep parallel runs off each other's records and take or run numbers (safe to ignore) | the cost gate, the cap, `status` and the record writers; never delete the logs, never edit these files by hand, and delete a claim only when a command's message says to |
+| `.story-shorts/` | any | the tools | `spend.jsonl`, one line per paid call; `outcomes.jsonl`, what became of each paid result and why a shot kept failing; `claims/`, one record per paid driver job, so no job is paid twice; `faces/`, face measurements of real people (kept out of git); `pictures.json`, which pictures hold an applied `fix-frame`; `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/` and `held_takes/`, which keep parallel runs off each other's records and take or run numbers (safe to ignore) | the cost gate, the cap, `status` and the record writers; never delete the logs, never edit these files by hand, and delete a claim only when a command's message says to |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5, 12, 13 | director; `timing.json` and `captions.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json`, `captions.json` (optional: captions moved, retimed or hidden) | `check-cuts` reads the first paragraph of `brief.md`; `prompts` and `shot` read its film kind and real people; `narrate` reads `narration.json`; layout reads `timing.json`; `export` reads `captions.json` |
 | `02_references/` | 2, 6, 7 | art designer; `approved.json`: `approve` | `style/` (with `colour-script.md`: the colour plan and its keys), `voice/`, `characters/<name>/` (a real person's own photos in its `source/`), `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables), `approved.json` (approved images of real people and where each came from) | `refs`, `frames`, `prompts`, `check-clip`, `check-faces`, `check-props`, layout |
@@ -291,7 +298,12 @@ Made before 0.20:
   already stored, run `story-shorts delete-requests --dry-run`, then without `--dry-run` (free).
 - `story-shorts migrate` adds the lines the film's `.gitignore` lacks (`--dry-run` shows them): real people's `source/`
   photos and the `qc/` folders that can show a person now stay out of git. A file git already tracks stays tracked:
-  `story-shorts doctor` names those, with the command that takes them out.
+  `story-shorts doctor` names those, with the command that takes them out. On a film already on the 0.3 folder names it
+  changes only `.gitignore`: it rewrites the film's text files only when it renames a folder.
+- `take keep` refuses a take whose row records high `check-clip` flags when the report is missing and they are not all
+  answered, as in a clone, which no longer gets `qc/clips/`.
+- An edit that was lost before the update has no record, so `shot --recover` saves it the old way: not trimmed back, and
+  on a Blender shot noted as a clay restyle.
 - A second paid `shot` or `edit` of a shot that is still being paid for is refused at once. Different shots still run
   in parallel.
 - `refs` and `frames` keep a local job's picture (`compose`, `lineup`, `floorplan`, `crop`) that holds a `fix-frame
@@ -345,7 +357,7 @@ Made before 0.18, also:
 - Films made with story-shorts 0.1 can be moved to the new stage table; the director skill has the steps.
 - Films made with story-shorts 0.2 can be moved to the 0.3 folder names with `story-shorts migrate` (`--dry-run`
   shows what it would do first); the director skill has the steps. On a film of any version it also adds the
-  `.gitignore` lines the film lacks, at the end of the file.
+  `.gitignore` lines the film lacks, at the end of the file, and changes nothing else when there is no folder to rename.
 
 ## Contributing
 
