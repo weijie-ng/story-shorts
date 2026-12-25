@@ -55,6 +55,7 @@ class FakeVideo:
         self.calls = []
         self.last_id = None
         self.last_shape = ""
+        self.last_file = None  # as OmniAPI's
         self.billed = None
 
     def _clip(self, out, asked=True):
@@ -64,6 +65,7 @@ class FakeVideo:
         self.written += 1
         make_clip(out, seconds=self.seconds, size=size, fps=self.fps,
                   audio=asked if self.audio is None else self.audio)
+        self.last_file = out
 
     def generate(self, prompt, images, roles, res, duration, out, audio=True):
         self.calls.append({"prompt": prompt, "images": list(images), "roles": roles, "res": res,

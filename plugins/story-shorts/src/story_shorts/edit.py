@@ -281,17 +281,17 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
                 lost = {**facts, "item": item}
                 records.write_json(_record_path(root, "call_" + item), lost)  # before anything is paid
                 video.on_id = lambda iid: _file_under_id(root, lost, iid)
-                video_inputs.guard(root, ref_paths)
-                cost = video.edit(sent, text, res, target, ref_paths, audio=audio)
-                video.on_id = None
-                if cost is None:
-                    if iid := getattr(video, "last_id", None):
+                try:
+                    video_inputs.guard(root, ref_paths)
+                    cost = video.edit(sent, text, res, target, ref_paths, audio=audio)
+                    if cost is None and (iid := getattr(video, "last_id", None)):
                         _file_under_id(root, lost, iid)
-                    else:
-                        _record_path(root, "call_" + item).unlink(missing_ok=True)
+                finally:  # with an id the record is filed under it; without one --recover has nothing to use it on
+                    video.on_id = None
+                    _record_path(root, "call_" + item).unlink(missing_ok=True)
+                if cost is None:
                     record_billed_failure(root, "edit", item, video)
                     return None
-                _record_path(root, "call_" + item).unlink(missing_ok=True)
                 result = conformance.check_video(target, cfg.aspect, sent_s, audio=audio, task="edit",
                                                  model=rec, res=res)
                 spend.record(root, "edit", item, cost,  # money before the row
@@ -299,8 +299,9 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
                              extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n,
                                     **stored_requests.spend_extra(video)})
         if result.refused:
+            if stored_requests.forget(root, cfg, video):  # before the file is moved
+                drop_record(root, getattr(video, "last_id", None))  # fetching it again would give the same shape
             keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
-            stored_requests.forget(root, cfg, video, problem=result.refused)
         return Attempt(tid, cost, result.refused)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -318,8 +319,8 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
         trim_back(root, sid, tid, raw, target, seconds)
     notes = f"{take_notes(facts)}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
-    drop_record(root, getattr(video, "last_id", None))
-    stored_requests.forget(root, cfg, video)
+    if stored_requests.forget(root, cfg, video):
+        drop_record(root, getattr(video, "last_id", None))
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
     edit_compare.record(root, sid, tid, target, src, take, text)
     print(f"next: story-shorts check-clip {sid} --take {tid} --dry-run (it compares the edit with its source)")

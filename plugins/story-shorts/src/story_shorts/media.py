@@ -55,6 +55,41 @@ def _probe(args: list) -> str:
     return r.stdout
 
 
+def _cut_box(path) -> bool:
+    """True when an MP4 ends before a box it declares does: cut between two packets, ffmpeg reads it to the "end"
+    without a word."""
+    size, at = Path(path).stat().st_size, 0
+    with open(path, "rb") as f:
+        if f.read(8)[4:] != b"ftyp":
+            return False  # not an MP4: ffmpeg's reading is all there is
+        while at < size:
+            f.seek(at)
+            head = f.read(16)
+            length = int.from_bytes(head[:4], "big")
+            if length == 0:  # the last box, to the end of the file
+                return False
+            if length == 1 and len(head) == 16:
+                length = int.from_bytes(head[8:], "big")
+            if len(head) < 8 or length < 8:
+                return True
+            at += length
+    return at > size
+
+
+def video_fault(path) -> str:
+    """"" when every packet of the video at `path` is there to read, else what is wrong. A cut file can still open and
+    show its full length, so the whole of it is read (copied to nowhere: well under a second). Raises ProjectError
+    without ffmpeg, when nothing can be said either way."""
+    require_ffmpeg()
+    try:
+        if _cut_box(path):
+            return "the file ends early"
+        _ffmpeg(["-xerror", "-i", str(path), "-map", "0:v", "-map", "0:a?", "-c", "copy", "-f", "null", "-"])
+        return "" if clip_frames(path) > 0 else "it has no frames"
+    except (ProjectError, OSError) as e:
+        return str(e).strip().splitlines()[-1][-200:]
+
+
 def stderr_tail(err: bytes) -> str:
     """The end of what ffmpeg wrote about a failure, for the message."""
     return (err or b"").decode("utf-8", errors="replace").strip()[-400:]

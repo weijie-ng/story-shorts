@@ -319,8 +319,8 @@ def _run_group(root, gid, *, res, count, backend, dry_run, check, video, refs, a
                                     "shots": [m.id for m in g.members], "seconds": g.total,
                                     **stored_requests.spend_extra(video)})
             if size:
+                stored_requests.forget(root, cfg, video)  # before the file is moved
                 keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
-                stored_requests.forget(root, cfg, video, problem=size)
                 print(f"{gid} run {i + 1}: wrong shape; stopping ({len(made)} of {count} run(s) made)")
                 break
         pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=cost, tail=f"{shape_note(video)}{id_note(video)}")
@@ -370,8 +370,8 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
         size = conformance.check_video(raw, cfg.aspect,
                                        lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused
         if size:
+            stored_requests.forget(root, cfg, video, interaction_id)  # before the file is moved
             keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
-            stored_requests.forget(root, cfg, video, interaction_id, problem=size)
             raise ProjectError(f"{gid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=0.0, tail=f", recovered from {interaction_id}")
     stored_requests.forget(root, cfg, video, interaction_id)

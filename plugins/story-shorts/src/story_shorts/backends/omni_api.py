@@ -66,6 +66,7 @@ class OmniAPI:
         self.last_id = None
         self.billed = None
         self.on_id = None
+        self.last_file = None  # where the last call or recovery wrote its video
         self.last_shape = ""  # the request shape of the last call, for the take's notes and the spend log
 
     # -- public interface -------------------------------------------------------------------
@@ -100,7 +101,7 @@ class OmniAPI:
         refs = list(refs)
         if len(refs) > MAX_IMAGES:
             raise ProjectError(f"an Omni edit takes at most {MAX_IMAGES} reference images, got {len(refs)}")
-        self.last_id = None
+        self.last_id = self.last_file = None
         self.billed = None
         self.last_shape = SHAPE_EDIT
         uploaded = self._upload_clip(Path(clip))
@@ -118,6 +119,7 @@ class OmniAPI:
 
     def recover(self, interaction_id, out) -> bool:
         """Fetch a finished interaction and write its video, so a take is never paid for twice."""
+        self.last_file = None
         req = urllib.request.Request(f"{API_URL}/{interaction_id}", method="GET", headers=self._headers())
         try:
             with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT_S) as r:
@@ -219,7 +221,7 @@ class OmniAPI:
         return {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
 
     def _request(self, items, response_format, out, extra=None):
-        self.last_id = None
+        self.last_id = self.last_file = None
         self.billed = None
         body = {"model": self.model, "input": items, "response_format": response_format, **(extra or {})}
         req = urllib.request.Request(API_URL, data=json.dumps(body).encode(), method="POST", headers=self._headers())
@@ -287,4 +289,5 @@ class OmniAPI:
         except OSError as e:
             print(f"could not write {out}: {e}")
             return False
+        self.last_file = out
         return True

@@ -2,7 +2,7 @@
 
 Google's Interactions API keeps each request, its pictures and clips included, and gives no list of them, so the ids
 come only from the film's own records. A request is what `shot --recover` fetches a video by, so it is deleted only
-when that video is on disk, after the call's spend line is written. Google answers a DELETE with 200 whether or not it
+when that video is on disk and reads from start to end, after the call's spend line is written. Google answers a DELETE with 200 whether or not it
 had the request, so for an older one a GET asks first (404: deleted, expired or another key's).
 `.story-shorts/deleted_requests.jsonl` holds only the ids of requests that were there and are now deleted. OpenRouter's
 job ids are never sent to Google."""
@@ -47,8 +47,11 @@ def refuse_deleted(root, label: str, interaction_id: str) -> None:
 
 def _delete(root, api, interaction_id: str) -> str:
     """Delete a request that is there and remember it: "deleted" or why it failed."""
+    from story_shorts import edit  # edit imports this module
+
     how = api.delete_request(interaction_id)
     if how == "deleted":
+        edit.drop_record(root, interaction_id)  # nothing is left for --recover to use it on
         records.append_jsonl(Path(root) / LOG, {"id": interaction_id})
     return how
 
@@ -60,18 +63,47 @@ def spend_extra(video) -> dict:
     return {"request_id": iid} if iid else {}
 
 
-def forget(root, cfg, video, interaction_id: "str | None" = None, problem: "str | None" = None) -> None:
-    """Delete the request behind `video`'s last call (or `interaction_id`), whose video is on disk and paid for, unless
-    the film keeps requests. `problem` "unreadable" keeps it: the file may be a broken download. Best effort and
-    silent: the take is safe whatever happens here, and `delete-requests` can try again. No GET first: the call was
-    just made or fetched with this key, so the request is there."""
+def _fetch_again(path: Path, interaction_id: str) -> str:
+    """The command that fetches the video at `path` again, when its name says which shot or group it is of."""
+    m = ITEM.match(path.stem)
+    if not (m and re.fullmatch(f"{shotfile.SHOT_ID}|{shotfile.GROUP_ID}", m.group(1))):
+        return ""
+    return f"story-shorts shot {m.group(1)} --recover {interaction_id} --res {m.group(3)}"
+
+
+def forget(root, cfg, video, interaction_id: "str | None" = None) -> bool:
+    """Delete the request behind `video`'s last call (or `interaction_id`), unless the film keeps requests, and only
+    when the file the backend wrote (`video.last_file`) reads from start to end here and now: nothing else shows the
+    video is safe. So call it after the spend line, while the file is still where the backend put it. A failed delete
+    is silent (`delete-requests` can try again), and no GET comes first: the call was just made or fetched with this
+    key, so the request is there.
+
+    False when the video could not be shown whole, which is said: the request is then what it can be fetched again
+    by, and the caller keeps what `--recover` needs."""
     iid = interaction_id or getattr(video, "last_id", None)
-    if cfg.keep_requests or problem == "unreadable" or not iid or not hasattr(video, "delete_request"):
-        return
+    if not iid or not hasattr(video, "delete_request"):
+        return True
+    path = getattr(video, "last_file", None)
+    if path is None or not Path(path).is_file():
+        return False
+    path = Path(path)
     try:
-        _delete(root, video, iid)
-    except (OSError, ProjectError):
-        pass
+        fault = media.video_fault(path)
+    except ProjectError:
+        print(f"note: {path.name} was not checked (ffmpeg is not on PATH), so Google's request {iid} is kept; with "
+              "ffmpeg installed, story-shorts delete-requests deletes it")
+        return False
+    if fault:
+        again = _fetch_again(path, iid)
+        print(f"WARNING: {path.name} is incomplete or damaged ({fault}). Google's request {iid} is kept"
+              + (f": fetch the video again, with no new spend: {again}" if again else ""))
+        return False
+    if not cfg.keep_requests:
+        try:
+            _delete(root, video, iid)
+        except (OSError, ProjectError):
+            pass
+    return True
 
 
 # ---------------------------------------------------------------- the ids a film's records hold
@@ -83,19 +115,11 @@ class Request:
     files: list = dataclasses.field(default_factory=list)  # paths that would hold its video
     google: bool = False
     other: bool = False
-    broken: bool = False  # the check could not read its video, so the file may be a broken download
     lost_at: str = ""  # the item of a billed call that gave no video
 
     def has_video(self) -> bool:
-        """True when one of its videos opens and has frames: a file that is only there may not be the video."""
-        return not self.broken and any(_plays(f) for f in self.files if f.is_file())
-
-
-def _plays(path: Path) -> bool:
-    try:
-        return media.clip_frames(path) > 0
-    except (ProjectError, OSError):
-        return False
+        """True when one of its videos reads from start to end: a file that is only there may not be the video."""
+        return any(not media.video_fault(f) for f in self.files if f.is_file())
 
 
 def _whose(text: str, req: Request) -> None:
@@ -108,11 +132,13 @@ def _whose(text: str, req: Request) -> None:
 
 
 def _videos(root: Path, item: str) -> list:
-    """Where the video of `item` is kept: a group's whole video, else the take and its untrimmed or refused original."""
+    """Where the video of `item` is kept as it was downloaded: its untrimmed or refused original when there is one,
+    else a group's whole video or the take. A take trimmed from a cut-short original reads fine and says nothing."""
     head, number, res = ITEM.match(item).group(1, 2, 3)
     gen = root / folders.GENERATIONS
     kept = shotfile.group_clip(root, head, number, res) if re.fullmatch(shotfile.GROUP_ID, head) else gen / f"{item}.mp4"
-    return [kept, gen / shotfile.RAW / f"{item}.mp4"]
+    raw = gen / shotfile.RAW / f"{item}.mp4"
+    return [raw if raw.is_file() else kept]
 
 
 def _row(root: Path, found: dict, rows: dict, item: str, video_item: str, notes: str) -> None:
@@ -164,7 +190,6 @@ def _collect(root: Path) -> dict:
             elif ITEM.match(item) and last.get(item, n) == n and rows.get(item, iid) == iid:
                 req.files += _videos(root, item)
             req.items.append(item)
-            req.broken |= "unreadable" in (entry.get("off") or [])
             name = str(entry.get("model") or "")
             model = model_table.VIDEO_MODELS.get(name)
             if job or "/" in name:  # OpenRouter names its models vendor/name
@@ -187,7 +212,12 @@ def _why_left(iid: str, req: Request) -> str:
                 f"first (story-shorts shot {m.group(1)} --recover {iid} --res {m.group(3)})")
     if req.lost_at:
         return f"{_where(req)}: billed, no video"
-    return f"{_where(req)}: no video of it on disk that opens and has frames"
+    there = next((x for x in req.files if x.is_file()), None)
+    if there is None:
+        return f"{_where(req)}: no video of it on disk"
+    again = _fetch_again(there, iid)
+    return (f"{_where(req)}: the video of it on disk is incomplete or damaged"
+            + (f"; fetch it again, with no new spend: {again}" if again else ""))
 
 
 def _api(root: Path, cfg):
@@ -251,7 +281,7 @@ def run_delete(root, *, dry_run: bool = False) -> int:
 def register(sub) -> None:
     p = sub.add_parser("delete-requests",
                        help="Delete the requests Google still keeps for this film's takes, pictures and clips included "
-                            "(free). Only those whose video is on disk and opens, which is then the only copy.")
+                            "(free). Only those whose video is on disk and whole, which is then the only copy.")
     p.add_argument("--dry-run", action="store_true", help="list what would be deleted and left, and send nothing")
 
 

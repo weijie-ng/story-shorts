@@ -463,8 +463,8 @@ def _restyle_clay(root: Path, shot, cfg, *, res, count, dry_run, check, video, r
                                         "prompt_words": len(shot.prompt.split()), "retry": n,
                                         **stored_requests.spend_extra(video)})
             if result.refused:
+                stored_requests.forget(root, cfg, video)
                 keep_wrong_shape(root, f"{sid} {tid}", raw, result.refused, cfg.aspect)
-                stored_requests.forget(root, cfg, video, problem=result.refused)
             return Attempt(tid, cost, result.refused)
 
         got, used = retry_shape_loop(retry_shape, sid, call)
@@ -730,8 +730,8 @@ def _run_shot(root, sid, *, res, count, backend, dry_run, check, video, refs, al
                              extra={**result.fields("frames", cfg.models["video"], res),
                                     **stored_requests.spend_extra(video)})
         if size:
+            stored_requests.forget(root, cfg, video)  # before the file is moved
             keep_wrong_shape(root, f"{sid} {tid}", target, size, cfg.aspect)
-            stored_requests.forget(root, cfg, video, problem=size)
             print(f"{sid} take {i + 1}: wrong shape; stopping ({len(made)} of {count} take(s) made)")
             break
         notes = f"{cfg.backend} US${cost:.3f}, {cfg.models['video']}, {shot.duration}s{start_note}{shape_note(video)}{id_note(video)}{retake_note}"
@@ -800,17 +800,18 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
             raise ProjectError(f"{sid}: could not recover {interaction_id}; no take was logged")
     size = conformance.check_video(out, cfg.aspect, lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused  # already billed: no spend line, but the shape is checked all the same
     if size:
+        whole = stored_requests.forget(root, cfg, video, interaction_id)  # before the file is moved
         keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)
-        stored_requests.forget(root, cfg, video, interaction_id, problem=size)
+        if lost and whole:
+            edit.drop_record(root, interaction_id)  # fetching it again would give the same shape
         raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     notes = f"recovered from {interaction_id}" + (f", {edit.take_notes(lost)}" if lost else "")
     if real_s:
         trim_back(root, sid, tid, out, target, real_s)
         notes += "" if lost else f", clay restyle, trim to {real_s:g}s"
     append_take(root, sid, tid, res, notes)
-    if lost:
+    if stored_requests.forget(root, cfg, video, interaction_id) and lost:
         edit.drop_record(root, interaction_id)
-    stored_requests.forget(root, cfg, video, interaction_id)
     print(f"saved  {target.relative_to(root).as_posix()}  (recovered, no new spend)", flush=True)
     if lost and (source := root / lost["source"]).is_file():
         edit_compare.record(root, sid, tid, target, source, lost["take"], lost["asked"])
