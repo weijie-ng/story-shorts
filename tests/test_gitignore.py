@@ -18,7 +18,8 @@ KEPT_OUT = (".env", ".story-shorts/claims/a.json", ".story-shorts/faces/cache.js
             "qc/patch/S01_T01.png")
 TAKEN = (".env.example", "02_references/characters/sam/character.md", "02_references/characters/sam/portrait.png",
          "02_references/approved.json", ".story-shorts/spend.jsonl", "qc/clay/S01.json", "qc/motion/S01.json",
-         "qc/flaws.json", "qc/props/sheet.png")
+         "qc/flaws.json", "qc/props/sheet.png",
+         ".story-shorts/pictures.json")
 
 needs_git = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 
@@ -154,6 +155,24 @@ def test_migrate_appends_the_lines_and_keeps_what_is_there(tmp_path, before, new
     assert gitignore.missing(root) == []
     migrate.run_migrate(root, out=said.append)
     assert path.read_bytes() == after
+
+
+def test_on_the_current_folder_names_migrate_changes_only_the_gitignore(tmp_path):
+    """`init .` among the user's own files: their paths that look like old folder names are theirs."""
+    root = tmp_path / "work"
+    _put(root, "tools.py", "notes.md")
+    (root / "tools.py").write_text('open("settings/dev.json")\n', encoding="utf-8")
+    (root / "notes.md").write_text("our 07_exports and 03_frames\n", encoding="utf-8")
+    (root / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+    init_project(root, title="Blank", adopt=True)
+    files = lambda: {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    before, said = files(), []
+    migrate.run_migrate(root, dry_run=True, out=said.append)
+    assert files() == before
+    migrate.run_migrate(root, out=said.append)
+    after = files()
+    assert set(after) == set(before) and [n for n in after if after[n] != before[n]] == [".gitignore"]
+    assert any(line.startswith("Left as they are") and "tools.py" in line for line in said)
 
 
 def test_migrate_makes_a_gitignore_where_there_is_none(tmp_path):

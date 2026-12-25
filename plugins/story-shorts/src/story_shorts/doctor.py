@@ -63,7 +63,8 @@ def _gitignore_checks(root: Path) -> list[Check]:
     if not lines:
         checks = [Check(".gitignore keeps the API key and real people's photos and checks out of git", True, "")]
     else:
-        fix = gitignore.unreadable(root) or "add them, or run `story-shorts migrate`"
+        fix = gitignore.unreadable(root) or ("add them, or run `story-shorts migrate`, which with no folder to rename "
+                                           "changes only .gitignore")
         checks = [Check(f".gitignore lacks {len(lines)} line(s) ({fix}):\n"
                         + "\n".join(f"    {line}" for line in lines), True, "", warn=True)]
     if paths := gitignore.tracked(root):
