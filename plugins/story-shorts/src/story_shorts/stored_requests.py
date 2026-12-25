@@ -2,10 +2,10 @@
 
 Google's Interactions API keeps each request, its pictures and clips included, and gives no list of them, so the ids
 come only from the film's own records. A request is what `shot --recover` fetches a video by, so it is deleted only
-when that video is on disk and reads from start to end, after the call's spend line is written. Google answers a DELETE with 200 whether or not it
-had the request, so for an older one a GET asks first (404: deleted, expired or another key's).
-`.story-shorts/deleted_requests.jsonl` holds only the ids of requests that were there and are now deleted. OpenRouter's
-job ids are never sent to Google."""
+when that video is on disk and reads from start to end, after the call's spend line is written. Google answers a DELETE
+with 200 whether or not it had the request, so for an older one a GET asks first (404: deleted, expired or another
+key's). `.story-shorts/deleted_requests.jsonl` holds only the ids of requests that were there and are now deleted.
+OpenRouter's job ids are never sent to Google."""
 import dataclasses
 import re
 import shutil

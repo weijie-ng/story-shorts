@@ -246,14 +246,15 @@ what OpenRouter or a model's maker keeps.
 Omni video goes through Google's Interactions API, which keeps each request, pictures and clips included, for 55 days
 on the paid tier (1 day on the free tier) unless it is deleted or your project keeps them for less
 ([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention), read
-2026-12-25). story-shorts deletes the request once its video is on disk and the spend is logged. The file in
-`06_generations/` is then the only copy. It keeps a request whose video it has not saved, so `shot --recover` can fetch
-it, and a delete that fails says nothing and leaves the request at Google.
+2026-12-25). story-shorts deletes the request once its video is on disk and reads from start to end, and the spend is
+logged. The file in `06_generations/` is then the only copy. It keeps a request whose video it has not saved whole (a
+download that broke off, or no ffmpeg to check it with), so `shot --recover` can fetch it, and a delete that fails says
+nothing and leaves the request at Google.
 
 - **To keep the requests,** set `keep_requests = true` under `[privacy]` in `story-shorts.toml`.
 - **For requests already stored** (a film made before this, a film that kept them, a delete that failed),
-  `story-shorts delete-requests --dry-run`, then without `--dry-run`, deletes those whose video is on disk and opens
-  (it needs ffprobe), and says which it leaves and why. It is free. It asks Google for each one first, so a request it
+  `story-shorts delete-requests --dry-run`, then without `--dry-run`, deletes those whose video is on disk and whole
+  (it needs ffmpeg), and says which it leaves and why. It is free. It asks Google for each one first, so a request it
   calls gone was deleted, has expired or belongs to another key. It knows only the ids the film's own records hold,
   because Google gives no list of them; in AI Studio you can delete an interaction by hand.
 
@@ -293,8 +294,8 @@ The film keeps working, with these differences.
 
 Made before 0.20:
 
-- Google's copy of each Omni request is now deleted once its video is saved, so the file in `06_generations/` is the
-  only copy: back it up. `keep_requests = true` under `[privacy]` in `story-shorts.toml` keeps them. For requests
+- Google's copy of each Omni request is now deleted once its video is saved whole, so the file in `06_generations/` is
+  the only copy: back it up. `keep_requests = true` under `[privacy]` in `story-shorts.toml` keeps them. For requests
   already stored, run `story-shorts delete-requests --dry-run`, then without `--dry-run` (free).
 - `story-shorts migrate` adds the lines the film's `.gitignore` lacks (`--dry-run` shows them): real people's `source/`
   photos and the `qc/` folders that can show a person now stay out of git. A file git already tracks stays tracked:
