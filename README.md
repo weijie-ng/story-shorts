@@ -142,7 +142,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 
 | Path | Stage | Written by | What it holds | Read by |
 |---|---|---|---|---|
-| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices, budget cap, check limits (`[checks]`), local ComfyUI address (`[local]`) | every command |
+| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices, budget cap, check limits (`[checks]`), local ComfyUI address (`[local]`), whether Google's copies of requests are kept (`[privacy]`) | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
 | `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a `driver` shot, or with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
 | `.story-shorts/` | any | the tools | `spend.jsonl`, one line per paid call; `outcomes.jsonl`, what became of each paid result and why a shot kept failing; `claims/`, one record per paid driver job, so no job is paid twice; `faces/`, face measurements of real people (kept out of git); `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/` and `held_takes/`, which keep parallel runs off each other's records and take or run numbers (safe to ignore) | the cost gate, the cap, `status` and the record writers; never delete the logs, never edit these files by hand, and delete a claim only when a command's message says to |
@@ -161,7 +161,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend and outcome logs, the claims of paid driver jobs, the cap's reservations and the `locks/` folder of lock files, all kept by the tools), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
 style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`, each with an optional fix type (`--fix`, or `--set-fix N TYPE` on one already logged; a typed fix also replaces the suggestion on that take's kept-reject line); when none is typed, the block shows the fix the take's flags suggest, marked `suggested` (a check-clip or check-group report stores it as `suggested_fix`, and an older report has it worked out on reading; it is advice, never a decision); each fix line also shows its estimated cost, and the cost of each other paid fix after `also`, worked out for free from the clip's length and resolution with the same functions the paid commands quote with (no network; `--dry-run` is the quote); `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). A paid result that a re-run replaces is never lost: `story-shorts refs --force` and
-`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. Each paid run holds its take or run number until the video is on disk, so none writes over another's. Still run one paid command at a time on a shot or group: two started together can both pass the stop after rejected results. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
+`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. Each paid run holds its take or run number until the video is on disk, so none writes over another's. A paid `shot` or `edit` also holds its shot (a group: every one of its shots) until it ends, so a second paid command on that shot is refused with nothing sent, while other shots run in parallel. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
 
 ## What it costs
 
@@ -206,6 +206,7 @@ The crew runs these for you. All are free and run on your machine, except the na
 | `story-shorts driver <shot>` | renders a `driver` shot's video from its blocking (`--init-library` once per film starts the library of textured sets and props) |
 | `story-shorts check-motion <shot>` | finds physics and staging faults in the blocking, such as a hovering prop or a door through furniture; it needs that library |
 | `story-shorts animatic` | cuts the film from drivers, clays, frames or labelled cards, for `story-shorts approve animatic` |
+| `story-shorts delete-requests` | deletes the requests Google still keeps for takes that are on disk (see What leaves your machine) |
 | `story-shorts take` | records each paid result as kept or rejected, and adds a clip made elsewhere as a take |
 | `story-shorts check-faces <image or clip>` | likeness of real people against their `source/` photos, and looks into the lens |
 | `story-shorts check-props` | a sheet of every key prop in every shot beside its reference, with its size |
@@ -223,12 +224,20 @@ again.
 
 A paid command sends its prompt and the pictures and clips it attaches to the model's provider: Google, or OpenRouter
 and the model's maker for HappyWan. Photos of real people that a call attaches go with it. story-shorts cannot delete
-what a provider keeps.
+what OpenRouter or a model's maker keeps.
 
 Omni video goes through Google's Interactions API, which keeps each request, pictures and clips included, for 55 days
-on the paid tier (1 day on the free tier). In AI Studio you can delete an interaction, or set a paid project to keep
-them 7, 14, 28 or 55 days ([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention),
-read 2026-12-25).
+on the paid tier (1 day on the free tier) unless it is deleted or your project keeps them for less
+([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention), read
+2026-12-25). story-shorts deletes the request once its video is on disk and the spend is logged. The file in
+`06_generations/` is then the only copy. It keeps a request whose video it has not saved, so `shot --recover` can fetch
+it, and a delete that fails says nothing and leaves the request at Google.
+
+- **To keep the requests,** set `keep_requests = true` under `[privacy]` in `story-shorts.toml`.
+- **For requests already stored** (a film made before this, a film that kept them, a delete that failed),
+  `story-shorts delete-requests --dry-run`, then without `--dry-run`, deletes those whose video is on disk and says
+  which it leaves and why. It is free. It knows only the ids the film's own records hold, because Google gives no list
+  of them; in AI Studio you can delete an interaction by hand.
 
 - **A `driver` take:** the driver video, the shot's reference images (as smaller JPEGs) and the prompt go to
   OpenRouter and HappyWan's maker. They fetch the video from a public address: with `--tunnel`, a temporary Cloudflare
