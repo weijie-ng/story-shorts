@@ -305,13 +305,17 @@ def test_no_personal_words_in_the_tests():
     assert hits == []
 
 
-def test_python_sources_are_stored_with_lf():
+def test_text_files_are_stored_with_lf():
     """A checkout with autocrlf once wrote a source file with CRLF and stray CRs, which made git treat it as binary:
-    .gitattributes keeps every .py file LF, and no source file in the index may hold a CR."""
+    .gitattributes keeps every text file LF (but for the lines after the first, as for .cmd), no file in the index may
+    hold a CRLF, and no .py file may look binary."""
     import subprocess
 
     root = PLUGIN.parents[1]
-    assert "*.py text eol=lf" in (root / ".gitattributes").read_text(encoding="utf-8").splitlines()
-    got = subprocess.run(["git", "ls-files", "--eol", "--", "*.py"], cwd=root, capture_output=True, text=True)
+    lines = (root / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "* text=auto eol=lf" and "*.py text eol=lf" in lines
+    got = subprocess.run(["git", "ls-files", "--eol"], cwd=root, capture_output=True, text=True, encoding="utf-8")
     if got.returncode == 0 and got.stdout:  # skipped outside a git checkout
-        assert [ln for ln in got.stdout.splitlines() if not ln.split()[0] in ("i/lf", "i/none")] == []
+        assert [ln for ln in got.stdout.splitlines()
+                if ln.split()[0] in ("i/crlf", "i/mixed")
+                or (ln.endswith(".py") and ln.split()[0] == "i/-text")] == []
