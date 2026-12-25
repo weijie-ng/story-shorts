@@ -284,7 +284,29 @@ The plugin does not ship this connection.
 
 The film keeps working, with these differences.
 
-Made before 0.19:
+Made before 0.20:
+
+- Google's copy of each Omni request is now deleted once its video is saved, so the file in `06_generations/` is the
+  only copy: back it up. `keep_requests = true` under `[privacy]` in `story-shorts.toml` keeps them. For requests
+  already stored, run `story-shorts delete-requests --dry-run`, then without `--dry-run` (free).
+- `story-shorts migrate` adds the lines the film's `.gitignore` lacks (`--dry-run` shows them): real people's `source/`
+  photos and the `qc/` folders that can show a person now stay out of git. A file git already tracks stays tracked:
+  `story-shorts doctor` names those, with the command that takes them out.
+- A second paid `shot` or `edit` of a shot that is still being paid for is refused at once. Different shots still run
+  in parallel.
+- `refs` and `frames` keep a local job's picture (`compose`, `lineup`, `floorplan`, `crop`) that holds a `fix-frame
+  apply`, where they built it again and lost the fix. `--only <id> --force` rebuilds it. A fix that an earlier run undid
+  is still in `qc/frames/fix/`: apply it again.
+- `fix-frame` refuses a 16-bit or animated PNG, or one with a transparent colour. An earlier version may have replaced a
+  16-bit frame with an 8-bit one: the original is in `_old/`.
+- A take that is not at a constant 24 fps is cut at the seconds its `head`, `trim` and `edit` give, so cutting such a
+  film again changes those shots. The take no longer needs converting first.
+- A take whose sound ended more than 0.1 s before the cut is followed by silence, not by a stretch of its earlier sound.
+- `export --music` may ask you to run `cut` again first, and `--music-db N` sets the music's level yourself.
+- Run `story-shorts check-faces --setup` again for the iris model, now fetched at a fixed version. One you added by hand
+  is used only if it is that same file.
+
+Made before 0.19, also:
 
 - `export` now levels the sound to -14 LUFS with a true-peak limiter, so the same cut usually exports louder than
   before. For the old file, run `story-shorts export --loudness off`: the sound keeps its own level, and music is only
