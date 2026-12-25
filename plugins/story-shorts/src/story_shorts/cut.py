@@ -3,7 +3,8 @@
 Each shot is its kept take (05_prompts/<shot>.md), cut at its "trim N.NNs" and started at its
 "head N.NNs", in the order of 05_prompts/shots.json. A trim keeps every frame shown before that
 time (frames at k/24 s < trim), so the cut lands on whole frames, and the audio is cut to the
-same length as the picture.
+same length as the picture. A take at another frame rate, or a variable one, is read at 24 fps by time
+(media.trim_filter), so a second of its notes or its "edit" is that second of the take.
 
 The default (smooth) build also hides what Omni does at a cut:
   - Omni enlarges every frame it is given by 2.2-2.8%, so a chained shot opens a little closer
@@ -53,8 +54,8 @@ from story_shorts.edit_ops import EDIT_KEYS, check_edit, check_tone, tone_at_joi
 from story_shorts.edit_take import quietest_stretch
 from story_shorts.known_flaws import format_known_flaws, known_flaws, next_numbered, unreadable_notice
 from story_shorts.look_light import WINDOW_FRAMES
-from story_shorts.media import FPS, SR, audio_channels, clip_frames, clip_size, feed, frame_size, has_audio
-from story_shorts.media import require_ffmpeg
+from story_shorts.media import FPS, SR, audio_channels, clip_frames, clip_size, feed, film_frames, frame_size
+from story_shorts.media import has_audio, require_ffmpeg, trim_filter
 from story_shorts.media import capture as _capture, stderr_tail as _tail
 from story_shorts.outcomes import open_flag_lines
 from story_shorts.project import ProjectError, find_root, load_config
@@ -63,6 +64,9 @@ from story_shorts.shotfile import kept_take
 RAMP_S = 1.5   # the outgoing shot eases to the next shot's size over this long
 TAIL_S = 0.75  # its sound carries on this long under the next shot (Omni fades in over ~0.75 s)
 XF_S = 0.010   # crossfade at every sound joint
+# A take's sound that ends this long before the cut has gone quiet. Less is how a sound track ends beside its picture
+# (it is coded in blocks of about 0.02 s, and may stop a few of them early)
+SHORT_SOUND_S = 0.1
 DUCK_DB = -8.0        # the shot sound drops this much under each narration line ...
 DUCK_RAMP_S = 0.15    # ... with ramps this long
 NARRATION_DB = -4.0   # narration level on the mix
@@ -191,7 +195,7 @@ def _sounds(root: Path, sid: str, entries: list) -> list:
             out.append({"op": "sfx", **entry_sound(root, sid, x), **laid})
             continue
         clip, take = _take_of(root, x["shot"], x.get("take"), sid)
-        _within(sid, '"sfx"', x["out_s"], clip_frames(clip), clip.name)
+        _within(sid, '"sfx"', x["out_s"], film_frames(clip), clip.name)
         if not has_audio(clip):
             raise ProjectError(f'{sid}: "sfx" uses {clip.name}, which has no sound')
         out.append({"op": "sfx", "shot": x["shot"], "take": take.take, "clip": clip.relative_to(root).as_posix(),
@@ -233,7 +237,7 @@ def edit_list(root, only=None) -> list:
             clip, take = kept_take(root, s["id"])
             if clip is None:
                 raise ProjectError(f"{s['id']}: no kept take")
-        total = clip_frames(clip)
+        total = film_frames(clip)
         if source:
             trim, head = None, 0.0
             _within(s["id"], '"from"', source["end_s"], total, clip.name)
@@ -315,8 +319,7 @@ def read_frames(clip, n, first=0, size=frame_size("9:16", "360p")):
     import numpy as np
     w, h = size
     out = np.empty((n, h, w, 3), np.uint8)
-    trim = f"trim=start_frame={first}:end_frame={first + n},setpts=PTS-STARTPTS,fps={FPS}"
-    got = _read_into(media.decode_args(clip, (w, h), filters=trim), out)
+    got = _read_into(media.decode_args(clip, (w, h), filters=trim_filter(first, first + n)), out)
     return out[:got // (w * h * 3)]
 
 
@@ -490,10 +493,14 @@ def reframe(frames, spec):
 def tail_sound(a, length):
     """What a shot's sound does after its cut: its own audio past the trim, if there is enough
     and nothing in it is louder than the half second before the cut; else the quietest stretch
-    of its last 1.5 s, so no tap, crack or growl is repeated; silence where the take's sound has ended by then."""
+    of its last 1.5 s, so no tap, crack or growl is repeated; silence where the take's sound ended more than
+    SHORT_SOUND_S before the cut, so no earlier stretch of it sounds over the join."""
     import numpy as np
 
     x = round(TAIL_S * SR)
+    silence = np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
+    if length - len(a) > round(SHORT_SOUND_S * SR):
+        return silence
     if len(a) >= length + x:
         before = rms_db(a[max(0, length - SR // 2):length])
         handle = a[length:length + x]
@@ -502,8 +509,8 @@ def tail_sound(a, length):
             return handle.copy(), "its own sound past the trim"
     best = quietest_stretch(a, length, x)
     tail = a[best:best + x].copy()
-    if len(tail) < round(XF_S * SR):  # too little to crossfade: the sound ended before this stretch
-        return np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
+    if len(tail) < round(XF_S * SR):  # too little to crossfade
+        return silence
     return tail, f"the quietest stretch of its tail, from {best / SR:.2f}s"
 
 
@@ -813,7 +820,7 @@ def build_plain(root, rows, out, size, lines=()):
         cmd, f = ["ffmpeg", "-v", "error", "-y"], []
         for i, (r, (clip, first)) in enumerate(zip(rows, sources)):
             cmd += ["-i", str(clip)]
-            f.append(f"[{i}:v]trim=start_frame={first}:end_frame={first + r['frames']},setpts=PTS-STARTPTS,fps={FPS},"
+            f.append(f"[{i}:v]{trim_filter(first, first + r['frames'])},"
                      f"{media.conform_filter(media.colour_tags(clip), tags, size)}[v{i}]")
             if overlap:
                 continue  # the sound is laid by _plain_sound

@@ -431,15 +431,16 @@ def tone_shift(a, b) -> dict:
 
 
 def read_small(clip, first: int = 0, count: "int | None" = None):
-    """Frames first..first+count-1 of `clip` (all from `first` when count is None), converted exactly from the clip's
-    own colour tags and shrunk for measuring; a generator of BGR frames."""
+    """Frames first..first+count-1 of `clip` as the film reads them (all from `first` when count is None; see
+    media.trim_filter), converted exactly from the clip's own colour tags and shrunk for measuring;
+    a generator of BGR frames."""
     import numpy as np
 
     w, h = media.clip_size(clip)
     k = min(1.0, STAT_SIDE / max(w, h))
     w, h = max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)
-    trim = f"trim=start_frame={first}" + (f":end_frame={first + count}" if count is not None else "")
-    args = media.decode_args(clip, (w, h), filters=f"{trim},setpts=PTS-STARTPTS")
+    trim = media.trim_filter(first, None if count is None else first + count)
+    args = media.decode_args(clip, (w, h), filters=trim)
     with tempfile.TemporaryFile() as err:
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err) as p:
             while len(raw := p.stdout.read(w * h * 3)) == w * h * 3:
@@ -548,7 +549,7 @@ def compare_takes(root, spec: dict, a_id: str, a_clip, b_id: str, b_clip, *, at:
     frame fails."""
     import numpy as np
 
-    first = max(media.clip_frames(a_clip) - WINDOW_FRAMES, 0)
+    first = max(media.film_frames(a_clip) - WINDOW_FRAMES, 0)
     a = list(read_small(a_clip, first))
     b = list(read_small(b_clip, 0, WINDOW_FRAMES))
     if not a or not b:

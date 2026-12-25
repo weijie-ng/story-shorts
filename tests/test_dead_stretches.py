@@ -129,3 +129,29 @@ def test_a_silent_stretch_under_a_music_track_is_not_blamed_on_the_take_alone(fi
     monkeypatch.chdir(film)
     assert main(["export", "--music", str(track)]) == 0
     assert "neither the take nor the music has sound here" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("colour, lettering, crf", [((255, 0, 255), (255, 255, 255), 18),
+                                                    ((255, 0, 255), (255, 255, 255), 28),
+                                                    ((0, 255, 255), (0, 0, 255), 28)])
+def test_a_saturated_card_is_still_a_card_behind_an_encoded_fade(tmp_path, colour, lettering, crf):
+    """A title in a colour at the edge of what the video can hold (B G R), faded from and to black, coded as a take and
+    then again as a cut."""
+    import cv2
+
+    from story_shorts.look_light import read_small
+    from story_shorts.media import read_frames, write_frames
+
+    size = (360, 640)
+    card = np.full((size[1], size[0], 3), colour, np.uint8)
+    for text, y in (("THE LONG", 260), ("WAY HOME", 330)):
+        cv2.putText(card, text, (30, y), cv2.FONT_HERSHEY_DUPLEX, 1.8, lettering, 3, cv2.LINE_AA)
+    cv2.circle(card, (180, 450), 50, lettering, -1)
+    still, take, cut = (tmp_path / f"{n}.mp4" for n in ("still", "take", "cut"))
+    write_frames([card] * 120, still, size, 24)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(still), "-f", "lavfi", "-i",
+                    "testsrc2=size=360x640:rate=24:duration=2", "-filter_complex",
+                    "[0:v]fade=t=in:d=1,fade=t=out:st=4:d=1,format=yuv420p[a];[a][1:v]concat=n=2:v=1:a=0,format=yuv420p",
+                    "-c:v", "libx264", "-crf", str(crf), str(take)], check=True)
+    write_frames(read_frames(take), cut, size, 24)
+    assert _picture_stretches(list(read_small(cut)), set())[1] == []

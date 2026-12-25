@@ -523,20 +523,6 @@ def test_a_cut_is_never_written_over_a_take(film, monkeypatch, capsys, out):
     assert take.read_bytes() == b"a paid take" and [p.name for p in take.parent.iterdir()] == [take.name]
 
 
-@pytest.mark.parametrize("edit", [{"hold_s": 0.5}, {"drop": [[0.5, 1.0]]},
-                                  {"from": {"shot": "S01", "start_s": 0.2, "end_s": 1.0}}])
-def test_a_retimed_take_that_is_not_24_fps_is_refused_for_its_frame_rate(film, edit):
-    from story_shorts.cut import build_cut
-
-    _setup(film, [("S01", "A", None, None)], fps=30)
-    shots = [{"id": "S01", "edit": edit}]
-    if "from" in edit:
-        shots = [{"id": "S01"}, {"id": "S02", "edit": edit}]
-    (film / "05_prompts" / "shots.json").write_text(json.dumps({"shots": shots}), encoding="utf-8")
-    with pytest.raises(ProjectError, match=r"S01_T01_360p.mp4 is 30 fps.*take add S01 S01_24fps.mp4"):
-        build_cut(film, film / "07_edit" / "c.mp4")
-
-
 def test_cut_out_writes_over_no_file_but_an_earlier_cut_or_export(film, monkeypatch, capsys):
     _setup(film, [("S01", "A", 0.5, None)], seconds=1.0)
     monkeypatch.chdir(film)
@@ -614,3 +600,13 @@ def test_a_take_whose_sound_ends_before_its_picture_is_cut_with_silence_there(fi
     short.replace(clip)
     out = build_cut(film, film / "07_edit" / "t.mp4", smooth=smooth)
     assert np.abs(read_audio(out)[48000:90000]).max() < 0.01  # 1.0 to 1.9 s: S01 has no sound left
+
+
+@pytest.mark.parametrize("ends_s, silent", [(0.5, True), (1.3, True), (1.85, True), (1.95, False), (2.0, False)])
+def test_only_a_sound_that_reaches_the_cut_is_carried_over_it(ends_s, silent):
+    """A take's sound often ends a few ms short of its picture; one that has gone quiet long before is not filled."""
+    from story_shorts.cut import SR, tail_sound
+
+    a = np.full((round(ends_s * SR), 2), 0.2, np.float32)
+    tail, how = tail_sound(a, 2 * SR)
+    assert how.startswith("silence") == silent and (np.abs(tail).max() == 0) == silent
