@@ -2,14 +2,13 @@ import base64
 import hashlib
 import json
 import re
-from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from conftest import spend_lines
 from fakes import FakeVideo
-from helpers import make_clip, make_color_clip
+from helpers import _png, build_film, make_clip, make_color_clip
 from story_shorts import check_clip as cc
 from story_shorts import clay, media
 from story_shorts import shot as shot_mod
@@ -30,38 +29,12 @@ def _shot(sid, **kw):
     return {**base, **kw}
 
 
-def _png(path, color=(200, 100, 50)):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (90, 160), color).save(path)
-
-
-def build_film(root, shots=None, extra_frames=("S02_start", "S02_end", "S03_end")):
-    spec = {"defaults": {"style": "STY", "voice": "No dialogue.", "text": "none"},
-            "shots": shots or [
-                _shot("S01", attach=["hero"]),
-                _shot("S02", mode="F2V", frames=["S02_start", "S02_end"]),
-                _shot("S03", mode="F2V", chain=True, frames=["-", "S03_end"]),
-            ]}
-    (root / "05_prompts").mkdir(parents=True, exist_ok=True)
-    (root / "05_prompts" / "shots.json").write_text(json.dumps(spec), encoding="utf-8")
-    _png(root / "02_references" / "hero.png")
-    for name in extra_frames:
-        _png(root / "04_frames" / f"{name}.png")
-    build_prompts(root)
-    return root
-
-
 @pytest.fixture(autouse=True)
 def _no_clip_check(monkeypatch):
     """Takes made in these tests are not checked (the check would call the review model)."""
     from story_shorts import check_clip as cc
 
     monkeypatch.setattr(cc, "check_clip", lambda *a, **k: [])
-
-
-@pytest.fixture
-def film_with_shots(film):
-    return build_film(film)
 
 
 def keep(root, sid, take="T01", res="360p", notes=""):

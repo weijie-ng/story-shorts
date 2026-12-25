@@ -12,7 +12,6 @@ from story_shorts import check_group as cg
 from story_shorts import look_light
 from story_shorts.project import ProjectError
 from story_shorts.shotfile import piece_note
-from test_shot import build_film, film_with_shots  # noqa: F401
 
 pytestmark = pytest.mark.ffmpeg
 

@@ -80,6 +80,13 @@ def film(tmp_path):
 
 
 @pytest.fixture
+def film_with_shots(film):
+    from helpers import build_film
+
+    return build_film(film)
+
+
+@pytest.fixture
 def make_clip():
     from helpers import make_clip as _make_clip
 

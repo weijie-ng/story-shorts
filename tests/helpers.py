@@ -86,7 +86,7 @@ def _shots(root, shots, **extra):
         "shots": shots,
         **extra,
     }
-    (root / "05_prompts").mkdir(exist_ok=True)
+    (root / "05_prompts").mkdir(parents=True, exist_ok=True)
     path = root / "05_prompts" / "shots.json"
     path.write_text(json.dumps(spec), encoding="utf-8")
     return path
@@ -101,6 +101,32 @@ def _shot(sid, **kw):
 
 def _clay_shot(sid, **kw):
     return {k: v for k, v in _shot(sid, **kw).items() if k not in ("route", "mode") or k in kw}
+
+
+def _png(path, color=(200, 100, 50)):
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (90, 160), color).save(path)
+
+
+def build_film(root, shots=None, extra_frames=("S02_start", "S02_end", "S03_end")):
+    """A film with a written shot list (by default three Frames-route shots), its frames and its built prompts."""
+    from story_shorts.prompts import build_prompts
+
+    def row(sid, **kw):
+        return _shot(sid, dur="6s", location="A glade.", **kw)
+
+    _shots(root, shots or [
+        row("S01", attach=["hero"]),
+        row("S02", mode="F2V", frames=["S02_start", "S02_end"]),
+        row("S03", mode="F2V", chain=True, frames=["-", "S03_end"]),
+    ])
+    _png(root / "02_references" / "hero.png")
+    for name in extra_frames:
+        _png(root / "04_frames" / f"{name}.png")
+    build_prompts(root)
+    return root
 
 
 def _refs(root):

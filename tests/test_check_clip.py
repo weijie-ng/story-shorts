@@ -8,7 +8,7 @@ from helpers import make_clip, make_color_clip
 from story_shorts.check_clip import check_clip
 from story_shorts.cli import main
 from story_shorts.project import ProjectError
-from test_shot import film_with_shots, keep  # noqa: F401
+from test_shot import keep
 
 pytestmark = pytest.mark.ffmpeg  # nearly every test here makes or reads a clip
 
@@ -2315,7 +2315,6 @@ def test_a_thing_moving_in_two_bands_of_a_still_camera_is_not_a_camera_move():
 
 
 def test_a_cut_is_left_to_the_jump_measure():
-    import numpy as np
 
     cols, _, _ = _truck_profiles()
     other, _, _ = _truck_profiles(seed=11)
@@ -2416,7 +2415,6 @@ def test_a_duplicated_or_dropped_frame_is_not_a_snap():
 
 
 def test_one_band_alone_is_not_flagged_unless_the_drop_is_large():
-    import numpy as np
 
     cols, _, _ = _truck_profiles()
     cols[68, 4] = _shuffled(cols[68, 4])  # all six segments of one band: a big drop
@@ -2727,9 +2725,7 @@ def test_a_whip_over_a_tracked_character_is_still_not_a_snap():
 def test_a_truck_with_parallax_across_the_bands_is_still_judged():
     """A back wall in the top bands, a floor that runs faster toward the bottom: the bands do not all move alike."""
     cols = _bands_with_slide(0, bands_slid=(), speeds=(3, 3, 3, 4, 5, 6, 7, 8), seed=3)
-    import numpy as np
 
-    rs = np.random.RandomState(5)
     for b in (3, 4):
         cols[68, b] = _shuffled(cols[68, b])
     found, info = _snaps(cols)
