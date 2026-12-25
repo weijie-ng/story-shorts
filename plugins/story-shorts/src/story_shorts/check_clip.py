@@ -5,6 +5,7 @@ not hold one, motion, sudden jumps, dissolves, things that appear or vanish in p
 Gemini review of stills taken every half second, with close-ups around any jump, dissolve or pop (about US$0.01 per
 clip; a high issue that sparse stills get wrong is checked once more on close-ups). Reports go to qc/clips/<shot>_<take>.json and .md,
 and the verdict is added to the take's row in 05_prompts/<shot>.md."""
+import bisect
 import json
 import re
 import subprocess
@@ -158,14 +159,13 @@ def _last_shown(clip: Path, take, edit: dict, sid: str, out: Path) -> Path:
     """Write to `out` the last picture the cut shows of shot `sid`, made from `clip` by its `edit`."""
     source = edit.get("from")
     first, end = (edit_ops.frame_range(source["start_s"], source["end_s"]) if source
-                  else edit_ops.take_range(media.clip_frames(clip), take.trim, take.head))
+                  else edit_ops.take_range(media.film_frames(clip), take.trim, take.head))
     positions = edit_ops.plan(first, end, edit).positions()
     if not positions:
         raise ProjectError(f'{sid}: its "edit" leaves no frames')
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)
-    at = max(int(positions[-1] + 0.5) - 0.5, 0) / media.FPS  # half a frame early: ffmpeg takes the next one from there
-    media.frame_at(clip, out, at)
+    media.film_still(clip, int(positions[-1] + 0.5), out)
     if not out.is_file():  # ffmpeg writes nothing, and says nothing, for a time past the end
         raise ProjectError(f'{sid}: its "edit" ends on a frame that {clip.name} does not have')
     return out
@@ -1130,7 +1130,7 @@ def shown_frozen_flags(d, fps: float, dur: float, head: "float | None", trim: "f
     from story_shorts import flaw_fixes
 
     total = len(d) + 1
-    first, end = edit_ops.take_range(total, trim, head) if len(d) else (0, total)
+    first, end = edit_ops.take_range(total, trim, head, fps) if len(d) else (0, total)
     if end - first < 2:  # cut points that leave nothing are the cut's to refuse; the whole take is judged here
         first, end = 0, total
     cut = (first, end) != (0, total)
@@ -1384,8 +1384,32 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
     if MEASURES["snap_aligned"]["flags"]:
         snap_regions = sorted((snap_regions + aligned_regions)[:MAX_SNAP_FLAGS], key=lambda r: r["step"])
     tone_jumps = find_tone_jumps(tone_frames, fps, jumps, pops)
+    # The detectors count the frames the take stores, at its average rate. A variable-rate take's frames are not where
+    # that puts them, so its head and trim are looked up among its
+    # frames, and every time found is turned into the take's.
+    try:
+        times, end = media.frame_times(clip)
+    except ValueError:
+        times, end = [], 0.0
+    gaps = np.diff(times)
+    variable = len(gaps) > 0 and float(gaps.max() - gaps.min()) > 0.25 * float(np.median(gaps))
+
+    def own(t):
+        """The take's second of the time `t`, found by counting frames."""
+        if not variable or t is None:
+            return t
+        k = max(round(t * fps), 0)
+        return round(times[k] if k < len(times) else end, 2)
+
+    if variable:
+        head, trim = (None if t is None else bisect.bisect_left(times, t - 1e-6) / fps for t in (head, trim))
     frozen, held = shown_frozen_flags(d, fps, dur, head, trim, video_s=video_s, hold_head=hold_head,
                                       hold_tail=hold_tail)
+    jumps, dissolves, pops = ([own(t) for t in found] for found in (jumps, dissolves, pops))
+    for r in (*pop_regions, *aligned_pops, *snap_regions, *tone_jumps):
+        r["t"] = own(r["t"])
+    for f in frozen:
+        f.at = own(f.at)
 
     match = None
     if prev_last is not None and first is not None:
@@ -1409,9 +1433,11 @@ def local_checks(clip, planned_s, prev_last=None, aspect="9:16", *, trimmed=Fals
         rate = media.clip_fps(clip)
     except ProjectError:
         rate = media.FPS  # a rate that cannot be read is not a miss
-    if abs(rate - media.FPS) > conformance.FPS_TOL:
-        flags.append(Flag("fps", "medium", f"frame rate {rate:.2f} fps, the film is {media.FPS} fps (cut and the clay "
-                          "assume it)"))
+    if variable or abs(rate - media.FPS) > conformance.FPS_TOL:
+        found = f"a variable frame rate, {rate:.2f} fps on average" if variable else f"frame rate {rate:.2f} fps"
+        flags.append(Flag("fps", "medium", f"{found}; the film is {media.FPS} fps: the cut reads the take by time, so "
+                          "its head and trim are still seconds of the take, but frames are repeated or left out and "
+                          "motion can stutter"))
     if audio_wanted and not mean:
         flags.append(Flag("audio", "medium", "no audio track"))
     elif audio_wanted and float(mean.group(1)) < -55:
@@ -1662,7 +1688,7 @@ Report only real problems you can see, each with the time in seconds. The STYLE 
 Verdict: "keep" only when no issue is high. "fix" when a trim or an edit would remove every high issue. "reject" when a high issue runs through the clip, so no trim or edit saves it. Most usable takes have small flaws: medium and low issues alone never make a take "fix" or "reject", and "reject" is for takes that cannot be rescued."""
 
 
-QC_PHRASE = re.compile(r"\s*QC: \w+ [\d.?]+/10, \d+ issues \(\d+ high\)")
+QC_PHRASE = re.compile(r"\s*QC: \w+ [\d.?]+/10, \d+ issues \((\d+) high\)")  # its group: the high flags
 
 
 def note_take(root: Path, sid: str, take: str, text: str) -> None:

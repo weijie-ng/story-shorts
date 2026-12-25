@@ -77,6 +77,9 @@ def openrouter_image(model, refs, prompt, aspect, size, key):
             resp = json.load(r)
     except urllib.error.HTTPError as e:  # OpenRouter explains the refusal in the body
         raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:400]}") from None
+    except (OSError, http.client.HTTPException, ValueError) as e:  # a lost or cut-off reply says nothing of the money
+        raise RuntimeError(f"no reply from OpenRouter ({e}). It may have been billed and is not in the spend log: "
+                           "check your OpenRouter activity") from None
     if "error" in resp:
         raise RuntimeError(str(resp["error"])[:300])
     cost = (resp.get("usage") or {}).get("cost")

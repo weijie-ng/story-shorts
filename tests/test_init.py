@@ -155,16 +155,16 @@ def test_init_dot_says_when_gitignore_leaves_env_unignored(tmp_path, monkeypatch
     f = _used_folder(tmp_path, monkeypatch)
     (f / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
     assert main(["init", "."]) == 0
-    assert "does not ignore .env" in capsys.readouterr().out
+    assert "      .env\n" in capsys.readouterr().out
     assert (f / ".gitignore").read_text(encoding="utf-8") == "node_modules/\n"
 
 
 @pytest.mark.parametrize("rules", [".env\n", "/.env\n", ".env*\n", "# keys\n*.env\n"])
-def test_init_dot_is_quiet_when_gitignore_already_ignores_env(tmp_path, monkeypatch, capsys, rules):
+def test_init_dot_does_not_ask_for_a_line_the_gitignore_already_covers(tmp_path, monkeypatch, capsys, rules):
     f = _used_folder(tmp_path, monkeypatch)
     (f / ".gitignore").write_text(rules, encoding="utf-8")
     assert main(["init", "."]) == 0
-    assert "does not ignore" not in capsys.readouterr().out
+    assert "      .env\n" not in capsys.readouterr().out
 
 
 def test_init_dot_writes_its_own_gitignore_when_there_is_none(tmp_path, monkeypatch, capsys):

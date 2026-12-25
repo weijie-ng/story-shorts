@@ -12,8 +12,8 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
-from story_shorts import (conformance, face_hooks, folders, grouping, media, records, shotfile, spend,
-                          take_gate, timing, video_inputs, video_models)
+from story_shorts import (conformance, face_hooks, folders, grouping, media, outcomes, records, shotfile, spend,
+                          stored_requests, take_gate, timing, video_inputs, video_models)
 from story_shorts.backends import ROLES_R2V, frame_roles, video_backend_for
 from story_shorts.backends import openrouter
 from story_shorts.project import ProjectError, find_root, load_config
@@ -214,7 +214,16 @@ def _load(root, gid, cfg=None, backend=None):
 def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, check=True, video=None, refs=True,
               allow_unapproved=False, skip_test=False, allow_prompt_warnings=False, allow_missing_refs=False) -> list:
     """Make `count` runs of group `gid`, one backend call each; returns the run ids made. Every refusal comes before
-    any key is read or any call made."""
+    any key is read or any call made. It holds every member's lock (take_gate.paying)."""
+    members = [m.id for m in shotfile.parse_group(Path(root), gid).members]
+    with take_gate.paying(root, members, dry_run):
+        return _run_group(root, gid, res=res, count=count, backend=backend, dry_run=dry_run, check=check, video=video,
+                          refs=refs, allow_unapproved=allow_unapproved, skip_test=skip_test,
+                          allow_prompt_warnings=allow_prompt_warnings, allow_missing_refs=allow_missing_refs)
+
+
+def _run_group(root, gid, *, res, count, backend, dry_run, check, video, refs, allow_unapproved, skip_test,
+               allow_prompt_warnings, allow_missing_refs) -> list:
     root = Path(root)
     if count < 1:
         raise ProjectError("--count must be at least 1")
@@ -282,6 +291,8 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
     made = []
     audio = shotfile.wants_audio(root, *(m.id for m in g.members))
     for i in range(count):
+        if i:
+            outcomes.check_stop(root, [m.id for m in g.members])
         with shotfile.held_run(root, gid) as rid:  # this run's until its video is on disk, in _groups/ or _raw/
             raw = shotfile.group_clip(root, gid, rid, res)
             raw.parent.mkdir(parents=True, exist_ok=True)
@@ -305,12 +316,15 @@ def run_group(root, gid, *, res=None, count=1, backend=None, dry_run=False, chec
                              result.detail(f"{cfg.backend}, group of {len(g.members)}, {g.total}s{shape_note(video)}"
                                            f"{id_note(video)}" + (f"; {cost_note}" if cost_note else "")),
                              extra={**result.fields("frames", cfg.models["video"], res), "group": gid, "run": rid,
-                                    "shots": [m.id for m in g.members], "seconds": g.total})
+                                    "shots": [m.id for m in g.members], "seconds": g.total,
+                                    **stored_requests.spend_extra(video)})
             if size:
+                stored_requests.forget(root, cfg, video)  # before the file is moved
                 keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
                 print(f"{gid} run {i + 1}: wrong shape; stopping ({len(made)} of {count} run(s) made)")
                 break
         pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=cost, tail=f"{shape_note(video)}{id_note(video)}")
+        stored_requests.forget(root, cfg, video)
         made.append(rid)
         print(f"saved  {_rel(root, raw)}  (US${cost:.3f}, {g.total} s)", flush=True)
         print(f"{gid} {rid}: " + ", ".join(f"{s} {t} {p['from_s']:.2f}-{p['to_s']:.2f} s"
@@ -334,6 +348,7 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
     cfg, caps = _load(root, gid)
     g = shotfile.parse_group(root, gid)
     spend._check_res(res, caps)
+    stored_requests.refuse_deleted(root, gid, interaction_id)
     with contextlib.ExitStack() as run:  # the id is this run's until its video is on disk
         rid = shotfile.next_free_run(root, gid) if dry_run else run.enter_context(shotfile.held_run(root, gid))
         raw = shotfile.group_clip(root, gid, rid, res)
@@ -355,9 +370,11 @@ def recover_group(root, gid, interaction_id, *, res, check=True, dry_run=False, 
         size = conformance.check_video(raw, cfg.aspect,
                                        lenient=not (shutil.which("ffmpeg") and shutil.which("ffprobe"))).refused
         if size:
+            stored_requests.forget(root, cfg, video, interaction_id)  # before the file is moved
             keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
             raise ProjectError(f"{gid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
     pieces = _split_kept(root, g, caps, cfg, raw, rid, res, cost=0.0, tail=f", recovered from {interaction_id}")
+    stored_requests.forget(root, cfg, video, interaction_id)
     print(f"saved  {_rel(root, raw)}  (recovered, no new spend)", flush=True)
     if check:
         _check_pieces(root, gid, rid, pieces)

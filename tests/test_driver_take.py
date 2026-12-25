@@ -385,7 +385,7 @@ def test_two_concurrent_launches_make_one_submit(driver, clips):
     try:
         assert inside.wait(30)
         second = backend()
-        with pytest.raises(ProjectError, match="another story-shorts command is sending or fetching"):
+        with pytest.raises(ProjectError, match="another story-shorts command is paying"):
             take(driver, second)
         with pytest.raises(ProjectError, match="another story-shorts command"):
             recover_take(driver, "S01", "", res="480p", video=second)
@@ -854,15 +854,18 @@ def _held_submit(root, clips, res):
     return release, thread, result
 
 
-def test_two_resolutions_of_one_shot_at_once_get_two_take_ids(driver, clips):
+def test_a_second_resolution_of_one_shot_waits_for_the_first(driver, clips):
+    """The stop after rejected results is the shot's, not a resolution's: one paid run of it at a time."""
     release, thread, result = _held_submit(driver, clips, "480p")
+    second = backend(*ok_replies(clips, "gen-b"))
     try:
-        second = take(driver, backend(*ok_replies(clips, "gen-b")), res="720p")
+        with pytest.raises(ProjectError, match="Nothing was sent"):
+            take(driver, second, res="720p")
     finally:
         release.set()
         thread.join(60)
-    assert (result["made"], second) == (["T01"], ["T02"])
-    assert sorted(t.take for t in takes(driver, "S01")) == ["T01", "T02"]
+    assert not second._http.calls and result["made"] == ["T01"]
+    assert take(driver, second, res="720p") == ["T02"]
 
 
 def test_a_recovery_does_not_take_the_id_a_running_take_holds(driver, clips):

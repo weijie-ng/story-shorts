@@ -18,6 +18,9 @@ BLACK_FRAMES = 18  # 0.75 s: a dip to black shows less black than this
 FADE_FRAMES = 3 * FPS  # black at the very start or end of the film is a fade, unless it lasts longer than this
 STILL_DIFF = 3.0  # still: no 8x8 block has moved this far (mean grey levels) from the stretch's first picture
 STILL_FRAMES = 2 * FPS
+# A fade is judged on the cut's own luma (BT.709 weights, in B G R order). The usual grey weighs a colour that clips
+# differently at full and at dimmed brightness, so a saturated card did not match itself faded
+LUMA = (0.0722, 0.7152, 0.2126)
 # a fade of a still card matches it dimmed: all but the worst 2% of the blocks within STILL_DIFF (a saturated or finely
 # detailed card encodes unevenly), and none past FADE_DIFF, which something moving in even one block is
 FADE_DIFF = 4 * STILL_DIFF
@@ -50,7 +53,10 @@ def _picture(frames, held: set) -> tuple:
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         bright = np.percentile(grey, 99)
         black.append(bright < BLACK_LUMA)
-        small.append(cv2.resize(grey, (grey.shape[1] // 8, grey.shape[0] // 8), interpolation=cv2.INTER_AREA))
+        shrunk = cv2.resize(frame @ np.float32(LUMA), (grey.shape[1] // 8, grey.shape[0] // 8),
+                            interpolation=cv2.INTER_AREA)
+        # every frame is kept until the end, so at half the size; whole grey levels lose a saturated card behind a fade
+        small.append(shrunk.astype(np.float16))
         usable = n - 1 not in held and bright >= DARK_LUMA
         if usable and anchor is not None:
             moved = cv2.resize(cv2.absdiff(grey, anchor).astype(np.float32),

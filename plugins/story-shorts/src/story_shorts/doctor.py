@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from story_shorts import __version__, comfy, model_table, shot_fields, spend, video_inputs, video_models
+from story_shorts import __version__, comfy, gitignore, model_table, shot_fields, spend, video_inputs, video_models
 from story_shorts.project import ProjectError, find_root, load_config, load_key
 
 _IMPORTS = (
@@ -55,6 +55,21 @@ def _layout_check(root: Path) -> Check:
 
     problem = migrate.layout_report(root)
     return Check(f"folder names match story-shorts {__version__}", not problem, problem)
+
+
+def _gitignore_checks(root: Path) -> list[Check]:
+    """What the film's git would take and should not. Marks, never a failure: what is in git is the user's."""
+    lines = gitignore.missing(root)
+    if not lines:
+        checks = [Check(".gitignore keeps the API key and real people's photos and checks out of git", True, "")]
+    else:
+        fix = gitignore.unreadable(root) or ("add them, or run `story-shorts migrate`, which with no folder to rename "
+                                           "changes only .gitignore")
+        checks = [Check(f".gitignore lacks {len(lines)} line(s) ({fix}):\n"
+                        + "\n".join(f"    {line}" for line in lines), True, "", warn=True)]
+    if paths := gitignore.tracked(root):
+        checks.append(Check(gitignore.tracked_message(paths), True, "", warn=True))
+    return checks
 
 
 def _blender_check(root: Path | None) -> Check:
@@ -134,6 +149,7 @@ def run_checks(root: Path | None) -> list[Check]:
                 checks.append(Check(key_env, ok, f"add {key_env}=... to the project's .env file"))
         checks.append(_stage_table_check(root))
         checks.append(_layout_check(root))
+        checks += _gitignore_checks(root)
         checks += _face_checks(root)
     checks += [Check(line, True, "") for line in comfy.doctor_lines(root)]  # optional: never a failure
     return checks
@@ -192,7 +208,7 @@ def _billed_note(video) -> str:
 def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
     """One restyle-model edit of the synthetic clip, as a clay restyle sends it. Its spend line is written first, before
     anything that can fail, since the call is paid either way."""
-    from story_shorts import conformance, shot, spend
+    from story_shorts import conformance, shot, spend, stored_requests
     from story_shorts.backends import video_backend_for
 
     if cfg.backend != "api":
@@ -219,7 +235,9 @@ def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
                 return Check(name, False, f"no video came back (the message above has the API's error)"
                                           f"{_billed_note(video)}; {_CHANGED}")
-            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
+            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}",
+                         extra=stored_requests.spend_extra(video))
+            stored_requests.forget(root, cfg, video)
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:
@@ -247,7 +265,7 @@ def _probe_size(aspect: str, res: str) -> tuple:
 def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
     """One shortest, cheapest clip from the film's video model (Omni or another) from a first frame, as a Frames shot sends it
     (so the frame_images form is proved too). Its spend line is written first, before anything that can fail, since the call is paid either way."""
-    from story_shorts import conformance, shot, spend
+    from story_shorts import conformance, shot, spend, stored_requests
     from story_shorts.backends import ROLES_ONE, video_backend_for
 
     try:
@@ -281,7 +299,9 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
                 return Check(name, False, f"no video came back (the message above has the API's error)"
                                           f"{_billed_note(video)}; {_CHANGED}")
-            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
+            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}",
+                         extra=stored_requests.spend_extra(video))
+            stored_requests.forget(root, cfg, video)
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
     try:

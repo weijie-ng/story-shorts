@@ -1,3 +1,4 @@
+# the API key, and what only means something on this machine
 .env
 .story-shorts/spend.lock
 .story-shorts/reservations.json
@@ -5,3 +6,16 @@
 .story-shorts/claims/
 .story-shorts/locks/
 .story-shorts/held_takes/
+
+# Real people's photos, and every place a check writes their likeness. To keep one of these in git, turn its line
+# into !<line>: it is then left alone.
+02_references/characters/*/source/
+.story-shorts/faces/
+qc/faces/
+qc/clips/
+qc/groups/
+qc/frames/
+qc/standins/
+qc/cuts/
+qc/references/
+qc/patch/

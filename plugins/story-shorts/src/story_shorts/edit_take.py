@@ -6,7 +6,7 @@ out with 10 ms crossfades, reversed footage is silent, a speed change keeps the 
 end get the quietest stretch of the shot's own sound. The take itself is only read."""
 from pathlib import Path
 
-from story_shorts import edit_ops, folders, interpolate, media
+from story_shorts import edit_ops, interpolate, media
 from story_shorts.check_cuts import rms_db
 from story_shorts.media import FPS, SR
 from story_shorts.project import ProjectError
@@ -52,26 +52,18 @@ def write(root, row: dict, sound, out: Path) -> Path:
 
 
 def _planes(clip, first: int, n: int, tags: dict, size):
-    """Frames first..first+n-1 of `clip` at 24 fps as it stores them: an (n, bytes) array of yuv420p planes."""
+    """Frames first..first+n-1 of `clip` as the film reads them (media.trim_filter), in its own planes: an (n, bytes) array of
+    yuv420p planes."""
     import numpy as np
 
     w, h = size
     each = w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)
-    vf = (f"trim=start_frame={first}:end_frame={first + n},setpts=PTS-STARTPTS,fps={FPS},"
+    vf = (f"{media.trim_filter(first, first + n)},"
           f"scale=in_range={tags['range']}:out_range={tags['range']}:flags={media.EXACT},format=yuv420p")
     raw = media.capture(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf,
                          "-sws_flags", media.EXACT, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
     if len(raw) < n * each:
-        name, rate = Path(clip).name, media.clip_fps(clip)
-        if abs(rate - FPS) < 0.01:
-            raise ProjectError(f"{name} has fewer frames than the {first + n} the cut needs")
-        sid = name.split("_")[0]
-        new = f"{sid}_{FPS}fps.mp4"
-        raise ProjectError(f'{name} is {rate:g} fps: a shot\'s "edit" that picks or reorders frames ("from", "drop", '
-                           f'"hold_s" and the like) counts them at {FPS} fps. Convert the take and add it as a new '
-                           f'one: ffmpeg -i {folders.GENERATIONS}/{name} -vf fps={FPS} {new}, then story-shorts take '
-                           f'add {sid} {new} --note "{FPS} fps" --cost 0 --keep (a "take" that names the old one must '
-                           "name the new one)")
+        raise ProjectError(f"{Path(clip).name} has fewer frames than the {first + n} the cut needs")
     return np.frombuffer(raw, np.uint8, n * each).reshape(n, each)
 
 

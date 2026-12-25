@@ -43,7 +43,7 @@ A stylised film with invented characters needs none of these. None is shipped wi
 | [ComfyUI](https://github.com/Comfy-Org/ComfyUI), which you install and run yourself | `fix-frame`, slow motion in the cut (`speed` below 1) and `sfx` sound effects | the linked page, then the model files below; `story-shorts doctor` names any that are missing | GPL-3.0; each model file has its own licence, so read it where you download it |
 | YuNet and SFace face models | `check-faces`: likeness of real people, and looks into the lens | `story-shorts check-faces --setup` | MIT (YuNet), Apache-2.0 (SFace) |
 | an MCP server for ComfyUI: [comfy-mcp](https://github.com/Comfy-Org/comfy-mcp) by ComfyUI's makers, or [comfyui-mcp](https://github.com/artokun/comfyui-mcp) | running and debugging your own ComfyUI from the main Claude Code conversation; nothing in this plugin needs one | the linked page; read what it installs into your ComfyUI first | on each page |
-| mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts doctor`, on a film with real people, says where the file goes | Apache-2.0 |
+| mediapipe and its `face_landmarker.task` | a finer reading of where eyes point; without them only the head's direction is read | install the `mediapipe` package where story-shorts runs; `story-shorts check-faces --setup` fetches the file | Apache-2.0 |
 
 The ComfyUI model files are, under its `models/` folder: for `fix-frame`,
 `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors`,
@@ -82,7 +82,7 @@ refuses images containing minors, and anywhere images of certain recognisable pe
 ([Google's Omni limitations](https://aistudio.google.com/docs/omni#limitations), read 2026-12-25; untried here).
 
 Before the first session, put your Gemini key (from Google AI Studio) in the film folder's `.env`: copy
-`.env.example`, which `init` writes, to `.env` (`.gitignore` already leaves `.env` out) and fill in:
+`.env.example`, which `init` writes, to `.env` (the `.gitignore` of a new film already leaves `.env` out) and fill in:
 
 ```
 GEMINI_API_KEY=your-key-here
@@ -121,7 +121,7 @@ takes, `story-shorts animatic` cuts the whole film from free pictures for you to
 
 `story-shorts export` (free) finishes the film: captions burned in, the sound brought to -14 LUFS with a true-peak
 limiter (`--loudness N` for another level, `off` to leave it), an optional music bed (`--music`, a track far
-shorter than the film repeated with a crossfade) and the 2.39 letterbox. It then warns about black, still or
+shorter than the film repeated with a crossfade; `--music-db N` sets its level) and the 2.39 letterbox. It then warns about black, still or
 silent stretches, with their time and shot.
 
 **Real people.** The brief lists them, and each one's `character.md` says `**Type:** real person`. Put their own photos
@@ -130,6 +130,23 @@ identity reference, so no hero portrait is generated for them. `story-shorts che
 machine; a score is a reason to look, never a verdict, and it is weak for young children. Attached photos go to the
 model providers, so use only photos you may send, of people who agreed to be in the film (for a child, a parent or
 guardian agrees).
+
+**What git leaves out.** A new film's `.gitignore` leaves out, whatever the brief says, each character's `source/` photos,
+the face measurements in `.story-shorts/faces/`, and the `qc/` folders where a check writes scores, stills or sheets that
+can show a person: `faces/`, `clips/`, `groups/`, `frames/`, `standins/`, `cuts/`, `references/` and `patch/`. The rest of
+the film is not left out. `raw/` (your own drawings, photos and video), the crops and reference images made from a
+person's photos, the frames and the takes can show them; `02_references/approved.json` holds photo file names, likeness
+scores and the words of an override, but no picture. So keep a film with real people out of a public repository.
+
+A clone therefore has no check reports. `status` and `take keep` there know nothing of the flags in them (`take keep`
+still refuses a take whose row records more high flags than have answers), and `check-clip --all` reviews every
+take again, which costs money. A film with no real people can keep the reports: add the lines `!qc/clips/` and
+`!qc/groups/` to its `.gitignore`, in place of `qc/clips/` and `qc/groups/`. Any left-out path can be kept the same way,
+by turning its line into `!` followed by the same line, such as `!02_references/characters/*/source/`: `doctor` and
+`migrate` then leave it alone.
+
+For an older film, `story-shorts doctor` names the lines it lacks and the files git already tracks, and
+`story-shorts migrate` adds the lines. On a film with no folder to rename, `migrate` changes only `.gitignore`.
 
 The look is stated once and checked everywhere. The locked style gives the base look and its base grade. The director's colour script (`02_references/style/colour-script.md`) plans each change of grade, and each shot names its key in `mood`. Each light state of a location also gives its weather. The camera pastes them into the prompt, and `story-shorts check-clip` and `story-shorts check-cuts` check the take against the same words and images. The limits of the cut flags are provisional until they are set on real cuts.
 
@@ -142,10 +159,10 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 
 | Path | Stage | Written by | What it holds | Read by |
 |---|---|---|---|---|
-| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices, budget cap, check limits (`[checks]`), local ComfyUI address (`[local]`) | every command |
+| `story-shorts.toml` | 0, 1 | director | title, shape (aspect), models, prices, budget cap, check limits (`[checks]`), local ComfyUI address (`[local]`), whether Google's copies of requests are kept (`[privacy]`) | every command |
 | `production.md` | all | director | the stage table, approvals, decisions | `status`, `doctor` |
 | `.env` | 0 | you | `GEMINI_API_KEY` (and `OPENROUTER_API_KEY` for a film with a `driver` shot, or with a model whose record names OpenRouter, such as HappyWan), never committed | the paid commands, from this folder only |
-| `.story-shorts/` | any | the tools | `spend.jsonl`, one line per paid call; `outcomes.jsonl`, what became of each paid result and why a shot kept failing; `claims/`, one record per paid driver job, so no job is paid twice; `faces/`, face measurements of real people (kept out of git); `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/` and `held_takes/`, which keep parallel runs off each other's records and take or run numbers (safe to ignore) | the cost gate, the cap, `status` and the record writers; never delete the logs, never edit these files by hand, and delete a claim only when a command's message says to |
+| `.story-shorts/` | any | the tools | `spend.jsonl`, one line per paid call; `outcomes.jsonl`, what became of each paid result and why a shot kept failing; `claims/`, one record per paid driver job, so no job is paid twice; `faces/`, face measurements of real people (kept out of git); `pictures.json`, which pictures hold an applied `fix-frame`; `reservations.json`, the budget cap's holds, only while a paid command runs; `locks/` and `held_takes/`, which keep parallel runs off each other's records and take or run numbers (safe to ignore) | the cost gate, the cap, `status` and the record writers; never delete the logs, never edit these files by hand, and delete a claim only when a command's message says to |
 | `raw/` | 1 | you | your own drawings, photos and notes | the art designer, as inputs to reference jobs |
 | `01_story/` | 1, 3, 4, 5, 12, 13 | director; `timing.json` and `captions.json`: editor | `brief.md`, `script.md` (the draft of the story), `narration.json` (the spoken words from stage 4 on), `shot-list.md`, `timing.json`, `captions.json` (optional: captions moved, retimed or hidden) | `check-cuts` reads the first paragraph of `brief.md`; `prompts` and `shot` read its film kind and real people; `narrate` reads `narration.json`; layout reads `timing.json`; `export` reads `captions.json` |
 | `02_references/` | 2, 6, 7 | art designer; `approved.json`: `approve` | `style/` (with `colour-script.md`: the colour plan and its keys), `voice/`, `characters/<name>/` (a real person's own photos in its `source/`), `props/<name>/`, `locations/<location>/`, `refs.json` (the jobs and the variables), `approved.json` (approved images of real people and where each came from) | `refs`, `frames`, `prompts`, `check-clip`, `check-faces`, `check-props`, layout |
@@ -161,7 +178,7 @@ session there, so check it before making a new folder. `05_prompts/shots.json` i
 Some files look unused and are needed: `01_story/brief.md` (`check-cuts` reads its first paragraph), `.story-shorts/` (the spend and outcome logs, the claims of paid driver jobs, the cap's reservations and the `locks/` folder of lock files, all kept by the tools), `08_exports/` and
 `qc/cuts/` (empty until stages 12 and 13) and the `_template` folders (copy one to start a character, prop, location,
 style or voice). A test image or review render goes under `qc/`, never beside the work. `qc/flaws.json` holds the known flaws logged with `story-shorts flaw`, each with an optional fix type (`--fix`, or `--set-fix N TYPE` on one already logged; a typed fix also replaces the suggestion on that take's kept-reject line); when none is typed, the block shows the fix the take's flags suggest, marked `suggested` (a check-clip or check-group report stores it as `suggested_fix`, and an older report has it worked out on reading; it is advice, never a decision); each fix line also shows its estimated cost, and the cost of each other paid fix after `also`, worked out for free from the clip's length and resolution with the same functions the paid commands quote with (no network; `--dry-run` is the quote); `cut`, `export` and `status` print them for the takes in the cut (a logged flaw is printed only when its shot and take are the clip the cut uses). A paid result that a re-run replaces is never lost: `story-shorts refs --force` and
-`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. Each paid run holds its take or run number until the video is on disk, so none writes over another's. Still run one paid command at a time on a shot or group: two started together can both pass the stop after rejected results. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
+`frames --force` move the image they replace to `_old/` in its folder, `narrate` does the same for a re-recorded line (`07_edit/vo/_old/`) and for a repeated audition, and a paid review report moves to `_old/` beside it. `story-shorts restore <file>` puts the newest earlier version back for free (`--take <stamp>` picks another; for an approvable file such as a frame or a clay it then says whether the approval holds again or what to run, and never approves for you); `narrate --restore <id>` does it for a narration line, whose words takes.json records. Video takes are never overwritten: take numbers count up. A paid video that is not a take stays in `_raw/` or `_groups/`, and `restore` does not take it: `story-shorts status` lists it. Every record file (`takes.json`, `flaws.json`, `frames.json`, `clay.json`, the Takes and Runs tables) is written under a lock kept in `.story-shorts/locks/`, so agents may run in parallel and no run loses another run's entry. Each paid run holds its take or run number until the video is on disk, so none writes over another's. A paid `shot` or `edit` also holds its shot (a group: every one of its shots) until it ends, so a second paid command on that shot is refused with nothing sent, while other shots run in parallel. A command that waits too long says `could not lock <file> for 60 s`; it means another story-shorts command is stuck.
 
 ## What it costs
 
@@ -206,10 +223,11 @@ The crew runs these for you. All are free and run on your machine, except the na
 | `story-shorts driver <shot>` | renders a `driver` shot's video from its blocking (`--init-library` once per film starts the library of textured sets and props) |
 | `story-shorts check-motion <shot>` | finds physics and staging faults in the blocking, such as a hovering prop or a door through furniture; it needs that library |
 | `story-shorts animatic` | cuts the film from drivers, clays, frames or labelled cards, for `story-shorts approve animatic` |
+| `story-shorts delete-requests` | deletes the requests Google still keeps for takes that are on disk (see What leaves your machine) |
 | `story-shorts take` | records each paid result as kept or rejected, and adds a clip made elsewhere as a take |
 | `story-shorts check-faces <image or clip>` | likeness of real people against their `source/` photos, and looks into the lens |
 | `story-shorts check-props` | a sheet of every key prop in every shot beside its reference, with its size |
-| `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI |
+| `story-shorts fix-frame` | repaints a masked part of a still with your ComfyUI; an applied fix is kept by later `refs` and `frames` runs |
 | `story-shorts patch <take>` | covers part of a still-camera take with a clean plate; the result is a new take |
 | `story-shorts sfx "<what is heard>" --seconds N` | makes sound effects with your ComfyUI, for a shot's `edit.sfx`; a sound file of your own is laid the same way |
 | `story-shorts narrate --draft` | paid, one review call: alternative versions of the whole narration to pick lines from; `narration.json` is not changed |
@@ -223,12 +241,22 @@ again.
 
 A paid command sends its prompt and the pictures and clips it attaches to the model's provider: Google, or OpenRouter
 and the model's maker for HappyWan. Photos of real people that a call attaches go with it. story-shorts cannot delete
-what a provider keeps.
+what OpenRouter or a model's maker keeps.
 
 Omni video goes through Google's Interactions API, which keeps each request, pictures and clips included, for 55 days
-on the paid tier (1 day on the free tier). In AI Studio you can delete an interaction, or set a paid project to keep
-them 7, 14, 28 or 55 days ([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention),
-read 2026-12-25).
+on the paid tier (1 day on the free tier) unless it is deleted or your project keeps them for less
+([Google's data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention), read
+2026-12-25). story-shorts deletes the request once its video is on disk and reads from start to end, and the spend is
+logged. The file in `06_generations/` is then the only copy. It keeps a request whose video it has not saved whole (a
+download that broke off, or no ffmpeg to check it with), so `shot --recover` can fetch it, and a delete that fails says
+nothing and leaves the request at Google.
+
+- **To keep the requests,** set `keep_requests = true` under `[privacy]` in `story-shorts.toml`.
+- **For requests already stored** (a film made before this, a film that kept them, a delete that failed),
+  `story-shorts delete-requests --dry-run`, then without `--dry-run`, deletes those whose video is on disk and whole
+  (it needs ffmpeg), and says which it leaves and why. It is free. It asks Google for each one first, so a request it
+  calls gone was deleted, has expired or belongs to another key. It knows only the ids the film's own records hold,
+  because Google gives no list of them; in AI Studio you can delete an interaction by hand.
 
 - **A `driver` take:** the driver video, the shot's reference images (as smaller JPEGs) and the prompt go to
   OpenRouter and HappyWan's maker. They fetch the video from a public address: with `--tunnel`, a temporary Cloudflare
@@ -244,7 +272,8 @@ read 2026-12-25).
 - **`check-clip` of an edited take:** stills of the source and of the edit go to the review model.
 - **ComfyUI:** frames, and the words of a sound effect, go to the address in `[local] comfy_url`, by default your own
   machine.
-- **`check-faces --setup`** downloads two model files from GitHub and sends nothing about your film.
+- **`check-faces --setup`** downloads three model files, two from GitHub and the iris model from Google's MediaPipe
+  storage, and sends nothing about your film.
 
 ## Optional: live Blender connection
 
@@ -263,7 +292,34 @@ The plugin does not ship this connection.
 
 The film keeps working, with these differences.
 
-Made before 0.19:
+Made before 0.20:
+
+- Google's copy of each Omni request is now deleted once its video is saved whole, so the file in `06_generations/` is
+  the only copy: back it up. `keep_requests = true` under `[privacy]` in `story-shorts.toml` keeps them. For requests
+  already stored, run `story-shorts delete-requests --dry-run`, then without `--dry-run` (free).
+- `story-shorts migrate` adds the lines the film's `.gitignore` lacks (`--dry-run` shows them): real people's `source/`
+  photos and the `qc/` folders that can show a person now stay out of git. A file git already tracks stays tracked:
+  `story-shorts doctor` names those, with the command that takes them out. On a film already on the 0.3 folder names it
+  changes only `.gitignore`: it rewrites the film's text files only when it renames a folder.
+- `take keep` refuses a take whose row records high `check-clip` flags when the report is missing and they are not all
+  answered, as in a clone, which no longer gets `qc/clips/`.
+- An edit that was lost before the update has no record, so `shot --recover` saves it the old way: not trimmed back, and
+  on a Blender shot noted as a clay restyle.
+- A second paid `shot` or `edit` of a shot that is still being paid for is refused at once. Different shots still run
+  in parallel.
+- `refs` and `frames` keep a local job's picture (`compose`, `lineup`, `floorplan`, `crop`) that holds a `fix-frame
+  apply`, where they built it again and lost the fix. `--only <id> --force` rebuilds it. A fix that an earlier run undid
+  is still in `qc/frames/fix/`: apply it again.
+- `fix-frame` refuses a 16-bit or animated PNG, or one with a transparent colour. An earlier version may have replaced a
+  16-bit frame with an 8-bit one: the original is in `_old/`.
+- A take that is not at a constant 24 fps is cut at the seconds its `head`, `trim` and `edit` give, so cutting such a
+  film again changes those shots. The take no longer needs converting first.
+- A take whose sound ended more than 0.1 s before the cut is followed by silence, not by a stretch of its earlier sound.
+- `export --music` may ask you to run `cut` again first, and `--music-db N` sets the music's level yourself.
+- Run `story-shorts check-faces --setup` again for the iris model, now fetched at a fixed version. One you added by hand
+  is used only if it is that same file.
+
+Made before 0.19, also:
 
 - `export` now levels the sound to -14 LUFS with a true-peak limiter, so the same cut usually exports louder than
   before. For the old file, run `story-shorts export --loudness off`: the sound keeps its own level, and music is only
@@ -301,7 +357,8 @@ Made before 0.18, also:
   API. It is unofficial and not tested in CI; most people should stay on the default `api`.
 - Films made with story-shorts 0.1 can be moved to the new stage table; the director skill has the steps.
 - Films made with story-shorts 0.2 can be moved to the 0.3 folder names with `story-shorts migrate` (`--dry-run`
-  shows what it would do first); the director skill has the steps.
+  shows what it would do first); the director skill has the steps. On a film of any version it also adds the
+  `.gitignore` lines the film lacks, at the end of the file, and changes nothing else when there is no folder to rename.
 
 ## Contributing
 

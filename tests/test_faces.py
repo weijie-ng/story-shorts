@@ -38,6 +38,8 @@ def _models(monkeypatch, tmp_path, content=b"model bytes"):
     models = tuple(faces.Model(f"m{i}.onnx", f"https://example.invalid/m{i}",
                                hashlib.sha256(b"model bytes").hexdigest(), "licence") for i in (1, 2))
     monkeypatch.setattr(faces, "MODELS", models)
+    monkeypatch.setattr(faces, "IRIS", faces.Model("iris.task", "https://example.invalid/iris",
+                                                   hashlib.sha256(b"model bytes").hexdigest(), "licence"))
     asked = []
 
     def serve(url, timeout):
@@ -52,10 +54,10 @@ def test_setup_downloads_the_pinned_models_once(tmp_path, monkeypatch, capsys):
     asked = _models(monkeypatch, tmp_path)
     assert len(faces.model_problems()) == 2
     assert main(["check-faces", "--setup"]) == 0
-    assert len(asked) == 2 and faces.model_problems() == []
+    assert len(asked) == 3 and faces.model_problems() == []
     assert "gaze:" in capsys.readouterr().out
     faces.setup()
-    assert len(asked) == 2  # already there
+    assert len(asked) == 3  # already there
 
 
 def test_setup_saves_nothing_that_is_not_the_pinned_file(tmp_path, monkeypatch):

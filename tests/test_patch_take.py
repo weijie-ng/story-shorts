@@ -124,17 +124,93 @@ def test_the_fault_goes_the_passer_stays_and_the_rest_is_untouched(take, film, c
         "S01_T01_360p.mp4", "S01_T02_360p.mp4"]
 
 
-def test_a_take_that_cannot_be_written_again_unchanged_is_refused_with_the_reason(take, film, capsys):
+def _planes(path, pix_fmt):
+    """The take's frames as it stores them: [(y, u, v), ...]."""
+    w, h = media.clip_size(path)
+    cw, ch = (w, h) if "444" in pix_fmt else (w // 2, h // 2 if "420" in pix_fmt else h)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt",
+                          pix_fmt, "-"], capture_output=True, check=True).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, w * h + 2 * cw * ch)
+    return [(f[:w * h].reshape(h, w).astype(int), f[w * h:w * h + cw * ch].reshape(ch, cw).astype(int),
+             f[w * h + cw * ch:].reshape(ch, cw).astype(int)) for f in frames]
+
+
+def _restore_range(clip, pix_fmt="yuv420p", vf="lutyuv=y=val*0.08", tags=()):
+    """Write the take again with `vf`, as `pix_fmt`."""
+    made = clip.with_name("made.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", vf, "-c:v", "libx264", "-crf", "12",
+                    "-pix_fmt", pix_fmt, *tags, "-c:a", "copy", str(made)], check=True)
+    made.replace(clip)
+
+
+@pytest.mark.parametrize("plate", ["clean.png", "frame:4"])
+@pytest.mark.parametrize("pix_fmt, vf", [("yuv420p", "lutyuv=y=val*0.12"), ("yuv420p", "lutyuv=y=255-val*0.05"),
+                                         ("yuvj420p", "scale=out_range=pc"), ("yuv444p", "lutyuv=y=val*0.12")])
+def test_a_take_with_levels_outside_video_range_is_patched(take, film, pix_fmt, vf, plate):
+    clip = take(mover=False, drift=0, fault_from=12 if plate == "frame:4" else 0)
+    _restore_range(clip, pix_fmt, vf)
+    assert _patch("--from", "0.5", plate=plate) == 0
+    source, patched = _planes(clip, pix_fmt), _planes(_out(film), pix_fmt)
+    assert len(patched) == N
+    mask = np.zeros((H, W), bool)
+    mask[60:110, 120:180] = True
+    for i in (2, 20, N - 1):
+        for plane, (a, b) in enumerate(zip(source[i], patched[i])):
+            sub = (H // a.shape[0], W // a.shape[1])
+            outside = ~mask[::sub[0], ::sub[1]]
+            diff = np.abs(a - b)[outside]
+            assert abs(diff.mean()) < 1.5 and np.percentile(diff, 99.9) <= 6, (i, plane)
+    if plate == "frame:4":  # the take's own values go back, also those RGB cannot hold
+        assert np.abs(patched[20][0][FAULT] - source[4][0][FAULT]).mean() < 4
+    elif pix_fmt == "yuvj420p":  # a still plate is read at the take's range
+        assert _region_error(_read(_out(film))[20], 20, drift=0) < 5
+    assert media.colour_tags(_out(film)) == media.colour_tags(clip)
+    assert media.clip_fps(_out(film)) == media.clip_fps(clip) and _audio(_out(film)) == _audio(clip)
+
+
+def test_a_still_plate_goes_in_with_the_takes_matrix(take, film):
+    clip = take(mover=False, drift=0)
+    _restore_range(clip, vf="scale=out_color_matrix=smpte170m", tags=("-colorspace", "smpte170m"))
+    assert media.colour_tags(clip)["matrix"] == "smpte170m"
+    assert _patch() == 0
+    assert _region_error(_read(_out(film))[10], 10, drift=0) < 5
+    assert media.colour_tags(_out(film)) == media.colour_tags(clip)
+
+
+def test_a_10_bit_take_is_patched_into_8_bit(take, film):
+    _restore_range(take(mover=False), "yuv420p10le", "null")
+    assert _patch() == 0
+    assert media.clip_frames(_out(film)) == N and _region_error(_read(_out(film))[10], 10) < 5
+
+
+def test_an_ntsc_rate_is_kept_exactly(take, film):
+    clip = take(mover=False)
+    _restore_range(clip, vf="setpts=N/(24000/1001)/TB,fps=24000/1001")
+    assert _patch() == 0
+    rate = lambda p: media._probe(["-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of",
+                                   "csv=p=0", str(p)])
+    assert rate(_out(film)) == rate(clip) and media.clip_frames(_out(film)) == media.clip_frames(clip)
+
+
+def test_a_patch_that_moves_the_light_outside_the_mask_adds_no_take(take, film, monkeypatch, capsys):
     take()
-    clip = film / "06_generations" / "S01_T01_360p.mp4"
-    dark = film / "dark.mp4"  # blacks under video range, in a take not marked full range
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", "lutyuv=y=val*0.08", "-c:v", "libx264",
-                    "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy", str(dark)], check=True)
-    dark.replace(clip)
+    monkeypatch.setattr(patch_take, "_outside", lambda *args: (0.9, 3))
     assert _patch() == 2
-    said = capsys.readouterr().err
-    assert "Blacks or whites outside video range" in said and "such as a paid edit" in said
-    assert not _out(film).exists()
+    assert "no take was added" in capsys.readouterr().err and not _out(film).exists()
+
+
+def test_a_chroma_sample_shared_with_a_pixel_outside_the_mask_is_the_takes_own():
+    mask = np.zeros((8, 8), bool)
+    mask[1:6, 1:6] = True  # odd edges: the samples along them are shared with pixels outside
+    planes = [np.full((8, 8), 50, np.uint8), np.full((4, 4), 60, np.uint8), np.full((4, 4), 70, np.uint8)]
+    plate = [np.full_like(p, 200) for p in planes]
+    change = [np.zeros((8, 8))] * 3
+    whole = patch_take._shared(mask.astype(np.float32), (2, 2)) == 1
+    y, u, v = patch_take._lay(planes, plate, change, mask.astype(np.float32), whole, np.s_[0:8, 0:8], (2, 2))
+    assert np.array_equal(y, np.where(mask, 200, 50))
+    changed = np.zeros((4, 4), bool)
+    changed[1:3, 1:3] = True
+    assert np.array_equal(u, np.where(changed, 200, 60)) and np.array_equal(v, np.where(changed, 200, 70))
 
 
 def test_from_and_to_patch_only_that_part(take, film):

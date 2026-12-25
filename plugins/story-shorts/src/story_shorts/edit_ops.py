@@ -105,15 +105,16 @@ def retimes(edit: dict) -> bool:
     return any(edit.get(key) not in (None, False) for key in RETIMING)
 
 
-def frame_range(start_s: float, end_s: float) -> tuple:
-    """(first, end): the frames k (at k/24 s) with start_s <= k/24 < end_s, the rule of a take's head and trim."""
-    return math.ceil(start_s * FPS - 1e-6), math.ceil(end_s * FPS - 1e-6)
+def frame_range(start_s: float, end_s: float, fps: float = FPS) -> tuple:
+    """(first, end): the frames k (at k/fps s) with start_s <= k/fps < end_s, the rule of a take's head and trim. A cut
+    counts a take at 24 fps (media.trim_filter); another `fps` is for a reader of the frames the take stores."""
+    return math.ceil(start_s * fps - 1e-6), math.ceil(end_s * fps - 1e-6)
 
 
-def take_range(total: int, trim: "float | None", head: "float | None") -> tuple:
+def take_range(total: int, trim: "float | None", head: "float | None", fps: float = FPS) -> tuple:
     """(first, end): the frames a take of `total` frames shows as its own shot, from its row's "head" to its "trim"."""
-    first = frame_range(0, head)[1] if head else 0  # the first frame at or after the head time
-    return first, min(frame_range(0, trim)[1], total) if trim else total
+    first = frame_range(0, head, fps)[1] if head else 0  # the first frame at or after the head time
+    return first, min(frame_range(0, trim, fps)[1], total) if trim else total
 
 
 class Plan(NamedTuple):

@@ -5,6 +5,10 @@ files. This module is the only one that still knows the old names: it renames th
 old names inside the film's text files, so every path in a JSON file, a prompt or a build script keeps pointing at
 the same file. A rename changes no file's bytes, so approvals (which hash bytes) stay valid once their keys are
 rewritten too.
+
+It also adds the `.gitignore` lines a film of any version lacks (gitignore.py), at the end of the file. Files are
+rewritten only when a folder is renamed, in this run or in an unfinished one: in a film already on the new names
+(`init .` among the user's own files) an old name may be someone else's path, so only `.gitignore` changes.
 """
 import os
 import re
@@ -12,7 +16,7 @@ import stat
 import time
 from pathlib import Path
 
-from story_shorts import folders
+from story_shorts import folders, gitignore
 from story_shorts.project import ProjectError, find_root
 
 # (old folder, new folder), in the order they are renamed. No new name is the old name of another pair.
@@ -308,6 +312,40 @@ def _shown(root: Path, path: Path, pairs) -> str:
     return rel
 
 
+def _add_ignores(root: Path, out, dry_run: bool) -> None:
+    lines = gitignore.missing(root)
+    if lines and (why := gitignore.unreadable(root)):
+        out(f"No line added: {why}, then run `story-shorts migrate` again.")
+    elif lines:
+        out(f"Lines to add at the end of .gitignore ({len(lines)}):" if dry_run else
+            f"Added {len(lines)} lines at the end of .gitignore:")
+        for line in lines:
+            out(f"  {line}")
+        if not dry_run:
+            try:
+                gitignore.append(root, lines)
+            except OSError as e:
+                raise ProjectError(f"could not add the lines to .gitignore ({e}). Clear the file's read-only flag, "
+                                   "then run `story-shorts migrate` again") from None
+    if paths := gitignore.tracked(root):
+        out(gitignore.tracked_message(paths))
+
+
+def _rewrites(root: Path, todo) -> bool:
+    return bool(todo) or unfinished(root)
+
+
+def _say_left(root: Path, out) -> None:
+    """With no folder renamed nothing is rewritten: say so when files hold the old names, for a film whose folders
+    were renamed by hand."""
+    left = [p for p in _files(root) if p.name != gitignore.FILE and _new_bytes(p) is not None]
+    if left:
+        out(f"Left as they are, since no folder is renamed: {len(left)} file(s) that name a folder of story-shorts 0.2 "
+            f"({', '.join(_shown(root, p, ()) for p in left[:3])}{', ...' if len(left) > 3 else ''}). If they are the "
+            "film's and you renamed the folders by hand, give one folder its old name back and run "
+            "`story-shorts migrate` again.")
+
+
 def plan(root: Path):
     """(renames to do, [(file, new bytes)]): nothing is changed. Raises when both folders of a pair exist."""
     root = Path(root)
@@ -318,7 +356,7 @@ def plan(root: Path):
                            + ". Nothing was changed. Move what is in the old folder into the new one (or remove "
                              "the one you do not want), then run `story-shorts migrate` again")
     todo = old_layout(root)
-    changes = [(p, b) for p in _files(root) if (b := _new_bytes(p)) is not None]
+    changes = [(p, b) for p in _files(root) if (b := _new_bytes(p)) is not None] if _rewrites(root, todo) else []
     return todo, changes
 
 
@@ -368,6 +406,7 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
     `dry_run` prints the same lists and changes nothing."""
     root = Path(root)
     todo, changes = plan(root)
+    rewrites = _rewrites(root, todo)
     if todo and not dry_run:
         _check_cwd(root, todo)  # before anything is said about a rename that will not happen
     if todo:
@@ -382,13 +421,18 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
         for p, _ in changes:
             out(f"  {_shown(root, p, ())}")
         _say_python_changes(python_changes(root, changes), out, dry_run=True)
-        _say_unresolved(root, (), out)
+        if rewrites:
+            _say_unresolved(root, (), out)
+        else:
+            _say_left(root, out)
+        _add_ignores(root, out, dry_run=True)
         out("Nothing was changed. If this is right and the user agrees, run `story-shorts migrate`.")
         return [f"{o} -> {n}" for o, n in todo], [p for p, _ in changes]
     python_lines = python_changes(root, changes, todo)  # read before the folders move
     marker = _pending_path(root)
-    marker.parent.mkdir(exist_ok=True)
-    marker.write_text("run `story-shorts migrate` again", encoding="utf-8")
+    if rewrites:
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_text("run `story-shorts migrate` again", encoding="utf-8")
     renamed = _rename_all(root, todo)
     written: list[Path] = []
     for p, data in changes:
@@ -407,19 +451,25 @@ def run_migrate(root: Path, dry_run: bool = False, out=print) -> tuple[list[str]
     for p in written:
         out(f"  {p.relative_to(root).as_posix()}")
     _say_python_changes(python_lines, out)
-    _say_unresolved(root, (), out)
+    if rewrites:
+        _say_unresolved(root, (), out)
+    else:
+        _say_left(root, out)
     if renamed:
         out("A .blend file stores paths inside itself: one that loads an image or another .blend from a renamed folder "
             "needs its paths found again in Blender (File > External Data > Find Missing Files). The plugin's own "
             "blocking appends its sets and stand-ins, so its shot files are not affected.")
+    _add_ignores(root, out, dry_run=False)
     out("Run `story-shorts status` next.")
     return renamed, written
 
 
 def register(sub) -> None:
-    p = sub.add_parser("migrate", help="Move a film made with story-shorts 0.2 to the 0.3 folder names (free).")
+    p = sub.add_parser("migrate", help="Bring an older film up to date (free): the folder names of story-shorts 0.3, "
+                                       "and the .gitignore lines it lacks.")
     p.add_argument("--dry-run", action="store_true",
-                   help="list the folders it would rename and the files it would rewrite, and change nothing")
+                   help="list the folders it would rename, the files it would rewrite and the lines it would add, "
+                        "and change nothing")
 
 
 def run(args) -> int:

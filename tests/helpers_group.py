@@ -38,6 +38,7 @@ class CutVideo(FakeVideo):
 
     def _write(self, out):
         make_cut_clip(out, self.segments, self.size)
+        self.last_file = out
 
     def generate(self, prompt, images, roles, res, duration, out, audio=True):
         self.calls.append({"prompt": prompt, "images": list(images), "roles": roles, "res": res,
