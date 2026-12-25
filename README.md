@@ -138,9 +138,10 @@ the film is not left out. `raw/` (your own drawings, photos and video), the crop
 person's photos, the frames and the takes can show them; `02_references/approved.json` holds photo file names, likeness
 scores and the words of an override, but no picture. So keep a film with real people out of a public repository.
 
-A clone therefore has no check reports. `status` and `take keep` there know nothing of the flags in them (`take keep`
-still refuses a take whose row records more high flags than have answers), and `check-clip --all` reviews every
-take again, which costs money. A film with no real people can keep the reports: add the lines `!qc/clips/` and
+A clone therefore lacks the check reports in those folders; the reports in `qc/clay/`, `qc/motion/` and `qc/props/`
+stay. `status` and `take keep` there know nothing of the flags in a missing report (`take keep` still refuses a take
+whose row records more high flags than have answers), and `check-clip --all` reviews every take again, which costs
+money. A film with no real people can keep the reports: add the lines `!qc/clips/` and
 `!qc/groups/` to its `.gitignore`, in place of `qc/clips/` and `qc/groups/`. Any left-out path can be kept the same way,
 by turning its line into `!` followed by the same line, such as `!02_references/characters/*/source/`: `doctor` and
 `migrate` then leave it alone.
@@ -304,7 +305,8 @@ Made before 0.20:
 - `take keep` refuses a take whose row records high `check-clip` flags when the report is missing and they are not all
   answered, as in a clone, which no longer gets `qc/clips/`.
 - An edit that was lost before the update has no record, so `shot --recover` saves it the old way: not trimmed back, and
-  on a Blender shot noted as a clay restyle.
+  on a Blender shot noted as a clay restyle. On a driver shot it goes to the driver's own recovery, which cannot
+  fetch it.
 - A second paid `shot` or `edit` of a shot that is still being paid for is refused at once. Different shots still run
   in parallel.
 - `refs` and `frames` keep a local job's picture (`compose`, `lineup`, `floorplan`, `crop`) that holds a `fix-frame
