@@ -1688,7 +1688,7 @@ Report only real problems you can see, each with the time in seconds. The STYLE 
 Verdict: "keep" only when no issue is high. "fix" when a trim or an edit would remove every high issue. "reject" when a high issue runs through the clip, so no trim or edit saves it. Most usable takes have small flaws: medium and low issues alone never make a take "fix" or "reject", and "reject" is for takes that cannot be rescued."""
 
 
-QC_PHRASE = re.compile(r"\s*QC: \w+ [\d.?]+/10, \d+ issues \(\d+ high\)")
+QC_PHRASE = re.compile(r"\s*QC: \w+ [\d.?]+/10, \d+ issues \((\d+) high\)")  # its group: the high flags
 
 
 def note_take(root: Path, sid: str, take: str, text: str) -> None:

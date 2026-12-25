@@ -796,3 +796,17 @@ def test_a_suggested_blocking_change_is_not_offered_as_a_free_fix(shots, capsys)
         lines = outcomes.history(outcomes.Book(shots), "S01")
         assert any("suggests a free fix for T01" in x for x in lines) is offered
 
+
+
+@pytest.mark.ffmpeg
+def test_keep_in_a_clone_holds_the_rows_high_flags_against_the_answers(shots):
+    tid = paid(shots)
+    cc.note_take(shots, "S01", tid, "reject 3/10, 1 issues (1 high)")  # the report is left out of the clone
+    with pytest.raises(ProjectError, match="not here"):
+        take_cmd.keep_take(shots, "S01", tid)
+    assert ticked(shots, "S01") == []
+    report(shots, "S01", tid, ("identity", "high", "the face changes", 1.0))
+    assert main(["take", "answer", "S01", tid, "--flag", "1", "--dismissed", "--seen", "1.0"]) == 0
+    (shots / "qc" / "clips" / f"S01_{tid}.json").unlink()  # the answers are kept in git
+    take_cmd.keep_take(shots, "S01", tid)
+    assert ticked(shots, "S01") == [tid]
