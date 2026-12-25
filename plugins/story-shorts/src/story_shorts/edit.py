@@ -278,10 +278,10 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
             print(f"{sid}: sending the edit to the {cfg.backend} backend (this can take a few minutes)", flush=True)
             item = f"{sid}_{tid}_{res}"
             with spend.reserve(root, cfg, est, item):
-                video_inputs.guard(root, ref_paths)
                 lost = {**facts, "item": item}
                 records.write_json(_record_path(root, "call_" + item), lost)  # before anything is paid
                 video.on_id = lambda iid: _file_under_id(root, lost, iid)
+                video_inputs.guard(root, ref_paths)
                 cost = video.edit(sent, text, res, target, ref_paths, audio=audio)
                 video.on_id = None
                 if cost is None:
