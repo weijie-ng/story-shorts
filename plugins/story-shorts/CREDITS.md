@@ -48,7 +48,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## skills/blender-core, blender-animation, blender-character-rigging, blender-simulation, blender-rendering, blender-asset-qa, blender-scene-setup, blender-environment-kits, blender-geometry-nodes
 
 Copied unchanged from https://github.com/EL4CTEO/blender-skills (path `skills/`), release 1.4.2, commit
-`9e2c3aa216bafc7561287b1dcd3a40a09e69f508`, MIT licence. Each `SKILL.md` says version 1.2.0. The nine
+`9e2c3aa216bafc7561287b1dcd3a40a09e69f508`, MIT licence, with one change: `blender-core/scripts/run_in_blender.py` ends
+its Blender when the command ends (`TETHER`, `run_captured`). Each `SKILL.md` says version 1.2.0. The nine
 `scripts/_bpyx.py` files are one shared module, copied into each skill so that every folder runs on its own.
 
 MIT License
