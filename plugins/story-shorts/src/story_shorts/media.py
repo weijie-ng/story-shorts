@@ -1,4 +1,5 @@
 """ffmpeg/ffprobe helpers, each of which checks the tools exist first, and the one way to open a picture."""
+import math
 import shutil
 import subprocess
 import tempfile
@@ -91,6 +92,46 @@ def feed(cmd: list, chunks, doing: str) -> None:
         if code != 0 or broken:
             err.seek(0)
             raise ProjectError(f"ffmpeg failed {doing}: {stderr_tail(err.read())}")
+
+
+def frame_times(clip) -> tuple:
+    """(the second each frame of the clip's first video stream starts at, counted from the first; the second the last
+    one ends at). ValueError when a frame has no time of its own."""
+    require_ffmpeg()
+    out = _probe(["-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0",
+                  str(clip)])
+    packets = sorted((float(x[0]), x[1]) for x in (line.split(",") for line in out.split()) if len(x) > 1)
+    if not packets:
+        raise ValueError(f"no frames in {Path(clip).name}")
+    start, (last, length) = packets[0][0], packets[-1]
+    times = [t - start for t, _ in packets]
+    return times, last - start + (float(length) if length != "N/A" else 1 / FPS)
+
+
+def on_film_frames(clip) -> bool:
+    """True when each frame of the clip sits on its own 24th of a second, so that its frame k is the one at k/24 s."""
+    try:
+        times, end = frame_times(clip)
+    except ValueError:
+        return False
+    return abs(end - len(times) / FPS) <= 0.5 / FPS and all(abs(t - i / FPS) <= 0.25 / FPS for i, t in enumerate(times))
+
+
+def trim_filter(first: int, end: "int | None" = None) -> str:
+    """The filters that pick the frames first..end-1 (all from `first` when `end` is None) of a take as the film reads
+    it: at 24 fps by time, so that a take at another rate, or a variable one, is cut at the seconds its notes give. A
+    24 fps take passes through unchanged. Every reader that picks a frame of a take by its number starts with this."""
+    to = "" if end is None else f":end_frame={end}"
+    return f"fps={FPS},trim=start_frame={first}{to},setpts=PTS-STARTPTS"
+
+
+def film_frames(clip) -> int:
+    """How many frames a take has as the film reads it (trim_filter); clip_frames counts the ones it stores."""
+    if on_film_frames(clip):
+        return clip_frames(clip)
+    out = capture(["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", trim_filter(0), "-f", "framecrc",
+                   "-"])
+    return sum(not line.startswith(b"#") for line in out.splitlines())
 
 
 def clip_frames(clip) -> int:
@@ -196,7 +237,7 @@ def _to_rgb(tags: dict, size=None) -> str:
 def decode_args(clip, size=None, pix_fmt: str = "bgr24", *, filters: str = "") -> list:
     """The whole ffmpeg command that writes the clip's video to stdout as raw `pix_fmt` (an RGB format) frames,
     converted exactly from the clip's own matrix and range (colour_tags). `size` (w, h) scales; `filters` run first,
-    on the source frames (for example "trim=start_frame=10,setpts=PTS-STARTPTS,fps=24")."""
+    on the source frames (for example trim_filter(10))."""
     vf = ",".join(x for x in (filters, _to_rgb(colour_tags(clip), size), f"format={pix_fmt}") if x)
     return ["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", EXACT,
             "-f", "rawvideo", "-pix_fmt", pix_fmt, "-"]
@@ -320,12 +361,24 @@ def frame_at(clip, out: Path, at: float) -> Path:
     return out
 
 
+def film_still(clip, n: int, out: Path) -> Path:
+    """Frame n of the take as the film reads it (trim_filter), its colour converted exactly; no file when the take ends
+    before it."""
+    require_ffmpeg()
+    out = Path(out)
+    vf = f"{trim_filter(n, n + 1)},{_to_rgb(colour_tags(clip))},format=rgb24"
+    _ffmpeg(["-i", str(clip), "-map", "0:v:0", "-vf", vf, "-sws_flags", EXACT, "-frames:v", "1", str(out)])
+    return out
+
+
 def last_frame(clip, out: Path) -> Path:
-    """The clip's final frame. -update 1 rewrites the image for every frame of the last half second,
+    """The clip's final frame, of a take at another rate the last one a cut shows. -update 1 rewrites the image for every frame of the last half second,
     leaving the final one; a tighter -sseof can land past the last frame and write nothing while exiting 0."""
     require_ffmpeg()
     out = Path(out)
     out.unlink(missing_ok=True)
+    if not on_film_frames(clip):
+        return film_still(clip, film_frames(clip) - 1, out)
     _ffmpeg(["-sseof", "-0.5", "-i", str(clip), *_still_args(clip), "-update", "1", str(out)])
     if not out.exists() or out.stat().st_size == 0:
         raise ProjectError(f"could not extract the last frame from {Path(clip).name}")
@@ -334,7 +387,8 @@ def last_frame(clip, out: Path) -> Path:
 
 def cut_frame(clip, trim: float, out: Path) -> Path:
     """The last frame shown before a cut at `trim` seconds: the frame just before the trim point."""
-    return frame_at(clip, out, max(trim - 1 / FPS, 0))
+    end = min(math.ceil(trim * FPS - 1e-6), film_frames(clip))  # edit_ops.frame_range's rule
+    return film_still(clip, max(end - 1, 0), out)
 
 
 def clip_duration(clip) -> float:
