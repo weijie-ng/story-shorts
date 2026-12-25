@@ -600,3 +600,13 @@ def test_a_take_whose_sound_ends_before_its_picture_is_cut_with_silence_there(fi
     short.replace(clip)
     out = build_cut(film, film / "07_edit" / "t.mp4", smooth=smooth)
     assert np.abs(read_audio(out)[48000:90000]).max() < 0.01  # 1.0 to 1.9 s: S01 has no sound left
+
+
+@pytest.mark.parametrize("ends_s, silent", [(0.5, True), (1.3, True), (1.85, True), (1.95, False), (2.0, False)])
+def test_only_a_sound_that_reaches_the_cut_is_carried_over_it(ends_s, silent):
+    """A take's sound often ends a few ms short of its picture; one that has gone quiet long before is not filled."""
+    from story_shorts.cut import SR, tail_sound
+
+    a = np.full((round(ends_s * SR), 2), 0.2, np.float32)
+    tail, how = tail_sound(a, 2 * SR)
+    assert how.startswith("silence") == silent and (np.abs(tail).max() == 0) == silent

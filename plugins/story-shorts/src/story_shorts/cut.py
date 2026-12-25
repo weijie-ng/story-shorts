@@ -64,6 +64,9 @@ from story_shorts.shotfile import kept_take
 RAMP_S = 1.5   # the outgoing shot eases to the next shot's size over this long
 TAIL_S = 0.75  # its sound carries on this long under the next shot (Omni fades in over ~0.75 s)
 XF_S = 0.010   # crossfade at every sound joint
+# A take's sound that ends this long before the cut has gone quiet. Less is how a sound track ends beside its picture
+# (it is coded in blocks of about 0.02 s, and may stop a few of them early)
+SHORT_SOUND_S = 0.1
 DUCK_DB = -8.0        # the shot sound drops this much under each narration line ...
 DUCK_RAMP_S = 0.15    # ... with ramps this long
 NARRATION_DB = -4.0   # narration level on the mix
@@ -490,10 +493,14 @@ def reframe(frames, spec):
 def tail_sound(a, length):
     """What a shot's sound does after its cut: its own audio past the trim, if there is enough
     and nothing in it is louder than the half second before the cut; else the quietest stretch
-    of its last 1.5 s, so no tap, crack or growl is repeated; silence where the take's sound has ended by then."""
+    of its last 1.5 s, so no tap, crack or growl is repeated; silence where the take's sound ended more than
+    SHORT_SOUND_S before the cut, so no earlier stretch of it sounds over the join."""
     import numpy as np
 
     x = round(TAIL_S * SR)
+    silence = np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
+    if length - len(a) > round(SHORT_SOUND_S * SR):
+        return silence
     if len(a) >= length + x:
         before = rms_db(a[max(0, length - SR // 2):length])
         handle = a[length:length + x]
@@ -502,8 +509,8 @@ def tail_sound(a, length):
             return handle.copy(), "its own sound past the trim"
     best = quietest_stretch(a, length, x)
     tail = a[best:best + x].copy()
-    if len(tail) < round(XF_S * SR):  # too little to crossfade: the sound ended before this stretch
-        return np.zeros((x, 2), np.float32), "silence: the take's sound ends before the cut"
+    if len(tail) < round(XF_S * SR):  # too little to crossfade
+        return silence
     return tail, f"the quietest stretch of its tail, from {best / SR:.2f}s"
 
 
