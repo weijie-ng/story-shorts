@@ -296,7 +296,8 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
                                                  model=rec, res=res)
                 spend.record(root, "edit", item, cost,  # money before the row
                              result.detail(f"{cfg.backend}, edit of {take}{shape_note(video)}"),
-                             extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n})
+                             extra={**result.fields("edit", video_models.restyle_model(cfg), res), "retry": n,
+                                    **stored_requests.spend_extra(video)})
         if result.refused:
             keep_wrong_shape(root, f"{sid} {tid}", target, result.refused, cfg.aspect)
             stored_requests.forget(root, cfg, video, problem=result.refused)

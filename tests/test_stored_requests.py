@@ -38,9 +38,14 @@ class Stored(FakeVideo):
     """A FakeVideo whose provider stores requests: `deleted` holds what was asked to be deleted, with the number of
     spend lines and of take rows there were at that moment."""
 
-    def __init__(self, root=None, answer="deleted", **kw):
+    def __init__(self, root=None, answer="deleted", held=None, **kw):
         super().__init__(**kw)
         self.root, self.answer, self.deleted, self.seen = root, answer, [], []
+        self.held, self.asked = held, []  # `held`: the ids Google has for this key (None: all of them)
+
+    def find_request(self, interaction_id):
+        self.asked.append(interaction_id)
+        return "found" if self.held is None or interaction_id in self.held else "gone"
 
     def delete_request(self, interaction_id):
         self.deleted.append(interaction_id)
@@ -145,21 +150,44 @@ def test_recover_deletes_after_the_take_is_logged_and_says_so_the_next_time(shot
     assert len(takes(shots, "S01")) == 1
 
 
-def test_delete_request_sends_delete_and_never_raises(monkeypatch):
-    sent = []
+class _Answer:
+    """A 200 whose body must not be read: it holds the whole video."""
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        raise AssertionError("the body was read")
+
+
+def test_the_stored_request_is_asked_for_and_deleted_as_google_answers(monkeypatch):
+    """DELETE answers 200 whether or not the request was there, so only GET says (200 or 404); a malformed id gets 400."""
+    held, sent = {"v1_a%2Fb"}, []
 
     def urlopen(req, timeout=None):
-        sent.append((req.get_method(), req.full_url, timeout))
-        if len(sent) == 1:
-            return contextlib.nullcontext()
-        raise (urllib.error.HTTPError(req.full_url, 404 if len(sent) == 2 else 500, "no", {}, None) if len(sent) < 4
-               else OSError("down"))
+        method, iid = req.get_method(), req.full_url.rsplit("/", 1)[1]
+        sent.append((method, req.full_url, timeout))
+        if iid == "down":
+            raise OSError("down")
+        if iid == "bad" or (method == "GET" and iid not in held):
+            raise urllib.error.HTTPError(req.full_url, 400 if iid == "bad" else 404, "no", {}, None)
+        if method == "DELETE":
+            held.discard(iid)
+        return _Answer()
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     api = OmniAPI("k", "m", {})
-    assert [api.delete_request("v1_a/b") for _ in range(4)] == ["deleted", "gone", "HTTP 500", "down"]
-    assert sent[0][:2] == ("DELETE", "https://generativelanguage.googleapis.com/v1beta/interactions/v1_a%2Fb")
-    assert sent[0][2] <= 30
+    assert [api.find_request("v1_a/b"), api.delete_request("v1_a/b"), api.find_request("v1_a/b")] == [
+        "found", "deleted", "gone"]
+    assert api.delete_request("v1_a/b") == "deleted"  # already gone, and still a 200
+    assert [api.find_request("bad"), api.delete_request("bad"), api.find_request("down")] == [
+        "HTTP 400", "HTTP 400", "down"]
+    assert sent[1][:2] == ("DELETE", "https://generativelanguage.googleapis.com/v1beta/interactions/v1_a%2Fb")
+    assert all(t <= 30 for _, _, t in sent)
 
 
 # ---------------------------------------------------------------- delete-requests
@@ -189,29 +217,86 @@ def test_delete_requests_deletes_only_what_is_safely_on_disk(shots, monkeypatch,
     monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: v)
     assert stored_requests.run_delete(shots, dry_run=True) == 0
     out = capsys.readouterr().out
-    assert v.deleted == [] and "v1-kept" in out and "dry run" in out and "only copy" in out
+    assert v.deleted == v.asked == [] and "would delete  v1-kept" in out and "dry run" in out and "only copy" in out
+    assert "would ask Google about  who-knows" in out
     assert stored_requests.run_delete(shots) == 0
     out = capsys.readouterr().out
-    assert sorted(v.deleted) == ["v1-edit", "v1-kept"]
+    assert sorted(v.deleted) == sorted(v.asked) == ["v1-edit", "v1-kept", "who-knows"]  # never an OpenRouter id
     assert "story-shorts shot S02 --recover v1-lost --res 360p" in out and "v1-no-file" in out
-    assert "who-knows" in out and "OpenRouter" in out and "only copy" in out
+    assert "OpenRouter" in out and "only copy" in out
     v.deleted.clear()
     stored_requests.run_delete(shots)
-    assert v.deleted == [] and "2 deleted earlier" in capsys.readouterr().out
+    assert v.deleted == [] and "3 deleted earlier" in capsys.readouterr().out
 
 
-def test_delete_requests_takes_not_found_as_gone_and_reports_a_failure(shots, monkeypatch, capsys):
+def test_a_request_google_does_not_have_is_not_recorded_as_deleted(shots, monkeypatch, capsys):
     _old_film(shots)
-    v = Stored(answer="gone")
+    v = Stored(held=set())
     monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: v)
-    assert stored_requests.run_delete(shots) == 0 and "already gone" in capsys.readouterr().out
-    assert not stored_requests.was_deleted(shots, "v1-kept")  # not deleted by us: --recover may try it
-    v.deleted.clear()
+    assert stored_requests.run_delete(shots) == 0
+    out = capsys.readouterr().out
+    assert "already gone, or another key's  v1-kept" in out and "left  who-knows" in out
+    assert v.deleted == [] and "only copy" not in out
+    assert not stored_requests.was_deleted(shots, "v1-kept")  # --recover may still try it
+    v.held = None  # the right key
     stored_requests.run_delete(shots)
-    assert v.deleted == []
-    (shots / ".story-shorts" / "deleted_requests.jsonl").unlink()
-    v.answer = "HTTP 403"
-    assert stored_requests.run_delete(shots) == 1 and "HTTP 403" in capsys.readouterr().out
+    assert "v1-kept" in v.deleted
+
+
+@pytest.mark.parametrize("answer", ["find", "delete"])
+def test_delete_requests_leaves_what_google_would_not_answer_for(shots, monkeypatch, capsys, answer):
+    _old_film(shots)
+    v = Stored(answer="HTTP 403" if answer == "delete" else "deleted")
+    if answer == "find":
+        v.find_request = lambda iid: "HTTP 400"
+    monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: v)
+    assert stored_requests.run_delete(shots) == 1
+    assert "run the command again" in capsys.readouterr().out and not stored_requests.was_deleted(shots, "v1-kept")
+
+
+def test_delete_requests_keeps_the_request_of_a_video_that_does_not_open(shots, monkeypatch, capsys):
+    _old_film(shots)
+    (shots / "06_generations" / "S01_T01_360p.mp4").write_bytes(b"half a download")
+    v = Stored()
+    monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: v)
+    stored_requests.run_delete(shots)
+    assert "v1-kept" not in v.asked and "left  v1-kept" in capsys.readouterr().out
+
+
+def test_delete_requests_deletes_nothing_without_ffprobe(shots, monkeypatch):
+    _old_film(shots)
+    monkeypatch.setattr(stored_requests.shutil, "which", lambda name: None)
+    monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: pytest.fail("asked"))
+    with pytest.raises(ProjectError, match="nothing was deleted"):
+        stored_requests.run_delete(shots)
+
+
+def test_the_spend_line_keeps_the_id_when_the_row_is_not_there(shots, monkeypatch, capsys):
+    """A wrong-shape video has no row, a row can be removed and a delete can fail: the spend log still names them."""
+    keep_requests(shots)
+    run_shot(shots, "S01", video=Stored(size=(320, 180)))
+    run_shot(shots, "S02", video=Stored())
+    f = shots / "05_prompts" / "S02.md"
+    f.write_text("\n".join(x for x in f.read_text(encoding="utf-8").splitlines() if not x.startswith("| T01")),
+                 encoding="utf-8")
+    assert [e["request_id"] for e in spend_lines(shots)] == ["fake-1", "fake-1"]
+    lines = (shots / ".story-shorts" / "spend.jsonl").read_text(encoding="utf-8")  # two calls, two ids
+    (shots / ".story-shorts" / "spend.jsonl").write_text(
+        lines.replace('"request_id": "fake-1"', '"request_id": "wrong-shape"', 1), encoding="utf-8")
+    v = Stored()
+    monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: v)
+    assert stored_requests.run_delete(shots) == 0 and sorted(v.deleted) == ["fake-1", "wrong-shape"]
+
+
+def test_a_take_number_used_again_does_not_stand_for_the_earlier_call(shots, monkeypatch, capsys):
+    for iid in ("v1-first", "v1-second"):
+        spend.record(shots, "shot", "S01_T01_360p", 0.1, "api, 6s, generate, frames or references",
+                     extra={"request_id": iid})
+    make_clip(shots / "06_generations" / "S01_T01_360p.mp4", seconds=1.0)
+    v = Stored()
+    monkeypatch.setattr(stored_requests, "_api", lambda root, cfg: v)
+    stored_requests.run_delete(shots)
+    assert v.deleted == ["v1-second"] and "left  v1-first" in capsys.readouterr().out
 
 
 def test_delete_requests_takes_a_group_run_only_with_its_group_video(film, monkeypatch, capsys):

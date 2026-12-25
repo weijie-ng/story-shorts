@@ -316,7 +316,8 @@ def _run_group(root, gid, *, res, count, backend, dry_run, check, video, refs, a
                              result.detail(f"{cfg.backend}, group of {len(g.members)}, {g.total}s{shape_note(video)}"
                                            f"{id_note(video)}" + (f"; {cost_note}" if cost_note else "")),
                              extra={**result.fields("frames", cfg.models["video"], res), "group": gid, "run": rid,
-                                    "shots": [m.id for m in g.members], "seconds": g.total})
+                                    "shots": [m.id for m in g.members], "seconds": g.total,
+                                    **stored_requests.spend_extra(video)})
             if size:
                 keep_wrong_shape(root, f"{gid} {rid}", raw, size, cfg.aspect)
                 stored_requests.forget(root, cfg, video, problem=size)

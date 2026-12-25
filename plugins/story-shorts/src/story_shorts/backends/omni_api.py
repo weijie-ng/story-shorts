@@ -125,16 +125,30 @@ class OmniAPI:
             return False
         return self._write_video(reply, Path(out))
 
+    def find_request(self, interaction_id) -> str:
+        """Whether Google holds the stored request for this key: "found", "gone" (deleted, expired, or another key's) or
+        why it could not be asked. Only the status is read: the body holds the whole video. Never raises for a failure."""
+        status = self._request_status("GET", interaction_id)
+        return "found" if status == 200 else "gone" if status == 404 else f"HTTP {status}" if isinstance(status, int) \
+            else status
+
     def delete_request(self, interaction_id) -> str:
-        """Delete the stored request, pictures and clips included: "deleted", "gone" (Google has no such request) or
-        why it failed. Never raises for a failure."""
-        req = urllib.request.Request(f"{API_URL}/{urllib.parse.quote(interaction_id, safe='')}", method="DELETE",
+        """Delete the stored request, pictures and clips included: "deleted" or why it failed. Never raises for a failure.
+        Google answers 200 for a request it no longer has too, so "deleted" shows one was there only for a request that
+        is known to be (`find_request`, or a call just made with this key)."""
+        status = self._request_status("DELETE", interaction_id)
+        return "deleted" if status == 200 else f"HTTP {status}" if isinstance(status, int) else status
+
+    def _request_status(self, method, interaction_id):
+        """The HTTP status of `method` on a stored request, or what went wrong before there was one. The body is not
+        read."""
+        req = urllib.request.Request(f"{API_URL}/{urllib.parse.quote(interaction_id, safe='')}", method=method,
                                      headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=DELETE_TIMEOUT_S):
-                return "deleted"
+            with urllib.request.urlopen(req, timeout=DELETE_TIMEOUT_S) as r:
+                return r.status
         except urllib.error.HTTPError as e:
-            return "gone" if e.code == 404 else f"HTTP {e.code}"
+            return e.code
         except Exception as e:  # a dropped connection, a reply that is not HTTP: the caller only needs to know why
             return self._say(e)[:200]
 

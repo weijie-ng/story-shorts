@@ -219,7 +219,8 @@ def _restyle_probe(root: Path, cfg, video, tmp: Path) -> Check:
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
                 return Check(name, False, f"no video came back (the message above has the API's error)"
                                           f"{_billed_note(video)}; {_CHANGED}")
-            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
+            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}",
+                         extra=stored_requests.spend_extra(video))
             stored_requests.forget(root, cfg, video)
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))
@@ -282,7 +283,8 @@ def _frames_probe(root: Path, cfg, video, tmp: Path) -> Check:
                 shot.record_billed_failure(root, "doctor", item, video, recover_hint=False)
                 return Check(name, False, f"no video came back (the message above has the API's error)"
                                           f"{_billed_note(video)}; {_CHANGED}")
-            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}")
+            spend.record(root, "doctor", item, cost, f"{cfg.backend}, probe{shot.shape_note(video)}",
+                         extra=stored_requests.spend_extra(video))
             stored_requests.forget(root, cfg, video)
     except ProjectError as e:  # the cap refused the call: nothing was paid
         return Check(name, False, str(e))

@@ -235,9 +235,10 @@ it, and a delete that fails says nothing and leaves the request at Google.
 
 - **To keep the requests,** set `keep_requests = true` under `[privacy]` in `story-shorts.toml`.
 - **For requests already stored** (a film made before this, a film that kept them, a delete that failed),
-  `story-shorts delete-requests --dry-run`, then without `--dry-run`, deletes those whose video is on disk and says
-  which it leaves and why. It is free. It knows only the ids the film's own records hold, because Google gives no list
-  of them; in AI Studio you can delete an interaction by hand.
+  `story-shorts delete-requests --dry-run`, then without `--dry-run`, deletes those whose video is on disk and opens
+  (it needs ffprobe), and says which it leaves and why. It is free. It asks Google for each one first, so a request it
+  calls gone was deleted, has expired or belongs to another key. It knows only the ids the film's own records hold,
+  because Google gives no list of them; in AI Studio you can delete an interaction by hand.
 
 - **A `driver` take:** the driver video, the shot's reference images (as smaller JPEGs) and the prompt go to
   OpenRouter and HappyWan's maker. They fetch the video from a public address: with `--tunnel`, a temporary Cloudflare

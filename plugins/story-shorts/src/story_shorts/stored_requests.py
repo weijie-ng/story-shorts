@@ -2,21 +2,25 @@
 
 Google's Interactions API keeps each request, its pictures and clips included, and gives no list of them, so the ids
 come only from the film's own records. A request is what `shot --recover` fetches a video by, so it is deleted only
-when that video is on disk, after the call's spend line is written. `.story-shorts/deleted_requests.jsonl` says which
-ids are done with: "deleted" here, or "gone" (Google had none, so it expired, was deleted by hand or belongs to
-another key). OpenRouter's job ids are never sent to Google."""
+when that video is on disk, after the call's spend line is written. Google answers a DELETE with 200 whether or not it
+had the request, so for an older one a GET asks first (404: deleted, expired or another key's).
+`.story-shorts/deleted_requests.jsonl` holds only the ids of requests that were there and are now deleted. OpenRouter's
+job ids are never sent to Google."""
 import dataclasses
 import re
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from story_shorts import folders, model_table, records, shotfile, spend, video_models
+from story_shorts import folders, media, model_table, records, shotfile, spend, video_models
 from story_shorts.backends import video_backend_for
 from story_shorts.backends.omni_api import SHAPE_EDIT, SHAPE_GENERATE
-from story_shorts.paid_results import INTERACTION, ITEM, is_no_video
+from story_shorts.paid_results import INTERACTION, ITEM, ITEM_COMMANDS, is_no_video
 from story_shorts.project import ProjectError, find_root, load_config
 
 LOG = Path(folders.STATE) / "deleted_requests.jsonl"
 GOOGLE = "gemini-omni"  # the backend id whose requests can be deleted
+PROBES = 8  # videos looked at at once
 ONLY_COPY = f"The video in {folders.GENERATIONS}/ is then the only copy: Google's cannot be fetched again."
 _ROW_ID = re.compile(r"(?:, id |recovered from )([^\s,;|]+)")
 _RECOVERED = re.compile(r"^recovered from ([^\s,;|]+)")
@@ -25,13 +29,13 @@ _OTHER_SHAPES = ("frame_images", "input_references", "video_url", "driver edit")
 _GOOGLE_MARKS = ("gemini-omni", SHAPE_EDIT, SHAPE_GENERATE, "clay restyle")
 
 
-def _done(root) -> dict:
-    return {e["id"]: e.get("how") for e in records.read_jsonl(Path(root) / LOG) if "id" in e}
+def _done(root) -> set:
+    return {e["id"] for e in records.read_jsonl(Path(root) / LOG) if "id" in e}
 
 
 def was_deleted(root, interaction_id: str) -> bool:
-    """True when story-shorts deleted this request itself."""
-    return _done(root).get(interaction_id) == "deleted"
+    """True when story-shorts deleted this request, which was there to delete."""
+    return interaction_id in _done(root)
 
 
 def refuse_deleted(root, label: str, interaction_id: str) -> None:
@@ -42,17 +46,25 @@ def refuse_deleted(root, label: str, interaction_id: str) -> None:
 
 
 def _delete(root, api, interaction_id: str) -> str:
-    """Ask for the delete and remember a request that is now gone: "deleted", "gone" or why it failed."""
+    """Delete a request that is there and remember it: "deleted" or why it failed."""
     how = api.delete_request(interaction_id)
-    if how in ("deleted", "gone"):
-        records.append_jsonl(Path(root) / LOG, {"id": interaction_id, "how": how})
+    if how == "deleted":
+        records.append_jsonl(Path(root) / LOG, {"id": interaction_id})
     return how
+
+
+def spend_extra(video) -> dict:
+    """What a spend line adds for `video`'s last call: its request's id, so the film still knows it when the delete fails,
+    the video is refused or the take's row is removed. Its own key, which nothing counts or matches money by."""
+    iid = getattr(video, "last_id", None)
+    return {"request_id": iid} if iid else {}
 
 
 def forget(root, cfg, video, interaction_id: "str | None" = None, problem: "str | None" = None) -> None:
     """Delete the request behind `video`'s last call (or `interaction_id`), whose video is on disk and paid for, unless
     the film keeps requests. `problem` "unreadable" keeps it: the file may be a broken download. Best effort and
-    silent: the take is safe whatever happens here, and `delete-requests` can try again."""
+    silent: the take is safe whatever happens here, and `delete-requests` can try again. No GET first: the call was
+    just made or fetched with this key, so the request is there."""
     iid = interaction_id or getattr(video, "last_id", None)
     if cfg.keep_requests or problem == "unreadable" or not iid or not hasattr(video, "delete_request"):
         return
@@ -74,9 +86,16 @@ class Request:
     broken: bool = False  # the check could not read its video, so the file may be a broken download
     lost_at: str = ""  # the item of a billed call that gave no video
 
-    @property
-    def on_disk(self) -> bool:
-        return not self.broken and any(f.is_file() for f in self.files)
+    def has_video(self) -> bool:
+        """True when one of its videos opens and has frames: a file that is only there may not be the video."""
+        return not self.broken and any(_plays(f) for f in self.files if f.is_file())
+
+
+def _plays(path: Path) -> bool:
+    try:
+        return media.clip_frames(path) > 0
+    except (ProjectError, OSError):
+        return False
 
 
 def _whose(text: str, req: Request) -> None:
@@ -96,7 +115,8 @@ def _videos(root: Path, item: str) -> list:
     return [kept, gen / shotfile.RAW / f"{item}.mp4"]
 
 
-def _row(root: Path, found: dict, item: str, video_item: str, notes: str) -> None:
+def _row(root: Path, found: dict, rows: dict, item: str, video_item: str, notes: str) -> None:
+    rows[item] = None  # the file of this item is this row's clip, which is no call's unless an id says so
     recovered = _RECOVERED.match(notes)
     if recovered:
         iid = recovered.group(1)
@@ -105,6 +125,7 @@ def _row(root: Path, found: dict, item: str, video_item: str, notes: str) -> Non
         if not ids:
             return
         iid = ids[-1]
+    rows[item] = iid
     req = found.setdefault(iid, Request())
     req.items.append(item)
     req.files += _videos(root, video_item)
@@ -116,31 +137,37 @@ def _row(root: Path, found: dict, item: str, video_item: str, notes: str) -> Non
 def _collect(root: Path) -> dict:
     """{interaction id: Request} of every id the Takes rows, the group runs and the spend log hold."""
     found: dict = {}
+    rows: dict = {}  # item with a Takes or Runs row -> the id of the call its row names, if any
     for path in sorted((root / folders.PROMPTS).glob("*.md")):
         name = path.stem
         if re.fullmatch(shotfile.SHOT_ID, name):
             for t in shotfile.takes(root, name):
                 item = f"{name}_{t.take}_{t.res}"
                 video = f"{t.group.group}_{shotfile.canon_run(t.group.run)}_{t.res}" if t.group else item
-                _row(root, found, item, video, t.notes)
+                _row(root, found, rows, item, video, t.notes)
         elif re.fullmatch(shotfile.GROUP_ID, name):
             for r in shotfile.group_runs(root, name):
                 item = f"{name}_{shotfile.canon_run(r.run)}_{r.res}"
-                _row(root, found, item, item, r.notes)
-    for entry in spend.entries(root):
+                _row(root, found, rows, item, item, r.notes)
+    log = spend.entries(root)
+    # a take number can be used again once its row and file are gone: the file is the last call's of that item
+    last = {str(e.get("item")): n for n, e in enumerate(log)
+            if e.get("command") in ITEM_COMMANDS and not is_no_video(e)}
+    for n, entry in enumerate(log):
         item, detail = str(entry.get("item")), str(entry.get("detail", ""))
         ids = INTERACTION.findall(detail) or re.findall(r", id ([^\s,;]+)", detail)
-        job = entry.get("job_id")
-        for iid in {*ids, *([str(job)] if job else [])}:
+        job, asked = entry.get("job_id"), entry.get("request_id")
+        for iid in {*ids, *(str(x) for x in (job, asked) if x)}:
             req = found.setdefault(iid, Request())
             if is_no_video(entry):
                 req.lost_at = item
-            elif ITEM.match(item):
+            elif ITEM.match(item) and last.get(item, n) == n and rows.get(item, iid) == iid:
                 req.files += _videos(root, item)
             req.items.append(item)
             req.broken |= "unreadable" in (entry.get("off") or [])
-            model = model_table.VIDEO_MODELS.get(str(entry.get("model")))
-            if job or (model and model.backend != GOOGLE):
+            name = str(entry.get("model") or "")
+            model = model_table.VIDEO_MODELS.get(name)
+            if job or "/" in name:  # OpenRouter names its models vendor/name
                 req.other = True
             elif model or entry.get("command") == "edit":
                 req.google = True
@@ -148,15 +175,19 @@ def _collect(root: Path) -> dict:
     return found
 
 
+def _where(req: Request) -> str:
+    return ", ".join(dict.fromkeys(req.items))
+
+
 def _why_left(iid: str, req: Request) -> str:
-    where = ", ".join(dict.fromkeys(req.items))
-    if not req.google:
-        return f"{where}: no record says it is a Google request"
+    """Why a request stays whose video is not on disk."""
     m = ITEM.match(req.lost_at)
     if m:
-        return (f"{where}: billed and never fetched, so this request is the only way to get the video; recover it "
+        return (f"{_where(req)}: billed and never fetched, so this request is the only way to get the video; recover it "
                 f"first (story-shorts shot {m.group(1)} --recover {iid} --res {m.group(3)})")
-    return f"{where}: {'billed, no video' if req.lost_at else 'its video is not on disk'}"
+    if req.lost_at:
+        return f"{_where(req)}: billed, no video"
+    return f"{_where(req)}: no video of it on disk that opens and has frames"
 
 
 def _api(root: Path, cfg):
@@ -165,37 +196,52 @@ def _api(root: Path, cfg):
 
 
 def run_delete(root, *, dry_run: bool = False) -> int:
-    """Delete the stored requests of the film whose video is on disk; 1 when a delete failed. Free."""
+    """Delete the stored requests of the film whose video is on disk; 1 when one could not be asked for or deleted.
+    Free."""
     root = Path(root)
     cfg = load_config(root)
     found, done = _collect(root), _done(root)
-    others = [i for i, r in found.items() if r.other]
-    ours = {i: r for i, r in found.items() if not r.other and i not in done}
-    ready = {i: r for i, r in ours.items() if r.google and r.on_disk}
-    earlier = sum(i in done for i, r in found.items() if not r.other)
     if not found:
         print("no stored request is recorded in this film")
         return 0
-    failed = 0
-    api = _api(root, cfg) if ready and not dry_run else None
-    for iid, req in ready.items():
-        where = ", ".join(dict.fromkeys(req.items))
-        if dry_run:
-            print(f"would delete  {iid}  ({where})")
-            continue
-        how = _delete(root, api, iid)
-        failed += how not in ("deleted", "gone")
-        print(f"deleted  {iid}  ({where})" if how == "deleted" else
-              f"already gone  {iid}  ({where}): Google has no such request for this key" if how == "gone" else
-              f"not deleted  {iid}  ({where}): {how}; run the command again")
+    others = [i for i, r in found.items() if r.other]
+    ours = {i: r for i, r in found.items() if not r.other and i not in done}
+    if ours and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        raise ProjectError("each video is checked with ffprobe before its request is deleted, and ffmpeg or ffprobe is "
+                           "not on PATH: nothing was deleted. Install them and run the command again")
+    with ThreadPoolExecutor(PROBES) as pool:
+        have = dict(zip(ours, pool.map(Request.has_video, ours.values())))
+    api = _api(root, cfg) if any(have.values()) and not dry_run else None
+    failed = deletable = 0
     for iid, req in ours.items():
-        if iid not in ready:
+        if not have[iid]:
             print(f"left  {iid}  {_why_left(iid, req)}")
+            continue
+        where = _where(req)
+        if dry_run:
+            deletable += 1
+            print(f"would delete  {iid}  ({where}), if Google still has it" if req.google else
+                  f"would ask Google about  {iid}  ({where}): no record says whose it is, and a real run deletes it "
+                  "if Google has it for this key")
+            continue
+        how = api.find_request(iid)
+        if how == "gone":  # not remembered: with another key it may be there
+            print(f"already gone, or another key's  {iid}  ({where})" if req.google else
+                  f"left  {iid}  ({where}): no record says whose it is, and Google has none for this key")
+            continue
+        if how == "found":
+            how = _delete(root, api, iid)
+        if how == "deleted":
+            deletable += 1
+            print(f"deleted  {iid}  ({where})")
+        else:
+            failed += 1
+            print(f"left  {iid}  ({where}): {how}; run the command again")
     if others:
         print(f"left  {len(others)} OpenRouter job id(s): story-shorts cannot delete what OpenRouter keeps")
-    if earlier:
-        print(f"{earlier} deleted earlier or already gone")
-    if ready:
+    if earlier := sum(i in done for i, r in found.items() if not r.other):
+        print(f"{earlier} deleted earlier")
+    if deletable:
         print(ONLY_COPY)
     if dry_run:
         print("dry run: nothing sent")
@@ -205,7 +251,7 @@ def run_delete(root, *, dry_run: bool = False) -> int:
 def register(sub) -> None:
     p = sub.add_parser("delete-requests",
                        help="Delete the requests Google still keeps for this film's takes, pictures and clips included "
-                            "(free). Only those whose video is on disk, which is then the only copy.")
+                            "(free). Only those whose video is on disk and opens, which is then the only copy.")
     p.add_argument("--dry-run", action="store_true", help="list what would be deleted and left, and send nothing")
 
 
