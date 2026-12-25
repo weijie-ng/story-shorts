@@ -9,3 +9,4 @@ How to run the tests: [README, Contributing](README.md#contributing).
 - Never `git stash` while several worktrees are in use: they share one stash.
 - Write a script that holds backslashes with the editor's file tool and run the file: a heredoc in an agent's Git Bash can halve them.
 - Run tests or ruff as their own command before a commit, or with `set -o pipefail`: a pipe to `tail` hides the failure.
+- Never start Python with nothing to run (`python -` with an empty heredoc): on Windows it loops at full processor load until it is killed.
