@@ -127,9 +127,9 @@ def run(args) -> int:
             print("warn  CLAUDE.md already existed, so the folder map was not written: see "
                   "templates/project/CLAUDE.md in the plugin (or 'The film folder' in the README), and ask the director to add it to your CLAUDE.md only if you say yes")
         if target / gitignore.FILE in skipped and (lines := gitignore.missing(target)):
-            print("warn  .gitignore does not ignore these (the file was not changed). So the API key and "
-                  "real people's photos are not committed, add the lines, or run `story-shorts migrate`, which on a film "
-                  "with no folder to rename changes only .gitignore:")
+            print("warn  .gitignore does not ignore these (the file was not changed). So the API key and real people's "
+                  "photos are not committed, add the lines, or run `story-shorts migrate`, which on a film with no "
+                  "folder to rename changes only .gitignore:")
             for line in lines:
                 print(f"      {line}")
     print("Next: open it in Claude Code and ask it to start the film.")
