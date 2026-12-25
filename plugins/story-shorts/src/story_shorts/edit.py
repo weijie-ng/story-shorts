@@ -149,6 +149,21 @@ def lost_edit(root, sid: str, interaction_id: str) -> "dict | None":
     return data
 
 
+def drop_record(root, interaction_id: "str | None") -> None:
+    """Remove the record filed under `interaction_id`: its take is saved, and the row says it all."""
+    if interaction_id:
+        try:
+            _record_path(root, _id_name(interaction_id)).unlink(missing_ok=True)
+        except OSError:
+            pass  # a spent record does no harm
+
+
+def saved_edit(root, sid: str, interaction_id: str) -> "str | None":
+    """The take of `sid` that already is the edit sent as `interaction_id`, or None."""
+    named = re.compile(rf"(?:, id |recovered from ){re.escape(interaction_id)}(?![\w-])")
+    return next((t.take for t in takes(root, sid) if "edit of " in t.notes and named.search(t.notes)), None)
+
+
 def take_notes(lost: dict) -> str:
     """What a take's notes say of the edit it is: its source, the carried cut points and the start of what was asked."""
     return f"edit of {lost['take']}{lost['carried']}: {without_cut_points(lost['asked'])[:60]}"
@@ -302,6 +317,7 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
         trim_back(root, sid, tid, raw, target, seconds)
     notes = f"{take_notes(facts)}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
+    drop_record(root, getattr(video, "last_id", None))
     stored_requests.forget(root, cfg, video)
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
     edit_compare.record(root, sid, tid, target, src, take, text)

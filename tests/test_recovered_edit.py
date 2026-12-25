@@ -49,6 +49,9 @@ def test_a_recovered_edit_is_trimmed_and_noted_as_the_edit_would_have_been(shots
     assert media.clip_duration(shots / "06_generations" / "_raw" / clip.name) == pytest.approx(4.0, abs=0.1)
     edit = edit_compare.load(shots, "S01", tid, clip)
     assert edit and edit.take == "T04" and edit.asked.startswith("Add rain.")
+    records = [p.name for p in (shots / "06_generations" / "_edits").glob("*.json")]
+    assert records == [f"S01_{tid}.json"]  # the record of the lost call is gone once its take is saved
+    assert recover_take(shots, "S01", "int-9", res="360p", video=FakeVideo()) == tid  # and it is not fetched twice
 
 
 def test_the_edits_record_is_written_as_soon_as_the_id_is_known(shots):
@@ -64,6 +67,19 @@ def test_the_edits_record_is_written_as_soon_as_the_id_is_known(shots):
         run_edit(shots, "S01", "T04", instruction="Add rain.", video=Stopped())
     recover_take(shots, "S01", "int-7", res="360p", video=FakeVideo())
     assert takes(shots, "S01")[-1].notes.startswith("recovered from int-7, edit of T04")
+
+
+def test_an_edit_that_gave_its_video_leaves_no_call_record(shots):
+    keep(shots, "S01", "T04")
+
+    class Named(FakeVideo):
+        def edit(self, *a, **k):
+            self.last_id = "int-3"
+            self.on_id("int-3")
+            return super().edit(*a, **k)
+
+    tid = run_edit(shots, "S01", "T04", instruction="Add rain.", video=Named())
+    assert [p.name for p in (shots / "06_generations" / "_edits").glob("*.json")] == [f"S01_{tid}.json"]
 
 
 def test_recovering_an_edit_at_another_resolution_is_refused(shots):

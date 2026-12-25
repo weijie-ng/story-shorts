@@ -756,6 +756,9 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
     stored_requests.refuse_deleted(root, sid, interaction_id)
     lost = edit.lost_edit(root, sid, interaction_id)
+    if not lost and interaction_id and (have := edit.saved_edit(root, sid, interaction_id)):
+        print(f"{sid}: {interaction_id} is already in the film as {have}; nothing to fetch")
+        return have
     if lost and res != lost["res"]:
         raise ProjectError(f"{sid}: that edit was made at {lost['res']}: pass --res {lost['res']}")
     if shot.route == "driver" and not lost:  # an edit runs on the restyle model, whatever the shot's route
@@ -802,6 +805,8 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         trim_back(root, sid, tid, out, target, real_s)
         notes += "" if lost else f", clay restyle, trim to {real_s:g}s"
     append_take(root, sid, tid, res, notes)
+    if lost:
+        edit.drop_record(root, interaction_id)
     stored_requests.forget(root, cfg, video, interaction_id)
     print(f"saved  {target.relative_to(root).as_posix()}  (recovered, no new spend)", flush=True)
     if lost and (source := root / lost["source"]).is_file():
