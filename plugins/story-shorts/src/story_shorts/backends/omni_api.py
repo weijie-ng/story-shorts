@@ -42,7 +42,8 @@ class OmniAPI:
     """A VideoBackend on the Gemini API.
 
     After each generate/edit, `last_id` is the interaction id (or None) and `billed` is the US$ the call cost when it
-    FAILED after the API reported usage (a reply without a usable video), else None. The caller records that spend."""
+    FAILED after the API reported usage (a reply without a usable video), else None. The caller records that spend.
+    `on_id`, when set, is called with the id as soon as it is known, before the video is downloaded."""
 
     def __init__(self, api_key: str, model: str, prices: dict, aspect: str = "9:16"):
         self.api_key = api_key
@@ -51,6 +52,7 @@ class OmniAPI:
         self.aspect = aspect
         self.last_id = None
         self.billed = None
+        self.on_id = None
         self.last_shape = ""  # the request shape of the last call, for the take's notes and the spend log
 
     # -- public interface -------------------------------------------------------------------
@@ -199,6 +201,8 @@ class OmniAPI:
         self.last_id = reply.get("id")
         if self.last_id:
             print(f"interaction id: {self.last_id}", flush=True)
+            if self.on_id:
+                self.on_id(self.last_id)
         usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
         if not self._write_video(reply, out):
             if usage:

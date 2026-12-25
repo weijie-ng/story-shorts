@@ -13,8 +13,9 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (approvals, check_clip, clay, conformance, driver_files, face_hooks, folders,
-                          frame_sentence, media, outcomes, shot_fields, shotfile, spend, take_gate, video_inputs, video_models)
+from story_shorts import (approvals, check_clip, clay, conformance, driver_files, edit_compare, face_hooks, folders,
+                          frame_sentence, media, outcomes, shot_fields, shotfile, spend, take_gate,
+                          video_inputs, video_models)
 from story_shorts.backends import openrouter
 from story_shorts.backends import ROLES_R2V, VideoBackend, frame_roles, video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
@@ -739,29 +740,40 @@ def _run_shot(root, sid, *, res, count, backend, dry_run, check, video, refs, al
 def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, video=None) -> "str | None":
     """Save the video of an earlier call that was billed but gave none (`interaction_id`: from the Gemini API, or an
     OpenRouter job id for a Frames shot on HappyWan) as the next take of shot `sid`; returns its take id (None for a dry run). A Blender shot's restyle is saved
-    in _raw/ and trimmed to the clay's real length, as `shot` does.
+    in _raw/ and trimmed to the clay's real length, as `shot` does. A lost `edit` comes back as the edit would have:
+    noted with its source, and trimmed back when a padded copy was sent (edit.lost_edit).
 
     No spend line is written for it: the call's billed line is already in the spend log. A driver shot's job is
     fetched by driver_take.recover_take, which needs no id and logs the cost when the log does not hold it."""
+    from story_shorts import edit
+
     root = Path(root)
     cfg = load_config(root)
     shot = parse_shot(root, sid)  # the take's row goes in 05_prompts/<sid>.md
-    if shot.route == "driver":
+    lost = edit.lost_edit(root, sid, interaction_id)
+    if lost and res != lost["res"]:
+        raise ProjectError(f"{sid}: that edit was made at {lost['res']}: pass --res {lost['res']}")
+    if shot.route == "driver" and not lost:  # an edit runs on the restyle model, whatever the shot's route
         from story_shorts import driver_take
 
         return driver_take.recover_take(root, shot, cfg, interaction_id, res=res, check=check, dry_run=dry_run,
                                         video=video)
     if not interaction_id:
         raise ProjectError("--recover needs the interaction or job id: only a driver shot is recovered without one")
-    caps = video_models.video_model_for(cfg, shot.route)
+    restyled = bool(lost) or shot.route == "blender"  # made by the restyle model
+    caps = video_models.restyle_record(cfg) if restyled else video_models.video_model_for(cfg, shot.route)
     spend._check_res(res, caps)  # rejects an unsupported res
-    real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None
+    if lost:
+        real_s = lost["seconds"]  # set when a padded copy was sent
+    else:
+        real_s = _clay_lengths(root, cfg, sid)[0] if shot.route == "blender" else None
     with contextlib.ExitStack() as run:  # the id is this run's until its video is on disk
         tid = next_free_take(root, sid) if dry_run else run.enter_context(held_take(root, sid))
         target = root / folders.GENERATIONS / f"{sid}_{tid}_{res}.mp4"
         out = target.parent / RAW / target.name if real_s else target
         print(f"{sid}: recovering interaction {interaction_id} as {target.relative_to(root).as_posix()} "
-              + (f"(trimmed to the clay's {real_s:g}s) " if real_s else "") + "(already billed: no new spend)")
+              + (f"(trimmed to {'' if lost else 'the clay' + chr(39) + 's '}{real_s:g}s) " if real_s else "")
+              + "(already billed: no new spend)")
         if dry_run:
             print(spend.format_estimate([(f"{sid} check-clip review x1", cfg.prices["review_call"])], root, cfg)
                   if check else "nothing paid is sent")
@@ -770,7 +782,7 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
         if real_s:
             media.require_ffmpeg()  # for the trim
         if video is None:  # an id comes from the model's own provider, whatever backend the toml names
-            own = video_models.restyle_cfg(cfg) if shot.route == "blender" else cfg
+            own = video_models.restyle_cfg(cfg) if restyled else cfg
             video = video_backend_for(dataclasses.replace(own, backend="api"), root)
         out.parent.mkdir(parents=True, exist_ok=True)
         if not video.recover(interaction_id, out):
@@ -779,12 +791,14 @@ def recover_take(root, sid, interaction_id, *, res, check=True, dry_run=False, v
     if size:
         keep_wrong_shape(root, f"{sid} {tid}", out, size, cfg.aspect)
         raise ProjectError(f"{sid}: the recovered video is {size}, not the film's {cfg.aspect}; no take was logged")
-    notes = f"recovered from {interaction_id}"
+    notes = f"recovered from {interaction_id}" + (f", {edit.take_notes(lost)}" if lost else "")
     if real_s:
         trim_back(root, sid, tid, out, target, real_s)
-        notes += f", clay restyle, trim to {real_s:g}s"
+        notes += "" if lost else f", clay restyle, trim to {real_s:g}s"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (recovered, no new spend)", flush=True)
+    if lost and (source := root / lost["source"]).is_file():
+        edit_compare.record(root, sid, tid, target, source, lost["take"], lost["asked"])
     if check:
         _check_take(root, sid, tid)
     return tid
@@ -825,7 +839,7 @@ def register(sub) -> None:
                    help="a driver shot: the https URL where you host its approved driver video, instead of --tunnel")
     p.add_argument("--recover", metavar="INTERACTION_ID", nargs="?", const="",
                    help="save the video of an earlier call that was billed but gave none (an interaction id, or a HappyWan "
-                        "job id), as a new take (no new spend). A driver shot needs no id: the unfinished job recorded for "
+                        "job id; a lost `edit` comes back as that edit), as a new take (no new spend). A driver shot needs no id: the unfinished job recorded for "
                         "it at --res is fetched. For a group: a run id such as R02 splits that run's kept video "
                         "again, when the split failed (no call, no new spend)")
 

@@ -1,4 +1,9 @@
-"""`story-shorts edit`: send a take through the restyle model's video editing and log the result as a new take."""
+"""`story-shorts edit`: send a take through the restyle model's video editing and log the result as a new take.
+
+What the take will be (its source, the carried cut points, the length a padded copy is trimmed back to) is written to
+06_generations/_edits/ before the paid call, and filed under the interaction id as soon as there is one, so that
+`shot --recover` of a call that gave no video makes the same take."""
+import hashlib
 import json
 import math
 import re
@@ -6,8 +11,8 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from story_shorts import (conformance, edit_compare, folders, media, model_table, outcomes, prompt_checks, spend, take_gate,
-                          shot_fields, video_inputs, video_models)
+from story_shorts import (conformance, edit_compare, folders, media, model_table, outcomes, prompt_checks, records,
+                          spend, take_gate, shot_fields, video_inputs, video_models)
 from story_shorts.backends import video_backend_for
 from story_shorts.project import ProjectError, find_root, load_config
 from story_shorts.check_clip import planned_length
@@ -111,6 +116,44 @@ def edit_plan(cfg, seconds: float, res=None, row_res=None) -> EditPlan:
     return EditPlan(res, spend.estimate_edit(cfg, pad_to or seconds, res), note, "", pad_to)
 
 
+def _record_path(root, name: str) -> Path:
+    return Path(root) / edit_compare.RECORDS / f"{name}.json"
+
+
+def _id_name(interaction_id: str) -> str:
+    return "id_" + hashlib.sha1(interaction_id.encode("utf-8")).hexdigest()[:16]  # an id may not suit a file name
+
+
+def _file_under_id(root, lost: dict, interaction_id: str) -> None:
+    """File the record of the call that is out (`lost`) under the id `--recover` will be given."""
+    try:
+        records.write_json(_record_path(root, _id_name(interaction_id)), {**lost, "id": interaction_id})
+        _record_path(root, "call_" + lost["item"]).unlink(missing_ok=True)
+    except (OSError, ProjectError) as e:  # the call is paid: go on, and say what a recovery would now miss
+        print(f"warn  the edit's record was not filed under {interaction_id} ({e}), so --recover would not trim it or "
+              "note its source")
+
+
+def lost_edit(root, sid: str, interaction_id: str) -> "dict | None":
+    """The record of the edit that was sent as `interaction_id`; None when the film holds none."""
+    try:
+        data = json.loads(_record_path(root, _id_name(interaction_id)).read_text(encoding="utf-8"))
+        if data["id"] != interaction_id:
+            return None
+        of = data["sid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if of != sid:
+        raise ProjectError(f"{interaction_id} is an edit of {of}, not of {sid}: story-shorts shot {of} --recover "
+                           f"{interaction_id} --res {data['res']}")
+    return data
+
+
+def take_notes(lost: dict) -> str:
+    """What a take's notes say of the edit it is: its source, the carried cut points and the start of what was asked."""
+    return f"edit of {lost['take']}{lost['carried']}: {without_cut_points(lost['asked'])[:60]}"
+
+
 def run_edit(root, sid, take, *, instruction=None, named=None, dry_run=False, video=None,
              src=None, refs=(), res=None, retry_shape=0) -> str:
     """Edit take `take` of shot `sid`; returns the new take id ('' for a dry run).
@@ -195,6 +238,22 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
     audio = wants_audio(root, sid)
     results = root / folders.GENERATIONS / (RAW if plan.pad_to else "")  # a padded result is trimmed from here
     results.mkdir(parents=True, exist_ok=True)
+    # The source's cut points go first and the snippet is defused ("trim 3s" -> "trim: 3s"), so the first
+    # trim/head match in the notes is always the carried one and the edit can replace the source safely.
+    carried = ""
+    if row is not None:
+        carried = (f", trim {row.trim:g}s" if row.trim is not None else "") + (f", head {row.head:g}s" if row.head is not None else "")
+        shot = parse_shot(root, sid)
+        if shot.route == "blender":  # the edit has no "trim to" of its own: keep the source's, when it was cut to one
+            length, trimmed = planned_length(root, shot, row)
+            carried += f", trim to {length:g}s" if trimmed else ""
+    else:
+        carried = f", src {src.relative_to(root).as_posix() if src.is_relative_to(root) else src.name}"
+    if ref_paths:
+        carried += ", refs " + ", ".join(_ref_name(root, p) for p in ref_paths)
+    facts = {"sid": sid, "res": res, "take": take, "carried": carried, "asked": text,
+             "source": src.relative_to(root).as_posix() if src.is_relative_to(root) else str(src),
+             "seconds": seconds if plan.pad_to else None}
 
     def call(n):
         if n:
@@ -205,10 +264,19 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
             item = f"{sid}_{tid}_{res}"
             with spend.reserve(root, cfg, est, item):
                 video_inputs.guard(root, ref_paths)
+                lost = {**facts, "item": item}
+                records.write_json(_record_path(root, "call_" + item), lost)  # before anything is paid
+                video.on_id = lambda iid: _file_under_id(root, lost, iid)
                 cost = video.edit(sent, text, res, target, ref_paths, audio=audio)
+                video.on_id = None
                 if cost is None:
+                    if iid := getattr(video, "last_id", None):
+                        _file_under_id(root, lost, iid)
+                    else:
+                        _record_path(root, "call_" + item).unlink(missing_ok=True)
                     record_billed_failure(root, "edit", item, video)
                     return None
+                _record_path(root, "call_" + item).unlink(missing_ok=True)
                 result = conformance.check_video(target, cfg.aspect, sent_s, audio=audio, task="edit",
                                                  model=rec, res=res)
                 spend.record(root, "edit", item, cost,  # money before the row
@@ -231,21 +299,7 @@ def _run_edit(root, sid, take, *, instruction, named, dry_run, video, src, refs,
     if plan.pad_to:
         raw, target = target, root / folders.GENERATIONS / target.name
         trim_back(root, sid, tid, raw, target, seconds)
-    # The source's cut points go first and the snippet is defused ("trim 3s" -> "trim: 3s"), so the first
-    # trim/head match in the notes is always the carried one and the edit can replace the source safely.
-    extra = ""
-    if row is not None:
-        extra = (f", trim {row.trim:g}s" if row.trim is not None else "") + (f", head {row.head:g}s" if row.head is not None else "")
-        shot = parse_shot(root, sid)
-        if shot.route == "blender":  # the edit has no "trim to" of its own: keep the source's, when it was cut to one
-            length, trimmed = planned_length(root, shot, row)
-            extra += f", trim to {length:g}s" if trimmed else ""
-    else:
-        extra = f", src {src.relative_to(root).as_posix() if src.is_relative_to(root) else src.name}"
-    if ref_paths:
-        extra += ", refs " + ", ".join(_ref_name(root, p) for p in ref_paths)
-    snippet = without_cut_points(text)[:60]
-    notes = f"edit of {take}{extra}: {snippet}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
+    notes = f"{take_notes(facts)}, {cfg.backend} US${cost:.3f}{shape_note(video)}{id_note(video)}"
     append_take(root, sid, tid, res, notes)
     print(f"saved  {target.relative_to(root).as_posix()}  (US${cost:.3f})", flush=True)
     edit_compare.record(root, sid, tid, target, src, take, text)
